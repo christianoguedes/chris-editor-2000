@@ -75,6 +75,15 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - **Gancho de automação:** `window.chrisEditor` oferece `seek(t)` (que espera o quadro exato ficar pronto), `state()` e `engine`. Os testes usam esse gancho, e o `snapshot` da fase 4 também vai usar.
 - **Teste de fidelidade:** o `test/preview.test.ts` abre a interface no Chrome headless, posiciona em vários instantes e compara pixel a pixel com o quadro do render final. Na amostra, a diferença média fica em 6–7 numa escala de 0 a 255; o que sobra são bordas e detalhes finos que o proxy de 480p naturalmente perde.
 
+### Edição (fase 3)
+- **Operações puras** em `src/core/edit.ts` (sem DOM e sem Node): mover, aparar início/fim, cortar, duplicar, excluir, trilhas, legendas e pontos de encaixe. Cada uma recebe um projeto e devolve outro, com tempos arredondados para o quadro. Os mesmos módulos podem ser usados por agentes ou pela CLI.
+- **Store** (`web/src/state/store.ts`): guarda o projeto, a seleção e o histórico (até 200 passos). `apply()` é uma edição terminada: valida com o schema, entra no histórico e é salva. Durante um arraste, `transient()` atualiza só a tela, e `commit()`/`cancel()` fecham o gesto (um arraste vira um único passo de desfazer).
+- **Salvamento:** `PUT /api/project` 400 ms depois da última edição. O servidor ecoa a gravação pelo WebSocket; a store compara o conteúdo (JSON com chaves ordenadas) e ignora o próprio eco, mas aplica edições externas (de um agente) na hora.
+- **Timeline** (`web/src/ui/timeline.ts`): DOM simples, com pixels por segundo ajustáveis. O ímã encaixa em 0, no cursor e nas bordas dos outros clipes e legendas, a até 8 px.
+- **Alças no preview** (`web/src/ui/handles.ts`): convertem a posição do mouse para coordenadas do quadro final e usam o mesmo `placeClip()` do render para achar o clipe sob o mouse (inclusive girado). O conta-gotas lê a cor do quadro **original** da fonte, antes do chroma key.
+- **Mídia:** `GET /api/fs` lista pastas do computador (no Windows, também as letras de unidade) para o diálogo "Importar…", que só registra o caminho. O arrastar do Explorer usa `POST /api/upload`, que grava uma cópia em `media/`. Em ambos os casos o proxy começa a ser gerado na hora.
+- **Testes:** `test/edit.test.ts` cobre as operações puras; `test/editor.test.ts` dirige a interface no Chrome headless com mouse e teclado (arrastar, aparar, cortar, alças, chroma, legendas, biblioteca) e confere o `project.json` gravado e um render depois das edições.
+
 ### Cor
 - O render final é marcado como **BT.709** (`-colorspace/-color_primaries/-color_trc bt709`), que é o que players e navegadores assumem para HD.
 - Imagens RGB (PNG/JPG) são convertidas para YUV com BT.709. Os valores YUV das fontes de vídeo passam sem alteração. Assim o preview (o navegador decodificando o proxy) e o render exibido num player mostram as mesmas cores.
@@ -88,7 +97,7 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 
 1. **Núcleo** ✅: schema, servidor, import com proxies, render via ffmpeg pela CLI e pela API, testes de ponta a ponta.
 2. **Preview** ✅: compositor WebGL2 no navegador, pool de `<video>` com preparação antecipada dos próximos clipes, relógio mestre, chroma key em shader (mesma fórmula do ffmpeg), PNG, transform, legendas em HTML por cima, troca 16:9/9:16, quadro do original 4K quando pausado.
-3. **Timeline e inspetor:** trilhas, arrastar, aparar, cortar, encaixe magnético e zoom; alças de transform no preview; chroma key com presets, seletor RGB e conta-gotas; editor de legendas; desfazer/refazer.
+3. **Timeline e inspetor** ✅: trilhas, arrastar, aparar, cortar, encaixe magnético e zoom; alças de transform no preview; chroma key com presets, seletor RGB e conta-gotas; editor de legendas; biblioteca de mídia com importação; desfazer/refazer e salvamento automático.
 4. **Acabamento:** legendas e transições animadas no render (Chrome headless com fundo transparente, depois HyperFrames), `snapshot` para o agente conferir quadros, empacotamento Electron para Windows.
 
 ## Limitações conhecidas

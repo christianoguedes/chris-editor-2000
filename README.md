@@ -6,7 +6,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
 - **Uma fonte da verdade:** o `project.json`. A UI, o render e os agentes leem e escrevem o mesmo arquivo.
 
-> **Status: fase 2 de 4 (preview no navegador).** O render e o preview funcionam; a timeline ainda é só para visualizar e navegar. A edição pela interface chega na fase 3. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+> **Status: fase 3 de 4 (edição pela interface).** Render, preview e edição pela timeline, preview e inspetor funcionam. Legendas animadas e o app Electron chegam na fase 4. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
 ![Editor com preview](docs/preview.png)
 
@@ -25,9 +25,15 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Servidor local: API HTTP + WebSocket + mídia com suporte a *range* | ✅ |
 | Preview no navegador (WebGL): camadas, chroma key, zoom, legendas, play/pausa quadro a quadro | ✅ |
 | "Original ao pausar": mostra o quadro do arquivo original (4K) quando o vídeo está parado | ✅ |
-| Timeline para visualizar e navegar (clique e arraste para posicionar), troca 9:16/16:9, botões de render | ✅ |
+| Troca 9:16/16:9, botões de render | ✅ |
 | Atualização automática quando um agente edita o `project.json` | ✅ |
-| Editar pela timeline (arrastar, aparar, cortar) e inspetor | ⏳ fase 3 |
+| Timeline editável: arrastar no tempo e entre trilhas, aparar bordas, cortar, duplicar, excluir, ímã, zoom | ✅ |
+| Trilhas: criar, excluir, reordenar, ocultar, silenciar, travar | ✅ |
+| Alças no preview: mover, redimensionar (zoom) e girar o clipe, com guias de centro | ✅ |
+| Inspetor: posição, zoom, rotação, opacidade, encaixe, volume, chroma key (presets, RGB, conta-gotas, tolerância, suavidade) | ✅ |
+| Legendas: editar o texto com duplo clique no preview, arrastar a posição, estilo, adicionar/excluir, importar e exportar SRT | ✅ |
+| Biblioteca de mídia: importar arquivos do computador (sem copiar) ou arrastar do Explorer (copia para `media/`) | ✅ |
+| Desfazer/refazer e salvamento automático no `project.json` | ✅ |
 | Legendas animadas no render, Electron | ⏳ fase 4 |
 
 ## Instalação (Windows)
@@ -97,12 +103,28 @@ chris-editor render project.json
 | ← / → | Quadro anterior / seguinte |
 | Shift + ← / → | 1 segundo para trás / para frente |
 | Home / End | Início / fim |
-| Clique ou arraste na timeline | Posiciona o cursor |
+| Clique ou arraste na régua | Posiciona o cursor |
+| S | Corta o clipe selecionado no cursor |
+| Delete / Backspace | Exclui o clipe ou a legenda selecionada |
+| Ctrl + D | Duplica o clipe selecionado |
+| Ctrl + Z / Ctrl + Y (ou Ctrl + Shift + Z) | Desfazer / refazer |
+| N | Liga/desliga o ímã (encaixe) da timeline |
+| Alt (segurando, ao arrastar) | Desliga o ímã só durante o arraste |
+| Ctrl + roda do mouse na timeline | Zoom da timeline |
+| Esc | Tira a seleção / cancela o arraste ou o conta-gotas |
+
+**Editando:**
+- **Adicionar mídia:** "+ Importar…" na biblioteca (à esquerda) abre um navegador de arquivos do seu computador; o projeto passa a apontar para o arquivo onde ele está, sem copiar. Arrastar arquivos do Explorer para a biblioteca envia uma cópia para a pasta `media/` do projeto. Depois arraste o item da biblioteca para a timeline (ou use o **＋**, que insere no cursor numa trilha nova).
+- **Timeline:** a trilha de cima fica por cima no vídeo. Arraste o meio do clipe para mover (inclusive para outra trilha) e as bordas para aparar. Passe o mouse no nome da trilha para ver os botões (ocultar, silenciar, travar, subir/descer, excluir).
+- **Preview:** clique num clipe para selecionar; arraste para mover, use os cantos para zoom e a alça redonda de cima para girar (Shift gira de 15 em 15°). Perto do centro, o clipe encaixa nas guias.
+- **Chroma key:** selecione o clipe e, no inspetor, escolha Verde, Azul ou Magenta, qualquer cor no seletor RGB (ou digite `#RRGGBB`), ou use o **Conta-gotas** e clique no fundo no preview.
+- **Legendas:** duplo clique na legenda do preview para editar o texto (Enter confirma, Shift+Enter quebra linha). Arrastar a legenda muda a posição de todas; no inspetor dá para dar a uma legenda uma posição própria. Clique em "Legendas" na timeline para o estilo (fonte, tamanho, cores, contorno, fundo).
+- Tudo é salvo sozinho no `project.json` (o indicador ao lado de desfazer/refazer mostra "Salvo").
 
 - O preview usa os **proxies 480p**. Enquanto um proxy não fica pronto, o preview usa o arquivo original. O progresso aparece no canto superior direito.
 - **Original ao pausar:** com o vídeo parado, o editor carrega o quadro do arquivo original para você conferir foco e detalhes. Vídeos que o navegador não consegue tocar (por exemplo, HEVC sem suporte de hardware) continuam no proxy.
 - **Rascunho** e **Render** rodam no servidor. Ao terminar, aparece um link "abrir vídeo".
-- Se você (ou um agente) editar o `project.json` em outro programa, a interface atualiza sozinha.
+- Se você (ou um agente) editar o `project.json` em outro programa, a interface atualiza sozinha. Dá para combinar: o agente monta a edição e você ajusta na interface, ou o contrário.
 - Use o **Chrome** ou o **Edge**.
 
 ## Documentação
@@ -115,7 +137,7 @@ chris-editor render project.json
 
 ```bash
 npx playwright install chromium   # uma vez, para os testes do preview
-npm test          # testes: renders reais e preview no Chrome headless comparado com o render
+npm test          # testes: renders reais, preview no Chrome headless comparado com o render e edição pela interface
 npm run typecheck
 npm run build     # compila a CLI/servidor e a interface (dist/web)
 npm run web:dev   # interface com recarga automática (junto com: npm run dev -- serve <project.json>)

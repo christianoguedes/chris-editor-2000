@@ -83,6 +83,12 @@ export class PreviewEngine {
     return () => set.delete(fn as Listener<never>);
   }
 
+  /** Swap only the project (live edits): cheaper than a full snapshot. */
+  setProject(project: Project): void {
+    if (!this.snapshot) return;
+    this.setSnapshot({ ...this.snapshot, project });
+  }
+
   setSnapshot(s: ProjectSnapshot): void {
     this.snapshot = s;
     this.project = s.project;
@@ -155,6 +161,58 @@ export class PreviewEngine {
       if (performance.now() > until) throw new Error("preview not ready (timeout)");
       await new Promise((r) => setTimeout(r, 30));
     }
+  }
+
+  /** CSS px on screen per output-frame px. */
+  get displayScale(): number {
+    const frame = this.project ? frameSize(this.project) : { width: 1080, height: 1920 };
+    return (this.canvas.clientWidth || 1) / frame.width;
+  }
+
+  /** Visible clips at the current time, topmost first, with their placement (for hit tests). */
+  clipsAtNow(): { clip: ResolvedClip; placement: ReturnType<typeof placeClip> }[] {
+    const tl = this.timeline;
+    if (!tl) return [];
+    const frame = { width: tl.width, height: tl.height };
+    return tl.clips
+      .filter((c) => c.visible && this._time >= c.start && this._time < c.end)
+      .map((c) => ({ clip: c, placement: placeClip({ width: c.source.width, height: c.source.height }, frame, c.clip.transform) }))
+      .reverse();
+  }
+
+  /**
+   * Color "#RRGGBB" of a clip's ORIGINAL pixels (before chroma key) at
+   * normalized source coords (u, v) — used by the eyedropper.
+   */
+  sampleSource(clipId: string, u: number, v: number): string | null {
+    const c = this.timeline?.clips.find((c) => c.clip.id === clipId);
+    if (!c) return null;
+    const src = this.sourceFor(c);
+    if (!src) return null;
+    const w = src instanceof HTMLVideoElement ? src.videoWidth : src.naturalWidth;
+    const h = src instanceof HTMLVideoElement ? src.videoHeight : src.naturalHeight;
+    if (!w || !h) return null;
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(src, 0, 0);
+    // Average a small square: compression noise makes single pixels unreliable.
+    const r = Math.max(1, Math.round(Math.min(w, h) / 200));
+    const x = Math.min(w - 1, Math.max(0, Math.round(u * w)));
+    const y = Math.min(h - 1, Math.max(0, Math.round(v * h)));
+    const x0 = Math.max(0, x - r);
+    const y0 = Math.max(0, y - r);
+    const d = ctx.getImageData(x0, y0, Math.min(w - x0, 2 * r + 1), Math.min(h - y0, 2 * r + 1)).data;
+    let R = 0, G = 0, B = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      R += d[i];
+      G += d[i + 1];
+      B += d[i + 2];
+      n++;
+    }
+    const hex = (x: number) => Math.round(x / n).toString(16).padStart(2, "0");
+    return `#${hex(R)}${hex(G)}${hex(B)}`.toUpperCase();
   }
 
   destroy(): void {

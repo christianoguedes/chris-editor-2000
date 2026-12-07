@@ -2,7 +2,12 @@
 interface Window {
   chrisEditor: {
     engine: { seek(t: number): void; play(): void; pause(): void };
+    store: {
+      project: import("../src/schema/project.js").Project;
+      apply(p: import("../src/schema/project.js").Project): boolean;
+      select(sel: unknown): void;
+    };
     seek(t: number): Promise<void>;
-    state(): { time: number; duration: number; playing: boolean; clips: number };
+    state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
   };
 }

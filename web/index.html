@@ -10,6 +10,11 @@
     <header class="bar">
       <div class="brand">chris-editor<span>2000</span></div>
       <div class="project-name" id="projectName">—</div>
+      <div class="undo">
+        <button class="icon" id="undo" title="Desfazer (Ctrl+Z)" disabled>↶</button>
+        <button class="icon" id="redo" title="Refazer (Ctrl+Y)" disabled>↷</button>
+      </div>
+      <span class="save saved" id="save">Salvo</span>
       <div class="spacer"></div>
       <div class="seg" id="aspect" role="group" aria-label="Formato">
         <button data-aspect="9:16" title="Vertical (Reels/Stories)">9:16</button>
@@ -22,24 +27,29 @@
       <button class="btn primary" id="renderFinal" title="Render em qualidade máxima a partir dos originais">Render</button>
     </header>
 
-    <main class="stage" id="stage">
-      <div class="viewport" id="viewport">
-        <canvas id="preview"></canvas>
-        <div class="overlay" id="overlay"></div>
-      </div>
-      <div class="message" id="message" hidden></div>
-    </main>
+    <aside class="panel left" id="library"></aside>
 
-    <section class="transport">
-      <button class="icon" id="toStart" title="Início (Home)">⏮</button>
-      <button class="icon" id="prevFrame" title="Quadro anterior (←)">◀︎◀︎</button>
-      <button class="icon play" id="play" title="Play/Pausa (Espaço)">▶</button>
-      <button class="icon" id="nextFrame" title="Próximo quadro (→)">▶︎▶︎</button>
-      <button class="icon" id="toEnd" title="Fim (End)">⏭</button>
-      <div class="time"><span id="time">00:00:00</span> / <span id="duration">00:00:00</span></div>
-      <div class="spacer"></div>
-      <div class="status" id="status"></div>
-    </section>
+    <div class="center">
+      <main class="stage" id="stage">
+        <div class="viewport" id="viewport">
+          <canvas id="preview"></canvas>
+          <div class="overlay" id="overlay"></div>
+        </div>
+        <div class="message" id="message" hidden></div>
+      </main>
+      <section class="transport">
+        <button class="icon" id="toStart" title="Início (Home)">⏮</button>
+        <button class="icon" id="prevFrame" title="Quadro anterior (←)">◀︎◀︎</button>
+        <button class="icon play" id="play" title="Play/Pausa (Espaço)">▶</button>
+        <button class="icon" id="nextFrame" title="Próximo quadro (→)">▶︎▶︎</button>
+        <button class="icon" id="toEnd" title="Fim (End)">⏭</button>
+        <div class="time"><span id="time">00:00:00</span> / <span id="duration">00:00:00</span></div>
+        <div class="spacer"></div>
+        <div class="status" id="status"></div>
+      </section>
+    </div>
+
+    <aside class="panel right" id="inspector"></aside>
 
     <section class="timeline" id="timeline"></section>
 

@@ -29,7 +29,33 @@ export const api = {
   jobs: () => req<JobSummary[]>("GET", "/api/jobs"),
   cancel: (id: string) => req<{ canceled: boolean }>("POST", `/api/jobs/${id}/cancel`),
   outputUrl: (id: string) => `/api/jobs/${id}/output`,
+  importPaths: (paths: string[]) => req<{ ids: string[] }>("POST", "/api/assets", { paths }),
+  listDir: (path?: string) =>
+    req<FsListing>("GET", `/api/fs${path ? `?path=${encodeURIComponent(path)}` : ""}`),
+  upload: async (file: File, onProgress?: (f: number) => void): Promise<{ ids: string[] }> =>
+    new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", `/api/upload?name=${encodeURIComponent(file.name)}`);
+      x.setRequestHeader("content-type", "application/octet-stream");
+      x.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+      x.onload = () => {
+        const data = JSON.parse(x.responseText || "{}");
+        if (x.status >= 400) reject(new Error(data.error ?? `HTTP ${x.status}`));
+        else resolve(data);
+      };
+      x.onerror = () => reject(new Error("falha no envio"));
+      x.send(file);
+    }),
 };
+
+export interface FsListing {
+  path: string;
+  sep: string;
+  parent: string | null;
+  dirs: string[];
+  files: { name: string; size: number }[];
+  places: { label: string; path: string }[];
+}
 
 /** Subscribes to server events; reconnects automatically. */
 export function connectEvents(onEvent: (e: ServerEvent) => void, onStatus: (connected: boolean) => void): () => void {

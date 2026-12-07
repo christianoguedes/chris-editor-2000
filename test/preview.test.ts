@@ -128,6 +128,8 @@ describe("preview matches the render", () => {
       const c = document.getElementById("preview") as HTMLCanvasElement;
       return c.width > c.height;
     });
+    // The UI saves shortly after an edit (debounced).
+    await page.waitForFunction(() => window.chrisEditor.state().saveState === "saved");
     const s = await (await fetch(srv.url + "/api/project")).json();
     expect(s.project.format.aspect).toBe("16:9");
     await page.click('#aspect button[data-aspect="9:16"]');
@@ -138,12 +140,14 @@ describe("preview matches the render", () => {
     const geo = await page.evaluate(() => {
       const ruler = document.querySelector(".tl-ruler")!.getBoundingClientRect();
       const head = document.querySelector(".tl-playhead")!.getBoundingClientRect();
-      return { ruler: { left: ruler.left, width: ruler.width, top: ruler.top }, head: head.left + head.width / 2 };
+      // The ruler runs past the end (room to drag clips); .tl-end marks the duration.
+      const end = document.querySelector(".tl-end")!.getBoundingClientRect();
+      return { ruler: { left: ruler.left, width: end.left - ruler.left, top: ruler.top }, head: head.left + head.width / 2 };
     });
     const d = (await page.evaluate(() => window.chrisEditor.state())).duration;
     expect(Math.abs(geo.head - (geo.ruler.left + (2 / d) * geo.ruler.width))).toBeLessThan(2);
     // Click at 75% of the lanes → 75% of the duration.
-    await page.mouse.click(geo.ruler.left + geo.ruler.width * 0.75, geo.ruler.top + 40);
+    await page.mouse.click(geo.ruler.left + geo.ruler.width * 0.75, geo.ruler.top + 10);
     const t = (await page.evaluate(() => window.chrisEditor.state())).time;
     expect(t).toBeCloseTo(d * 0.75, 1);
   });

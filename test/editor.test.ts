@@ -1,0 +1,339 @@
+/**
+ * Phase 3: editing through the UI, driven like a person would (mouse and
+ * keyboard in headless Chrome). Every edit must end up in project.json and
+ * the edited project must still render.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { build } from "vite";
+import { makeSample } from "../examples/make-sample.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import type { Project } from "../src/schema/project.js";
+import { freshDir } from "./helpers.js";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+let srv: RunningServer;
+let browser: Browser;
+let page: Page;
+let dir: string;
+let file: string;
+const errors: string[] = [];
+
+/** Project as the UI currently holds it. */
+const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisEditor.store.project)) as Promise<Project>;
+const clip = async (id: string) => (await project()).clips.find((c) => c.id === id)!;
+/** Waits for the autosave and returns project.json from disk. */
+async function saved(): Promise<Project> {
+  await page.waitForFunction(() => window.chrisEditor.state().saveState === "saved", null, { timeout: 5000 });
+  return JSON.parse(await readFile(file, "utf8"));
+}
+async function box(selector: string) {
+  const b = await page.locator(selector).first().boundingBox();
+  if (!b) throw new Error(`no box for ${selector}`);
+  return b;
+}
+/** A point on clip c3 that is not covered by t1 (same track, 1.5–2.5 s, drawn above). */
+const grab = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width * 0.15, y: b.y + b.height / 2 });
+let original: Project;
+/** Puts the project back as the sample made it, so each test starts from the same state. */
+async function reset(): Promise<void> {
+  await page.evaluate((p) => {
+    window.chrisEditor.store.apply(p);
+    window.chrisEditor.store.select(null);
+  }, original);
+}
+async function drag(from: { x: number; y: number }, to: { x: number; y: number }, opts: { alt?: boolean } = {}) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  if (opts.alt) await page.keyboard.down("Alt");
+  const steps = 8;
+  for (let i = 1; i <= steps; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+  await page.mouse.up();
+  if (opts.alt) await page.keyboard.up("Alt");
+}
+
+beforeAll(async () => {
+  if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) {
+    await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
+  }
+  dir = await freshDir("editor");
+  file = await makeSample(dir, { long: false }); // c1 0–2, c2 2–4 (zoom), c3 b-roll 1–3, t1 transition 1.5–2.5, logo1 0–4
+  srv = await startServer({ projectFile: file, port: 0, log: false });
+  for (;;) {
+    const jobs = (await (await fetch(srv.url + "/api/jobs")).json()) as { status: string }[];
+    if (jobs.every((j) => j.status === "done")) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("dialog", (d) => void d.accept());
+  await page.goto(srv.url);
+  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  original = await project();
+  await page.waitForTimeout(500); // let panels settle (fonts, library) before measuring boxes
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+});
+
+beforeEach(async () => {
+  await page.keyboard.press("Escape");
+  await reset();
+});
+
+describe("timeline editing", () => {
+  it("drags a clip later in time (with undo/redo)", async () => {
+    const before = await clip("c3");
+    const b = await box('[data-clip="c3"]');
+    const pps = b.width / 2; // c3 lasts 2 s
+    const at = grab(b);
+    await drag(at, { x: at.x + pps * 0.5, y: at.y }, { alt: true });
+    expect((await clip("c3")).start).toBeCloseTo(before.start + 0.5, 1);
+    expect((await saved()).clips.find((c) => c.id === "c3")!.start).toBeCloseTo(before.start + 0.5, 1);
+
+    await page.keyboard.press("Control+z");
+    expect((await clip("c3")).start).toBe(before.start);
+    await page.keyboard.press("Control+y");
+    expect((await clip("c3")).start).toBeCloseTo(before.start + 0.5, 1);
+    await page.keyboard.press("Control+z");
+  });
+
+  it("snaps a dragged clip to another clip's edge", async () => {
+    // c3 starts at 1; drag it so its start lands near 2.0 (the cut between c1 and c2): the magnet pulls it exactly to 2.
+    const b = await box('[data-clip="c3"]');
+    const pps = b.width / 2;
+    await drag({ x: b.x + 20, y: b.y + b.height / 2 }, { x: b.x + 20 + pps * 0.99, y: b.y + b.height / 2 });
+    expect((await clip("c3")).start).toBe(2);
+    await page.keyboard.press("Control+z");
+  });
+
+  it("moves a clip to another track by dragging vertically", async () => {
+    const b = await box('[data-clip="c3"]');
+    const base = await box('[data-lane="v1"]');
+    const at = grab(b);
+    await drag(at, { x: at.x, y: base.y + base.height / 2 }, { alt: true });
+    expect((await clip("c3")).track).toBe("v1");
+    await page.keyboard.press("Control+z");
+    expect((await clip("c3")).track).toBe("v2");
+  });
+
+  it("trims the right edge of a clip", async () => {
+    const b = await box('[data-clip="c3"]');
+    const pps = b.width / 2;
+    await drag({ x: b.x + b.width - 2, y: b.y + b.height / 2 }, { x: b.x + b.width - 2 - pps * 0.5, y: b.y + b.height / 2 }, { alt: true });
+    const c = await clip("c3");
+    expect(c.out! - c.in).toBeCloseTo(1.5, 1);
+    await page.keyboard.press("Control+z");
+  });
+
+  it("trims the left edge (start and in move together)", async () => {
+    const b = await box('[data-clip="c3"]');
+    const pps = b.width / 2;
+    await drag({ x: b.x + 2, y: b.y + b.height / 2 }, { x: b.x + 2 + pps * 0.5, y: b.y + b.height / 2 }, { alt: true });
+    const c = await clip("c3");
+    expect(c.start).toBeCloseTo(1.5, 1);
+    expect(c.in).toBeCloseTo(1.0, 1); // was 0.5
+    expect(c.out).toBe(2.5); // right edge content unchanged
+    await page.keyboard.press("Control+z");
+  });
+
+  it("splits at the playhead with S and deletes with Delete", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(1));
+    await page.click('[data-clip="c1"]');
+    await page.keyboard.press("s");
+    const p = await project();
+    const pieces = p.clips.filter((c) => c.asset === "bruto" && c.track === "v1");
+    expect(pieces.length).toBe(3);
+    const right = p.clips.find((c) => c.id.startsWith("c1_"))!;
+    expect(right).toMatchObject({ start: 1, in: 1, out: 2 });
+    // The new piece is selected: delete it.
+    await page.keyboard.press("Delete");
+    expect((await project()).clips.some((c) => c.id === right.id)).toBe(false);
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    expect((await project()).clips.filter((c) => c.asset === "bruto").length).toBe(2);
+  });
+
+  it("adds a track, hides it, deletes it", async () => {
+    await page.click("text=+ Trilha");
+    let p = await project();
+    expect(p.tracks.length).toBe(4);
+    const id = p.tracks[3].id;
+    await page.locator(".tl-head").nth(2).hover(); // first track row (topmost = new track)
+    await page.locator(".tl-head").nth(2).locator('button[title="Ocultar trilha"]').click();
+    p = await project();
+    expect(p.tracks.find((t) => t.id === id)!.hidden).toBe(true);
+    await page.locator(".tl-head").nth(2).hover();
+    await page.locator(".tl-head").nth(2).locator('button[title="Excluir trilha"]').click();
+    expect((await project()).tracks.length).toBe(3);
+  });
+});
+
+describe("preview handles and inspector", () => {
+  it("selects a clip by clicking it on the preview and moves it", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(1.2)); // b-roll on top, transition not yet
+    const v = await box("#viewport");
+    const k = v.width / 1080;
+    // b-roll centered at (540, 500) in frame px.
+    const at = { x: v.x + 540 * k, y: v.y + 500 * k };
+    await drag(at, { x: at.x + 50, y: at.y + 80 }, { alt: true });
+    const sel = await page.evaluate(() => window.chrisEditor.state().selection);
+    expect(sel).toEqual({ kind: "clip", id: "c3" });
+    const t = (await clip("c3")).transform;
+    expect(t.x).toBeCloseTo(540 + 50 / k, -1);
+    expect(t.y).toBeCloseTo(500 + 80 / k, -1);
+    await page.keyboard.press("Control+z");
+  });
+
+  it("zooms with a corner handle", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(1.2));
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    const h = await box(".sel-box .br");
+    const v = await box("#viewport");
+    const k = v.width / 1080;
+    const c = { x: v.x + 540 * k, y: v.y + 500 * k };
+    const from = { x: h.x + h.width / 2, y: h.y + h.height / 2 };
+    // Pull the corner twice as far from the center → scale doubles.
+    await drag(from, { x: c.x + (from.x - c.x) * 2, y: c.y + (from.y - c.y) * 2 });
+    expect((await clip("c3")).transform.scale).toBeCloseTo(1.8, 1); // was 0.9
+    await page.keyboard.press("Control+z");
+  });
+
+  it("edits zoom and rotation from the inspector", async () => {
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    const zoom = page.locator(".f.slider", { hasText: "Zoom" }).locator('input[type="number"]');
+    await zoom.fill("150");
+    await zoom.press("Enter");
+    expect((await clip("c3")).transform.scale).toBeCloseTo(1.5, 5);
+    await page.locator("button", { hasText: "Resetar" }).click();
+    expect((await clip("c3")).transform).toMatchObject({ scale: 1, rotation: 0, fit: "contain" });
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+  });
+
+  it("chroma key presets, RGB color and eyedropper", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(1.6));
+    await page.click('[data-clip="t1"]');
+    await page.locator(".swatch", { hasText: "Azul" }).click();
+    expect((await clip("t1")).chromaKey).toMatchObject({ enabled: true, color: "blue" });
+    await page.locator(".swatch", { hasText: "Magenta" }).click();
+    expect((await clip("t1")).chromaKey!.color).toBe("magenta");
+    const hex = page.locator("section", { hasText: "Chroma key" }).locator("input.hex");
+    await hex.fill("#12AB34");
+    await hex.press("Enter");
+    expect((await clip("t1")).chromaKey!.color).toBe("#12AB34");
+
+    // Eyedropper on the right side of the frame, where the transition is pure green.
+    await page.locator("button", { hasText: "Conta-gotas" }).click();
+    const v = await box("#viewport");
+    await page.mouse.click(v.x + v.width * 0.85, v.y + v.height * 0.5);
+    const picked = (await clip("t1")).chromaKey!.color;
+    const n = parseInt(picked.slice(1), 16);
+    expect((n >> 8) & 255).toBeGreaterThan(200); // G
+    expect((n >> 16) & 255).toBeLessThan(80); // R
+    expect(n & 255).toBeLessThan(80); // B
+
+    await page.locator(".swatch", { hasText: "Verde" }).click();
+    const sim = page.locator(".f.slider", { hasText: "Tolerância" }).locator('input[type="number"]');
+    await sim.fill("30");
+    await sim.press("Enter");
+    expect((await clip("t1")).chromaKey).toMatchObject({ color: "green", similarity: 0.3 });
+    expect((await saved()).clips.find((c) => c.id === "t1")!.chromaKey).toMatchObject({ color: "green", similarity: 0.3 });
+  });
+});
+
+describe("subtitles", () => {
+  it("edits the text in place with a double click on the preview", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(0.5));
+    const s = await box(".subtitle");
+    await page.mouse.dblclick(s.x + s.width / 2, s.y + s.height / 2);
+    const ta = page.locator(".inline-edit");
+    await ta.fill("Texto novo");
+    await ta.press("Enter");
+    expect((await project()).subtitles.items[0].text).toBe("Texto novo");
+    expect((await saved()).subtitles.items[0].text).toBe("Texto novo");
+  });
+
+  it("drags subtitles on the preview to move them all", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(0.5));
+    const before = (await project()).subtitles.style.y;
+    const s = await box(".subtitle");
+    await drag({ x: s.x + s.width / 2, y: s.y + s.height / 2 }, { x: s.x + s.width / 2, y: s.y + s.height / 2 - 100 }, { alt: true });
+    const after = (await project()).subtitles.style.y!;
+    const k = (await box("#viewport")).width / 1080;
+    expect(after).toBeCloseTo(before! - 100 / k, -1);
+  });
+
+  it("moves a subtitle on the timeline", async () => {
+    const before = (await project()).subtitles.items[1].start;
+    const b = await box('[data-sub="1"]');
+    const len = (await project()).subtitles.items[1];
+    const pps = b.width / (len.end - len.start);
+    await drag({ x: b.x + b.width / 2, y: b.y + b.height / 2 }, { x: b.x + b.width / 2 + pps * 0.3, y: b.y + b.height / 2 }, { alt: true });
+    expect((await project()).subtitles.items[1].start).toBeCloseTo(before + 0.3, 1);
+  });
+});
+
+describe("media library", () => {
+  it("imports a file in place through the file browser", async () => {
+    await page.click("text=+ Importar…");
+    await page.locator(".fs-row.dir", { hasText: "media" }).click();
+    await page.locator(".fs-row.file", { hasText: "broll.mp4" }).click();
+    await page.locator(".fsdlg button", { hasText: "Importar" }).last().click();
+    // broll.mp4 is already an asset: no duplicate is created.
+    await page.waitForTimeout(500);
+    expect((await project()).assets.filter((a) => a.path === "media/broll.mp4").length).toBe(1);
+  });
+
+  it("uploads a dropped file and drags it to the timeline", async () => {
+    // Simulate dropping a PNG from the OS onto the library.
+    const png = await readFile(path.join(dir, "media", "logo.png"));
+    await page.evaluate(async (bytes) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(bytes)], "selo.png", { type: "image/png" }));
+      const lib = document.querySelector(".lib")!;
+      lib.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
+      lib.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }, [...png]);
+    await page.waitForFunction(() => window.chrisEditor.store.project.assets.some((a) => a.id === "selo"), null, { timeout: 10000 });
+    expect(existsSync(path.join(dir, "media", "selo.png"))).toBe(true);
+
+    // Drag it from the library to the empty "new track" row at ~1 s.
+    const lane = await box('[data-lane="new"]');
+    const ruler = await box(".tl-ruler");
+    const tl = (await project()).clips.length;
+    await page.locator(".lib-item", { hasText: "selo" }).dragTo(page.locator('[data-lane="new"]'), {
+      targetPosition: { x: Math.max(5, (ruler.width / 14) * 1), y: lane.height / 2 },
+    });
+    const p = await project();
+    expect(p.clips.length).toBe(tl + 1);
+    const added = p.clips[p.clips.length - 1];
+    expect(added).toMatchObject({ asset: "selo", duration: 5, transform: { fit: "none" } });
+    expect(p.tracks.length).toBe(4);
+  });
+});
+
+describe("result", () => {
+  it("the edited project is valid on disk and renders", async () => {
+    const p = await saved();
+    expect(p.clips.length).toBeGreaterThan(4);
+    const job = await (await fetch(srv.url + "/api/render", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ draft: true }) })).json();
+    for (;;) {
+      const j = await (await fetch(`${srv.url}/api/jobs/${job.id}`)).json();
+      if (j.status === "done") break;
+      if (j.status === "error") throw new Error(j.error);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  });
+
+  it("no errors in the page", () => {
+    expect(errors).toEqual([]);
+  });
+});

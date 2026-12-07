@@ -52,7 +52,7 @@ Este é o manual do arquivo que descreve uma edição. Ele foi escrito para ser 
 ]
 ```
 
-**A ordem define o empilhamento: a última trilha da lista fica por cima de todas.** Cada trilha aceita `hidden: true` (não desenha), `muted: true` (sem áudio) e `locked` (usado pela UI).
+**A ordem define o empilhamento: a última trilha da lista fica por cima de todas.** Cada trilha aceita `hidden: true` (não desenha), `muted: true` (sem áudio) e `locked: true` (a interface não deixa mover nem aparar os clipes dela; o render ignora).
 
 ### `clips`
 
@@ -169,3 +169,5 @@ Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois c
 2. Rode `chris-editor validate project.json --json` e corrija os erros pelos caminhos indicados.
 3. Rode `chris-editor render project.json --draft` para conferir rápido. É possível extrair quadros do rascunho com ffmpeg para checar visualmente.
 4. Com o servidor rodando (`chris-editor serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
+5. Para adicionar mídia com o servidor rodando: `POST /api/assets` com `{"paths": ["D:\\brutos\\a.mp4", ...]}` registra os arquivos (o id vem do nome do arquivo; um arquivo já importado não é duplicado) e já começa a gerar os proxies.
+6. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo `project.json`, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).

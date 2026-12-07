@@ -9,7 +9,9 @@
  *   GET  /api/project                     { file, project, timeline, media }
  *   PUT  /api/project                     replace the whole project (validated, saved)
  *   POST /api/project/open   {file}       open another project.json
- *   POST /api/assets         {path, id?}  import a media file (probe + proxy)
+ *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
+ *   POST /api/upload?name=   raw bytes    copy an uploaded file to <project>/media and import it
+ *   GET  /api/fs?path=                    list folders/media files (import without copying)
  *   GET  /media/:assetId?variant=proxy|original
  *   GET  /fonts/:file                     fonts from <project>/fonts (used by the preview)
  *   GET  /api/jobs | /api/jobs/:id
@@ -20,7 +22,10 @@
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
-import { existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { createWriteStream, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import os from "node:os";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
@@ -36,6 +41,7 @@ import type { MediaSummary, ProjectSnapshot } from "./types.js";
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
 const FONT_EXT = /\.(ttf|otf)$/i;
+const MEDIA_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|mxf|png|jpe?g|webp|bmp|gif|tiff?|wav|mp3|m4a|aac|flac|ogg)$/i;
 
 export interface ServerOptions {
   projectFile: string;
@@ -230,21 +236,133 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
+  /** Adds files (already on disk) as assets. Returns their ids. */
+  async function importFiles(files: string[]): Promise<string[]> {
+    const project = structuredClone(lp.project);
+    const taken = new Set(project.assets.map((a) => a.id));
+    const ids: string[] = [];
+    for (const file of files) {
+      if (!existsSync(file)) throw new HttpError(400, `arquivo não encontrado: ${file}`);
+      const info = await probes.get(file).catch((e: Error) => {
+        throw new HttpError(400, `não é um arquivo de mídia válido: ${path.basename(file)} (${e.message.split("\n")[0]})`);
+      });
+      const rel = portablePath(lp.dir, file);
+      const existing = project.assets.find((a) => path.resolve(lp.dir, a.path) === path.resolve(file));
+      if (existing) {
+        ids.push(existing.id);
+        continue;
+      }
+      const id = assetIdFor(file, taken);
+      taken.add(id);
+      project.assets.push({ id, type: info.kind, path: rel, name: path.basename(file) });
+      ids.push(id);
+    }
+    await setProject(project, "asset-added");
+    return ids;
+  }
+
   app.post(
     "/api/assets",
     wrap(async (req, res) => {
-      const file = String(req.body?.path ?? "");
-      if (!file || !existsSync(file)) throw new HttpError(400, `file not found: ${file}`);
-      const info = await probes.get(file);
-      const taken = new Set(lp.project.assets.map((a) => a.id));
-      const id = req.body?.id ? String(req.body.id) : assetIdFor(file, taken);
-      if (taken.has(id)) throw new HttpError(409, `asset id "${id}" already exists`);
-      const project = structuredClone(lp.project);
-      project.assets.push({ id, type: info.kind, path: portablePath(lp.dir, file) });
-      await setProject(project, "asset-added");
-      res.status(201).json({ id, media: snapshot().media[id] });
+      const paths: string[] = Array.isArray(req.body?.paths) ? req.body.paths.map(String) : req.body?.path ? [String(req.body.path)] : [];
+      if (!paths.length) throw new HttpError(400, "missing `path` or `paths`");
+      if (req.body?.id && paths.length === 1) {
+        // Explicit id (agents): keep the old single-file behaviour.
+        const file = paths[0];
+        if (!existsSync(file)) throw new HttpError(400, `file not found: ${file}`);
+        const info = await probes.get(file);
+        const id = String(req.body.id);
+        if (lp.project.assets.some((a) => a.id === id)) throw new HttpError(409, `asset id "${id}" already exists`);
+        const project = structuredClone(lp.project);
+        project.assets.push({ id, type: info.kind, path: portablePath(lp.dir, file) });
+        await setProject(project, "asset-added");
+        res.status(201).json({ id, ids: [id], media: snapshot().media[id] });
+        return;
+      }
+      const ids = await importFiles(paths);
+      const snap = snapshot();
+      res.status(201).json({ id: ids[0], ids, media: snap.media[ids[0]] });
     }),
   );
+
+  /**
+   * Upload (drag & drop from the OS into the browser): the browser cannot tell
+   * us the file's path, so the bytes are copied to <project>/media/.
+   */
+  app.post(
+    "/api/upload",
+    wrap(async (req, res) => {
+      const raw = String(req.query.name ?? "");
+      const name = path.basename(raw).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+      if (!name || !MEDIA_EXT.test(name)) throw new HttpError(400, `tipo de arquivo não suportado: ${raw}`);
+      const dir = path.join(lp.dir, "media");
+      await mkdir(dir, { recursive: true });
+      let file = path.join(dir, name);
+      for (let i = 2; existsSync(file); i++) file = path.join(dir, `${path.parse(name).name}_${i}${path.extname(name)}`);
+      const tmp = `${file}.upload`;
+      try {
+        await pipeline(req, createWriteStream(tmp));
+        await rename(tmp, file);
+      } catch (e) {
+        await rm(tmp, { force: true });
+        throw e;
+      }
+      const ids = await importFiles([file]);
+      res.status(201).json({ id: ids[0], ids });
+    }),
+  );
+
+  /** File browser for importing without copying (paths on THIS computer). */
+  app.get(
+    "/api/fs",
+    wrap(async (req, res) => {
+      const requested = req.query.path ? String(req.query.path) : lp.dir;
+      const dir = path.resolve(requested);
+      const st = await stat(dir).catch(() => null);
+      if (!st?.isDirectory()) throw new HttpError(404, `pasta não encontrada: ${dir}`);
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      const dirs: string[] = [];
+      const files: { name: string; size: number }[] = [];
+      for (const e of entries) {
+        if (e.name.startsWith(".") || e.name.startsWith("$")) continue;
+        if (e.isDirectory()) dirs.push(e.name);
+        else if (e.isFile() && MEDIA_EXT.test(e.name)) {
+          const size = (await stat(path.join(dir, e.name)).catch(() => null))?.size ?? 0;
+          files.push({ name: e.name, size });
+        }
+      }
+      const collator = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
+      dirs.sort(collator.compare);
+      files.sort((a, b) => collator.compare(a.name, b.name));
+      const parent = path.dirname(dir);
+      res.json({
+        path: dir,
+        sep: path.sep,
+        parent: parent !== dir ? parent : null,
+        dirs,
+        files,
+        places: places(),
+      });
+    }),
+  );
+
+  function places(): { label: string; path: string }[] {
+    const out = [
+      { label: "Pasta do projeto", path: lp.dir },
+      { label: "Início", path: os.homedir() },
+    ];
+    for (const sub of ["Videos", "Vídeos", "Downloads", "Desktop", "Área de Trabalho"]) {
+      const p = path.join(os.homedir(), sub);
+      if (existsSync(p)) out.push({ label: sub, path: p });
+    }
+    if (process.platform === "win32") {
+      for (const letter of "CDEFGHIJKLMNOPQRSTUVWXYZ") {
+        const root = `${letter}:\\`;
+        if (existsSync(root)) out.push({ label: `${letter}:`, path: root });
+      }
+    } else out.push({ label: "/", path: "/" });
+    return out;
+  }
 
   app.get(
     "/media/:assetId",

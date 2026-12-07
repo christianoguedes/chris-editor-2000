@@ -45,6 +45,7 @@ export class SubtitleLayer {
   constructor(private readonly host: HTMLElement) {
     this.box = document.createElement("div");
     this.box.className = "subtitle-layer";
+    this.box.style.zIndex = "2";
     Object.assign(this.box.style, { position: "absolute", left: "0", top: "0", transformOrigin: "0 0", pointerEvents: "none" });
     host.appendChild(this.box);
     document.fonts?.addEventListener?.("loadingdone", () => {
@@ -107,6 +108,7 @@ export class SubtitleLayer {
 
     const block = document.createElement("div");
     block.className = "subtitle";
+    block.dataset.index = String(p.subtitles.items.indexOf(it));
     Object.assign(block.style, {
       position: "absolute",
       left: `${x}px`,
