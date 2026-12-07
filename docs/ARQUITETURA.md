@@ -26,7 +26,9 @@
 src/
   schema/project.ts   formato do projeto (Zod): validação, valores padrão, JSON Schema   [funciona no navegador]
   core/layout.ts      geometria: fit/scale/posição/região visível                        [funciona no navegador]
-  core/timeline.ts    resolve o projeto em clipes com tempos absolutos e camadas         [funciona no navegador]
+  core/animation.ts   keyframes: avaliação em JS e expressões do ffmpeg                   [funciona no navegador]
+  core/edit.ts        operações de edição puras (mover, cortar, ripple, keyframes, transições) [funciona no navegador]
+  core/timeline.ts    resolve o projeto em clipes com tempos absolutos, camadas e transições [funciona no navegador]
   core/srt.ts         ler e escrever SRT                                                 [funciona no navegador]
   core/chroma.ts      fórmula do chroma key do ffmpeg (JS + GLSL)                        [funciona no navegador]
   core/ffmpeg.ts      localizar e executar ffmpeg/ffprobe (Windows/Linux/macOS)
@@ -37,6 +39,7 @@ src/
   render/ass.ts       legendas estáticas (ASS/libass)
   render/render.ts    executa o render (final ou rascunho)
   server/             Express + WebSocket + fila de jobs (+ serve a interface compilada)
+  server/chat.ts      chat com o Claude: loop de ferramentas com streaming
   cli/index.ts        linha de comando
 web/
   index.html, src/main.ts   interface (TypeScript puro + Vite)
@@ -44,7 +47,10 @@ web/
   src/engine/video-pool.ts  um <video> por clipe ativo ou próximo; sincronia; original ao pausar
   src/engine/compositor.ts  WebGL2: transform, opacidade, chroma key em shader
   src/engine/subtitles.ts   legendas em HTML imitando a libass
-  src/ui/timeline.ts        timeline para visualizar e navegar (edição na fase 3)
+  src/ui/timeline.ts        timeline editável (clipes, transições, keyframes, marcas, lâmina)
+  src/ui/inspector.ts       propriedades do clipe, keyframes, transições, chroma, legendas
+  src/ui/shortcuts.ts       tabela de atalhos (estilo Premiere) e o painel "?"
+  src/ui/chat.ts            painel do chat
 ```
 
 Os módulos marcados com **[funciona no navegador]** não importam nada do Node. O preview da fase 2 vai importar exatamente o mesmo código de geometria e de timeline que o render usa. **É isso que garante que o preview e o render coloquem cada coisa no mesmo lugar.**
@@ -84,6 +90,25 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - **Mídia:** `GET /api/fs` lista pastas do computador (no Windows, também as letras de unidade) para o diálogo "Importar…", que só registra o caminho. O arrastar do Explorer usa `POST /api/upload`, que grava uma cópia em `media/`. Em ambos os casos o proxy começa a ser gerado na hora.
 - **Testes:** `test/edit.test.ts` cobre as operações puras; `test/editor.test.ts` dirige a interface no Chrome headless com mouse e teclado (arrastar, aparar, cortar, alças, chroma, legendas, biblioteca) e confere o `project.json` gravado e um render depois das edições.
 
+### Animação e transições (fase 4)
+- **Keyframes** (`src/core/animation.ts`): tempos relativos ao início do clipe; o `ease` de um keyframe vale para o trecho até o próximo. O preview avalia em JS a cada quadro (`transformAt`); o render compila a mesma curva para uma expressão do ffmpeg (`keyframeExpr`), com as mesmas fórmulas de suavização.
+- **Geometria animada no render:** cada quadro da fonte é esticado sobre uma tela intermediária e reposicionado com o filtro `perspective` (cantos calculados por expressão a cada quadro, `eval=frame`), o que dá posição, zoom e rotação animados num único filtro, com bordas transparentes.
+- **Opacidade animada:** `sendcmd` muda o fator do `lut` do canal alfa só nos quadros em que o valor muda (arquivo de comandos ao lado do grafo). O áudio usa `volume` com expressão.
+- **Dissolve** (`applyTransitions` em `core/timeline.ts`): clipes encostados na mesma trilha viram cross dissolve centrado no corte, usando as alças (o clipe da direita começa mais cedo, o da esquerda termina mais tarde); o da direita aparece por cima do da esquerda, que fica opaco, como no Premiere. Faltando alça, o dissolve é deslocado ou encurtado, com aviso. Sem vizinho, vira aparecer/sumir do transparente. O resultado é o mesmo para o preview e para o render, porque os dois usam esse mesmo resolvedor.
+- **Teste de paridade:** `test/animation.test.ts` compara preview e render em instantes no meio de animações e de um dissolve.
+
+### Atalhos
+- O despacho fica em `web/src/main.ts` e a lista mostrada no painel "?" em `web/src/ui/shortcuts.ts`: mudou um, mude o outro. J/K/L acima de 1× (e para trás) posiciona o preview a cada quadro de tela, em vez de tocar os vídeos.
+
+### Chat com o Claude
+- Roda no **servidor** (`src/server/chat.ts`): é lá que estão a credencial e as ferramentas. Um loop manual com `messages.stream`, *adaptive thinking* com resumo, `output_config.effort` e cache de prompt automático. O manual `docs/FORMATO-DO-PROJETO.md` vai no prompt de sistema.
+- **Ferramentas:** `get_project`, `patch_project` (JSON Patch), `update_project`, `view_frame` (render de um quadro em rascunho, devolvido como imagem), `import_media`, `list_folder`, `render_video`. As entradas são validadas com Zod antes de rodar; uma edição inválida volta para o modelo como erro com o caminho do campo, sem mudar nada.
+- As edições passam pelo mesmo `setProject` do `PUT /api/project`, então a interface recebe o novo projeto pelo WebSocket como qualquer edição externa (e pode desfazer).
+- Cada mensagem leva o contexto do editor: cursor, seleção e marcas I/O.
+- A interface recebe a conversa pelo WebSocket (`{type: "chat"}`: itens novos e pedaços de texto em streaming). A conversa (incluindo o histórico exato enviado à API) fica em `.chris-cache/chat.json`.
+- Credencial: o cliente sem argumentos do SDK, isto é, `ant auth login` ou `ANTHROPIC_API_KEY`. Sem credencial, o chat mostra como configurar.
+- Os testes (`test/chat.test.ts`) trocam a API por um modelo roteirizado (`chatStream`), sem rede.
+
 ### Cor
 - O render final é marcado como **BT.709** (`-colorspace/-color_primaries/-color_trc bt709`), que é o que players e navegadores assumem para HD.
 - Imagens RGB (PNG/JPG) são convertidas para YUV com BT.709. Os valores YUV das fontes de vídeo passam sem alteração. Assim o preview (o navegador decodificando o proxy) e o render exibido num player mostram as mesmas cores.
@@ -98,11 +123,13 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 1. **Núcleo** ✅: schema, servidor, import com proxies, render via ffmpeg pela CLI e pela API, testes de ponta a ponta.
 2. **Preview** ✅: compositor WebGL2 no navegador, pool de `<video>` com preparação antecipada dos próximos clipes, relógio mestre, chroma key em shader (mesma fórmula do ffmpeg), PNG, transform, legendas em HTML por cima, troca 16:9/9:16, quadro do original 4K quando pausado.
 3. **Timeline e inspetor** ✅: trilhas, arrastar, aparar, cortar, encaixe magnético e zoom; alças de transform no preview; chroma key com presets, seletor RGB e conta-gotas; editor de legendas; biblioteca de mídia com importação; desfazer/refazer e salvamento automático.
-4. **Acabamento:** legendas e transições animadas no render (Chrome headless com fundo transparente, depois HyperFrames), `snapshot` para o agente conferir quadros, empacotamento Electron para Windows.
+4. **Animação e chat** ✅: keyframes (posição, zoom, rotação, opacidade) no preview e no render, cross dissolve no estilo do Premiere, atalhos do Premiere, chat com o Claude dentro do editor (modelo e esforço escolhíveis), `snapshot` e render de trecho.
+5. **Acabamento:** legendas animadas no render (Chrome headless com fundo transparente, depois HyperFrames), mais tipos de transição, empacotamento Electron para Windows.
 
 ## Limitações conhecidas
 - **HDR** (iPhone/Samsung) é detectado e gera aviso, mas ainda não é convertido para SDR.
 - Clipes de vídeo são normalizados para o `fps` do projeto (`fps=`). Ainda não há controle de velocidade nem de reverso.
 - Legendas sem animação.
+- Só existe um tipo de transição (dissolve). Keyframes não animam o chroma key, o volume nem o recorte.
 - No preview, `audio.volume` acima de 1 fica limitado a 1 (o render aplica o valor real).
 - Precisão do preview em torno de 1 quadro durante a reprodução; com o vídeo pausado, o quadro é exato.

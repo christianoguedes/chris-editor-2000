@@ -17,13 +17,16 @@
  *   GET  /api/jobs | /api/jobs/:id
  *   GET  /api/jobs/:id/output             the rendered file of a finished render job
  *   POST /api/jobs/:id/cancel
- *   POST /api/render         {output?, draft?}
+ *   POST /api/render         {output?, draft?, range?: {start, end}}
+ *   GET  /api/chat                        chat state (items, model, effort, options)
+ *   POST /api/chat           {text, context?}   send a message to Claude (answer arrives over WS)
+ *   POST /api/chat/stop | /api/chat/config {model?, effort?} | DELETE /api/chat
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
 import { createWriteStream, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
@@ -31,12 +34,13 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { ProbeCache, type MediaInfo } from "../core/probe.js";
 import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
-import { ensureProxy, hasProxy, proxyPath } from "../core/proxy.js";
+import { CACHE_DIR, ensureProxy, hasProxy, proxyPath } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
 import { ProjectValidationError, projectJsonSchema } from "../schema/project.js";
 import { render } from "../render/render.js";
+import { ChatSession, type StreamFactory } from "./chat.js";
 import { JobQueue, type Job } from "./jobs.js";
-import type { MediaSummary, ProjectSnapshot } from "./types.js";
+import type { JobSummary, MediaSummary, ProjectSnapshot } from "./types.js";
 
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
@@ -49,6 +53,8 @@ export interface ServerOptions {
   host?: string;
   /** Print the URL on start (default true). */
   log?: boolean;
+  /** Replaces the Claude API stream (tests). */
+  chatStream?: StreamFactory;
 }
 
 export interface RunningServer {
@@ -230,6 +236,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!file) throw new HttpError(400, "missing `file`");
       lp = await loadProject(file);
       await refreshMedia();
+      void chat.reopen();
       watchFile();
       broadcast({ type: "project", reason: "open", snapshot: snapshot() });
       res.json(snapshot());
@@ -313,36 +320,31 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   );
 
   /** File browser for importing without copying (paths on THIS computer). */
+  async function listDir(requested?: string) {
+    const dir = path.resolve(lp.dir, requested ?? lp.dir);
+    const st = await stat(dir).catch(() => null);
+    if (!st?.isDirectory()) throw new HttpError(404, `pasta não encontrada: ${dir}`);
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const dirs: string[] = [];
+    const files: { name: string; size: number }[] = [];
+    for (const e of entries) {
+      if (e.name.startsWith(".") || e.name.startsWith("$")) continue;
+      if (e.isDirectory()) dirs.push(e.name);
+      else if (e.isFile() && MEDIA_EXT.test(e.name)) {
+        const size = (await stat(path.join(dir, e.name)).catch(() => null))?.size ?? 0;
+        files.push({ name: e.name, size });
+      }
+    }
+    const collator = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
+    dirs.sort(collator.compare);
+    files.sort((a, b) => collator.compare(a.name, b.name));
+    const parent = path.dirname(dir);
+    return { path: dir, sep: path.sep, parent: parent !== dir ? parent : null, dirs, files, places: places() };
+  }
   app.get(
     "/api/fs",
     wrap(async (req, res) => {
-      const requested = req.query.path ? String(req.query.path) : lp.dir;
-      const dir = path.resolve(requested);
-      const st = await stat(dir).catch(() => null);
-      if (!st?.isDirectory()) throw new HttpError(404, `pasta não encontrada: ${dir}`);
-      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-      const dirs: string[] = [];
-      const files: { name: string; size: number }[] = [];
-      for (const e of entries) {
-        if (e.name.startsWith(".") || e.name.startsWith("$")) continue;
-        if (e.isDirectory()) dirs.push(e.name);
-        else if (e.isFile() && MEDIA_EXT.test(e.name)) {
-          const size = (await stat(path.join(dir, e.name)).catch(() => null))?.size ?? 0;
-          files.push({ name: e.name, size });
-        }
-      }
-      const collator = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
-      dirs.sort(collator.compare);
-      files.sort((a, b) => collator.compare(a.name, b.name));
-      const parent = path.dirname(dir);
-      res.json({
-        path: dir,
-        sep: path.sep,
-        parent: parent !== dir ? parent : null,
-        dirs,
-        files,
-        places: places(),
-      });
+      res.json(await listDir(req.query.path ? String(req.query.path) : undefined));
     }),
   );
 
@@ -402,14 +404,86 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.json({ canceled: jobs.cancel(req.params.id) });
   });
 
-  app.post("/api/render", (req, res) => {
+  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number } }): JobSummary {
     const snap = lp;
-    const draft = !!req.body?.draft;
-    const job = jobs.add("render", draft ? "render (draft)" : "render", ({ progress, signal }) =>
-      render(snap, { output: req.body?.output, draft, probeCache: probes, signal, onProgress: (f, stage) => progress(f, stage) }),
+    return jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
+      render(snap, { output: o.output, draft: o.draft, range: o.range, probeCache: probes, signal, onProgress: (f, stage) => progress(f, stage) }),
     );
-    res.status(202).json(job);
+  }
+
+  app.post("/api/render", (req, res) => {
+    const r = req.body?.range;
+    const range =
+      r && Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start ? { start: Number(r.start), end: Number(r.end) } : undefined;
+    res.status(202).json(startRender({ draft: !!req.body?.draft, output: req.body?.output, range }));
   });
+
+  // ---------- chat with Claude ----------
+
+  const chat = new ChatSession(
+    {
+      dir: () => lp.dir,
+      project: () => lp.project,
+      describe: () => {
+        const s = snapshot();
+        return { file: s.file, timeline: s.timeline, media: s.media, missing: s.missing, error: s.error };
+      },
+      setProject: (next) => setProject(next, "chat"),
+      importFiles,
+      listDir,
+      frame: async (t) => {
+        const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}.png`);
+        const fps = lp.project.format.fps;
+        await render(lp, { still: true, draft: true, output: out, range: { start: t, end: t + 1 / fps }, probeCache: probes });
+        try {
+          return await readFile(out);
+        } finally {
+          await rm(out, { force: true });
+        }
+      },
+      startRender,
+      emit: (event) => broadcast({ type: "chat", event }),
+    },
+    opts.chatStream,
+  );
+
+  app.get(
+    "/api/chat",
+    wrap(async (_req, res) => {
+      res.json(await chat.state());
+    }),
+  );
+  app.post(
+    "/api/chat",
+    wrap(async (req, res) => {
+      const text = String(req.body?.text ?? "").trim();
+      if (!text) throw new HttpError(400, "mensagem vazia");
+      if ((await chat.state()).busy) throw new HttpError(409, "o Claude ainda está respondendo");
+      void chat.send(text, req.body?.context).catch((e: Error) => broadcast({ type: "error", message: e.message }));
+      res.status(202).json({ ok: true });
+    }),
+  );
+  app.post("/api/chat/stop", (_req, res) => {
+    chat.stop();
+    res.json({ ok: true });
+  });
+  app.post(
+    "/api/chat/config",
+    wrap(async (req, res) => {
+      try {
+        res.json(await chat.configure({ model: req.body?.model, effort: req.body?.effort }));
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+    }),
+  );
+  app.delete(
+    "/api/chat",
+    wrap(async (_req, res) => {
+      await chat.reset();
+      res.json({ ok: true });
+    }),
+  );
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ProjectValidationError) {

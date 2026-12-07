@@ -1,0 +1,214 @@
+/**
+ * Chat panel: talk to Claude inside the editor. The conversation runs on the
+ * local server (it holds the credentials and the tools); this panel shows it,
+ * live, from the WebSocket events, and sends messages with the editor context
+ * (playhead, selection, in/out marks).
+ */
+import type { ChatContext, ChatEvent, ChatItem, ChatState } from "../../../src/server/types.js";
+import { api } from "../api.js";
+import { h } from "./dom.js";
+
+export interface ChatEnv {
+  context(): ChatContext;
+  message(text: string, kind?: "error" | "warn" | "info"): void;
+}
+
+export class ChatPanel {
+  private root = h("div", { class: "chat" });
+  private list = h("div", { class: "chat-list" });
+  private input = h("textarea", { rows: 3, placeholder: "Peça uma edição… (Enter envia, Shift+Enter quebra a linha)" });
+  private send = h("button", { class: "btn primary sm chat-send" }, "Enviar");
+  private model = h("select", { class: "chat-model", title: "Modelo" });
+  private effort = h("select", { class: "chat-effort", title: "Esforço: quanto o modelo pensa antes de agir (mais esforço = mais lento e mais caro)" });
+  private state: ChatState | null = null;
+  private els: HTMLElement[] = [];
+
+  constructor(host: HTMLElement, private readonly env: ChatEnv) {
+    const head = h(
+      "div",
+      { class: "chat-head" },
+      h("b", {}, "Claude"),
+      h("div", { class: "spacer" }),
+      h("button", { class: "btn sm", title: "Começar uma conversa nova (apaga esta)", onclick: () => void this.reset() }, "Nova conversa"),
+    );
+    const opts = h(
+      "div",
+      { class: "chat-opts" },
+      h("label", {}, h("span", {}, "Modelo"), this.model),
+      h("label", {}, h("span", {}, "Esforço"), this.effort),
+    );
+    this.model.addEventListener("change", () => void this.configure({ model: this.model.value }));
+    this.effort.addEventListener("change", () => void this.configure({ effort: this.effort.value }));
+    this.input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        void this.submit();
+      } else if (e.key === "Escape") this.input.blur();
+    });
+    this.send.onclick = () => void (this.state?.busy ? api.chatStop() : this.submit());
+    const foot = h("div", { class: "chat-foot" }, this.input, this.send);
+    this.root.append(head, opts, this.list, foot);
+    host.appendChild(this.root);
+    void this.load();
+  }
+
+  focus(): void {
+    this.input.focus();
+  }
+
+  async load(): Promise<void> {
+    try {
+      this.setState(await api.chat());
+    } catch (e) {
+      this.env.message(`Chat: ${(e as Error).message}`, "error");
+    }
+  }
+
+  /** A chat event from the server (WebSocket). */
+  onEvent(ev: ChatEvent): void {
+    if (ev.op === "state") return this.setState(ev.state);
+    if (!this.state) return;
+    if (ev.op === "busy") {
+      this.state.busy = ev.busy;
+      this.updateBusy();
+    } else if (ev.op === "set") {
+      this.state.items[ev.index] = ev.item;
+      this.renderItem(ev.index);
+    } else if (ev.op === "append") {
+      const it = this.state.items[ev.index] as { text?: string } | undefined;
+      if (it && typeof it.text === "string") it.text += ev.text;
+      this.renderItem(ev.index);
+    }
+  }
+
+  private setState(s: ChatState): void {
+    this.state = s;
+    this.model.replaceChildren(...s.models.map((m) => h("option", { value: m.id, selected: m.id === s.model, title: m.note }, m.label)));
+    this.effort.replaceChildren(...s.efforts.map((e) => h("option", { value: e.id, selected: e.id === s.effort }, e.label)));
+    this.model.title = s.models.find((m) => m.id === s.model)?.note ?? "";
+    this.list.replaceChildren();
+    this.els = [];
+    if (!s.items.length) this.list.append(this.empty());
+    s.items.forEach((_, i) => this.renderItem(i));
+    this.updateBusy();
+  }
+
+  private empty(): HTMLElement {
+    return h(
+      "div",
+      { class: "chat-empty" },
+      h("p", {}, "Converse com o Claude sobre a edição. Ele lê e altera o projeto, olha os quadros e começa renders: tudo aparece na hora na timeline e dá para desfazer com Ctrl+Z."),
+      h("p", {}, "Exemplos:"),
+      ...[
+        "Coloca um cross dissolve de 0,5 s entre todos os cortes da trilha de baixo",
+        "Faz o logo entrar com zoom de 0 a 100% no primeiro segundo",
+        "Corrige o chroma do clipe selecionado, está sobrando verde nas bordas",
+        "Aumenta as legendas e coloca uma caixa preta atrás",
+      ].map((t) => h("button", { class: "chat-example", onclick: () => ((this.input.value = t), this.input.focus()) }, t)),
+    );
+  }
+
+  private renderItem(i: number): void {
+    const item = this.state!.items[i];
+    if (!item) return;
+    if (i === 0) this.list.querySelector(".chat-empty")?.remove();
+    const el = itemEl(item);
+    const old = this.els[i];
+    // Keep a <details> open/closed as the user left it.
+    if (old?.tagName === "DETAILS" && el.tagName === "DETAILS") (el as HTMLDetailsElement).open = (old as HTMLDetailsElement).open;
+    const stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
+    if (old) old.replaceWith(el);
+    else this.list.append(el);
+    this.els[i] = el;
+    if (stick) this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  private updateBusy(): void {
+    const busy = !!this.state?.busy;
+    this.root.classList.toggle("busy", busy);
+    this.send.textContent = busy ? "Parar" : "Enviar";
+    this.send.classList.toggle("primary", !busy);
+    this.send.title = busy ? "Interromper o Claude" : "Enviar (Enter)";
+  }
+
+  private async submit(): Promise<void> {
+    const text = this.input.value.trim();
+    if (!text || this.state?.busy) return;
+    this.input.value = "";
+    try {
+      await api.chatSend(text, this.env.context());
+    } catch (e) {
+      this.input.value = text;
+      this.env.message(`Chat: ${(e as Error).message}`, "error");
+    }
+  }
+
+  private async configure(o: { model?: string; effort?: string }): Promise<void> {
+    try {
+      this.setState(await api.chatConfig(o));
+    } catch (e) {
+      this.env.message(`Chat: ${(e as Error).message}`, "error");
+    }
+  }
+
+  private async reset(): Promise<void> {
+    if (this.state?.items.length && !confirm("Apagar esta conversa e começar outra?")) return;
+    await api.chatReset();
+  }
+}
+
+function itemEl(item: ChatItem): HTMLElement {
+  switch (item.kind) {
+    case "user":
+      return h("div", { class: "msg user" }, item.text);
+    case "assistant": {
+      const d = h("div", { class: "msg assistant" });
+      d.innerHTML = markdown(item.text);
+      return d;
+    }
+    case "thinking": {
+      const d = h("details", { class: "msg thinking" }, h("summary", {}, "Raciocínio"));
+      d.append(h("div", {}, item.text));
+      return d;
+    }
+    case "tool":
+      return h(
+        "div",
+        { class: `msg tool ${item.status}` },
+        h("span", { class: "ico" }, item.status === "running" ? "⏳" : item.status === "ok" ? "✓" : "✕"),
+        h("span", {}, item.summary),
+        item.detail ? h("div", { class: "detail" }, item.detail) : null,
+        item.image ? h("img", { src: item.image, alt: item.summary }) : null,
+      );
+    case "error":
+      return h("div", { class: "msg error" }, item.text);
+  }
+}
+
+/** Minimal, safe markdown: escapes HTML, then **bold**, `code`, code blocks, lists, paragraphs. */
+export function markdown(src: string): string {
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const inline = (s: string) =>
+    esc(s)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>");
+  const out: string[] = [];
+  const blocks = src.split(/```/);
+  blocks.forEach((b, i) => {
+    if (i % 2) {
+      out.push(`<pre>${esc(b.replace(/^[a-z]*\n/, ""))}</pre>`);
+      return;
+    }
+    for (const para of b.split(/\n{2,}/)) {
+      const lines = para.split("\n").filter((l) => l.trim());
+      if (!lines.length) continue;
+      if (lines.every((l) => /^\s*([-*]|\d+\.)\s/.test(l))) {
+        const tag = /^\s*\d+\./.test(lines[0]) ? "ol" : "ul";
+        out.push(`<${tag}>${lines.map((l) => `<li>${inline(l.replace(/^\s*([-*]|\d+\.)\s/, ""))}</li>`).join("")}</${tag}>`);
+      } else if (/^#{1,4}\s/.test(lines[0]) && lines.length === 1) out.push(`<h4>${inline(lines[0].replace(/^#+\s/, ""))}</h4>`);
+      else out.push(`<p>${lines.map(inline).join("<br>")}</p>`);
+    }
+  });
+  return out.join("");
+}

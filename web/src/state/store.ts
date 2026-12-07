@@ -18,6 +18,7 @@ export type Selection =
   | { kind: "clip"; id: string }
   | { kind: "subtitle"; index: number }
   | { kind: "subtitles" }
+  | { kind: "transition"; clipId: string; side: "in" | "out" }
   | null;
 
 export type SaveState = "saved" | "pending" | "saving" | "error";
@@ -189,6 +190,10 @@ export class EditorStore {
     const s = this.selection;
     if (s?.kind === "clip" && !this.project.clips.some((c) => c.id === s.id)) this.selection = null;
     if (s?.kind === "subtitle" && !this.project.subtitles.items[s.index]) this.selection = null;
+    if (s?.kind === "transition") {
+      const c = this.project.clips.find((c) => c.id === s.clipId);
+      if (!c || !(s.side === "in" ? c.transitionIn : c.transitionOut)) this.selection = null;
+    }
   }
 
   private scheduleSave(): void {

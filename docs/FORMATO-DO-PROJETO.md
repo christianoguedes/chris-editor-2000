@@ -67,6 +67,9 @@ Este é o manual do arquivo que descreve uma edição. Ele foi escrito para ser 
   // ou "duration": 6.5      // alternativa a "out"; obrigatório para imagens
   "transform": { ... },
   "chromaKey": { ... },      // opcional
+  "keyframes": { ... },      // opcional: animação de posição, zoom, rotação, opacidade
+  "transitionIn": { "type": "dissolve", "duration": 1 },   // opcional
+  "transitionOut": { "type": "dissolve", "duration": 1 },  // opcional
   "audio": { "volume": 1, "muted": false }
 }
 ```
@@ -101,6 +104,40 @@ Exemplos:
 // Logo em tamanho nativo a 80%, no canto superior direito de um 1080x1920
 { "fit": "none", "scale": 0.8, "x": 900, "y": 150 }
 ```
+
+### `keyframes`: animação
+
+Anima `x`, `y`, `scale`, `rotation` e `opacity`. Cada propriedade tem uma lista de keyframes `{ "t", "v", "ease" }`:
+
+- `t`: segundos **a partir do início do clipe na timeline** (`start`), não do arquivo. Em ordem crescente.
+- `v`: o valor, na mesma unidade do `transform` (px, fator de zoom, graus, 0–1).
+- `ease`: como o valor vai **deste keyframe até o próximo**: `"linear"` (padrão), `"ease"` (suave na entrada e na saída), `"easeIn"` (acelerando), `"easeOut"` (desacelerando) ou `"hold"` (fica parado e salta no próximo keyframe).
+
+```jsonc
+"keyframes": {
+  // zoom de 50% a 110% no primeiro segundo e meio, suave
+  "scale": [{ "t": 0, "v": 0.5, "ease": "ease" }, { "t": 1.5, "v": 1.1 }],
+  // entra pela esquerda desacelerando
+  "x": [{ "t": 0, "v": -300, "ease": "easeOut" }, { "t": 0.8, "v": 540 }],
+  "opacity": [{ "t": 0, "v": 0 }, { "t": 0.5, "v": 1 }]
+}
+```
+
+- Uma propriedade com keyframes **ignora** o valor do `transform`. Antes do primeiro keyframe vale o primeiro valor; depois do último, o último.
+- Ao cortar um clipe, os keyframes da segunda parte são deslocados para continuar no mesmo lugar.
+
+### `transitionIn` / `transitionOut`: dissolve
+
+```json
+{ "type": "dissolve", "duration": 1 }
+```
+
+Funciona como o **cross dissolve** do Premiere:
+
+- **Clipes encostados na mesma trilha** (o fim de um é o início do outro): o dissolve fica **centrado no corte**. O clipe da direita começa a aparecer `duration/2` antes do corte e o da esquerda continua `duration/2` depois, usando material extra dos arquivos (as "alças": o que existe antes do `in` do clipe da direita e depois do `out` do da esquerda). O áudio também faz cross-fade. Guarde-o no `transitionIn` do clipe da **direita** (a interface faz assim).
+- Se faltar material nas alças, o dissolve é deslocado para o lado que tem material ou encurtado, com um aviso.
+- **Clipe sozinho** (nada encostado): `transitionIn` faz o clipe aparecer do transparente (vídeo e áudio) e `transitionOut` faz sumir.
+- `duration` de 0 a 30 segundos.
 
 ### `chromaKey`
 
@@ -161,13 +198,14 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
 
 ## Exemplo completo
 
-Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois cortes do mesmo vídeo bruto (o segundo com zoom), um b-roll horizontal girado sobre o vídeo vertical, uma transição em chroma key verde no corte, uma logo PNG transparente e legendas SRT.
+Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois cortes do mesmo vídeo bruto (o segundo com zoom e um cross dissolve no corte), um b-roll horizontal animado com keyframes (zoom, rotação, posição e opacidade) sobre o vídeo vertical, uma transição em chroma key verde, uma logo PNG transparente que aparece e some em dissolve e legendas SRT.
 
 ## Para agentes de IA
 
 1. Crie o projeto com `chris-editor init`, depois `import` os arquivos e `srt` a legenda. Ou escreva o JSON direto, seguindo este manual.
 2. Rode `chris-editor validate project.json --json` e corrija os erros pelos caminhos indicados.
-3. Rode `chris-editor render project.json --draft` para conferir rápido. É possível extrair quadros do rascunho com ffmpeg para checar visualmente.
+3. Para conferir visualmente: `chris-editor snapshot project.json 2.5 -o quadro.png --draft` gera a imagem do quadro em 2,5 s (rápido, a partir dos proxies). `chris-editor render project.json --draft --from 10 --to 15` renderiza só um trecho.
 4. Com o servidor rodando (`chris-editor serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
 5. Para adicionar mídia com o servidor rodando: `POST /api/assets` com `{"paths": ["D:\\brutos\\a.mp4", ...]}` registra os arquivos (o id vem do nome do arquivo; um arquivo já importado não é duplicado) e já começa a gerar os proxies.
-6. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo `project.json`, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).
+6. Dentro do editor há um **chat com o Claude** que usa exatamente este manual e estas ferramentas (ler e alterar o projeto com JSON Patch, ver quadros, importar mídia, renderizar).
+7. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo `project.json`, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).

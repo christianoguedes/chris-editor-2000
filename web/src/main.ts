@@ -6,7 +6,11 @@ import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
+import { ChatPanel } from "./ui/chat.js";
+import { toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
+import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
+import { ANIMATABLE } from "../../src/schema/project.js";
 import type { JobSummary } from "../../src/server/types.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -15,13 +19,18 @@ const store = new EditorStore();
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));
 
 const seek = (t: number) => {
+  stopShuttle();
   engine.pause();
   engine.seek(t);
 };
+/** In/out marks (I / O): renders use only this part when set. */
+const marks: { in?: number; out?: number } = {};
 const timeline = new TimelineView($("timeline"), store, {
   time: () => engine.time,
   seek,
   editSubtitle: (i) => inspector.focusSubtitleText(i),
+  timeline: () => engine.timeline,
+  marks: () => marks,
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
 const inspector = new Inspector($("inspector"), store, {
@@ -33,8 +42,28 @@ const inspector = new Inspector($("inspector"), store, {
     next.format = { ...next.format, aspect, width: undefined, height: undefined };
     store.apply(next);
   },
+  addDissolve: (clipId: string, side: Side) => {
+    const r = applyDissolve(store.project, store.media, clipId, side);
+    if (store.apply(r.project)) store.select({ kind: "transition", clipId: r.clipId, side: r.side });
+  },
 });
 const library = new Library($("library"), store, { time: () => engine.time, message: showMessage });
+const chat = new ChatPanel($("chat"), {
+  context: () => ({ time: engine.time, selection: store.selection, marks: { ...marks } }),
+  message: showMessage,
+});
+
+// The chat column: open by default on wide screens; the choice is remembered.
+function setChatOpen(open: boolean): void {
+  document.body.classList.toggle("chat-open", open);
+  localStorage.setItem("chrisEditor.chatOpen", open ? "1" : "0");
+  fit();
+}
+{
+  const saved = localStorage.getItem("chrisEditor.chatOpen");
+  document.body.classList.toggle("chat-open", saved ? saved === "1" : window.innerWidth >= 1500);
+}
+$("chatToggle").onclick = () => setChatOpen(!document.body.classList.contains("chat-open"));
 
 // ---------- store → views ----------
 
@@ -111,7 +140,8 @@ $("message").onclick = () => hideMessage("user");
 engine.on("error", (msg) => showMessage(msg, "error"));
 engine.on("time", (t) => {
   $("time").textContent = fmtTime(t, engine.fps);
-  timeline.setTime(t, engine.playing);
+  timeline.setTime(t, engine.playing || shuttleRate !== 0);
+  inspector.onTime();
 });
 engine.on("state", ({ playing }) => ($("play").textContent = playing ? "❚❚" : "▶"));
 engine.on("timeline", () => ($("duration").textContent = fmtTime(engine.duration, engine.fps)));
@@ -144,37 +174,169 @@ for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) {
   };
 }
 
+// ---------- J / K / L shuttle ----------
+
+let shuttleRate = 0;
+let shuttleFrame = 0;
+let shuttleLast = 0;
+function stopShuttle(): void {
+  if (!shuttleRate) return;
+  shuttleRate = 0;
+  cancelAnimationFrame(shuttleFrame);
+  engine.seek(Math.round(engine.time * engine.fps) / engine.fps);
+}
+/** L: 1×, 2×, 4× forward; J: the same backwards; K stops. 1× forward is normal playback. */
+function shuttle(dir: 1 | -1): void {
+  const cur = shuttleRate || (engine.playing ? 1 : 0);
+  const next = Math.sign(cur) === dir ? Math.min(4, Math.abs(cur) * 2) * dir : dir;
+  stopShuttle();
+  if (next === 1) {
+    engine.play();
+    return;
+  }
+  engine.pause();
+  shuttleRate = next;
+  shuttleLast = performance.now();
+  const tick = (now: number) => {
+    if (!shuttleRate) return;
+    const t = engine.time + ((now - shuttleLast) / 1000) * shuttleRate;
+    shuttleLast = now;
+    engine.seek(t);
+    if (t <= 0 || t >= engine.duration) return stopShuttle();
+    shuttleFrame = requestAnimationFrame(tick);
+  };
+  shuttleFrame = requestAnimationFrame(tick);
+}
+const stop = () => {
+  stopShuttle();
+  engine.pause();
+};
+
+// ---------- keyframes from the keyboard ----------
+
+function selectedClip() {
+  const s = store.selection;
+  return s?.kind === "clip" ? store.project.clips.find((c) => c.id === s.id) : undefined;
+}
+
+/** Alt+K: toggles a keyframe at the playhead on every animated property of the selected clip. */
+function toggleKeyframesAtPlayhead(): void {
+  const c = selectedClip();
+  const tl = engine.timeline;
+  if (!c || !tl) return;
+  const props = ANIMATABLE.filter((p) => c.keyframes?.[p]?.length);
+  if (!props.length) {
+    showMessage("Ative a animação (⏱) de uma propriedade no inspetor para criar keyframes.", "info");
+    return;
+  }
+  let p = store.project;
+  for (const prop of props) p = toggleKeyframe(p, c.id, prop, engine.time - c.start, tl);
+  store.apply(p);
+}
+
+/** [ / ]: playhead to the previous/next keyframe of the selected clip. */
+function goToKeyframe(dir: -1 | 1): void {
+  const c = selectedClip();
+  if (!c) return;
+  const half = 0.5 / engine.fps;
+  const times = keyframeTimes(c).map((k) => k + c.start);
+  const to = dir > 0 ? times.find((x) => x > engine.time + half) : [...times].reverse().find((x) => x < engine.time - half);
+  if (to !== undefined) seek(to);
+}
+
+// ---------- shortcuts (Premiere-style; list in ui/shortcuts.ts) ----------
+
+function setMark(which: "in" | "out"): void {
+  marks[which] = engine.time;
+  if (marks.in !== undefined && marks.out !== undefined && marks.out <= marks.in) delete marks[which === "in" ? "out" : "in"];
+  timeline.render();
+}
+
 window.addEventListener("keydown", (e) => {
   const el = e.target as HTMLElement;
   if (el.closest("input, textarea, select, [contenteditable], dialog")) return;
   const mod = e.ctrlKey || e.metaKey;
-  const big = e.shiftKey ? engine.fps : 1;
   const k = e.key.toLowerCase();
-  if (mod && k === "z" && !e.shiftKey) store.undo();
-  else if ((mod && k === "y") || (mod && k === "z" && e.shiftKey)) store.redo();
-  else if (mod && k === "d") timeline.duplicateSelected();
-  else if (mod) return;
-  else if (e.key === " ") engine.toggle();
-  else if (e.key === "ArrowLeft") engine.step(-big);
-  else if (e.key === "ArrowRight") engine.step(big);
+  const code = e.code;
+  const frames = e.shiftKey ? 5 : 1;
+
+  if (mod) {
+    if (k === "z" && !e.shiftKey) store.undo();
+    else if (k === "y" || (k === "z" && e.shiftKey)) store.redo();
+    else if (code === "KeyK") timeline.splitAtPlayhead(e.shiftKey);
+    else if (code === "KeyD" && e.shiftKey) timeline.duplicateSelected();
+    else if (code === "KeyD") timeline.applyDefaultDissolve();
+    else if (code === "KeyC") timeline.copySelected();
+    else if (code === "KeyX" && e.shiftKey) {
+      delete marks.in;
+      delete marks.out;
+      timeline.render();
+    } else if (code === "KeyX") timeline.cutSelected();
+    else if (code === "KeyV") timeline.paste();
+    else if (code === "KeyS") void store.flush();
+    else if (code === "KeyM") void startRender(e.shiftKey);
+    else if (e.key === ".") focusChat();
+    else return;
+  } else if (e.altKey) {
+    if (e.key === "ArrowLeft") timeline.nudgeSelected(-frames);
+    else if (e.key === "ArrowRight") timeline.nudgeSelected(frames);
+    else if (code === "KeyK") toggleKeyframesAtPlayhead();
+    else return;
+  } else if (e.key === " ") {
+    if (shuttleRate) stop();
+    else engine.toggle();
+  } else if (code === "KeyL") shuttle(1);
+  else if (code === "KeyJ") shuttle(-1);
+  else if (code === "KeyK") stop();
+  else if (e.key === "ArrowLeft") {
+    stopShuttle();
+    engine.step(-frames);
+  } else if (e.key === "ArrowRight") {
+    stopShuttle();
+    engine.step(frames);
+  } else if (e.key === "ArrowUp") timeline.goToEdit(-1);
+  else if (e.key === "ArrowDown") timeline.goToEdit(1);
   else if (e.key === "Home") seek(0);
   else if (e.key === "End") seek(engine.duration);
-  else if (k === "s") timeline.splitSelected();
-  else if (k === "n") timeline.toggleMagnet();
-  else if (e.key === "Delete" || e.key === "Backspace") timeline.deleteSelected();
-  else if (e.key === "Escape") {
+  else if (code === "KeyI" && e.shiftKey) marks.in !== undefined && seek(marks.in);
+  else if (code === "KeyO" && e.shiftKey) marks.out !== undefined && seek(marks.out);
+  else if (code === "KeyI") setMark("in");
+  else if (code === "KeyO") setMark("out");
+  else if (code === "KeyV") timeline.setTool("select");
+  else if (code === "KeyC") timeline.setTool("razor");
+  else if (code === "KeyS") timeline.toggleMagnet();
+  else if (code === "KeyQ") timeline.rippleTrimAtPlayhead("start");
+  else if (code === "KeyW") timeline.rippleTrimAtPlayhead("end");
+  else if (e.key === "=" || e.key === "+") timeline.zoomIn();
+  else if (e.key === "-" || e.key === "_") timeline.zoomOut();
+  else if (e.key === "\\") timeline.zoomFit();
+  else if (e.key === "[") goToKeyframe(-1);
+  else if (e.key === "]") goToKeyframe(1);
+  else if (e.key === "?") toggleShortcutsHelp();
+  else if (e.key === "Delete" || e.key === "Backspace") {
+    if (e.shiftKey) timeline.rippleDeleteSelected();
+    else timeline.deleteSelected();
+  } else if (e.key === "Escape") {
     handles.cancelPick();
-    store.select(null);
+    if (timeline.currentTool !== "select") timeline.setTool("select");
+    else store.select(null);
   } else return;
   e.preventDefault();
 });
+$("help").onclick = () => toggleShortcutsHelp();
+
+function focusChat(): void {
+  if (!document.body.classList.contains("chat-open")) setChatOpen(true);
+  chat.focus();
+}
 
 $("renderDraft").onclick = () => void startRender(true);
 $("renderFinal").onclick = () => void startRender(false);
 async function startRender(draft: boolean): Promise<void> {
   try {
     await store.flush();
-    showJob(await api.render(draft));
+    const range = marks.in !== undefined || marks.out !== undefined ? { start: marks.in ?? 0, end: marks.out ?? engine.duration } : undefined;
+    showJob(await api.render(draft, range));
   } catch (e) {
     showMessage((e as Error).message, "error");
   }
@@ -232,10 +394,12 @@ connectEvents(
   (ev) => {
     if (ev.type === "project" && ev.reason !== "hello" && store.project) store.receive(ev.snapshot);
     else if (ev.type === "job") showJob(ev.job);
+    else if (ev.type === "chat") chat.onEvent(ev.event);
     else if (ev.type === "error") showMessage(ev.message, "error");
   },
   (on) => {
     $("status").innerHTML = `<span class="dot ${on ? "on" : ""}"></span>${on ? "conectado" : "sem conexão com o servidor"}`;
+    if (on) void chat.load();
   },
 );
 

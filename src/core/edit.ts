@@ -6,7 +6,8 @@
  * Times are snapped to whole frames so that edits made in the UI land on the
  * same frame in preview and render.
  */
-import { clipDuration, type Asset, type Clip, type Project, type SubtitleItem, type Track } from "../schema/project.js";
+import { clipDuration, type Animatable, type Asset, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track } from "../schema/project.js";
+import { valueAt } from "./animation.js";
 import type { SourceInfo } from "./timeline.js";
 
 export type Sources = Map<string, SourceInfo> | Record<string, SourceInfo>;
@@ -128,6 +129,8 @@ export function trimStart(p: Project, sources: Sources, id: string, t: number): 
   const delta = start - c.start;
   if (kind !== "image") c.in = round(Math.max(0, c.in + delta));
   c.start = round(start);
+  // Keyframes stay on the same content (their times count from the clip start).
+  shiftKeyframes(c, -delta);
   setLength(c, end - start, kind);
   return next;
 }
@@ -163,6 +166,10 @@ export function splitClip(p: Project, sources: Sources, id: string, t: number): 
   right.start = round(at);
   if (kind !== "image") right.in = round(left.in + leftLen);
   setLength(right, len - leftLen, kind);
+  shiftKeyframes(right, -leftLen);
+  // The left piece keeps the transition at the start, the right piece the one at the end.
+  delete left.transitionOut;
+  delete right.transitionIn;
   next.clips.splice(next.clips.indexOf(left) + 1, 0, right);
   return { project: next, newId: right.id };
 }
@@ -181,6 +188,224 @@ export function duplicateClip(p: Project, sources: Sources, id: string): { proje
   copy.start = round(c.start + lengthOf(c, sources, next.assets));
   next.clips.push(copy);
   return { project: next, newId: copy.id };
+}
+
+function shiftKeyframes(c: Clip, dt: number): void {
+  if (!c.keyframes || Math.abs(dt) < 1e-9) return;
+  for (const list of Object.values(c.keyframes)) for (const k of list ?? []) k.t = round(k.t + dt);
+}
+
+/** Moves a clip by whole frames (Alt+←/→). */
+export function nudgeClip(p: Project, id: string, frames: number): Project {
+  const c = findClip(p, id);
+  return moveClip(p, id, c.start + frames / p.format.fps);
+}
+
+/** Clips on the same track that touch `c` on the left / right (within half a frame). */
+export function neighbors(p: Project, sources: Sources, id: string): { prev?: Clip; next?: Clip } {
+  const c = findClip(p, id);
+  const half = 0.5 / p.format.fps;
+  const end = c.start + lengthOf(c, sources, p.assets);
+  const same = p.clips.filter((x) => x.track === c.track && x.id !== c.id);
+  return {
+    prev: same.find((x) => Math.abs(x.start + lengthOf(x, sources, p.assets) - c.start) <= half),
+    next: same.find((x) => Math.abs(x.start - end) <= half),
+  };
+}
+
+/** Deletes a clip and pulls the later clips of its track left to close the gap (Shift+Delete). */
+export function rippleDelete(p: Project, sources: Sources, id: string): Project {
+  const c = findClip(p, id);
+  const len = lengthOf(c, sources, p.assets);
+  const end = c.start + len - 1e-6;
+  const next = deleteClip(p, id);
+  for (const x of next.clips) if (x.track === c.track && x.start >= end) x.start = round(x.start - len);
+  return next;
+}
+
+/**
+ * Ripple trim to the playhead (Q / W): cuts the part of the clip before (Q)
+ * or after (W) time t and pulls everything after it on the track left.
+ */
+export function rippleTrim(p: Project, sources: Sources, id: string, t: number, side: "start" | "end"): Project {
+  const c = findClip(p, id);
+  const len = lengthOf(c, sources, p.assets);
+  const at = snapFrame(t, p.format.fps);
+  if (at <= c.start + 1e-6 || at >= c.start + len - 1e-6) return p;
+  const removed = side === "start" ? at - c.start : c.start + len - at;
+  const oldEnd = c.start + len - 1e-6;
+  let next = side === "start" ? trimStart(p, sources, id, at) : trimEnd(p, sources, id, at);
+  if (side === "start") next = moveClip(next, id, c.start);
+  for (const x of next.clips) if (x.track === c.track && x.id !== id && x.start >= oldEnd) x.start = round(x.start - removed);
+  return next;
+}
+
+/** Inserts a copy of a clip (from the clipboard) at time `start`, on its track or `trackId`. */
+export function pasteClip(p: Project, clip: Clip, start: number, trackId?: string): { project: Project; clipId: string } {
+  const next = clone(p);
+  const copy = structuredClone(clip);
+  copy.id = nextId(`${clip.id.replace(/_\d+$/, "")}_`, next.clips.map((x) => x.id));
+  copy.start = snapFrame(Math.max(0, start), next.format.fps);
+  const track = trackId ?? copy.track;
+  copy.track = next.tracks.some((t) => t.id === track) ? track : (next.tracks[0]?.id ?? track);
+  next.clips.push(copy);
+  return { project: next, clipId: copy.id };
+}
+
+// ---------------------------------------------------------------- transitions
+
+export type Side = "in" | "out";
+export const DEFAULT_TRANSITION_SECONDS = 1;
+
+/**
+ * Applies a dissolve to one edge of a clip (Ctrl+D). If another clip touches
+ * that edge on the same track, it becomes a cross dissolve, stored as the
+ * `transitionIn` of the clip on the right (whatever edge was clicked).
+ * Returns the clip/side where it was stored.
+ */
+export function applyDissolve(p: Project, sources: Sources, id: string, side: Side, duration = DEFAULT_TRANSITION_SECONDS): { project: Project; clipId: string; side: Side } {
+  const { prev, next: nxt } = neighbors(p, sources, id);
+  // Cross dissolve: owner is the clip on the right of the cut, `left` the one before it.
+  let owner = id;
+  let ownerSide: Side = side;
+  let left: string | undefined = side === "in" ? prev?.id : undefined;
+  if (side === "out" && nxt) {
+    owner = nxt.id;
+    ownerSide = "in";
+    left = id;
+  }
+  const next = clone(p);
+  const c = findClip(next, owner);
+  const t = { type: "dissolve" as const, duration: round(duration) };
+  if (ownerSide === "in") c.transitionIn = t;
+  else c.transitionOut = t;
+  if (left) delete findClip(next, left).transitionOut;
+  return { project: next, clipId: owner, side: ownerSide };
+}
+
+/** Changes (or with `duration` undefined, removes) a clip's transition. */
+export function setTransition(p: Project, id: string, side: Side, duration: number | undefined): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const key = side === "in" ? "transitionIn" : "transitionOut";
+  if (duration === undefined) delete c[key];
+  else c[key] = { type: "dissolve", duration: round(Math.max(1 / next.format.fps, duration)) };
+  return next;
+}
+
+/** Clip edges within `tolerance` seconds of time t (for Ctrl+D without a selection). */
+export function edgesNear(p: Project, sources: Sources, t: number, tolerance: number): { clipId: string; side: Side; distance: number }[] {
+  const out: { clipId: string; side: Side; distance: number }[] = [];
+  for (const c of p.clips) {
+    let len: number;
+    try {
+      len = lengthOf(c, sources, p.assets);
+    } catch {
+      continue;
+    }
+    const ds = Math.abs(c.start - t);
+    const de = Math.abs(c.start + len - t);
+    if (ds <= tolerance) out.push({ clipId: c.id, side: "in", distance: ds });
+    if (de <= tolerance) out.push({ clipId: c.id, side: "out", distance: de });
+  }
+  return out.sort((a, b) => a.distance - b.distance);
+}
+
+// ---------------------------------------------------------------- keyframes
+
+const fallbackValue = (c: Clip, prop: Animatable, frameW: number, frameH: number): number =>
+  c.transform[prop] ?? (prop === "x" ? frameW / 2 : prop === "y" ? frameH / 2 : 0);
+
+/** Current value of a property at local time t (keyframes or static). */
+export function propValue(c: Clip, prop: Animatable, t: number, frame: { width: number; height: number }): number {
+  const k = c.keyframes?.[prop];
+  return k?.length ? valueAt(k, t) : fallbackValue(c, prop, frame.width, frame.height);
+}
+
+/**
+ * Sets a property at local time t: with keyframes, adds/updates the keyframe
+ * at t (Premiere's behaviour once the stopwatch is on); without, changes the
+ * static value.
+ */
+export function setPropAt(p: Project, id: string, prop: Animatable, t: number, value: number): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const list = c.keyframes?.[prop];
+  if (!list?.length) {
+    c.transform[prop] = value;
+    return next;
+  }
+  const tt = snapFrame(t, next.format.fps);
+  const half = 0.5 / next.format.fps;
+  const hit = list.find((k) => Math.abs(k.t - tt) <= half);
+  if (hit) hit.v = value;
+  else {
+    const prev = [...list].reverse().find((k) => k.t < tt);
+    list.push({ t: tt, v: value, ease: prev?.ease ?? "linear" });
+    list.sort((a, b) => a.t - b.t);
+  }
+  return next;
+}
+
+/** Stopwatch: turns animation of a property on (first keyframe at t) or off (keeps the value at t). */
+export function setAnimated(p: Project, id: string, prop: Animatable, t: number, on: boolean, frame: { width: number; height: number }): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const value = propValue(c, prop, t, frame);
+  if (on) {
+    c.keyframes = { ...c.keyframes, [prop]: [{ t: snapFrame(t, next.format.fps), v: value, ease: "linear" }] };
+  } else {
+    c.transform[prop] = value;
+    if (c.keyframes) {
+      delete c.keyframes[prop];
+      if (!Object.keys(c.keyframes).length) delete c.keyframes;
+    }
+  }
+  return next;
+}
+
+/** Adds a keyframe at t with the current value, or removes the one there (the ◆ button / Alt+K). */
+export function toggleKeyframe(p: Project, id: string, prop: Animatable, t: number, frame: { width: number; height: number }): Project {
+  const c = findClip(p, id);
+  const list = c.keyframes?.[prop];
+  if (!list?.length) return setAnimated(p, id, prop, t, true, frame);
+  const half = 0.5 / p.format.fps;
+  const i = list.findIndex((k) => Math.abs(k.t - t) <= half);
+  if (i < 0) return setPropAt(p, id, prop, t, propValue(c, prop, t, frame));
+  const next = clone(p);
+  const nc = findClip(next, id);
+  const nl = nc.keyframes![prop]!;
+  if (nl.length === 1) return setAnimated(p, id, prop, t, false, frame);
+  nl.splice(i, 1);
+  return next;
+}
+
+/** Keyframe times (local) of a clip, all properties together, sorted and unique. */
+export function keyframeTimes(c: Clip, prop?: Animatable): number[] {
+  const lists = prop ? [c.keyframes?.[prop] ?? []] : Object.values(c.keyframes ?? {});
+  return [...new Set(lists.flatMap((l) => (l ?? []).map((k: Keyframe) => k.t)))].sort((a, b) => a - b);
+}
+
+/** Changes the interpolation from the keyframe at t to the next. */
+export function setKeyframeEase(p: Project, id: string, prop: Animatable, t: number, ease: Ease): Project {
+  const next = clone(p);
+  const k = findClip(next, id).keyframes?.[prop]?.find((k) => Math.abs(k.t - t) <= 0.5 / next.format.fps);
+  if (k) k.ease = ease;
+  return next;
+}
+
+/** Moves a keyframe in time (local seconds), keeping the list sorted. */
+export function moveKeyframe(p: Project, id: string, prop: Animatable, from: number, to: number): Project {
+  const next = clone(p);
+  const list = findClip(next, id).keyframes?.[prop];
+  const half = 0.5 / next.format.fps;
+  const k = list?.find((k) => Math.abs(k.t - from) <= half);
+  if (!list || !k) return p;
+  const tt = snapFrame(to, next.format.fps);
+  if (list.some((o) => o !== k && Math.abs(o.t - tt) <= half)) return p;
+  k.t = tt;
+  list.sort((a, b) => a.t - b.t);
+  return next;
 }
 
 /** Shallow-merges fields into a clip (transform/chromaKey/audio are merged one level deep). */

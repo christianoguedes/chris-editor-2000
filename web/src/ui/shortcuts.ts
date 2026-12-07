@@ -1,0 +1,100 @@
+/**
+ * Keyboard shortcuts (inspired by Premiere Pro's defaults) and the help panel
+ * listing them. The dispatch itself lives in main.ts; this table is what the
+ * help panel (?) shows, so keep both in sync.
+ */
+export interface ShortcutGroup {
+  title: string;
+  items: [keys: string, what: string][];
+}
+
+export const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "Reprodução",
+    items: [
+      ["Espaço", "Play / pausa"],
+      ["L", "Play para frente (aperte de novo: 2×, 4×)"],
+      ["J", "Play para trás (aperte de novo: 2×, 4×)"],
+      ["K", "Parar"],
+      ["← / →", "Quadro anterior / próximo"],
+      ["Shift + ← / →", "5 quadros para trás / para frente"],
+      ["↑ / ↓", "Ponto de edição anterior / próximo"],
+      ["Home / End", "Início / fim"],
+    ],
+  },
+  {
+    title: "Marcas",
+    items: [
+      ["I / O", "Marcar entrada / saída (o render usa só o trecho marcado)"],
+      ["Shift + I / O", "Ir para a entrada / saída"],
+      ["Ctrl + Shift + X", "Limpar entrada e saída"],
+    ],
+  },
+  {
+    title: "Ferramentas",
+    items: [
+      ["V", "Ferramenta de seleção"],
+      ["C", "Ferramenta lâmina (clique no clipe para cortar)"],
+      ["S", "Liga / desliga o ímã (encaixe)"],
+      ["Alt (arrastando)", "Arrastar sem encaixe"],
+      ["Alt + arrastar clipe", "Duplicar o clipe arrastando a cópia"],
+    ],
+  },
+  {
+    title: "Edição",
+    items: [
+      ["Ctrl + K", "Cortar no cursor (clipe selecionado ou todos sob o cursor)"],
+      ["Ctrl + Shift + K", "Cortar todas as trilhas no cursor"],
+      ["Ctrl + D", "Cross dissolve (1 s) no ponto de edição mais perto"],
+      ["Delete", "Excluir a seleção (clipe, legenda ou transição)"],
+      ["Shift + Delete", "Excluir e fechar o buraco (ripple delete)"],
+      ["Q / W", "Aparar o início / o fim do clipe até o cursor, fechando o buraco"],
+      ["Alt + ← / →", "Mover o clipe 1 quadro (Alt + Shift: 5 quadros)"],
+      ["Ctrl + C / X / V", "Copiar / recortar / colar no cursor"],
+      ["Ctrl + Shift + D", "Duplicar o clipe"],
+      ["Ctrl + Z", "Desfazer"],
+      ["Ctrl + Shift + Z / Ctrl + Y", "Refazer"],
+    ],
+  },
+  {
+    title: "Keyframes",
+    items: [
+      ["Alt + K", "Adicionar / remover keyframe de todas as propriedades animadas no cursor"],
+      ["[ / ]", "Keyframe anterior / próximo do clipe selecionado"],
+    ],
+  },
+  {
+    title: "Visualização e projeto",
+    items: [
+      ["= / −", "Zoom da timeline"],
+      ["\\", "Ajustar a timeline ao projeto"],
+      ["Ctrl + S", "Salvar agora"],
+      ["Ctrl + M", "Render final (Ctrl + Shift + M: rascunho)"],
+      ["Ctrl + .", "Ir para o chat"],
+      ["? ", "Esta lista de atalhos"],
+      ["Esc", "Cancelar / limpar seleção"],
+    ],
+  },
+];
+
+/** Opens (or closes) the shortcuts dialog. */
+export function toggleShortcutsHelp(): void {
+  let d = document.getElementById("shortcuts") as HTMLDialogElement | null;
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "shortcuts";
+    d.className = "shortcuts";
+    const groups = SHORTCUTS.map(
+      (g) =>
+        `<section><h3>${g.title}</h3><dl>${g.items
+          .map(([k, w]) => `<dt>${k.split(" + ").map((x) => `<kbd>${x}</kbd>`).join("+")}</dt><dd>${w}</dd>`)
+          .join("")}</dl></section>`,
+    ).join("");
+    d.innerHTML = `<header><h2>Atalhos de teclado</h2><button class="icon x" title="Fechar (Esc)">✕</button></header><div class="grid">${groups}</div>`;
+    d.querySelector<HTMLButtonElement>(".x")!.onclick = () => d!.close();
+    d.addEventListener("click", (e) => e.target === d && d!.close());
+    document.body.appendChild(d);
+  }
+  if (d.open) d.close();
+  else d.showModal();
+}

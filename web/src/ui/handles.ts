@@ -7,8 +7,9 @@
  *  - double click a subtitle to edit its text in place
  *  - eyedropper mode: the next click picks the source color of the selected clip
  */
-import { updateClip, updateSubtitle } from "../../../src/core/edit.js";
-import type { Project } from "../../../src/schema/project.js";
+import { transformAt } from "../../../src/core/animation.js";
+import { setPropAt, updateSubtitle } from "../../../src/core/edit.js";
+import type { Animatable, Project } from "../../../src/schema/project.js";
 import type { PreviewEngine } from "../engine/engine.js";
 import type { EditorStore } from "../state/store.js";
 
@@ -132,7 +133,7 @@ export class PreviewHandles {
       const hit = this.engine.clipsAtNow().find((c) => c.clip.clip.id === sel.id);
       if (hit) {
         const { cx, cy } = hit.placement;
-        const t = hit.clip.clip.transform;
+        const t = transformAt(hit.clip.clip, this.engine.time - hit.clip.clip.start);
         this.drag =
           handle === "scale"
             ? { kind: "scale", id: sel.id, base: p, cx, cy, d0: Math.hypot(f.x - cx, f.y - cy), s0: t.scale }
@@ -161,7 +162,8 @@ export class PreviewHandles {
         }
         this.store.select({ kind: "clip", id });
         const c = p.clips.find((c) => c.id === id)!;
-        this.drag = { kind: "move", id, base: p, px0: f.x, py0: f.y, x0: c.transform.x ?? this.frameW() / 2, y0: c.transform.y ?? this.frameH() / 2 };
+        const t = transformAt(c, this.engine.time - c.start);
+        this.drag = { kind: "move", id, base: p, px0: f.x, py0: f.y, x0: t.x ?? this.frameW() / 2, y0: t.y ?? this.frameH() / 2 };
       }
     }
     this.layer.setPointerCapture(e.pointerId);
@@ -192,7 +194,7 @@ export class PreviewHandles {
       x = Math.round(x);
       y = Math.round(y);
       if (d.kind === "move") {
-        this.store.transient(updateClip(d.base, d.id, { transform: { x, y } as never }));
+        this.store.transient(this.setAt(this.setAt(d.base, d.id, "x", x), d.id, "y", y));
       } else if (d.own) {
         this.store.transient(updateSubtitle(d.base, d.index, { x, y }));
       } else {
@@ -204,15 +206,21 @@ export class PreviewHandles {
     } else if (d.kind === "scale") {
       const dist = Math.hypot(f.x - d.cx, f.y - d.cy);
       const scale = Math.max(0.02, Math.round(d.s0 * (dist / Math.max(1, d.d0)) * 1000) / 1000);
-      this.store.transient(updateClip(d.base, d.id, { transform: { scale } as never }));
+      this.store.transient(this.setAt(d.base, d.id, "scale", scale));
     } else {
       let rot = d.r0 + ((Math.atan2(f.y - d.cy, f.x - d.cx) - d.a0) * 180) / Math.PI;
       rot = ((rot + 540) % 360) - 180;
       rot = e.shiftKey ? Math.round(rot / 15) * 15 : Math.round(rot * 10) / 10;
-      this.store.transient(updateClip(d.base, d.id, { transform: { rotation: rot } as never }));
+      this.store.transient(this.setAt(d.base, d.id, "rotation", rot));
     }
     this.guideV.style.display = gv ? "block" : "none";
     this.guideH.style.display = gh ? "block" : "none";
+  }
+
+  /** Sets a property at the playhead: a keyframe when the property is animated, else the static value. */
+  private setAt(p: Project, id: string, prop: Animatable, v: number): Project {
+    const c = p.clips.find((c) => c.id === id)!;
+    return setPropAt(p, id, prop, this.engine.time - c.start, v);
   }
 
   private up(): void {

@@ -1,6 +1,6 @@
 /** Talks to the local server (HTTP + WebSocket). */
 import type { ProjectInput } from "../../src/schema/project.js";
-import type { JobSummary, ProjectSnapshot, ServerEvent } from "../../src/server/types.js";
+import type { ChatContext, ChatState, JobSummary, ProjectSnapshot, ServerEvent } from "../../src/server/types.js";
 
 export interface ApiError {
   error: string;
@@ -25,10 +25,15 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 export const api = {
   project: () => req<ProjectSnapshot & { fonts: string[] }>("GET", "/api/project"),
   saveProject: (p: ProjectInput) => req<ProjectSnapshot>("PUT", "/api/project", p),
-  render: (draft: boolean) => req<JobSummary>("POST", "/api/render", { draft }),
+  render: (draft: boolean, range?: { start: number; end: number }) => req<JobSummary>("POST", "/api/render", { draft, range }),
   jobs: () => req<JobSummary[]>("GET", "/api/jobs"),
   cancel: (id: string) => req<{ canceled: boolean }>("POST", `/api/jobs/${id}/cancel`),
   outputUrl: (id: string) => `/api/jobs/${id}/output`,
+  chat: () => req<ChatState>("GET", "/api/chat"),
+  chatSend: (text: string, context: ChatContext) => req<{ ok: true }>("POST", "/api/chat", { text, context }),
+  chatStop: () => req<{ ok: true }>("POST", "/api/chat/stop", {}),
+  chatConfig: (o: { model?: string; effort?: string }) => req<ChatState>("POST", "/api/chat/config", o),
+  chatReset: () => req<{ ok: true }>("DELETE", "/api/chat"),
   importPaths: (paths: string[]) => req<{ ids: string[] }>("POST", "/api/assets", { paths }),
   listDir: (path?: string) =>
     req<FsListing>("GET", `/api/fs${path ? `?path=${encodeURIComponent(path)}` : ""}`),

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addClip, addSubtitle, addTrack, deleteClip, moveClip, moveSubtitle, moveTrack, removeTrack,
   snapPoints, snapTo, splitClip, trimEnd, trimStart, updateClip,
+  applyDissolve, rippleDelete, rippleTrim, setAnimated, setPropAt, toggleKeyframe, setTransition,
 } from "../src/core/edit.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import { parseProject } from "../src/schema/project.js";
@@ -95,5 +96,60 @@ describe("edit operations", () => {
     expect(pts).toEqual([0, 1, 2, 3, 5, 7.5]);
     expect(snapTo(4.95, pts, 0.1)).toEqual({ t: 5, snapped: 5 });
     expect(snapTo(4.5, pts, 0.1).snapped).toBeNull();
+  });
+});
+
+
+describe("phase 4 edit operations", () => {
+  const p0 = () =>
+    parseProject({
+      format: { fps: 10 },
+      assets: [{ id: "a", type: "video", path: "a.mp4" }],
+      tracks: [{ id: "v1" }],
+      clips: [
+        { id: "A", asset: "a", track: "v1", start: 0, in: 0, out: 2 },
+        { id: "B", asset: "a", track: "v1", start: 2, in: 3, out: 5 },
+        { id: "C", asset: "a", track: "v1", start: 6, in: 0, out: 1 },
+      ],
+    });
+  const srcs = new Map([["a", { kind: "video" as const, duration: 10, width: 100, height: 100, hasAudio: true }]]);
+  const frame = { width: 1080, height: 1920 };
+
+  it("dissolve on the end of A becomes B's transitionIn (cross dissolve)", () => {
+    const r = applyDissolve(p0(), srcs, "A", "out", 1);
+    expect(r).toMatchObject({ clipId: "B", side: "in" });
+    expect(r.project.clips[1].transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect(r.project.clips[0].transitionOut).toBeUndefined();
+    // B's end touches nothing: fade out.
+    const f = applyDissolve(r.project, srcs, "B", "out", 0.5);
+    expect(f.project.clips[1].transitionOut).toEqual({ type: "dissolve", duration: 0.5 });
+    expect(setTransition(f.project, "B", "in", undefined).clips[1].transitionIn).toBeUndefined();
+  });
+
+  it("ripple delete and ripple trim close the gap", () => {
+    const d = rippleDelete(p0(), srcs, "A");
+    expect(d.clips.map((c) => [c.id, c.start])).toEqual([["B", 0], ["C", 4]]);
+    const q = rippleTrim(p0(), srcs, "B", 2.5, "start"); // Q: cut the first 0.5 s of B
+    expect(q.clips.find((c) => c.id === "B")).toMatchObject({ start: 2, in: 3.5, out: 5 });
+    expect(q.clips.find((c) => c.id === "C")!.start).toBe(5.5);
+    const w = rippleTrim(p0(), srcs, "B", 3, "end"); // W: cut B after 3 s
+    expect(w.clips.find((c) => c.id === "B")).toMatchObject({ start: 2, out: 4 });
+    expect(w.clips.find((c) => c.id === "C")!.start).toBe(5);
+  });
+
+  it("keyframes: stopwatch, set at time, toggle", () => {
+    let p = setAnimated(p0(), "A", "scale", 0, true, frame);
+    expect(p.clips[0].keyframes!.scale).toEqual([{ t: 0, v: 1, ease: "linear" }]);
+    p = setPropAt(p, "A", "scale", 1, 2);
+    expect(p.clips[0].keyframes!.scale!.map((k) => [k.t, k.v])).toEqual([[0, 1], [1, 2]]);
+    p = setPropAt(p, "A", "scale", 1, 3); // same time: updates
+    expect(p.clips[0].keyframes!.scale!.length).toBe(2);
+    p = toggleKeyframe(p, "A", "scale", 0.5, frame); // adds at 0.5 with the interpolated value
+    expect(p.clips[0].keyframes!.scale![1]).toMatchObject({ t: 0.5, v: 2 });
+    p = toggleKeyframe(p, "A", "scale", 0.5, frame); // removes it
+    expect(p.clips[0].keyframes!.scale!.length).toBe(2);
+    p = setAnimated(p, "A", "scale", 1, false, frame); // stopwatch off keeps the value at t
+    expect(p.clips[0].keyframes).toBeUndefined();
+    expect(p.clips[0].transform.scale).toBe(3);
   });
 });

@@ -144,12 +144,12 @@ describe("timeline editing", () => {
     await page.keyboard.press("Control+z");
   });
 
-  it("splits at the playhead with S and deletes with Delete", async () => {
+  it("splits at the playhead with Ctrl+K and deletes with Delete", async () => {
     await page.evaluate(() => window.chrisEditor.seek(1));
     await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
     await page.waitForFunction(() => (window.chrisEditor.state().selection as { id?: string })?.id === "c1");
     expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(1, 3);
-    await page.keyboard.press("s");
+    await page.keyboard.press("Control+k");
     const p = await project();
     const pieces = p.clips.filter((c) => c.asset === "bruto" && c.track === "v1");
     expect(pieces.length).toBe(3);
@@ -180,7 +180,6 @@ describe("timeline editing", () => {
 
 describe("preview handles and inspector", () => {
   it("selects a clip by clicking it on the preview and moves it", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(1.2)); // b-roll on top, transition not yet
     const v = await box("#viewport");
     const k = v.width / 1080;
     // b-roll centered at (540, 500) in frame px.
@@ -195,7 +194,6 @@ describe("preview handles and inspector", () => {
   });
 
   it("zooms with a corner handle", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(1.2));
     await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
     const h = await box(".sel-box .br");
     const v = await box("#viewport");
@@ -319,6 +317,95 @@ describe("media library", () => {
     const added = p.clips[p.clips.length - 1];
     expect(added).toMatchObject({ asset: "selo", duration: 5, transform: { fit: "none" } });
     expect(p.tracks.length).toBe(4);
+  });
+});
+
+describe("phase 4: transitions, keyframes, shortcuts", () => {
+  it("Ctrl+D puts a cross dissolve on the cut; its edge drags the duration; Delete removes it", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(2));
+    await page.keyboard.press("Control+d");
+    let c2 = await clip("c2");
+    expect(c2.transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
+    const t = page.locator('[data-trans="c2:in"]');
+    await expect.poll(() => t.count()).toBe(1);
+    const b = await box('[data-trans="c2:in"]');
+    const pps = b.width; // 1 s box
+    await drag({ x: b.x + b.width - 2, y: b.y + b.height / 2 }, { x: b.x + b.width - 2 + pps * 0.25, y: b.y + b.height / 2 }, { alt: true });
+    c2 = await clip("c2");
+    expect(c2.transitionIn!.duration).toBeCloseTo(1.5, 1);
+    await page.click('[data-trans="c2:in"]', { position: { x: 20, y: 5 } });
+    expect((await page.evaluate(() => window.chrisEditor.state())).selection).toMatchObject({ kind: "transition", clipId: "c2", side: "in" });
+    await page.keyboard.press("Delete");
+    expect((await clip("c2")).transitionIn).toBeUndefined();
+  });
+
+  it("keyframes: ⏱ then a change at another time makes an animation; ◆ shows on the timeline; ] jumps", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(1));
+    await page.click('[data-clip="c3"]', { position: { x: 30, y: 10 } });
+    await page.locator('.insp [data-prop="x"] .kf.watch').click();
+    expect((await clip("c3")).keyframes?.x).toHaveLength(1);
+    await page.evaluate(() => window.chrisEditor.seek(2));
+    const x = page.locator('.insp [data-prop="x"] input');
+    await x.fill("700");
+    await x.press("Enter");
+    const kx = (await clip("c3")).keyframes!.x!;
+    expect(kx.map((k) => [k.t, k.v])).toEqual([
+      [0, 540],
+      [1, 700],
+    ]);
+    await expect.poll(() => page.locator(".tl-kf").count()).toBe(2);
+    // Halfway between the keyframes the inspector shows the interpolated value.
+    await page.evaluate(() => window.chrisEditor.seek(1.5));
+    await expect.poll(() => page.locator('.insp [data-prop="x"] input').inputValue()).toBe("620");
+    await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+    await page.keyboard.press("BracketRight");
+    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(2, 3);
+    await page.keyboard.press("BracketLeft");
+    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(1, 3);
+  });
+
+  it("shortcuts: ↓ next edit point, I/O marks, razor tool, Alt+drag duplicates, ? opens the list", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(0.2));
+    await page.keyboard.press("ArrowDown");
+    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(1, 3);
+    await page.keyboard.press("i");
+    await page.evaluate(() => window.chrisEditor.seek(3));
+    await page.keyboard.press("o");
+    await expect.poll(() => page.locator(".tl-marks").count()).toBe(1);
+    await page.keyboard.press("Control+Shift+x");
+    await expect.poll(() => page.locator(".tl-marks").count()).toBe(0);
+
+    // Razor: click in the middle of c1 (0–2 s) cuts it there.
+    await page.keyboard.press("c");
+    const c1 = await box('[data-clip="c1"]');
+    await page.keyboard.press("s"); // magnet off: cut exactly where clicked
+    await page.mouse.click(c1.x + c1.width / 2, c1.y + c1.height / 2);
+    await page.keyboard.press("s");
+    await page.keyboard.press("v");
+    const pieces = (await project()).clips.filter((c) => c.asset === "bruto" && c.track === "v1");
+    expect(pieces.length).toBe(3);
+    expect((await clip("c1")).out).toBeCloseTo(1, 1);
+
+    // Alt+drag: a copy moves, the original stays.
+    await reset();
+    const n = (await project()).clips.length;
+    const b = await box('[data-clip="c3"]');
+    const at = grab(b);
+    await page.keyboard.down("Alt");
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(at.x + (b.width / 4) * (i / 8), at.y);
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    const p = await project();
+    expect(p.clips.length).toBe(n + 1);
+    expect(p.clips.find((c) => c.id === "c3")!.start).toBe(1);
+    expect(p.clips[p.clips.length - 1].start).toBeCloseTo(1.5, 1);
+
+    await page.keyboard.press("Shift+?");
+    await expect.poll(() => page.locator("dialog.shortcuts[open]").count()).toBe(1);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("dialog.shortcuts[open]").count()).toBe(0);
   });
 });
 

@@ -23,8 +23,9 @@
       <label class="toggle" title="Ao pausar, mostra o quadro do arquivo original em vez do proxy">
         <input type="checkbox" id="hq" checked /> Original ao pausar
       </label>
-      <button class="btn" id="renderDraft" title="Render rápido a partir dos proxies (~480p)">Rascunho</button>
-      <button class="btn primary" id="renderFinal" title="Render em qualidade máxima a partir dos originais">Render</button>
+      <button class="btn" id="chatToggle" title="Conversar com o Claude (Ctrl+.)">💬 Claude</button>
+      <button class="btn" id="renderDraft" title="Render rápido a partir dos proxies (~480p) (Ctrl+Shift+M)">Rascunho</button>
+      <button class="btn primary" id="renderFinal" title="Render em qualidade máxima a partir dos originais (Ctrl+M)">Render</button>
     </header>
 
     <aside class="panel left" id="library"></aside>
@@ -46,10 +47,13 @@
         <div class="time"><span id="time">00:00:00</span> / <span id="duration">00:00:00</span></div>
         <div class="spacer"></div>
         <div class="status" id="status"></div>
+        <button class="icon" id="help" title="Atalhos de teclado (?)">⌨</button>
       </section>
     </div>
 
     <aside class="panel right" id="inspector"></aside>
+
+    <aside class="panel chatcol" id="chat"></aside>
 
     <section class="timeline" id="timeline"></section>
 

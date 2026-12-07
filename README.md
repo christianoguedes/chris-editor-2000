@@ -6,9 +6,9 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
 - **Uma fonte da verdade:** o `project.json`. A UI, o render e os agentes leem e escrevem o mesmo arquivo.
 
-> **Status: fase 3 de 4 (edição pela interface).** Render, preview e edição pela timeline, preview e inspetor funcionam. Legendas animadas e o app Electron chegam na fase 4. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+> **Status: fase 4 (animação, transições, atalhos e chat).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere e um chat com o Claude dentro do editor. Legendas animadas e o app Electron ficam para a próxima fase. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
-![Editor com preview](docs/preview.png)
+![Editor com keyframes, cross dissolve e o chat com o Claude](docs/fase4.png)
 
 ## O que já funciona
 
@@ -34,7 +34,12 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Legendas: editar o texto com duplo clique no preview, arrastar a posição, estilo, adicionar/excluir, importar e exportar SRT | ✅ |
 | Biblioteca de mídia: importar arquivos do computador (sem copiar) ou arrastar do Explorer (copia para `media/`) | ✅ |
 | Desfazer/refazer e salvamento automático no `project.json` | ✅ |
-| Legendas animadas no render, Electron | ⏳ fase 4 |
+| Keyframes de posição, zoom, rotação e opacidade, com suavização (linear, suave, acelerando, desacelerando, parado) | ✅ |
+| Cross dissolve no estilo do Premiere (no corte, usando as alças), aparecer/sumir, com duração ajustável arrastando | ✅ |
+| Atalhos de teclado no estilo do Premiere (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, lâmina, ripple delete…) | ✅ |
+| Chat com o Claude dentro do editor, com escolha de modelo e esforço | ✅ |
+| `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
+| Legendas animadas no render, Electron | ⏳ próxima fase |
 
 ## Instalação (Windows)
 
@@ -90,28 +95,36 @@ chris-editor render project.json
 | `validate <project.json> [--json]` | Valida e mostra duração e avisos |
 | `probe <arquivo>` | Informações de mídia (JSON) |
 | `proxy <project.json>` | Gera os proxies 480p |
-| `render <project.json> [-o saida.mp4] [--draft] [--keep-temp]` | Renderiza |
+| `render <project.json> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]` | Renderiza (o projeto inteiro ou um trecho) |
+| `snapshot <project.json> <segundos> [-o quadro.png] [--draft]` | Imagem de um quadro do vídeo final |
 | `plan <project.json> [--draft]` | Mostra o comando ffmpeg e o grafo de filtros, sem renderizar |
 | `serve <project.json> [--port 4800] [--open]` | Abre o editor: servidor local + interface em http://127.0.0.1:4800 |
 | `schema [--out arquivo]` | JSON Schema do `project.json` |
 
 ## Usando o editor
 
+Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo do preview) para ver a lista completa. Os principais:
+
 | Atalho | Ação |
 |---|---|
-| Espaço | Play / pausa |
-| ← / → | Quadro anterior / seguinte |
-| Shift + ← / → | 1 segundo para trás / para frente |
-| Home / End | Início / fim |
-| Clique ou arraste na régua | Posiciona o cursor |
-| S | Corta o clipe selecionado no cursor |
-| Delete / Backspace | Exclui o clipe ou a legenda selecionada |
-| Ctrl + D | Duplica o clipe selecionado |
-| Ctrl + Z / Ctrl + Y (ou Ctrl + Shift + Z) | Desfazer / refazer |
-| N | Liga/desliga o ímã (encaixe) da timeline |
-| Alt (segurando, ao arrastar) | Desliga o ímã só durante o arraste |
-| Ctrl + roda do mouse na timeline | Zoom da timeline |
-| Esc | Tira a seleção / cancela o arraste ou o conta-gotas |
+| Espaço · J / K / L | Play/pausa · para trás / parar / para frente (aperte de novo para 2× e 4×) |
+| ← / → (Shift: 5 quadros) · ↑ / ↓ | Quadro anterior/seguinte · ponto de edição anterior/seguinte |
+| I / O · Ctrl + Shift + X | Marcar entrada/saída (os renders usam só o trecho marcado) · limpar |
+| V · C | Ferramenta de seleção · lâmina (clique no clipe para cortar ali) |
+| Ctrl + K (Ctrl + Shift + K) | Cortar no cursor o clipe selecionado (todas as trilhas) |
+| Ctrl + D | Cross dissolve de 1 s no ponto de edição mais perto do cursor |
+| Delete · Shift + Delete | Excluir · excluir fechando o buraco (ripple delete) |
+| Q / W | Aparar o início / o fim do clipe até o cursor, fechando o buraco |
+| Alt + ← / → | Mover o clipe 1 quadro (Alt + Shift: 5) |
+| Alt + arrastar clipe | Duplicar arrastando a cópia |
+| Ctrl + C / X / V · Ctrl + Shift + D | Copiar / recortar / colar no cursor · duplicar |
+| Alt + K · [ / ] | Keyframe em todas as propriedades animadas · keyframe anterior/seguinte |
+| S | Liga/desliga o ímã (segure Alt ao arrastar para soltar só naquele arraste) |
+| = / − · \\ · Ctrl + roda | Zoom da timeline · ajustar ao projeto · zoom com o mouse |
+| Ctrl + Z / Ctrl + Shift + Z (Ctrl + Y) | Desfazer / refazer |
+| Ctrl + S · Ctrl + M (Ctrl + Shift + M) | Salvar agora · render final (rascunho) |
+| Ctrl + . | Ir para o chat com o Claude |
+| Esc | Volta para a seleção / tira a seleção / cancela |
 
 **Editando:**
 - **Adicionar mídia:** "+ Importar…" na biblioteca (à esquerda) abre um navegador de arquivos do seu computador; o projeto passa a apontar para o arquivo onde ele está, sem copiar. Arrastar arquivos do Explorer para a biblioteca envia uma cópia para a pasta `media/` do projeto. Depois arraste o item da biblioteca para a timeline (ou use o **＋**, que insere no cursor numa trilha nova).
@@ -119,7 +132,19 @@ chris-editor render project.json
 - **Preview:** clique num clipe para selecionar; arraste para mover, use os cantos para zoom e a alça redonda de cima para girar (Shift gira de 15 em 15°). Perto do centro, o clipe encaixa nas guias.
 - **Chroma key:** selecione o clipe e, no inspetor, escolha Verde, Azul ou Magenta, qualquer cor no seletor RGB (ou digite `#RRGGBB`), ou use o **Conta-gotas** e clique no fundo no preview.
 - **Legendas:** duplo clique na legenda do preview para editar o texto (Enter confirma, Shift+Enter quebra linha). Arrastar a legenda muda a posição de todas; no inspetor dá para dar a uma legenda uma posição própria. Clique em "Legendas" na timeline para o estilo (fonte, tamanho, cores, contorno, fundo).
+- **Keyframes:** no inspetor, o ⏱ ao lado de Zoom, X, Y, Rotação ou Opacidade liga a animação daquela propriedade. A partir daí, mudar o valor (no inspetor ou arrastando no preview) grava um keyframe no cursor. ◆ adiciona/remove o keyframe no cursor, ◀ ▶ pulam entre eles, e "Até o próximo ◆" escolhe a suavização. Os keyframes do clipe selecionado aparecem como losangos amarelos na timeline (clique para ir até ele).
+- **Transições:** Ctrl+D no corte, ou "+ Dissolve" na seção Transições do inspetor. A transição aparece como uma caixa sobre o corte; arraste as bordas dela para mudar a duração, clique para selecionar e Delete para remover.
 - Tudo é salvo sozinho no `project.json` (o indicador ao lado de desfazer/refazer mostra "Salvo").
+
+### Chat com o Claude
+
+O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Peça edições em português ("põe um dissolve de meio segundo em todos os cortes", "faz o logo entrar com zoom", "o chroma desse clipe está sobrando verde"). O Claude lê e altera o `project.json`, olha quadros renderizados para conferir o resultado e pode começar renders. Cada mudança aparece na hora na timeline e se desfaz com Ctrl+Z. Ele sabe onde está o cursor, o que está selecionado e o trecho marcado (I/O), então "aqui" e "esse clipe" funcionam.
+
+- **Modelo:** Opus 5.5 (padrão), Sonnet 5.5 (mais rápido e barato), Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz e mais caro).
+- **Esforço:** de Baixo a Máximo: quanto o modelo pensa antes de agir. Mais esforço deixa a resposta mais lenta e mais cara; Médio é um bom padrão para edições.
+- **Acesso à API:** o chat usa a API do Claude, cobrada por uso numa conta do **Claude Console** (separada da assinatura do claude.ai). No computador onde o editor roda, uma vez: `ant auth login` (abre o navegador para entrar; precisa do CLI `ant`), **ou** defina a variável de ambiente `ANTHROPIC_API_KEY` com uma chave criada no Console. Depois reinicie o editor. A chave fica só no seu computador: nunca a cole no chat.
+- Se você usa o Claude Code no mesmo computador e ele avisar que o `/login` dele está expirando ou expirou, rode `/login` lá antes de continuar; senão ele pode passar a usar esta mesma conta do Console, cobrando a conversa dele nela.
+- A conversa fica salva em `.chris-cache/chat.json` na pasta do projeto; "Nova conversa" apaga.
 
 - O preview usa os **proxies 480p**. Enquanto um proxy não fica pronto, o preview usa o arquivo original. O progresso aparece no canto superior direito.
 - **Original ao pausar:** com o vídeo parado, o editor carrega o quadro do arquivo original para você conferir foco e detalhes. Vídeos que o navegador não consegue tocar (por exemplo, HEVC sem suporte de hardware) continuam no proxy.

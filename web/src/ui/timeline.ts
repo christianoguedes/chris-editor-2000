@@ -13,10 +13,12 @@
  * Snapping (magnet) to 0, playhead, clip and subtitle edges; Alt disables it while dragging.
  */
 import {
-  addClip, addSubtitle, addTrack, deleteClip, deleteSubtitle, duplicateClip, lengthOf, moveClip, moveSubtitle,
-  moveTrack, removeTrack, snapPoints, snapTo, splitClip, trimEnd, trimStart, updateSubtitle, updateTrack,
+  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
+  moveSubtitle, moveTrack, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
+  trimStart, updateSubtitle, updateTrack, type Side,
 } from "../../../src/core/edit.js";
-import type { Project } from "../../../src/schema/project.js";
+import type { ResolvedTimeline } from "../../../src/core/timeline.js";
+import type { Clip, Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 
 export interface TimelineEnv {
@@ -24,7 +26,13 @@ export interface TimelineEnv {
   seek(t: number): void;
   /** Open the subtitle text editor (double click on a subtitle). */
   editSubtitle(index: number): void;
+  /** The resolved timeline the preview uses (transitions, handles). */
+  timeline(): ResolvedTimeline | null;
+  /** In/out marks (I / O). */
+  marks(): { in?: number; out?: number };
 }
+
+export type Tool = "select" | "razor";
 
 const HEAD_W = 168;
 const EDGE_PX = 7;
@@ -34,6 +42,7 @@ const TAIL_S = 10; // empty space after the end, so clips can be dragged further
 type Drag =
   | { kind: "clip"; id: string; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; len: number }
   | { kind: "sub"; index: number; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; end0: number }
+  | { kind: "trans"; clipId: string; side: Side; base: Project; anchor: number; dissolve: boolean }
   | { kind: "scrub" };
 
 export class TimelineView {
@@ -47,6 +56,8 @@ export class TimelineView {
   private pps = 0; // pixels per second; 0 = fit on next render
   private magnet = true;
   private drag: Drag | null = null;
+  private tool: Tool = "select";
+  private clipboard: Clip | null = null;
 
   constructor(host: HTMLElement, private readonly store: EditorStore, private readonly env: TimelineEnv) {
     const body = div("tl-body");
@@ -127,11 +138,145 @@ export class TimelineView {
     if (newId && this.store.apply(project)) this.store.select({ kind: "clip", id: newId });
   }
 
+  /**
+   * Add edit (Ctrl+K): cuts the selected clip at the playhead, or with no
+   * clip selected (or `all`, Ctrl+Shift+K) every clip under the playhead on unlocked tracks.
+   */
+  splitAtPlayhead(all = false): void {
+    const s = this.store.selection;
+    const t = this.env.time();
+    if (!all && s?.kind === "clip") return this.splitSelected();
+    let p = this.store.project;
+    const locked = new Set(p.tracks.filter((tr) => tr.locked).map((tr) => tr.id));
+    for (const c of [...p.clips]) {
+      if (locked.has(c.track)) continue;
+      p = splitClip(p, this.store.media, c.id, t).project;
+    }
+    if (p !== this.store.project) this.store.apply(p);
+  }
+
   deleteSelected(): void {
     const s = this.store.selection;
     if (s?.kind === "clip") this.store.apply(deleteClip(this.store.project, s.id));
     else if (s?.kind === "subtitle") this.store.apply(deleteSubtitle(this.store.project, s.index));
+    else if (s?.kind === "transition") this.store.apply(setTransition(this.store.project, s.clipId, s.side, undefined));
     this.store.select(null);
+  }
+
+  /** Shift+Delete: delete and close the gap. */
+  rippleDeleteSelected(): void {
+    const s = this.store.selection;
+    if (s?.kind !== "clip") return this.deleteSelected();
+    this.store.apply(rippleDelete(this.store.project, this.store.media, s.id));
+    this.store.select(null);
+  }
+
+  /** Q / W: ripple trim the start/end of the clip under the playhead (selected one first). */
+  rippleTrimAtPlayhead(side: "start" | "end"): void {
+    const t = this.env.time();
+    const p = this.store.project;
+    const s = this.store.selection;
+    const under = p.clips.filter((c) => {
+      try {
+        return t > c.start && t < c.start + lengthOf(c, this.store.media, p.assets);
+      } catch {
+        return false;
+      }
+    });
+    const target = (s?.kind === "clip" && under.find((c) => c.id === s.id)) || under.sort((a, b) => trackIndex(p, b.track) - trackIndex(p, a.track))[0];
+    if (!target) return;
+    this.store.apply(rippleTrim(p, this.store.media, target.id, t, side));
+    if (side === "start") this.env.seek(target.start);
+  }
+
+  /** Alt+←/→: move the selected clip by frames. */
+  nudgeSelected(frames: number): void {
+    const s = this.store.selection;
+    if (s?.kind === "clip") this.store.apply(nudgeClip(this.store.project, s.id, frames));
+  }
+
+  copySelected(): boolean {
+    const s = this.store.selection;
+    if (s?.kind !== "clip") return false;
+    this.clipboard = structuredClone(this.store.project.clips.find((c) => c.id === s.id) ?? null);
+    return !!this.clipboard;
+  }
+
+  cutSelected(): void {
+    if (this.copySelected()) this.deleteSelected();
+  }
+
+  /** Ctrl+V: paste the copied clip at the playhead, on its track. */
+  paste(): void {
+    if (!this.clipboard) return;
+    const { project, clipId } = pasteClip(this.store.project, this.clipboard, this.env.time());
+    if (this.store.apply(project)) this.store.select({ kind: "clip", id: clipId });
+  }
+
+  /**
+   * Ctrl+D (Premiere's "apply default video transition"): a 1 s dissolve on
+   * the selected clip's edge nearest the playhead, or on the edit point under
+   * the playhead.
+   */
+  applyDefaultDissolve(): void {
+    const p = this.store.project;
+    const t = this.env.time();
+    const s = this.store.selection;
+    let target: { clipId: string; side: Side } | undefined;
+    if (s?.kind === "clip") {
+      const c = p.clips.find((c) => c.id === s.id)!;
+      const end = c.start + lengthOf(c, this.store.media, p.assets);
+      target = { clipId: c.id, side: Math.abs(t - c.start) <= Math.abs(t - end) ? "in" : "out" };
+    } else {
+      const edges = edgesNear(p, this.store.media, t, Math.max(0.25, 12 / this.pps));
+      // Prefer the top track, and the incoming clip of a cut.
+      edges.sort((a, b) => a.distance - b.distance || trackOf(p, b.clipId) - trackOf(p, a.clipId) || (a.side === "in" ? -1 : 1));
+      target = edges[0];
+    }
+    if (!target) return;
+    const r = applyDissolve(p, this.store.media, target.clipId, target.side);
+    if (this.store.apply(r.project)) this.store.select({ kind: "transition", clipId: r.clipId, side: r.side });
+  }
+
+  /** ↑ / ↓: playhead to the previous / next edit point (clip edges). */
+  goToEdit(dir: -1 | 1): void {
+    const t = this.env.time();
+    const p = this.store.project;
+    const pts = [
+      ...new Set(
+        p.clips.flatMap((c) => {
+          try {
+            return [c.start, c.start + lengthOf(c, this.store.media, p.assets)];
+          } catch {
+            return [];
+          }
+        }),
+      ),
+    ].sort((a, b) => a - b);
+    const half = 0.5 / p.format.fps;
+    const to = dir > 0 ? pts.find((x) => x > t + half) : [...pts].reverse().find((x) => x < t - half);
+    if (to !== undefined) this.env.seek(to);
+  }
+
+  setTool(tool: Tool): void {
+    this.tool = tool;
+    this.root.classList.toggle("razor", tool === "razor");
+    this.updateToolbar();
+  }
+
+  get currentTool(): Tool {
+    return this.tool;
+  }
+
+  zoomIn(): void {
+    this.zoom(1.5);
+  }
+  zoomOut(): void {
+    this.zoom(1 / 1.5);
+  }
+  zoomFit(): void {
+    this.pps = 0;
+    this.render();
   }
 
   duplicateSelected(): void {
@@ -172,11 +317,15 @@ export class TimelineView {
       return b;
     };
     this.toolbar.append(
-      btn("✂ Cortar", "Cortar o clipe selecionado no cursor (S)", () => this.splitSelected(), "needs-clip"),
-      btn("⧉ Duplicar", "Duplicar o clipe selecionado (Ctrl+D)", () => this.duplicateSelected(), "needs-clip"),
-      btn("🗑 Excluir", "Excluir a seleção (Delete)", () => this.deleteSelected(), "needs-sel"),
+      btn("➤", "Ferramenta de seleção (V)", () => this.setTool("select"), "tool-select"),
+      btn("✂", "Ferramenta lâmina: clique num clipe para cortar ali (C)", () => this.setTool("razor"), "tool-razor"),
       sep(),
-      btn("🧲 Ímã", "Encaixe magnético nas bordas e no cursor (N). Segure Alt para soltar.", () => this.toggleMagnet(), "magnet"),
+      btn("Cortar no cursor", "Cortar no cursor: o clipe selecionado, ou todos sob o cursor (Ctrl+K)", () => this.splitAtPlayhead()),
+      btn("⧉ Duplicar", "Duplicar o clipe selecionado (Ctrl+Shift+D; ou Alt+arrastar)", () => this.duplicateSelected(), "needs-clip"),
+      btn("⧖ Dissolve", "Dissolve no ponto de edição mais perto do cursor (Ctrl+D)", () => this.applyDefaultDissolve()),
+      btn("🗑 Excluir", "Excluir a seleção (Delete; Shift+Delete fecha o buraco)", () => this.deleteSelected(), "needs-sel"),
+      sep(),
+      btn("🧲 Ímã", "Encaixe magnético nas bordas e no cursor (S). Segure Alt durante o arraste para soltar.", () => this.toggleMagnet(), "magnet"),
       sep(),
       btn("+ Trilha", "Nova trilha por cima das outras", () => {
         this.store.apply(addTrack(this.store.project).project);
@@ -189,12 +338,9 @@ export class TimelineView {
         }
       }),
       div("tb-spacer"),
-      btn("−", "Diminuir zoom (Ctrl+roda)", () => this.zoom(1 / 1.5)),
-      btn("Ajustar", "Mostrar o projeto inteiro", () => {
-        this.pps = 0;
-        this.render();
-      }),
-      btn("+", "Aumentar zoom (Ctrl+roda)", () => this.zoom(1.5)),
+      btn("−", "Diminuir zoom (−)", () => this.zoomOut()),
+      btn("Ajustar", "Mostrar o projeto inteiro (\\)", () => this.zoomFit()),
+      btn("+", "Aumentar zoom (=)", () => this.zoomIn()),
     );
   }
 
@@ -203,6 +349,8 @@ export class TimelineView {
     for (const b of this.toolbar.querySelectorAll<HTMLButtonElement>(".needs-clip")) b.disabled = s?.kind !== "clip";
     for (const b of this.toolbar.querySelectorAll<HTMLButtonElement>(".needs-sel")) b.disabled = !s || s.kind === "subtitles";
     this.toolbar.querySelector(".magnet")?.classList.toggle("on", this.magnet);
+    this.toolbar.querySelector(".tool-select")?.classList.toggle("on", this.tool === "select");
+    this.toolbar.querySelector(".tool-razor")?.classList.toggle("on", this.tool === "razor");
   }
 
   private ruler(duration: number): HTMLElement {
@@ -214,6 +362,13 @@ export class TimelineView {
       tick.style.left = `${t * this.pps}px`;
       tick.textContent = fmtRuler(t, step);
       r.appendChild(tick);
+    }
+    const m = this.env.marks();
+    if (m.in !== undefined || m.out !== undefined) {
+      const range = div("tl-marks");
+      place(range, m.in ?? 0, m.out ?? duration, this.pps);
+      range.title = "Trecho marcado (I / O): os renders usam só este trecho";
+      r.appendChild(range);
     }
     const end = div("tl-end");
     end.style.left = `${duration * this.pps}px`;
@@ -260,9 +415,63 @@ export class TimelineView {
         place(b, c.start, c.start + len, this.pps);
         b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
         b.append(div("tl-edge l"), text(c.name ?? asset?.name ?? c.asset), div("tl-edge r"));
+        if (sel?.kind === "clip" && sel.id === c.id) {
+          for (const kt of keyframeTimes(c)) {
+            if (kt < 0 || kt > len) continue;
+            const d = div("tl-kf");
+            d.style.left = `${kt * this.pps}px`;
+            d.dataset.kf = String(c.start + kt);
+            d.title = `Keyframe em ${fmtRuler(c.start + kt, 0.1)} (clique para ir)`;
+            b.appendChild(d);
+          }
+        }
         lane.appendChild(b);
       }
+      for (const box of this.transitionBoxes(p, track.id)) lane.appendChild(box);
       out.push(lane);
+    }
+    return out;
+  }
+
+  /** Boxes for the transitions of a track: across the cut for dissolves, inside the clip for fades. */
+  private transitionBoxes(p: Project, trackId: string): HTMLElement[] {
+    const tl = this.env.timeline();
+    const sel = this.store.selection;
+    const out: HTMLElement[] = [];
+    const box = (clipId: string, side: Side, from: number, to: number, dissolve: boolean, dur: number) => {
+      const b = div(`tl-trans${dissolve ? " cross" : side === "in" ? " fade-in" : " fade-out"}${sel?.kind === "transition" && sel.clipId === clipId && sel.side === side ? " sel" : ""}`);
+      b.dataset.trans = `${clipId}:${side}`;
+      place(b, from, to, this.pps);
+      b.title = `${dissolve ? "Cross dissolve" : side === "in" ? "Aparecer (dissolve)" : "Sumir (dissolve)"} · ${dur.toFixed(2)}s\nArraste as bordas para mudar a duração · Delete remove`;
+      b.append(div("tl-edge l"), text(dissolve ? "⧖" : side === "in" ? "◢" : "◣"), div("tl-edge r"));
+      out.push(b);
+    };
+    const clips = p.clips.filter((c) => c.track === trackId);
+    const ids = new Set(clips.map((c) => c.id));
+    const crossFrom = new Set<string>();
+    const crossTo = new Set<string>();
+    for (const d of tl?.dissolves ?? []) {
+      if (!ids.has(d.to)) continue;
+      const owner = p.clips.find((c) => c.id === d.to)?.transitionIn ? { id: d.to, side: "in" as Side } : { id: d.from, side: "out" as Side };
+      box(owner.id, owner.side, d.cut - d.before, d.cut + d.after, true, d.before + d.after);
+      crossFrom.add(d.from);
+      crossTo.add(d.to);
+    }
+    for (const c of clips) {
+      let len: number;
+      try {
+        len = lengthOf(c, this.store.media, p.assets);
+      } catch {
+        continue;
+      }
+      if (c.transitionIn && !crossTo.has(c.id)) {
+        const d = Math.min(c.transitionIn.duration, len);
+        box(c.id, "in", c.start, c.start + d, false, d);
+      }
+      if (c.transitionOut && !crossFrom.has(c.id)) {
+        const d = Math.min(c.transitionOut.duration, len);
+        box(c.id, "out", c.start + len - d, c.start + len, false, d);
+      }
     }
     return out;
   }
@@ -340,9 +549,41 @@ export class TimelineView {
   private onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
-    const clipEl = target.closest<HTMLElement>("[data-clip]");
+    const kfEl = target.closest<HTMLElement>("[data-kf]");
+    if (kfEl) {
+      this.env.seek(Number(kfEl.dataset.kf));
+      e.preventDefault();
+      return;
+    }
+    const transEl = target.closest<HTMLElement>("[data-trans]");
+    const clipEl = transEl ? null : target.closest<HTMLElement>("[data-clip]");
     const subEl = target.closest<HTMLElement>("[data-sub]");
     const p = this.store.project;
+    if (transEl) {
+      const [clipId, side] = transEl.dataset.trans!.split(":") as [string, Side];
+      const r = transEl.getBoundingClientRect();
+      const onEdge = e.clientX - r.left <= EDGE_PX || r.right - e.clientX <= EDGE_PX;
+      this.store.select({ kind: "transition", clipId, side });
+      if (onEdge) {
+        const c = p.clips.find((c) => c.id === clipId)!;
+        const len = lengthOf(c, this.store.media, p.assets);
+        const dissolve = transEl.classList.contains("cross");
+        const cut = dissolve ? (side === "in" ? c.start : c.start + len) : 0;
+        // Dissolve: duration = 2 × distance to the cut. Fade: distance to the clip edge.
+        const anchor = dissolve ? cut : side === "in" ? c.start : c.start + len;
+        this.drag = { kind: "trans", clipId, side, base: p, anchor, dissolve };
+        this.content.setPointerCapture(e.pointerId);
+      }
+      e.preventDefault();
+      return;
+    }
+    if (clipEl && this.tool === "razor") {
+      const t = this.magnet && !e.altKey ? snapTo(this.timeAt(e.clientX), [this.env.time()], SNAP_PX / this.pps).t : this.timeAt(e.clientX);
+      const { project, newId } = splitClip(p, this.store.media, clipEl.dataset.clip!, t);
+      if (newId) this.store.apply(project);
+      e.preventDefault();
+      return;
+    }
     const mode = (el: HTMLElement): "move" | "start" | "end" => {
       const r = el.getBoundingClientRect();
       if (e.clientX - r.left <= EDGE_PX) return "start";
@@ -353,11 +594,23 @@ export class TimelineView {
     if (clipEl) {
       // Measure before select(): selecting re-renders the timeline and detaches clipEl.
       const m = mode(clipEl);
-      const id = clipEl.dataset.clip!;
+      let id = clipEl.dataset.clip!;
+      let base = p;
+      const c0 = p.clips.find((c) => c.id === id)!;
+      if (p.tracks.find((t) => t.id === c0.track)?.locked) {
+        this.store.select({ kind: "clip", id });
+        return;
+      }
+      // Alt+drag (Premiere): drag a copy, the original stays.
+      if (e.altKey && m === "move") {
+        const r = pasteClip(p, c0, c0.start, c0.track);
+        base = r.project;
+        id = r.clipId;
+      }
       this.store.select({ kind: "clip", id });
-      const c = p.clips.find((c) => c.id === id)!;
-      if (p.tracks.find((t) => t.id === c.track)?.locked) return;
-      this.drag = { kind: "clip", id, mode: m, base: p, x0: e.clientX, t0: this.timeAt(e.clientX), start0: c.start, len: lengthOf(c, this.store.media, p.assets) };
+      const c = base.clips.find((c) => c.id === id)!;
+      this.drag = { kind: "clip", id, mode: m, base, x0: e.clientX, t0: this.timeAt(e.clientX), start0: c.start, len: lengthOf(c, this.store.media, base.assets) };
+      if (base !== p) this.store.transient(base);
     } else if (subEl) {
       const m = mode(subEl);
       const index = Number(subEl.dataset.sub);
@@ -386,6 +639,13 @@ export class TimelineView {
     }
     if (d.kind === "scrub") {
       this.env.seek(this.timeAt(e.clientX));
+      return;
+    }
+    if (d.kind === "trans") {
+      const dist = Math.abs(this.timeAt(e.clientX) - d.anchor);
+      const fps = d.base.format.fps;
+      const dur = Math.max(1 / fps, Math.round((d.dissolve ? dist * 2 : dist) * fps) / fps);
+      this.store.transient(setTransition(d.base, d.clipId, d.side, dur));
       return;
     }
     if (Math.abs(e.clientX - d.x0) < 3 && d.mode === "move" && d.kind === "clip" && this.laneAt(e.clientY) === null) return;
@@ -454,6 +714,7 @@ export class TimelineView {
     this.drag = null;
     this.showGuide(null);
     if (d && d.kind !== "scrub") this.store.commit();
+    if (!d) return;
   }
 
   private showGuide(t: number | null): void {
@@ -499,6 +760,13 @@ function text(s: string): HTMLSpanElement {
   t.className = "label";
   t.textContent = s;
   return t;
+}
+function trackIndex(p: Project, trackId: string): number {
+  return p.tracks.findIndex((t) => t.id === trackId);
+}
+function trackOf(p: Project, clipId: string): number {
+  const c = p.clips.find((c) => c.id === clipId);
+  return c ? trackIndex(p, c.track) : -1;
 }
 function sep(): HTMLElement {
   return div("tb-sep");
