@@ -21,7 +21,8 @@ Este é o manual do arquivo que descreve uma edição. Ele foi escrito para ser 
   "tracks": [ ... ],       // camadas, de baixo para cima
   "clips": [ ... ],        // pedaços dos assets colocados na timeline
   "subtitles": { ... },    // legendas
-  "render": { ... }        // configurações do render final
+  "render": { ... },       // configurações do render final
+  "editor": { ... }        // opcional: estado da tela (cursor, marcas, seleção, zoom…)
 }
 ```
 
@@ -198,6 +199,36 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
 | `preset` | `"medium"` | velocidade do x264 |
 | `audioBitrate` | `"192k"` | |
 
+### `editor`: o estado da tela
+
+O editor grava aqui, enquanto você trabalha, tudo o que não muda o vídeo mas faz parte da sessão. Assim o `project.json` sempre descreve exatamente o que está na tela, e um agente que só altera o arquivo também move a tela: o editor aberto acompanha na hora (cursor, marcas, seleção, zoom, aba). Não entra no desfazer/refazer e o render da linha de comando ignora esta seção.
+
+```json
+"editor": {
+  "playhead": 12.5,
+  "in": 10, "out": 20,
+  "selection": { "kind": "clip", "id": "c3" },
+  "zoom": 120,
+  "snap": true,
+  "originalWhenPaused": true,
+  "panel": "musicas",
+  "chatOpen": false
+}
+```
+
+| Campo | |
+|---|---|
+| `playhead` | posição do cursor (s); gravada quando o vídeo para |
+| `in` / `out` | marcas I/O: os botões de render do editor usam só esse trecho |
+| `selection` | `{ "kind": "clip", "id" }`, `{ "kind": "subtitle", "index" }`, `{ "kind": "subtitles" }` (estilo) ou `{ "kind": "transition", "clipId", "side": "in"\|"out" }` |
+| `zoom` | zoom da timeline em pixels por segundo (2 a 2000); sem o campo, mostra o projeto inteiro |
+| `snap` | ímã da timeline (padrão `true`) |
+| `originalWhenPaused` | mostrar o quadro do arquivo original quando parado (padrão `true`) |
+| `panel` | aba da esquerda: `"library"`, `"recursos"` ou `"musicas"` |
+| `chatOpen` | coluna do chat aberta |
+
+Todos os campos são opcionais. Fora isso, tudo o que a interface faz (clipes, trilhas, transform, keyframes, transições, chroma, legendas, formato) já está nas seções acima: não há configuração escondida fora do arquivo. As únicas exceções são o modelo e o esforço do chat, que ficam em `.chris-cache/chat.json` (são da pessoa, não da edição).
+
 ## Exemplo completo
 
 Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois cortes do mesmo vídeo bruto (o segundo com zoom e um cross dissolve no corte), um b-roll horizontal animado com keyframes (zoom, rotação, posição e opacidade) sobre o vídeo vertical, uma transição em chroma key verde, uma logo PNG transparente que aparece e some em dissolve e legendas SRT.
@@ -210,4 +241,5 @@ Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois c
 4. Com o servidor rodando (`chris-editor serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
 5. Para adicionar mídia com o servidor rodando: `POST /api/assets` com `{"paths": ["D:\\brutos\\a.mp4", ...]}` registra os arquivos (o id vem do nome do arquivo; um arquivo já importado não é duplicado) e já começa a gerar os proxies.
 6. Dentro do editor há um **chat com o Claude** que usa exatamente este manual e estas ferramentas (ler e alterar o projeto com JSON Patch, ver quadros, importar mídia, renderizar, buscar e colocar música de fundo, usar transições/logos/vinhetas da pasta de Recursos).
-7. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo `project.json`, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).
+7. **Editar o arquivo basta.** Com o editor aberto, qualquer mudança gravada no `project.json` (inclusive assets novos, que o servidor lê e para os quais gera proxies) aparece na hora na tela, e pode ser desfeita com Ctrl+Z. Para mostrar algo à pessoa, mude `editor.playhead` e `editor.selection`. Um asset com caminho errado deixa só os clipes dele de fora (com aviso); um arquivo inválido mantém a última versão válida na tela, com a mensagem de erro, até ser corrigido. Prefira gravar o arquivo de uma vez (ou temporário + renomear).
+8. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo `project.json`, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).

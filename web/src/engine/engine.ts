@@ -94,9 +94,9 @@ export class PreviewEngine {
     this.snapshot = s;
     this.project = s.project;
     try {
-      if (s.missing.length) throw new Error(`arquivos não encontrados: ${s.missing.join(", ")}`);
       const sources = new Map<string, SourceInfo>(Object.entries(s.media));
-      this.timeline = resolveTimeline(s.project, sources);
+      // Clips of missing files are left out; the header reports the missing files.
+      this.timeline = resolveTimeline(s.project, sources, { skipMissing: true });
     } catch (e) {
       this.timeline = null;
       this.emit("error", (e as Error).message);

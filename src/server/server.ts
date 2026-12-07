@@ -42,10 +42,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { ProbeCache, type MediaInfo } from "../core/probe.js";
+import { contentKey } from "../core/content-key.js";
 import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
 import { CACHE_DIR, ensureProxy, hasProxy, proxyPath } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
-import { ProjectValidationError, projectJsonSchema } from "../schema/project.js";
+import { parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
@@ -162,9 +163,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     let timeline: ProjectSnapshot["timeline"] = null;
     let error: string | undefined;
-    if (!missing.length) {
+    {
       try {
-        const tl = resolveTimeline(lp.project, media);
+        const tl = resolveTimeline(lp.project, media, { skipMissing: true });
         timeline = {
           width: tl.width,
           height: tl.height,
@@ -180,11 +181,71 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return { file: lp.file, project: lp.project, media: mediaOut, missing, timeline, error, fonts: fontUrls() };
   }
 
-  async function setProject(next: unknown, reason: string): Promise<void> {
+  /** project.json on disk failed to load (the UI keeps the last valid version). */
+  let fileError = false;
+
+  // Reading project.json from disk and writing it never overlap: a reload that
+  // started before a save would otherwise bring the old version back.
+  let lock: Promise<unknown> = Promise.resolve();
+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = lock.then(fn, fn);
+    lock = run.catch(() => {});
+    return run;
+  }
+
+  function setProject(next: unknown, reason: string): Promise<void> {
+    return exclusive(() => writeProject(next, reason));
+  }
+
+  /**
+   * Read-modify-write of the project: `fn` gets the current version (after
+   * picking up any change on disk), so an agent's edit is never lost.
+   */
+  function updateProject(fn: (current: Project) => unknown, reason: string): Promise<void> {
+    return exclusive(async () => {
+      await syncFromDisk();
+      await writeProject(fn(structuredClone(lp.project)), reason);
+    });
+  }
+
+  async function writeProject(next: unknown, reason: string): Promise<void> {
     const project = await saveProject(lp.file, next as never);
     lp = { ...lp, project };
+    if (fileError) {
+      fileError = false;
+      broadcast({ type: "file-error", message: null });
+    }
     await refreshMedia();
     broadcast({ type: "project", reason, snapshot: snapshot() });
+  }
+
+  /**
+   * Loads project.json if it changed on disk (an agent wrote it). Called by the
+   * file watcher, and before every save so a save never overwrites a change the
+   * watcher has not picked up yet.
+   */
+  async function syncFromDisk(): Promise<void> {
+    const file = lp.file;
+    let next: LoadedProject;
+    try {
+      next = await loadProject(file);
+    } catch (e) {
+      if (!existsSync(file) || file !== lp.file) return;
+      if (!fileError) {
+        fileError = true;
+        broadcast({ type: "file-error", message: (e as Error).message });
+      }
+      return;
+    }
+    if (file !== lp.file) return;
+    if (fileError) {
+      fileError = false;
+      broadcast({ type: "file-error", message: null });
+    }
+    if (JSON.stringify(next.project) === JSON.stringify(lp.project)) return;
+    lp = next;
+    await refreshMedia();
+    broadcast({ type: "project", reason: "file-changed", snapshot: snapshot() });
   }
 
   function watchFile(): void {
@@ -197,17 +258,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     watcher = watch(lp.dir, (_event, changed) => {
       if (changed && changed.toString() !== name) return;
       clearTimeout(timer);
-      timer = setTimeout(async () => {
-        try {
-          const next = await loadProject(lp.file);
-          if (JSON.stringify(next.project) === JSON.stringify(lp.project)) return;
-          lp = next;
-          await refreshMedia();
-          broadcast({ type: "project", reason: "file-changed", snapshot: snapshot() });
-        } catch (e) {
-          broadcast({ type: "error", message: (e as Error).message });
-        }
-      }, 150);
+      timer = setTimeout(() => void exclusive(syncFromDisk), 150);
     });
   }
 
@@ -242,11 +293,36 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   app.put(
     "/api/project",
-    wrap(async (req, res) => {
-      await setProject(req.body, "put");
-      res.json(snapshot());
-    }),
+    wrap((req, res) => exclusive(() => putProject(req, res))),
   );
+
+  async function putProject(req: Request, res: Response): Promise<void> {
+    {
+      await syncFromDisk();
+      // The editor sends the content key of the version it edited from. If
+      // project.json changed since (an agent), only its editor state (playhead,
+      // marks, selection…) is taken; a content edit is refused with the current
+      // project, so the agent's work is never overwritten.
+      const base = req.get("x-chris-base");
+      if (base && base !== contentKey(lp.project)) {
+        const incoming = parseProject(req.body);
+        if (contentKey(incoming) !== base) throw new HttpError(409, "project.json foi alterado por outro programa", snapshot());
+        const merged = { ...lp.project, editor: incoming.editor };
+        if (fileError) lp = { ...lp, project: merged };
+        else await writeProject(merged, "put");
+        res.json(snapshot());
+        return;
+      }
+      if (fileError && base && contentKey(parseProject(req.body)) === base) {
+        // The file on disk is broken (maybe being written): keep view-only changes in memory.
+        lp = { ...lp, project: parseProject(req.body) };
+        res.json(snapshot());
+        return;
+      }
+      await writeProject(req.body, "put");
+      res.json(snapshot());
+    }
+  }
 
   app.post(
     "/api/project/open",
@@ -264,14 +340,29 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   /** Adds files (already on disk) as assets. Returns their ids. */
   async function importFiles(files: string[]): Promise<string[]> {
-    const project = structuredClone(lp.project);
-    const taken = new Set(project.assets.map((a) => a.id));
-    const ids: string[] = [];
+    const infos: MediaInfo[] = [];
     for (const file of files) {
       if (!existsSync(file)) throw new HttpError(400, `arquivo não encontrado: ${file}`);
-      const info = await probes.get(file).catch((e: Error) => {
-        throw new HttpError(400, `não é um arquivo de mídia válido: ${path.basename(file)} (${e.message.split("\n")[0]})`);
-      });
+      infos.push(
+        await probes.get(file).catch((e: Error) => {
+          throw new HttpError(400, `não é um arquivo de mídia válido: ${path.basename(file)} (${e.message.split("\n")[0]})`);
+        }),
+      );
+    }
+    let ids: string[] = [];
+    await updateProject((project) => {
+      ids = addAssets(project, files, infos);
+      return project;
+    }, "asset-added");
+    return ids;
+  }
+
+  /** Adds the files to `project.assets` (a file already there is not added twice). */
+  function addAssets(project: Project, files: string[], infos: MediaInfo[]): string[] {
+    const taken = new Set(project.assets.map((a) => a.id));
+    const ids: string[] = [];
+    for (const [i, file] of files.entries()) {
+      const info = infos[i];
       const rel = portablePath(lp.dir, file);
       const existing = project.assets.find((a) => path.resolve(lp.dir, a.path) === path.resolve(file));
       if (existing) {
@@ -283,7 +374,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       project.assets.push({ id, type: info.kind, path: rel, name: path.basename(file) });
       ids.push(id);
     }
-    await setProject(project, "asset-added");
     return ids;
   }
 
@@ -298,10 +388,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (!existsSync(file)) throw new HttpError(400, `file not found: ${file}`);
         const info = await probes.get(file);
         const id = String(req.body.id);
-        if (lp.project.assets.some((a) => a.id === id)) throw new HttpError(409, `asset id "${id}" already exists`);
-        const project = structuredClone(lp.project);
-        project.assets.push({ id, type: info.kind, path: portablePath(lp.dir, file) });
-        await setProject(project, "asset-added");
+        await updateProject((project) => {
+          if (project.assets.some((a) => a.id === id)) throw new HttpError(409, `asset id "${id}" already exists`);
+          project.assets.push({ id, type: info.kind, path: portablePath(lp.dir, file) });
+          return project;
+        }, "asset-added");
         res.status(201).json({ id, ids: [id], media: snapshot().media[id] });
         return;
       }
@@ -509,10 +600,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const [id] = await importFiles([file]);
     const meta = await recursos.meta(rel);
     if (meta.credit || meta.license || meta.source) {
-      const project = structuredClone(lp.project);
-      const a = project.assets.find((x) => x.id === id)!;
-      Object.assign(a, { credit: meta.credit, license: meta.license, source: meta.source });
-      await setProject(project, "asset-added");
+      await updateProject((project) => {
+        const a = project.assets.find((x) => x.id === id);
+        if (a) Object.assign(a, { credit: meta.credit, license: meta.license, source: meta.source });
+        return project;
+      }, "asset-added");
     }
     recursosChanged();
     return id;
@@ -605,10 +697,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       },
       useRecurso: async (o) => {
         const assetId = await importRecurso(o.path);
-        const tl = snapshot().timeline;
-        const r = placeRecurso(lp.project, snapshot().media, { category: o.category, assetId, playhead: o.playhead, duration: tl?.duration ?? 0, where: o.where });
-        await setProject(r.project, "chat");
-        return { clipId: r.clipId };
+        let clipId = "";
+        await updateProject((project) => {
+          const r = placeRecurso(project, snapshot().media, { category: o.category, assetId, playhead: o.playhead, duration: snapshot().timeline?.duration ?? 0, where: o.where });
+          clipId = r.clipId;
+          return r.project;
+        }, "chat");
+        return { clipId };
       },
       emit: (event) => broadcast({ type: "chat", event }),
     },

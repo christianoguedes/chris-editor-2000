@@ -19,6 +19,8 @@ import type { JobSummary } from "../../src/server/types.js";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const store = new EditorStore();
+store.onConflict = () =>
+  showMessage("O project.json foi alterado por outro programa (por exemplo, uma IA) enquanto você editava. A tela mostra a versão nova; Ctrl+Z traz a sua alteração de volta.", "warn");
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));
 
 const seek = (t: number) => {
@@ -26,14 +28,14 @@ const seek = (t: number) => {
   engine.pause();
   engine.seek(t);
 };
-/** In/out marks (I / O): renders use only this part when set. */
-const marks: { in?: number; out?: number } = {};
+/** In/out marks (I / O), saved in project.editor: renders use only this part when set. */
+const marks = (): { in?: number; out?: number } => ({ in: store.view.in, out: store.view.out });
 const timeline = new TimelineView($("timeline"), store, {
   time: () => engine.time,
   seek,
   editSubtitle: (i) => inspector.focusSubtitleText(i),
   timeline: () => engine.timeline,
-  marks: () => marks,
+  marks,
   dropRecurso: (path, category, trackId, start) => void useRecurso(store, recursosEnv, path, category as RecursoCategory, { trackId, start }),
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
@@ -60,12 +62,13 @@ const music = new MusicPanel($("musicas"), store, recursosEnv);
 function showTab(tab: string): void {
   for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
   for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
+  if (store.project) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas") });
   if (tab === "recursos") void recursos.load();
   if (tab === "musicas") music.show();
 }
 for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.onclick = () => showTab(b.dataset.tab!);
 const chat = new ChatPanel($("chat"), {
-  context: () => ({ time: engine.time, selection: store.selection, marks: { ...marks } }),
+  context: () => ({ time: engine.time, selection: store.selection, marks: marks() }),
   message: showMessage,
 });
 
@@ -73,6 +76,7 @@ const chat = new ChatPanel($("chat"), {
 function setChatOpen(open: boolean): void {
   document.body.classList.toggle("chat-open", open);
   localStorage.setItem("chrisEditor.chatOpen", open ? "1" : "0");
+  if (store.project) store.setView({ chatOpen: open });
   fit();
 }
 {
@@ -107,6 +111,9 @@ store.on((reason) => {
     case "save":
       updateSaveState();
       break;
+    case "view":
+      applyView();
+      break;
   }
   const fonts = store.snapshot?.fonts ?? [];
   if (fonts.join() !== fontsLoaded) {
@@ -114,6 +121,33 @@ store.on((reason) => {
     void loadProjectFonts(fonts).then(() => engine.setProject(store.project));
   }
 });
+
+/** Follows project.editor: on load, and when an agent (or the chat) changes it in project.json. */
+function applyView(): void {
+  const v = store.view;
+  timeline.applyView();
+  inspector.render(true);
+  if (v.playhead !== undefined && Math.abs(v.playhead - engine.time) > 0.5 / engine.fps && !engine.playing) {
+    stopShuttle();
+    engine.seek(v.playhead);
+  }
+  const hq = v.originalWhenPaused ?? true;
+  $<HTMLInputElement>("hq").checked = hq;
+  engine.hqWhenPaused = hq;
+  const tab = v.panel ?? "library";
+  if ($(tab).hidden) showTab(tab);
+  if (v.chatOpen !== undefined && v.chatOpen !== document.body.classList.contains("chat-open")) setChatOpen(v.chatOpen);
+}
+
+/** Saves the playhead in project.editor when it stops moving. */
+function savePlayhead(): void {
+  if (!store.project || engine.playing || shuttleRate) return;
+  const t = Math.round(engine.time * 1000) / 1000;
+  store.setView({ playhead: t > 0 ? t : undefined });
+}
+
+/** project.json on disk is invalid: shown until it is fixed. */
+let fileError = "";
 
 function updateHeader(): void {
   const p = store.project;
@@ -123,7 +157,7 @@ function updateHeader(): void {
   $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
-  const problems = [store.snapshot.error, store.snapshot.missing.length ? `Arquivos não encontrados: ${store.snapshot.missing.join(", ")}` : ""].filter(Boolean);
+  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? `Arquivos não encontrados: ${store.snapshot.missing.join(", ")}` : ""].filter(Boolean);
   if (problems.length) showMessage(problems.join("\n"), "error");
   else if (engine.timeline?.warnings.length) showMessage(engine.timeline.warnings.join("\n"), "warn");
   else hideMessage("auto");
@@ -159,8 +193,12 @@ engine.on("time", (t) => {
   $("time").textContent = fmtTime(t, engine.fps);
   timeline.setTime(t, engine.playing || shuttleRate !== 0);
   inspector.onTime();
+  savePlayhead();
 });
-engine.on("state", ({ playing }) => ($("play").textContent = playing ? "❚❚" : "▶"));
+engine.on("state", ({ playing }) => {
+  $("play").textContent = playing ? "❚❚" : "▶";
+  savePlayhead();
+});
 engine.on("timeline", () => ($("duration").textContent = fmtTime(engine.duration, engine.fps)));
 
 // ---------- layout ----------
@@ -180,7 +218,10 @@ $("toStart").onclick = () => seek(0);
 $("toEnd").onclick = () => seek(engine.duration);
 $("undo").onclick = () => store.undo();
 $("redo").onclick = () => store.redo();
-$<HTMLInputElement>("hq").onchange = (e) => (engine.hqWhenPaused = (e.target as HTMLInputElement).checked);
+$<HTMLInputElement>("hq").onchange = (e) => {
+  engine.hqWhenPaused = (e.target as HTMLInputElement).checked;
+  store.setView({ originalWhenPaused: engine.hqWhenPaused ? undefined : false });
+};
 for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) {
   b.onclick = () => {
     const aspect = b.dataset.aspect as "9:16" | "16:9";
@@ -264,8 +305,9 @@ function goToKeyframe(dir: -1 | 1): void {
 // ---------- shortcuts (Premiere-style; list in ui/shortcuts.ts) ----------
 
 function setMark(which: "in" | "out"): void {
-  marks[which] = engine.time;
-  if (marks.in !== undefined && marks.out !== undefined && marks.out <= marks.in) delete marks[which === "in" ? "out" : "in"];
+  const m = { ...marks(), [which]: Math.round(engine.time * 1000) / 1000 };
+  if (m.in !== undefined && m.out !== undefined && m.out <= m.in) m[which === "in" ? "out" : "in"] = undefined;
+  store.setView(m);
   timeline.render();
 }
 
@@ -285,8 +327,7 @@ window.addEventListener("keydown", (e) => {
     else if (code === "KeyD") timeline.applyDefaultDissolve();
     else if (code === "KeyC") timeline.copySelected();
     else if (code === "KeyX" && e.shiftKey) {
-      delete marks.in;
-      delete marks.out;
+      store.setView({ in: undefined, out: undefined });
       timeline.render();
     } else if (code === "KeyX") timeline.cutSelected();
     else if (code === "KeyV") timeline.paste();
@@ -315,8 +356,8 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowDown") timeline.goToEdit(1);
   else if (e.key === "Home") seek(0);
   else if (e.key === "End") seek(engine.duration);
-  else if (code === "KeyI" && e.shiftKey) marks.in !== undefined && seek(marks.in);
-  else if (code === "KeyO" && e.shiftKey) marks.out !== undefined && seek(marks.out);
+  else if (code === "KeyI" && e.shiftKey) marks().in !== undefined && seek(marks().in!);
+  else if (code === "KeyO" && e.shiftKey) marks().out !== undefined && seek(marks().out!);
   else if (code === "KeyI") setMark("in");
   else if (code === "KeyO") setMark("out");
   else if (code === "KeyV") timeline.setTool("select");
@@ -352,7 +393,8 @@ $("renderFinal").onclick = () => void startRender(false);
 async function startRender(draft: boolean): Promise<void> {
   try {
     await store.flush();
-    const range = marks.in !== undefined || marks.out !== undefined ? { start: marks.in ?? 0, end: marks.out ?? engine.duration } : undefined;
+    const m = marks();
+    const range = m.in !== undefined || m.out !== undefined ? { start: m.in ?? 0, end: m.out ?? engine.duration } : undefined;
     showJob(await api.render(draft, range));
   } catch (e) {
     showMessage((e as Error).message, "error");
@@ -414,6 +456,10 @@ connectEvents(
     else if (ev.type === "chat") chat.onEvent(ev.event);
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
     else if (ev.type === "error") showMessage(ev.message, "error");
+    else if (ev.type === "file-error") {
+      fileError = ev.message ? `O project.json no disco tem um erro; a tela continua na última versão válida.\n${ev.message}` : "";
+      updateHeader();
+    }
   },
   (on) => {
     $("status").innerHTML = `<span class="dot ${on ? "on" : ""}"></span>${on ? "conectado" : "sem conexão com o servidor"}`;
@@ -434,7 +480,8 @@ booted.catch((e: Error) => showMessage(`Não foi possível carregar o projeto: $
 window.addEventListener("beforeunload", (e) => {
   if (store.saveState === "pending" || store.saveState === "saving") {
     void store.flush();
-    e.preventDefault();
+    // Only an edit is worth the "leave page?" question, not the playhead or the zoom.
+    if (store.unsavedEdits) e.preventDefault();
   }
 });
 

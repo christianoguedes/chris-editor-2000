@@ -129,6 +129,17 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - O render final é marcado como **BT.709** (`-colorspace/-color_primaries/-color_trc bt709`), que é o que players e navegadores assumem para HD.
 - Imagens RGB (PNG/JPG) são convertidas para YUV com BT.709. Os valores YUV das fontes de vídeo passam sem alteração. Assim o preview (o navegador decodificando o proxy) e o render exibido num player mostram as mesmas cores.
 
+### O `project.json` como estado completo
+- O estado da tela que importa para a sessão (cursor, marcas I/O, seleção, zoom, ímã, aba, chat aberto) fica em `project.editor`. O `EditorStore` muda essa seção com `setView` (sem passo no desfazer; grava com 800 ms de espera, sem atrasar o salvamento de uma edição). Ao receber um projeto de fora, compara o conteúdo sem `editor`: se só o `editor` mudou, emite `"view"` e a interface segue (seek, seleção, zoom); se o conteúdo mudou, vira um passo de desfazer como antes. Desfazer não volta o cursor.
+- O cursor é gravado quando para (pausa, seek), nunca durante a reprodução.
+- Ao receber um projeto, o store compara com a **última versão conhecida do servidor** (três vias), não só com a sua: um eco que só traz campos do `editor` não descarta uma edição local ainda não salva, e dos campos do `editor` só seguem os que o outro programa mudou (um agente que regrava o cursor que leu não puxa o cursor de volta).
+- No servidor, ler o `project.json` do disco e gravá-lo passam por uma fila única (`exclusive`), e as alterações feitas pelo próprio servidor (importar, recursos, chat) usam `updateProject(fn)`, que relê o disco antes de aplicar `fn`.
+- Ecos de salvamento sem mudança de mídia não redesenham a biblioteca nem a timeline (redesenhar cancelaria um arrasto em andamento).
+- `resolveTimeline(..., { skipMissing: true })` no preview e no snapshot do servidor: um asset sem arquivo deixa só os clipes dele de fora. O render continua exigindo todos os arquivos.
+- **Ninguém apaga o trabalho de ninguém.** Cada salvamento da interface leva no cabeçalho `x-chris-base` a chave do conteúdo da versão em que a edição começou (`core/content-key.ts`). O servidor relê o disco antes de gravar; se o arquivo mudou nesse meio tempo (um agente gravou e o vigia ainda não viu), um salvamento que só muda o `editor` é juntado à versão do agente, e uma edição de conteúdo é recusada com 409 e o projeto atual. A interface então mostra a versão do agente e a sua alteração fica a um Ctrl+Z. Sem o cabeçalho (agentes usando a API), o `PUT` grava direto, como antes.
+- Se o `project.json` no disco não carrega (JSON quebrado ou inválido), o servidor manda `{type: "file-error"}` e a interface mantém a última versão válida com o aviso, até o arquivo ser corrigido (`message: null`).
+- `test/sync.test.ts` cobre os dois sentidos: a interface gravando tudo no arquivo e um "agente" reescrevendo o arquivo no disco (asset, trilha, keyframes, dissolve, chroma, legenda, estado da tela), com o preview comparado ao render.
+
 ### Servidor
 - Mantém um projeto aberto por vez. Valida cada gravação (erros com status 422 e caminhos legíveis) e recarrega sozinho se o arquivo for editado no disco por um agente. Para isso vigia a **pasta** do projeto, não o arquivo: gravações atômicas (temporário + renomear) trocam o arquivo e "cegariam" um vigia de arquivo.
 - Serve a mídia com suporte a *range*, necessário para o `<video>` posicionar em qualquer ponto. Por padrão entrega o proxy quando ele existe; `?variant=original` força o original.

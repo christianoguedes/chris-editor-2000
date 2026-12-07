@@ -245,6 +245,36 @@ export const RenderSettingsSchema = z
   })
   .describe("Final render settings.");
 
+export const EditorSelectionSchema = z.union([
+  z.object({ kind: z.literal("clip"), id: z.string() }),
+  z.object({ kind: z.literal("subtitle"), index: z.number().int().min(0) }),
+  z.object({ kind: z.literal("subtitles") }),
+  z.object({ kind: z.literal("transition"), clipId: z.string(), side: z.enum(["in", "out"]) }),
+]);
+
+export const EditorStateSchema = z
+  .object({
+    /** Playhead position (s). */
+    playhead: seconds.optional(),
+    /** In mark (I): renders from the editor start here. */
+    in: seconds.optional(),
+    /** Out mark (O): renders from the editor end here. */
+    out: seconds.optional(),
+    /** What is selected (clip, subtitle, subtitle style or a transition). */
+    selection: EditorSelectionSchema.nullable().optional(),
+    /** Timeline zoom in pixels per second. Missing = fit the whole edit. */
+    zoom: z.number().min(2).max(2000).optional(),
+    /** Magnetic snapping in the timeline. Default true. */
+    snap: z.boolean().optional(),
+    /** Show the original file's frame (4K) when paused. Default true. */
+    originalWhenPaused: z.boolean().optional(),
+    /** Tab of the left column. */
+    panel: z.enum(["library", "recursos", "musicas"]).optional(),
+    /** Chat column open. */
+    chatOpen: z.boolean().optional(),
+  })
+  .describe("Editor state (playhead, marks, selection, zoom…). Does not change the video; the UI saves and follows it.");
+
 const ProjectObject = z.object({
   $schema: z.string().optional(),
   version: z.literal(PROJECT_VERSION).default(PROJECT_VERSION),
@@ -257,6 +287,7 @@ const ProjectObject = z.object({
   clips: z.array(ClipSchema).default([]),
   subtitles: SubtitlesSchema.prefault({}),
   render: RenderSettingsSchema.prefault({}),
+  editor: EditorStateSchema.optional(),
 });
 
 export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
@@ -335,6 +366,8 @@ export type Ease = Keyframe["ease"];
 export type Subtitles = Project["subtitles"];
 export type SubtitleItem = Subtitles["items"][number];
 export type SubtitleStyle = Subtitles["style"];
+export type EditorState = NonNullable<Project["editor"]>;
+export type EditorSelection = z.output<typeof EditorSelectionSchema>;
 
 export class ProjectValidationError extends Error {
   constructor(public readonly issues: { path: string; message: string }[]) {

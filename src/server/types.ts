@@ -168,4 +168,6 @@ export type ServerEvent =
   | { type: "job"; job: JobSummary }
   | { type: "chat"; event: ChatEvent }
   | { type: "recursos" }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  /** project.json on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
+  | { type: "file-error"; message: string | null };

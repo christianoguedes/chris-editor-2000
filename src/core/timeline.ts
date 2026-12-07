@@ -73,7 +73,12 @@ export interface ResolvedTimeline {
   warnings: string[];
 }
 
-export function resolveTimeline(project: Project, sources: Map<string, SourceInfo>): ResolvedTimeline {
+/**
+ * `skipMissing`: clips whose file has no media info (missing file, still being
+ * read) are left out with a warning instead of failing. The editor uses it so
+ * one bad path does not blank the whole preview; the render does not.
+ */
+export function resolveTimeline(project: Project, sources: Map<string, SourceInfo>, opts: { skipMissing?: boolean } = {}): ResolvedTimeline {
   const { width, height } = frameSize(project);
   const warnings: string[] = [];
   const trackIndex = new Map(project.tracks.map((t, i) => [t.id, i]));
@@ -84,7 +89,11 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
   for (const clip of project.clips) {
     const asset = assets.get(clip.asset)!;
     const source = sources.get(asset.id);
-    if (!source) throw new Error(`no media info for asset "${asset.id}"`);
+    if (!source) {
+      if (!opts.skipMissing) throw new Error(`no media info for asset "${asset.id}"`);
+      warnings.push(`clip "${clip.id}": file of "${asset.id}" not available — left out`);
+      continue;
+    }
     const track = tracks.get(clip.track)!;
 
     let duration = clipDuration(clip, source.kind === "image" ? undefined : source.duration);

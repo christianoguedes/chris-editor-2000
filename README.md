@@ -176,7 +176,7 @@ O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Peça edições e
 - O preview usa os **proxies 480p**. Enquanto um proxy não fica pronto, o preview usa o arquivo original. O progresso aparece no canto superior direito.
 - **Original ao pausar:** com o vídeo parado, o editor carrega o quadro do arquivo original para você conferir foco e detalhes. Vídeos que o navegador não consegue tocar (por exemplo, HEVC sem suporte de hardware) continuam no proxy.
 - **Rascunho** e **Render** rodam no servidor. Ao terminar, aparece um link "abrir vídeo".
-- Se você (ou um agente) editar o `project.json` em outro programa, a interface atualiza sozinha. Dá para combinar: o agente monta a edição e você ajusta na interface, ou o contrário.
+- **O `project.json` é tudo.** Cada mudança é gravada nele na hora, inclusive o estado da tela (cursor, marcas I/O, seleção, zoom, ímã, aba aberta) na seção `editor`. Se você (ou uma IA) editar o `project.json` em outro programa, a interface atualiza sozinha: timeline, preview, inspetor, cursor e seleção. Um caminho de arquivo errado só tira aquele clipe do preview; um JSON inválido deixa a tela na última versão válida, com um aviso, até ser corrigido. Dá para combinar: o agente monta a edição e você ajusta na interface, ou o contrário.
 - Use o **Chrome** ou o **Edge**.
 
 ## Documentação

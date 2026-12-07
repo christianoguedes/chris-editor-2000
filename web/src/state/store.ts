@@ -9,32 +9,36 @@
  *   different project (an agent edited project.json) replaces ours and can
  *   be undone like any other step. Echoes of our own earlier saves can
  *   arrive after newer local edits, so the last saves sent are remembered.
+ * - `project.editor` (playhead, marks, selection, zoom…) is saved too, so an
+ *   agent reading project.json sees what the person sees, and an agent
+ *   writing it moves the editor. It is not part of undo: `setView` changes it
+ *   without a history step, and a change that only touches it emits "view".
  */
-import { parseProject, type Project } from "../../../src/schema/project.js";
+import { parseProject, type EditorSelection, type EditorState, type Project } from "../../../src/schema/project.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
-import { api } from "../api.js";
+import { api, type SaveConflict } from "../api.js";
+import { contentJson as content, contentKey, stableJson } from "../../../src/core/content-key.js";
 
-export type Selection =
-  | { kind: "clip"; id: string }
-  | { kind: "subtitle"; index: number }
-  | { kind: "subtitles" }
-  | { kind: "transition"; clipId: string; side: "in" | "out" }
-  | null;
+export { stableJson };
+
+export type Selection = EditorSelection | null;
 
 export type SaveState = "saved" | "pending" | "saving" | "error";
 
-type Reason = "project" | "transient" | "selection" | "save" | "media";
+type Reason = "project" | "transient" | "selection" | "save" | "media" | "view";
 type Listener = (reason: Reason) => void;
 
 const HISTORY_LIMIT = 200;
 
-/** JSON with sorted keys: key order must not make two equal projects look different. */
-export function stableJson(v: unknown): string {
-  return JSON.stringify(v, (_k, val) =>
-    val && typeof val === "object" && !Array.isArray(val)
-      ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : val,
-  );
+/** What of a snapshot, besides the project, the views draw. */
+function mediaKey(s: ProjectSnapshot): string {
+  return stableJson([s.media, s.missing, s.error, s.timeline?.warnings]);
+}
+
+/** Drops undefined keys so equal states compare equal. */
+function cleanView(v: EditorState): EditorState | undefined {
+  const out = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined)) as EditorState;
+  return Object.keys(out).length ? out : undefined;
 }
 
 export class EditorStore {
@@ -43,12 +47,21 @@ export class EditorStore {
   selection: Selection = null;
   saveState: SaveState = "saved";
   saveError = "";
+  /** Called when a save lost to a newer project.json written by someone else. */
+  onConflict?: () => void;
+  /** An edit (not only the editor state) is waiting to be saved. */
+  unsavedEdits = false;
 
   private past: Project[] = [];
   private future: Project[] = [];
   private transientBase: Project | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private lastSaved = "";
+  private saving: Promise<void> = Promise.resolve();
+  /** Counts projects adopted from the server (external edits). */
+  private received = 0;
+  /** Content key of the version the server has, as far as we know: sent with each save. */
+  private base = "";
   /** Recent projects we sent to the server: their echoes may arrive after newer local edits. */
   private sent: string[] = [];
   private listeners = new Set<Listener>();
@@ -71,6 +84,20 @@ export class EditorStore {
   get media(): ProjectSnapshot["media"] {
     return this.snapshot.media;
   }
+  /** Editor state saved in project.json (playhead, marks, selection, zoom…). */
+  get view(): EditorState {
+    return this.project?.editor ?? {};
+  }
+
+  /** Changes the editor state: saved, but not an undo step. */
+  setView(patch: Partial<EditorState>): void {
+    const next = cleanView({ ...this.view, ...patch });
+    if (stableJson(next ?? null) === stableJson(this.project.editor ?? null)) return;
+    this.project = { ...this.project, editor: next };
+    if (this.transientBase) this.transientBase = { ...this.transientBase, editor: next };
+    this.scheduleSave(800);
+  }
+
   get dragging(): boolean {
     return this.transientBase !== null;
   }
@@ -79,24 +106,53 @@ export class EditorStore {
   receive(s: ProjectSnapshot & { fonts?: string[] }): void {
     const first = !this.snapshot;
     const incoming = stableJson(s.project);
+    const mediaChanged = !first && mediaKey(s) !== mediaKey(this.snapshot);
     this.snapshot = s;
     if (first) {
       this.project = s.project;
       this.lastSaved = incoming;
+      this.base = contentKey(s.project);
+      this.selection = s.project.editor?.selection ?? null;
+      this.fixSelection();
       this.emit("project");
+      this.emit("view");
       return;
     }
     if (incoming === stableJson(this.project) || incoming === this.lastSaved || this.sent.includes(incoming) || this.dragging) {
       // Our own save coming back (or a media/proxy update): keep local state.
-      this.emit("media");
+      // Re-render only if the media changed: a re-render would cancel a drag.
+      if (mediaChanged) this.emit("media");
       return;
     }
-    this.past.push(this.project);
-    this.future = [];
-    this.project = s.project;
+    // Editor fields: follow only those the other program changed since the
+    // last version we know of. An agent that writes back the playhead it read
+    // must not move the playhead the person has moved since.
+    const knownProject = JSON.parse(this.lastSaved) as Project;
+    const known: EditorState = knownProject.editor ?? {};
+    const theirs: EditorState = s.project.editor ?? {};
+    const merged: Record<string, unknown> = { ...this.view };
+    for (const k of new Set([...Object.keys(known), ...Object.keys(theirs)]) as Set<keyof EditorState>)
+      if (stableJson(known[k] ?? null) !== stableJson(theirs[k] ?? null)) merged[k] = theirs[k];
+    const editor = cleanView(merged as EditorState);
     this.lastSaved = incoming;
+    this.base = contentKey(s.project);
+    this.received++;
+    const viewChanged = stableJson(editor ?? null) !== stableJson(this.project.editor ?? null);
+    // Content: compared with the last version we know the server had, so an
+    // echo that only carries editor fields does not drop a pending local edit.
+    const contentChanged = content(s.project) !== content(knownProject) && content(s.project) !== content(this.project);
+    if (contentChanged) {
+      this.past.push(this.project);
+      if (this.past.length > HISTORY_LIMIT) this.past.shift();
+      this.future = [];
+    }
+    this.project = { ...(contentChanged ? s.project : this.project), editor };
+    if (viewChanged) this.selection = editor?.selection ?? null;
+    // Our view differs from the file's: save it (no-op if they are the same).
+    if (stableJson(editor ?? null) !== stableJson(theirs)) this.scheduleSave(800);
     this.fixSelection();
-    this.emit("project");
+    if (contentChanged) this.emit("project");
+    if (viewChanged) this.emit("view");
   }
 
   /** Commits a finished edit. Returns false (and keeps the old project) if it is invalid. */
@@ -146,7 +202,7 @@ export class EditorStore {
     const prev = this.past.pop();
     if (!prev) return;
     this.future.push(this.project);
-    this.project = prev;
+    this.project = { ...prev, editor: this.project.editor };
     this.fixSelection();
     this.scheduleSave();
     this.emit("project");
@@ -156,7 +212,7 @@ export class EditorStore {
     const next = this.future.pop();
     if (!next) return;
     this.past.push(this.project);
-    this.project = next;
+    this.project = { ...next, editor: this.project.editor };
     this.fixSelection();
     this.scheduleSave();
     this.emit("project");
@@ -164,6 +220,7 @@ export class EditorStore {
 
   select(sel: Selection): void {
     this.selection = sel;
+    this.setView({ selection: sel ?? undefined });
     this.emit("selection");
   }
 
@@ -172,7 +229,7 @@ export class EditorStore {
     if (this.saveState === "pending") {
       clearTimeout(this.saveTimer);
       await this.save();
-    }
+    } else await this.saving;
   }
 
   private validate(p: Project): Project | null {
@@ -194,33 +251,69 @@ export class EditorStore {
       const c = this.project.clips.find((c) => c.id === s.clipId);
       if (!c || !(s.side === "in" ? c.transitionIn : c.transitionOut)) this.selection = null;
     }
+    if (!this.selection && this.project.editor?.selection) this.project = { ...this.project, editor: cleanView({ ...this.project.editor, selection: undefined }) };
   }
 
-  private scheduleSave(): void {
+  private scheduleSave(delay = 400): void {
+    if (delay <= 400) this.unsavedEdits = true;
+    const wasPending = this.saveState === "pending";
     this.saveState = "pending";
     this.emit("save");
+    // A view change must not postpone a pending edit's save.
+    if (wasPending && delay > 400) return;
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => void this.save(), 400);
+    this.saveTimer = setTimeout(() => void this.save(), delay);
   }
 
-  private async save(): Promise<void> {
+  /** Saves run one after the other, each with the base the previous one left. */
+  private save(): Promise<void> {
+    this.saving = this.saving.then(() => this.doSave());
+    return this.saving;
+  }
+
+  private async doSave(): Promise<void> {
+    if (this.saveState !== "pending") return;
+    clearTimeout(this.saveTimer);
+    const gen = this.received;
     const body = this.project;
     const json = stableJson(body);
+    const edits = this.unsavedEdits;
+    this.unsavedEdits = false;
     this.sent.push(json);
     if (this.sent.length > 20) this.sent.shift();
     this.saveState = "saving";
     this.emit("save");
     try {
-      const snap = await api.saveProject(body);
-      this.lastSaved = json;
-      this.snapshot = { ...snap, fonts: this.snapshot.fonts };
+      const snap = await api.saveProject(body, this.base);
+      if (gen !== this.received) {
+        // A newer project arrived over the WebSocket meanwhile: it already counts.
+      } else if (content(snap.project) !== content(body)) {
+        // The server kept a newer project.json (an agent) and took only our editor state.
+        this.receive({ ...snap, fonts: this.snapshot.fonts });
+      } else {
+        this.lastSaved = json;
+        this.base = contentKey(snap.project);
+        const mediaChanged = mediaKey(snap) !== mediaKey(this.snapshot);
+        this.snapshot = { ...snap, fonts: this.snapshot.fonts };
+        if (mediaChanged) this.emit("media");
+      }
       // Another edit may have happened while saving.
       this.saveState = stableJson(this.project) === json ? "saved" : "pending";
       if (this.saveState === "pending") this.scheduleSave();
-      this.emit("media");
     } catch (e) {
+      const conflict = (e as SaveConflict).conflict;
+      if (conflict) {
+        // project.json changed on disk (an agent) while we were editing: theirs
+        // wins, ours stays one Ctrl+Z away.
+        this.saveState = "saved";
+        this.receive(conflict);
+        this.onConflict?.();
+        this.emit("save");
+        return;
+      }
       this.saveState = "error";
       this.saveError = (e as Error).message;
+      this.unsavedEdits ||= edits;
     }
     this.emit("save");
   }

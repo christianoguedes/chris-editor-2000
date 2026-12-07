@@ -128,6 +128,7 @@ export class TimelineView {
     const anchor = anchorX ?? this.scroll.clientWidth / 2;
     const tAtAnchor = (this.scroll.scrollLeft + anchor) / this.pps;
     this.pps = Math.min(2000, Math.max(2, this.pps * factor));
+    this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
     this.render();
     this.scroll.scrollLeft = tAtAnchor * this.pps - anchor;
   }
@@ -278,6 +279,7 @@ export class TimelineView {
   }
   zoomFit(): void {
     this.pps = 0;
+    this.store.setView({ zoom: undefined });
     this.render();
   }
 
@@ -288,8 +290,17 @@ export class TimelineView {
     if (this.store.apply(project)) this.store.select({ kind: "clip", id: newId });
   }
 
+  /** Zoom and snapping from project.editor (loaded, or changed by an agent). */
+  applyView(): void {
+    const v = this.store.view;
+    this.pps = v.zoom ?? 0;
+    this.magnet = v.snap ?? true;
+    this.render();
+  }
+
   toggleMagnet(): void {
     this.magnet = !this.magnet;
+    this.store.setView({ snap: this.magnet ? undefined : false });
     this.updateToolbar();
   }
 

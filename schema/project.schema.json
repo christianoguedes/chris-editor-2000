@@ -642,6 +642,127 @@
         }
       },
       "description": "Final render settings."
+    },
+    "editor": {
+      "type": "object",
+      "properties": {
+        "playhead": {
+          "type": "number",
+          "minimum": 0
+        },
+        "in": {
+          "type": "number",
+          "minimum": 0
+        },
+        "out": {
+          "type": "number",
+          "minimum": 0
+        },
+        "selection": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "clip"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "subtitle"
+                    },
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "subtitles"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "transition"
+                    },
+                    "clipId": {
+                      "type": "string"
+                    },
+                    "side": {
+                      "type": "string",
+                      "enum": [
+                        "in",
+                        "out"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "clipId",
+                    "side"
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zoom": {
+          "type": "number",
+          "minimum": 2,
+          "maximum": 2000
+        },
+        "snap": {
+          "type": "boolean"
+        },
+        "originalWhenPaused": {
+          "type": "boolean"
+        },
+        "panel": {
+          "type": "string",
+          "enum": [
+            "library",
+            "recursos",
+            "musicas"
+          ]
+        },
+        "chatOpen": {
+          "type": "boolean"
+        }
+      },
+      "description": "Editor state (playhead, marks, selection, zoom…). Does not change the video; the UI saves and follows it."
     }
   }
 }

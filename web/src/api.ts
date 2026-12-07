@@ -12,29 +12,37 @@ import type {
   ServerEvent,
 } from "../../src/server/types.js";
 
+/** Thrown by saveProject when project.json changed on disk since `base`: carries the current snapshot. */
+export interface SaveConflict extends Error {
+  conflict?: ProjectSnapshot & { fonts?: string[] };
+}
+
 export interface ApiError {
   error: string;
   issues?: { path: string; message: string }[];
 }
 
-async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+async function req<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const r = await fetch(url, {
     method,
-    headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+    headers: body !== undefined ? { "content-type": "application/json", ...headers } : headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
     const e = data as ApiError;
     const msg = e.issues?.length ? e.issues.map((i) => `${i.path}: ${i.message}`).join("\n") : e.error;
-    throw new Error(msg || `HTTP ${r.status}`);
+    const err: SaveConflict = new Error(msg || `HTTP ${r.status}`);
+    if (r.status === 409) err.conflict = (data as { details?: SaveConflict["conflict"] }).details;
+    throw err;
   }
   return data as T;
 }
 
 export const api = {
   project: () => req<ProjectSnapshot & { fonts: string[] }>("GET", "/api/project"),
-  saveProject: (p: ProjectInput) => req<ProjectSnapshot>("PUT", "/api/project", p),
+  /** `base`: content key of the version this edit started from (see core/content-key.ts). */
+  saveProject: (p: ProjectInput, base?: string) => req<ProjectSnapshot>("PUT", "/api/project", p, base ? { "x-chris-base": base } : {}),
   render: (draft: boolean, range?: { start: number; end: number }) => req<JobSummary>("POST", "/api/render", { draft, range }),
   jobs: () => req<JobSummary[]>("GET", "/api/jobs"),
   cancel: (id: string) => req<{ canceled: boolean }>("POST", `/api/jobs/${id}/cancel`),
