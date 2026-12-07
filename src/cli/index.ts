@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+/**
+ * chris-editor — command line for people and AI agents.
+ * Run `chris-editor help` for the list of commands.
+ */
+import { readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { ProbeCache, probe } from "../core/probe.js";
+import { assetIdFor, loadProject, portablePath, probeAssets, saveProject } from "../core/project-io.js";
+import { ensureProxy } from "../core/proxy.js";
+import { parseSrt } from "../core/srt.js";
+import { ProjectValidationError, projectJsonSchema, type ProjectInput } from "../schema/project.js";
+import { commandLine, prepareRender, render } from "../render/render.js";
+import { resolveTimeline } from "../core/timeline.js";
+
+const HELP = `chris-editor — motor de edição (fase 1: núcleo + render)
+
+Uso: chris-editor <comando> [opções]
+
+  init <project.json> [--aspect 9:16|16:9] [--fps 30] [--name "..."]
+        Cria um projeto vazio com 3 trilhas (v1 base, v2 meio, v3 topo).
+  import <project.json> <arquivos...>
+        Adiciona arquivos como assets (id gerado pelo nome do arquivo).
+  srt <project.json> <legenda.srt>
+        Importa as legendas de um .srt para o projeto (substitui as atuais).
+  validate <project.json>
+        Valida o projeto e mostra duração, clipes e avisos.
+  probe <arquivo>
+        Mostra as informações de mídia de um arquivo (JSON).
+  proxy <project.json>
+        Gera os proxies de preview (480p) de todos os vídeos do projeto.
+  render <project.json> [-o saida.mp4] [--draft] [--keep-temp]
+        Renderiza. --draft usa os proxies em ~480p (rápido, para conferência).
+  plan <project.json> [--draft]
+        Mostra o comando ffmpeg e o grafo de filtros sem renderizar.
+  serve <project.json> [--port 4800] [--host 127.0.0.1]
+        Sobe o servidor local (API HTTP + WebSocket) com o projeto carregado.
+  schema [--out arquivo.json]
+        Imprime o JSON Schema do project.json.
+
+Variáveis: CHRIS_FFMPEG / CHRIS_FFPROBE = caminho do ffmpeg/ffprobe.
+`;
+
+function fail(msg: string): never {
+  console.error(msg);
+  process.exit(1);
+}
+
+function bar(f: number, stage: string): void {
+  const w = 30;
+  const n = Math.round(f * w);
+  process.stderr.write(`\r${stage.padEnd(8)} [${"#".repeat(n)}${".".repeat(w - n)}] ${(f * 100).toFixed(0).padStart(3)}%`);
+}
+
+async function main(argv: string[]): Promise<void> {
+  const [cmd, ...rest] = argv;
+  const { values: o, positionals: pos } = parseArgs({
+    args: rest,
+    allowPositionals: true,
+    options: {
+      aspect: { type: "string" },
+      fps: { type: "string" },
+      name: { type: "string" },
+      output: { type: "string", short: "o" },
+      out: { type: "string" },
+      draft: { type: "boolean" },
+      "keep-temp": { type: "boolean" },
+      port: { type: "string" },
+      host: { type: "string" },
+      json: { type: "boolean" },
+    },
+  });
+
+  const need = (i: number, what: string) => pos[i] ?? fail(`faltou ${what}. Veja: chris-editor help`);
+
+  switch (cmd) {
+    case undefined:
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(HELP);
+      return;
+
+    case "schema": {
+      const text = JSON.stringify(projectJsonSchema(), null, 2) + "\n";
+      if (o.out) await writeFile(o.out, text);
+      else process.stdout.write(text);
+      return;
+    }
+
+    case "init": {
+      const file = need(0, "o caminho do project.json");
+      if (existsSync(file)) fail(`${file} já existe`);
+      const aspect = (o.aspect ?? "9:16") as "9:16" | "16:9";
+      if (aspect !== "9:16" && aspect !== "16:9") fail("--aspect deve ser 9:16 ou 16:9");
+      const project: ProjectInput = {
+        $schema: "https://raw.githubusercontent.com/christianoguedes/chris-editor-2000/main/schema/project.schema.json",
+        name: o.name ?? path.basename(path.dirname(path.resolve(file))),
+        format: { aspect, fps: o.fps ? Number(o.fps) : 30 },
+        tracks: [
+          { id: "v1", name: "Base" },
+          { id: "v2", name: "Meio" },
+          { id: "v3", name: "Topo" },
+        ],
+      };
+      await saveProject(file, project);
+      console.log(`criado ${file}`);
+      return;
+    }
+
+    case "import": {
+      const file = need(0, "o project.json");
+      const files = pos.slice(1);
+      if (!files.length) fail("informe ao menos um arquivo");
+      const lp = await loadProject(file);
+      const taken = new Set(lp.project.assets.map((a) => a.id));
+      for (const f of files) {
+        const info = await probe(f);
+        const id = assetIdFor(f, taken);
+        taken.add(id);
+        lp.project.assets.push({ id, type: info.kind, path: portablePath(lp.dir, f) });
+        console.log(
+          `+ ${id}  (${info.kind}${info.kind !== "audio" ? ` ${info.width}x${info.height}` : ""}${info.duration ? ` ${info.duration.toFixed(2)}s` : ""})`,
+        );
+      }
+      await saveProject(file, lp.project);
+      return;
+    }
+
+    case "srt": {
+      const file = need(0, "o project.json");
+      const srt = need(1, "o arquivo .srt");
+      const lp = await loadProject(file);
+      const items = parseSrt(await readFile(srt, "utf8"));
+      lp.project.subtitles.items = items;
+      lp.project.subtitles.source = portablePath(lp.dir, srt);
+      await saveProject(file, lp.project);
+      console.log(`${items.length} legendas importadas`);
+      return;
+    }
+
+    case "probe": {
+      console.log(JSON.stringify(await probe(need(0, "o arquivo")), null, 2));
+      return;
+    }
+
+    case "validate": {
+      const lp = await loadProject(need(0, "o project.json"));
+      const media = await probeAssets(lp);
+      const tl = resolveTimeline(lp.project, media);
+      if (o.json) {
+        console.log(JSON.stringify({ ok: true, duration: tl.duration, width: tl.width, height: tl.height, clips: tl.clips.length, warnings: tl.warnings }, null, 2));
+        return;
+      }
+      console.log(`ok — ${tl.width}x${tl.height} @ ${tl.fps}fps, ${tl.duration.toFixed(2)}s, ${tl.clips.length} clipes, ${lp.project.subtitles.items.length} legendas`);
+      for (const [id, m] of media) if (m.hdr) console.log(`aviso: "${id}" é HDR — cores podem diferir no preview`);
+      for (const w of tl.warnings) console.log(`aviso: ${w}`);
+      return;
+    }
+
+    case "proxy": {
+      const lp = await loadProject(need(0, "o project.json"));
+      const media = await probeAssets(lp);
+      for (const [id, info] of media) {
+        if (info.kind !== "video") continue;
+        const out = await ensureProxy(lp.dir, info, (p) => bar(p, id.slice(0, 8)));
+        process.stderr.write("\n");
+        console.log(`${id} → ${path.relative(process.cwd(), out!)}`);
+      }
+      return;
+    }
+
+    case "plan": {
+      const lp = await loadProject(need(0, "o project.json"));
+      const { plan, workDir } = await prepareRender(lp, { draft: o.draft });
+      console.log(`# executar a partir de: ${workDir}\n# (graph.txt e subs.ass são gravados lá pelo render)\n`);
+      console.log(commandLine(plan));
+      console.log("\n# graph.txt\n" + plan.filterGraph);
+      if (plan.ass) console.log("# subs.ass\n" + plan.ass);
+      for (const w of plan.warnings) console.log(`aviso: ${w}`);
+      return;
+    }
+
+    case "render": {
+      const lp = await loadProject(need(0, "o project.json"));
+      const t0 = Date.now();
+      const r = await render(lp, {
+        output: o.output,
+        draft: o.draft,
+        keepTemp: o["keep-temp"],
+        probeCache: new ProbeCache(),
+        onProgress: (p, stage) => bar(p, stage),
+      });
+      process.stderr.write("\n");
+      for (const w of r.warnings) console.log(`aviso: ${w}`);
+      console.log(`✔ ${r.output}  (${r.width}x${r.height}, ${r.duration.toFixed(2)}s, em ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+      return;
+    }
+
+    case "serve": {
+      const { startServer } = await import("../server/server.js");
+      const file = need(0, "o project.json");
+      await startServer({ projectFile: file, port: Number(o.port ?? 4800), host: o.host ?? "127.0.0.1" });
+      return;
+    }
+
+    default:
+      fail(`comando desconhecido "${cmd}". Veja: chris-editor help`);
+  }
+}
+
+main(process.argv.slice(2)).catch((e: unknown) => {
+  if (e instanceof ProjectValidationError) fail(e.message);
+  fail(`erro: ${(e as Error).message}`);
+});

@@ -1,0 +1,171 @@
+# Formato do projeto (`project.json`)
+
+Este é o manual do arquivo que descreve uma edição. Ele foi escrito para ser seguido tanto por pessoas quanto por **agentes de IA**. O esquema formal está em [`schema/project.schema.json`](../schema/project.schema.json) (gerado com `chris-editor schema`).
+
+## Regras gerais
+
+- **Tempos em segundos**, com casas decimais (`12.4`).
+- **Posições em pixels do quadro final**: 1080×1920 no 9:16, 1920×1080 no 16:9. Vale para qualquer resolução de origem ou de proxy.
+- **Caminhos** de arquivos são relativos à pasta do `project.json`, ou absolutos. Use `/` mesmo no Windows; `\` também funciona.
+- **Ids** usam letras, números, `_`, `-` e `.`, e precisam ser únicos dentro da sua lista.
+- Os campos omitidos recebem valores padrão. Rode `chris-editor validate` para conferir: os erros vêm com o caminho exato, por exemplo `clips.2.out: "out" must be greater than "in"`.
+
+## Estrutura
+
+```jsonc
+{
+  "name": "Entrevista reitor",
+  "format": { "aspect": "9:16", "fps": 30, "background": "#000000" },
+  "duration": 30,          // opcional: padrão = fim do último clipe ou legenda
+  "assets": [ ... ],       // arquivos usados
+  "tracks": [ ... ],       // camadas, de baixo para cima
+  "clips": [ ... ],        // pedaços dos assets colocados na timeline
+  "subtitles": { ... },    // legendas
+  "render": { ... }        // configurações do render final
+}
+```
+
+### `format`
+
+| Campo | Padrão | Observação |
+|---|---|---|
+| `aspect` | `"9:16"` | `"9:16"` ou `"16:9"` |
+| `width` / `height` | 1080×1920 ou 1920×1080 | só se quiser outra resolução |
+| `fps` | `30` | |
+| `background` | `"#000000"` | cor onde nenhum clipe cobre o quadro |
+
+### `assets`
+
+```json
+{ "id": "entrevista", "type": "video", "path": "media/entrevista.mp4" }
+```
+
+`type`: `"video"`, `"image"` (PNG/JPG; a transparência do PNG é respeitada) ou `"audio"`.
+
+### `tracks`: camadas
+
+```json
+[
+  { "id": "v1", "name": "Base" },
+  { "id": "v2", "name": "B-roll e transições" },
+  { "id": "v3", "name": "Logo" }
+]
+```
+
+**A ordem define o empilhamento: a última trilha da lista fica por cima de todas.** Cada trilha aceita `hidden: true` (não desenha), `muted: true` (sem áudio) e `locked` (usado pela UI).
+
+### `clips`
+
+```jsonc
+{
+  "id": "c1",
+  "asset": "entrevista",     // qual arquivo
+  "track": "v1",             // em qual camada
+  "start": 0,                // quando aparece na timeline (s)
+  "in": 12.4,                // de onde começa dentro do arquivo (s), padrão 0
+  "out": 18.9,               // onde termina dentro do arquivo (s)
+  // ou "duration": 6.5      // alternativa a "out"; obrigatório para imagens
+  "transform": { ... },
+  "chromaKey": { ... },      // opcional
+  "audio": { "volume": 1, "muted": false }
+}
+```
+
+- O clipe ocupa a timeline de `start` até `start + (out - in)`.
+- Sem `out` nem `duration`, um vídeo vai até o fim do arquivo.
+- Vários clipes podem usar o mesmo asset, por exemplo vários cortes do mesmo vídeo bruto.
+- Pedir mais tempo do que o arquivo tem gera um aviso, e o clipe é encurtado.
+
+### `transform`: posição e tamanho
+
+| Campo | Padrão | Significado |
+|---|---|---|
+| `fit` | `"contain"` | como o clipe é encaixado no quadro **antes** do zoom (ver abaixo) |
+| `scale` | `1` | zoom: `1.5` = 150% |
+| `x`, `y` | centro do quadro | **centro** do clipe, em px do quadro final |
+| `rotation` | `0` | graus, sentido horário |
+| `opacity` | `1` | de 0 a 1 |
+
+Valores de `fit`:
+- `contain`: o vídeo inteiro aparece dentro do quadro. Um vídeo horizontal num quadro 9:16 fica com faixas pretas em cima e embaixo.
+- `cover`: preenche o quadro todo, cortando o excesso.
+- `fill`: estica até o tamanho do quadro, distorcendo a imagem.
+- `none`: tamanho nativo em pixels. É o ideal para **logos e PNGs**.
+
+Exemplos:
+```jsonc
+// "Ampliar" o vídeo em 150% e mostrar a parte da esquerda
+{ "scale": 1.5, "x": 700 }
+// Vídeo horizontal preenchendo um quadro vertical
+{ "fit": "cover" }
+// Logo em tamanho nativo a 80%, no canto superior direito de um 1080x1920
+{ "fit": "none", "scale": 0.8, "x": 900, "y": 150 }
+```
+
+### `chromaKey`
+
+```json
+{ "color": "green", "similarity": 0.15, "blend": 0.08 }
+```
+
+| Campo | Padrão | Significado |
+|---|---|---|
+| `color` | `"green"` | `"green"` (#00FF00), `"blue"` (#0000FF), `"magenta"` (#FF00FF) ou qualquer `"#RRGGBB"` |
+| `similarity` | `0.15` | o quanto uma cor pode diferir da cor-chave e ainda ser removida (0.01–1). Aumente se sobrar fundo, diminua se o recorte comer o objeto |
+| `blend` | `0.08` | suavidade da borda (0–1) |
+| `enabled` | `true` | desliga sem perder os ajustes |
+
+Na prática, uma **transição em chroma key** é só um clipe numa trilha acima, com `chromaKey`, posicionado sobre o ponto de corte:
+
+```json
+{ "id": "t1", "asset": "transicao", "track": "v2", "start": 5.6, "out": 0.8, "chromaKey": { "color": "green" } }
+```
+
+### `subtitles`
+
+```jsonc
+{
+  "source": "media/legenda.srt",   // informativo; importe com `chris-editor srt`
+  "hidden": false,
+  "style": {
+    "fontFamily": "Inter", "fontSize": 64, "bold": true, "italic": false,
+    "color": "#FFFFFF", "outlineColor": "#000000", "outlineWidth": 4,
+    "backgroundColor": "#000000",  // opcional: caixa atrás do texto
+    "backgroundOpacity": 0.6,
+    "x": 540,          // padrão: centro
+    "y": 1536,         // padrão: 80% da altura. É a BASE (parte de baixo) do bloco de texto
+    "maxWidth": 918,   // padrão: 85% da largura; acima disso o texto quebra a linha
+    "align": "center"  // center | left | right
+  },
+  "items": [
+    { "id": "s1", "start": 0.5, "end": 2.5, "text": "Primeira linha\nsegunda linha" },
+    { "id": "s2", "start": 3.0, "end": 5.0, "text": "Esta aparece mais alto", "y": 1200 }
+  ]
+}
+```
+
+- Os tempos das legendas estão no **tempo da timeline**, ou seja, do vídeo editado.
+- Cada item pode sobrescrever `x`/`y`.
+- `x` é o centro do texto com `align: center`, a borda esquerda com `left` e a borda direita com `right`.
+- **Fontes:** coloque arquivos `.ttf`/`.otf` numa pasta `fonts/` ao lado do `project.json`, e o render passa a usá-los. Sem isso, o render usa as fontes instaladas no sistema.
+
+### `render`
+
+| Campo | Padrão | |
+|---|---|---|
+| `output` | `"out/render.mp4"` | relativo ao projeto |
+| `videoCodec` | `"h264"` | ou `"prores"` (use extensão `.mov`) |
+| `crf` | `17` | qualidade do H.264 (menor = melhor) |
+| `preset` | `"medium"` | velocidade do x264 |
+| `audioBitrate` | `"192k"` | |
+
+## Exemplo completo
+
+Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois cortes do mesmo vídeo bruto (o segundo com zoom), um b-roll horizontal girado sobre o vídeo vertical, uma transição em chroma key verde no corte, uma logo PNG transparente e legendas SRT.
+
+## Para agentes de IA
+
+1. Crie o projeto com `chris-editor init`, depois `import` os arquivos e `srt` a legenda. Ou escreva o JSON direto, seguindo este manual.
+2. Rode `chris-editor validate project.json --json` e corrija os erros pelos caminhos indicados.
+3. Rode `chris-editor render project.json --draft` para conferir rápido. É possível extrair quadros do rascunho com ffmpeg para checar visualmente.
+4. Com o servidor rodando (`chris-editor serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.

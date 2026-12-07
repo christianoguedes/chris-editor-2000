@@ -1,0 +1,439 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "default": 1,
+      "type": "number",
+      "const": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "format": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "aspect": {
+          "default": "9:16",
+          "type": "string",
+          "enum": [
+            "9:16",
+            "16:9"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 8192
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 8192
+        },
+        "fps": {
+          "default": 30,
+          "type": "number",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "background": {
+          "default": "#000000",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        }
+      },
+      "description": "Output format of the edit."
+    },
+    "duration": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "assets": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "video",
+              "image",
+              "audio"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "path"
+        ],
+        "description": "A media file used by the edit. Clips reference assets by id."
+      }
+    },
+    "tracks": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hidden": {
+            "default": false,
+            "type": "boolean"
+          },
+          "muted": {
+            "default": false,
+            "type": "boolean"
+          },
+          "locked": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "description": "A layer. Tracks later in the `tracks` array are drawn ON TOP of earlier ones."
+      }
+    },
+    "clips": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "asset": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$",
+            "description": "id of the asset this clip plays"
+          },
+          "track": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$",
+            "description": "id of the track (layer) this clip sits on"
+          },
+          "start": {
+            "type": "number",
+            "minimum": 0
+          },
+          "in": {
+            "default": 0,
+            "type": "number",
+            "minimum": 0
+          },
+          "out": {
+            "type": "number",
+            "minimum": 0
+          },
+          "duration": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "transform": {
+            "default": {},
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "fit": {
+                "default": "contain",
+                "type": "string",
+                "enum": [
+                  "contain",
+                  "cover",
+                  "fill",
+                  "none"
+                ]
+              },
+              "scale": {
+                "default": 1,
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 50
+              },
+              "rotation": {
+                "default": 0,
+                "type": "number"
+              },
+              "opacity": {
+                "default": 1,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "description": "Position/size of the clip in the output frame."
+          },
+          "chromaKey": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "default": true,
+                "type": "boolean"
+              },
+              "color": {
+                "default": "green",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "green",
+                      "blue",
+                      "magenta"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^#[0-9A-Fa-f]{6}$"
+                  }
+                ]
+              },
+              "similarity": {
+                "default": 0.15,
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 1
+              },
+              "blend": {
+                "default": 0.08,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "description": "Removes a solid background color (green screen) from a clip."
+          },
+          "audio": {
+            "default": {},
+            "type": "object",
+            "properties": {
+              "volume": {
+                "default": 1,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4
+              },
+              "muted": {
+                "default": false,
+                "type": "boolean"
+              }
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "track",
+          "start"
+        ],
+        "description": "A piece of an asset placed on a track at a point in time."
+      }
+    },
+    "subtitles": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "hidden": {
+          "default": false,
+          "type": "boolean"
+        },
+        "style": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "fontFamily": {
+              "default": "Inter",
+              "type": "string"
+            },
+            "fontSize": {
+              "default": 64,
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "bold": {
+              "default": true,
+              "type": "boolean"
+            },
+            "italic": {
+              "default": false,
+              "type": "boolean"
+            },
+            "color": {
+              "default": "#FFFFFF",
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "outlineColor": {
+              "default": "#000000",
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "outlineWidth": {
+              "default": 4,
+              "type": "number",
+              "minimum": 0
+            },
+            "backgroundColor": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "backgroundOpacity": {
+              "default": 0.6,
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "maxWidth": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "align": {
+              "default": "center",
+              "type": "string",
+              "enum": [
+                "left",
+                "center",
+                "right"
+              ]
+            }
+          },
+          "description": "Look of the subtitles. Applies to every item unless an item overrides x/y."
+        },
+        "items": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_.-]+$"
+              },
+              "start": {
+                "type": "number",
+                "minimum": 0
+              },
+              "end": {
+                "type": "number",
+                "minimum": 0
+              },
+              "text": {
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "text"
+            ]
+          }
+        }
+      },
+      "description": "Subtitles drawn above every track."
+    },
+    "render": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "output": {
+          "default": "out/render.mp4",
+          "type": "string"
+        },
+        "videoCodec": {
+          "default": "h264",
+          "type": "string",
+          "enum": [
+            "h264",
+            "prores"
+          ]
+        },
+        "crf": {
+          "default": 17,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 51
+        },
+        "preset": {
+          "default": "medium",
+          "type": "string",
+          "enum": [
+            "ultrafast",
+            "superfast",
+            "veryfast",
+            "faster",
+            "fast",
+            "medium",
+            "slow",
+            "slower"
+          ]
+        },
+        "audioBitrate": {
+          "default": "192k",
+          "type": "string"
+        }
+      },
+      "description": "Final render settings."
+    }
+  }
+}

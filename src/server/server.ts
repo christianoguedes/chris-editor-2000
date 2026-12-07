@@ -1,0 +1,301 @@
+/**
+ * Local server: holds the open project, serves media (originals and proxies,
+ * with HTTP range support for <video>), runs proxy/render jobs and pushes
+ * events over WebSocket. The browser UI (phase 2) and agents talk to it.
+ *
+ * HTTP API (JSON):
+ *   GET  /api/health
+ *   GET  /api/schema                      JSON Schema of project.json
+ *   GET  /api/project                     { file, project, timeline, media }
+ *   PUT  /api/project                     replace the whole project (validated, saved)
+ *   POST /api/project/open   {file}       open another project.json
+ *   POST /api/assets         {path, id?}  import a media file (probe + proxy)
+ *   GET  /media/:assetId?variant=proxy|original
+ *   GET  /api/jobs | /api/jobs/:id
+ *   POST /api/jobs/:id/cancel
+ *   POST /api/render         {output?, draft?}
+ *   WS   /api/events                      {type: "project"|"job", ...}
+ */
+import express, { type NextFunction, type Request, type Response } from "express";
+import { createServer, type Server } from "node:http";
+import { existsSync, watch, type FSWatcher } from "node:fs";
+import path from "node:path";
+import { WebSocketServer, WebSocket } from "ws";
+import { ProbeCache, type MediaInfo } from "../core/probe.js";
+import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
+import { ensureProxy, hasProxy, proxyPath } from "../core/proxy.js";
+import { resolveTimeline } from "../core/timeline.js";
+import { ProjectValidationError, projectJsonSchema } from "../schema/project.js";
+import { render } from "../render/render.js";
+import { JobQueue, type Job } from "./jobs.js";
+
+export interface ServerOptions {
+  projectFile: string;
+  port?: number;
+  host?: string;
+  /** Print the URL on start (default true). */
+  log?: boolean;
+}
+
+export interface RunningServer {
+  url: string;
+  server: Server;
+  close: () => Promise<void>;
+}
+
+class HttpError extends Error {
+  constructor(public status: number, message: string, public details?: unknown) {
+    super(message);
+  }
+}
+
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  const probes = new ProbeCache();
+  const jobs = new JobQueue(2);
+  let lp: LoadedProject = await loadProject(opts.projectFile);
+  let media = new Map<string, MediaInfo>();
+  const proxyJobs = new Map<string, Job>(); // asset path → running proxy job
+  let selfWrite = 0;
+  let watcher: FSWatcher | undefined;
+
+  const app = express();
+  app.use(express.json({ limit: "20mb" }));
+
+  const wss = new WebSocketServer({ noServer: true });
+  const broadcast = (msg: unknown) => {
+    const data = JSON.stringify(msg);
+    for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(data);
+  };
+  jobs.on("job", (job: Job) => broadcast({ type: "job", job }));
+
+  async function refreshMedia(): Promise<void> {
+    const next = new Map<string, MediaInfo>();
+    for (const a of lp.project.assets) {
+      try {
+        next.set(a.id, await probes.get(assetPath(lp.dir, a.path)));
+      } catch {
+        /* missing file: reported in the snapshot */
+      }
+    }
+    media = next;
+    for (const info of media.values()) queueProxy(info);
+  }
+
+  function queueProxy(info: MediaInfo): void {
+    if (info.kind !== "video" || hasProxy(lp.dir, info) || proxyJobs.has(info.path)) return;
+    const dir = lp.dir;
+    const job = jobs.add("proxy", path.basename(info.path), ({ progress, signal }) =>
+      ensureProxy(dir, info, (f) => progress(f), signal).finally(() => {
+        proxyJobs.delete(info.path);
+        broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
+      }),
+    );
+    proxyJobs.set(info.path, job);
+  }
+
+  function snapshot() {
+    const mediaOut: Record<string, unknown> = {};
+    const missing: string[] = [];
+    for (const a of lp.project.assets) {
+      const m = media.get(a.id);
+      if (!m) {
+        missing.push(a.id);
+        continue;
+      }
+      mediaOut[a.id] = {
+        kind: m.kind,
+        duration: m.duration,
+        width: m.width,
+        height: m.height,
+        fps: m.fps,
+        hasAudio: m.hasAudio,
+        hdr: m.hdr,
+        proxyReady: hasProxy(lp.dir, m),
+        url: `/media/${encodeURIComponent(a.id)}`,
+      };
+    }
+    let timeline: unknown = null;
+    let error: string | undefined;
+    if (!missing.length) {
+      try {
+        const tl = resolveTimeline(lp.project, media);
+        timeline = {
+          width: tl.width,
+          height: tl.height,
+          fps: tl.fps,
+          duration: tl.duration,
+          warnings: tl.warnings,
+          clips: tl.clips.map((c) => ({ id: c.clip.id, layer: c.layer, start: c.start, end: c.end })),
+        };
+      } catch (e) {
+        error = (e as Error).message;
+      }
+    }
+    return { file: lp.file, project: lp.project, media: mediaOut, missing, timeline, error };
+  }
+
+  async function setProject(next: unknown, reason: string): Promise<void> {
+    selfWrite = Date.now();
+    const project = await saveProject(lp.file, next as never);
+    lp = { ...lp, project };
+    await refreshMedia();
+    broadcast({ type: "project", reason, snapshot: snapshot() });
+  }
+
+  function watchFile(): void {
+    watcher?.close();
+    // Agents may edit project.json directly: reload when it changes on disk.
+    let timer: NodeJS.Timeout | undefined;
+    watcher = watch(lp.file, () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (Date.now() - selfWrite < 1000) return;
+        try {
+          lp = await loadProject(lp.file);
+          await refreshMedia();
+          broadcast({ type: "project", reason: "file-changed", snapshot: snapshot() });
+        } catch (e) {
+          broadcast({ type: "error", message: (e as Error).message });
+        }
+      }, 150);
+    });
+  }
+
+  const wrap =
+    (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
+      fn(req, res).catch(next);
+
+  app.get("/", (_req, res) => {
+    res.type("text/plain").send(
+      `chris-editor-2000 — servidor local\nprojeto: ${lp.file}\n\nA interface de edição chega na fase 2.\nAPI: /api/project, /api/jobs, /api/schema, /media/:assetId, WS /api/events\n`,
+    );
+  });
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+  app.get("/api/schema", (_req, res) => {
+    res.json(projectJsonSchema());
+  });
+  app.get("/api/project", (_req, res) => {
+    res.json(snapshot());
+  });
+
+  app.put(
+    "/api/project",
+    wrap(async (req, res) => {
+      await setProject(req.body, "put");
+      res.json(snapshot());
+    }),
+  );
+
+  app.post(
+    "/api/project/open",
+    wrap(async (req, res) => {
+      const file = String(req.body?.file ?? "");
+      if (!file) throw new HttpError(400, "missing `file`");
+      lp = await loadProject(file);
+      await refreshMedia();
+      watchFile();
+      broadcast({ type: "project", reason: "open", snapshot: snapshot() });
+      res.json(snapshot());
+    }),
+  );
+
+  app.post(
+    "/api/assets",
+    wrap(async (req, res) => {
+      const file = String(req.body?.path ?? "");
+      if (!file || !existsSync(file)) throw new HttpError(400, `file not found: ${file}`);
+      const info = await probes.get(file);
+      const taken = new Set(lp.project.assets.map((a) => a.id));
+      const id = req.body?.id ? String(req.body.id) : assetIdFor(file, taken);
+      if (taken.has(id)) throw new HttpError(409, `asset id "${id}" already exists`);
+      const project = structuredClone(lp.project);
+      project.assets.push({ id, type: info.kind, path: portablePath(lp.dir, file) });
+      await setProject(project, "asset-added");
+      res.status(201).json({ id, media: snapshot().media[id] });
+    }),
+  );
+
+  app.get(
+    "/media/:assetId",
+    wrap(async (req, res) => {
+      const asset = lp.project.assets.find((a) => a.id === req.params.assetId);
+      if (!asset) throw new HttpError(404, "unknown asset");
+      const original = assetPath(lp.dir, asset.path);
+      let file = original;
+      if (req.query.variant !== "original") {
+        const info = media.get(asset.id);
+        if (info && info.kind === "video") {
+          const proxy = proxyPath(lp.dir, info);
+          if (existsSync(proxy)) file = proxy;
+          else if (req.query.variant === "proxy") throw new HttpError(404, "proxy not ready");
+        }
+      }
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(file, { dotfiles: "allow", acceptRanges: true });
+    }),
+  );
+
+  app.get("/api/jobs", (_req, res) => {
+    res.json(jobs.list());
+  });
+  app.get("/api/jobs/:id", (req, res) => {
+    const job = jobs.get(req.params.id);
+    if (!job) res.status(404).json({ error: "unknown job" });
+    else res.json(job);
+  });
+  app.post("/api/jobs/:id/cancel", (req, res) => {
+    res.json({ canceled: jobs.cancel(req.params.id) });
+  });
+
+  app.post("/api/render", (req, res) => {
+    const snap = lp;
+    const draft = !!req.body?.draft;
+    const job = jobs.add("render", draft ? "render (draft)" : "render", ({ progress, signal }) =>
+      render(snap, { output: req.body?.output, draft, probeCache: probes, signal, onProgress: (f, stage) => progress(f, stage) }),
+    );
+    res.status(202).json(job);
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof ProjectValidationError) {
+      res.status(422).json({ error: "invalid project", issues: err.issues });
+    } else if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message, details: err.details });
+    } else {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  await refreshMedia();
+  watchFile();
+
+  const server = createServer(app);
+  server.on("upgrade", (req, socket, head) => {
+    if (req.url?.startsWith("/api/events")) {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.send(JSON.stringify({ type: "project", reason: "hello", snapshot: snapshot() }));
+      });
+    } else socket.destroy();
+  });
+
+  const port = opts.port ?? 4800;
+  const host = opts.host ?? "127.0.0.1";
+  await new Promise<void>((resolve) => server.listen(port, host, resolve));
+  const addr = server.address();
+  const actualPort = typeof addr === "object" && addr ? addr.port : port;
+  const url = `http://${host}:${actualPort}`;
+  if (opts.log !== false) console.log(`chris-editor servindo ${lp.file}\n→ ${url}`);
+
+  return {
+    url,
+    server,
+    close: async () => {
+      watcher?.close();
+      for (const j of jobs.list()) jobs.cancel(j.id);
+      for (const c of wss.clients) c.terminate();
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+}

@@ -1,0 +1,306 @@
+/**
+ * project.json — the single source of truth of an edit.
+ *
+ * Everything the UI, the render engine and AI agents do goes through this
+ * format. Times are in seconds (floats). Positions are in pixels of the final
+ * output frame (e.g. 1080x1920 for 9:16), regardless of the source or proxy
+ * resolution.
+ *
+ * This file must stay free of Node-only imports so the browser preview can
+ * import it too.
+ */
+import { z } from "zod";
+
+export const PROJECT_VERSION = 1;
+
+/** Named chroma key colors offered as presets. */
+export const CHROMA_PRESETS = {
+  green: "#00FF00",
+  blue: "#0000FF",
+  magenta: "#FF00FF",
+} as const;
+export type ChromaPreset = keyof typeof CHROMA_PRESETS;
+
+/** Default output sizes per aspect ratio. */
+export const ASPECT_SIZES = {
+  "9:16": { width: 1080, height: 1920 },
+  "16:9": { width: 1920, height: 1080 },
+} as const;
+export type Aspect = keyof typeof ASPECT_SIZES;
+
+const id = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_.-]+$/, "use only letters, digits, '_', '-' and '.'");
+
+const hexColor = z
+  .string()
+  .regex(/^#[0-9A-Fa-f]{6}$/, "expected a color like #00FF00");
+
+/** A hex color or one of the preset names (green, blue, magenta). */
+const keyColor = z.union([z.enum(["green", "blue", "magenta"]), hexColor]);
+
+const seconds = z.number().finite().min(0);
+
+export const FormatSchema = z
+  .object({
+    aspect: z.enum(["9:16", "16:9"]).default("9:16"),
+    /** Output width in px. Defaults from aspect (1080 or 1920). */
+    width: z.number().int().min(16).max(8192).optional(),
+    /** Output height in px. Defaults from aspect (1920 or 1080). */
+    height: z.number().int().min(16).max(8192).optional(),
+    fps: z.number().min(1).max(120).default(30),
+    background: hexColor.default("#000000"),
+  })
+  .describe("Output format of the edit.");
+
+export const AssetSchema = z
+  .object({
+    id,
+    type: z.enum(["video", "image", "audio"]),
+    /** Path to the media file: absolute, or relative to the project.json folder. */
+    path: z.string().min(1),
+    name: z.string().optional(),
+  })
+  .describe("A media file used by the edit. Clips reference assets by id.");
+
+export const TrackSchema = z
+  .object({
+    id,
+    name: z.string().optional(),
+    hidden: z.boolean().default(false),
+    muted: z.boolean().default(false),
+    locked: z.boolean().default(false),
+  })
+  .describe("A layer. Tracks later in the `tracks` array are drawn ON TOP of earlier ones.");
+
+export const TransformSchema = z
+  .object({
+    /** Center X of the clip in output px. Default: frame center. */
+    x: z.number().finite().optional(),
+    /** Center Y of the clip in output px. Default: frame center. */
+    y: z.number().finite().optional(),
+    /**
+     * How the source is sized before `scale` is applied:
+     * - contain: whole source visible inside the frame (default)
+     * - cover: fills the frame, cropping the excess
+     * - fill: stretched to the frame (ignores aspect ratio)
+     * - none: native pixel size of the source (good for logos/PNGs)
+     */
+    fit: z.enum(["contain", "cover", "fill", "none"]).default("contain"),
+    /** Zoom multiplier applied after `fit`. 1 = 100%, 2 = 200%. */
+    scale: z.number().positive().max(50).default(1),
+    /** Clockwise rotation in degrees. */
+    rotation: z.number().finite().default(0),
+    opacity: z.number().min(0).max(1).default(1),
+  })
+  .describe("Position/size of the clip in the output frame.");
+
+export const ChromaKeySchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    /** Color to remove: a preset name (green, blue, magenta) or #RRGGBB. */
+    color: keyColor.default("green"),
+    /** How close a color must be to the key to become transparent (0.01–1). */
+    similarity: z.number().min(0.01).max(1).default(0.15),
+    /** Edge softness (0–1). 0 = hard edge. */
+    blend: z.number().min(0).max(1).default(0.08),
+  })
+  .describe("Removes a solid background color (green screen) from a clip.");
+
+export const ClipAudioSchema = z.object({
+  volume: z.number().min(0).max(4).default(1),
+  muted: z.boolean().default(false),
+});
+
+export const ClipSchema = z
+  .object({
+    id,
+    asset: id.describe("id of the asset this clip plays"),
+    track: id.describe("id of the track (layer) this clip sits on"),
+    /** When the clip starts on the timeline (s). */
+    start: seconds,
+    /** Where playback starts inside the source file (s). Default 0. */
+    in: seconds.default(0),
+    /** Where playback stops inside the source file (s). Video/audio only; alternative to `duration`. */
+    out: seconds.optional(),
+    /** How long the clip lasts on the timeline (s). Required for images unless `out` is given. */
+    duration: z.number().positive().optional(),
+    transform: TransformSchema.prefault({}),
+    chromaKey: ChromaKeySchema.optional(),
+    audio: ClipAudioSchema.prefault({}),
+    name: z.string().optional(),
+  })
+  .describe("A piece of an asset placed on a track at a point in time.");
+
+export const SubtitleStyleSchema = z
+  .object({
+    fontFamily: z.string().default("Inter"),
+    fontSize: z.number().positive().default(64),
+    bold: z.boolean().default(true),
+    italic: z.boolean().default(false),
+    color: hexColor.default("#FFFFFF"),
+    outlineColor: hexColor.default("#000000"),
+    /** Outline thickness in px (0 = none). */
+    outlineWidth: z.number().min(0).default(4),
+    /** Optional box behind the text, e.g. "#000000". */
+    backgroundColor: hexColor.optional(),
+    backgroundOpacity: z.number().min(0).max(1).default(0.6),
+    /** Center X of the text block in output px. Default: frame center. */
+    x: z.number().finite().optional(),
+    /** BASELINE (bottom) Y of the text block in output px. Default: 80% of the frame height. */
+    y: z.number().finite().optional(),
+    /** Max line width in px before wrapping. Default: 85% of the frame width. */
+    maxWidth: z.number().positive().optional(),
+    align: z.enum(["left", "center", "right"]).default("center"),
+  })
+  .describe("Look of the subtitles. Applies to every item unless an item overrides x/y.");
+
+export const SubtitleItemSchema = z.object({
+  id: id.optional(),
+  /** Timeline time (s) — time in the EDITED video, not in the source. */
+  start: seconds,
+  end: seconds,
+  text: z.string(),
+  /** Per-item position override (output px). */
+  x: z.number().finite().optional(),
+  y: z.number().finite().optional(),
+});
+
+export const SubtitlesSchema = z
+  .object({
+    /** SRT file the items came from (informational; use `chris-editor srt` to (re)import). */
+    source: z.string().optional(),
+    hidden: z.boolean().default(false),
+    style: SubtitleStyleSchema.prefault({}),
+    items: z.array(SubtitleItemSchema).default([]),
+  })
+  .describe("Subtitles drawn above every track.");
+
+export const RenderSettingsSchema = z
+  .object({
+    /** Output file, relative to the project folder. */
+    output: z.string().default("out/render.mp4"),
+    videoCodec: z.enum(["h264", "prores"]).default("h264"),
+    /** x264 quality (lower = better). Ignored for ProRes. */
+    crf: z.number().int().min(0).max(51).default(17),
+    preset: z
+      .enum(["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower"])
+      .default("medium"),
+    audioBitrate: z.string().default("192k"),
+  })
+  .describe("Final render settings.");
+
+const ProjectObject = z.object({
+  $schema: z.string().optional(),
+  version: z.literal(PROJECT_VERSION).default(PROJECT_VERSION),
+  name: z.string().optional(),
+  format: FormatSchema.prefault({}),
+  /** Total length (s). Default: end of the last clip / subtitle. */
+  duration: z.number().positive().optional(),
+  assets: z.array(AssetSchema).default([]),
+  tracks: z.array(TrackSchema).default([]),
+  clips: z.array(ClipSchema).default([]),
+  subtitles: SubtitlesSchema.prefault({}),
+  render: RenderSettingsSchema.prefault({}),
+});
+
+export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
+  const dupes = (ids: string[], path: string) => {
+    const seen = new Set<string>();
+    ids.forEach((v, i) => {
+      if (seen.has(v)) ctx.addIssue({ code: "custom", path: [path, i, "id"], message: `duplicate id "${v}"` });
+      seen.add(v);
+    });
+  };
+  dupes(p.assets.map((a) => a.id), "assets");
+  dupes(p.tracks.map((t) => t.id), "tracks");
+  dupes(p.clips.map((c) => c.id), "clips");
+
+  const assets = new Map(p.assets.map((a) => [a.id, a]));
+  const tracks = new Set(p.tracks.map((t) => t.id));
+
+  p.clips.forEach((c, i) => {
+    const asset = assets.get(c.asset);
+    if (!asset) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "asset"], message: `unknown asset "${c.asset}"` });
+    }
+    if (!tracks.has(c.track)) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "track"], message: `unknown track "${c.track}"` });
+    }
+    if (c.out !== undefined && c.out <= c.in) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "out"], message: "`out` must be greater than `in`" });
+    }
+    if (c.out !== undefined && c.duration !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["clips", i], message: "give either `out` or `duration`, not both" });
+    }
+    if (asset?.type === "image" && c.duration === undefined && c.out === undefined) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "duration"], message: "image clips need a `duration`" });
+    }
+    if (asset?.type === "audio" && c.chromaKey) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "chromaKey"], message: "audio clips cannot have a chroma key" });
+    }
+  });
+
+  p.subtitles.items.forEach((s, i) => {
+    if (s.end <= s.start) {
+      ctx.addIssue({ code: "custom", path: ["subtitles", "items", i, "end"], message: "`end` must be greater than `start`" });
+    }
+  });
+});
+
+/** A project as written by a person or agent (defaults may be missing). */
+export type ProjectInput = z.input<typeof ProjectSchema>;
+/** A validated project with every default filled in. */
+export type Project = z.output<typeof ProjectSchema>;
+export type Asset = Project["assets"][number];
+export type Track = Project["tracks"][number];
+export type Clip = Project["clips"][number];
+export type Transform = Clip["transform"];
+export type ChromaKey = NonNullable<Clip["chromaKey"]>;
+export type Subtitles = Project["subtitles"];
+export type SubtitleItem = Subtitles["items"][number];
+export type SubtitleStyle = Subtitles["style"];
+
+export class ProjectValidationError extends Error {
+  constructor(public readonly issues: { path: string; message: string }[]) {
+    super("Invalid project:\n" + issues.map((i) => `  - ${i.path || "(root)"}: ${i.message}`).join("\n"));
+    this.name = "ProjectValidationError";
+  }
+}
+
+/** Validates and fills defaults. Throws ProjectValidationError with readable paths. */
+export function parseProject(data: unknown): Project {
+  const r = ProjectSchema.safeParse(data);
+  if (!r.success) {
+    throw new ProjectValidationError(
+      r.error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message })),
+    );
+  }
+  return r.data;
+}
+
+/** JSON Schema of project.json, for agents and editors. */
+export function projectJsonSchema(): unknown {
+  return z.toJSONSchema(ProjectObject, { io: "input", unrepresentable: "any" });
+}
+
+/** Output frame size, filling width/height defaults from the aspect ratio. */
+export function frameSize(p: Pick<Project, "format">): { width: number; height: number } {
+  const def = ASPECT_SIZES[p.format.aspect];
+  return { width: p.format.width ?? def.width, height: p.format.height ?? def.height };
+}
+
+/** Resolves a key color (preset name or hex) to "#RRGGBB". */
+export function resolveKeyColor(color: string): string {
+  return (CHROMA_PRESETS as Record<string, string>)[color] ?? color.toUpperCase();
+}
+
+/** Timeline end of a clip, given the source duration when `out`/`duration` are missing. */
+export function clipDuration(c: Clip, sourceDuration?: number): number {
+  if (c.duration !== undefined) return c.duration;
+  if (c.out !== undefined) return c.out - c.in;
+  if (sourceDuration !== undefined) return Math.max(0, sourceDuration - c.in);
+  throw new Error(`clip "${c.id}": cannot know its duration (no out/duration and unknown source length)`);
+}
