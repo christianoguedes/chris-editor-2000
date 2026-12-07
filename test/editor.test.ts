@@ -146,7 +146,9 @@ describe("timeline editing", () => {
 
   it("splits at the playhead with S and deletes with Delete", async () => {
     await page.evaluate(() => window.chrisEditor.seek(1));
-    await page.click('[data-clip="c1"]');
+    await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
+    await page.waitForFunction(() => (window.chrisEditor.state().selection as { id?: string })?.id === "c1");
+    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(1, 3);
     await page.keyboard.press("s");
     const p = await project();
     const pieces = p.clips.filter((c) => c.asset === "bruto" && c.track === "v1");

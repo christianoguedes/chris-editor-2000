@@ -7,7 +7,8 @@
  * - Saves are debounced and sent as PUT /api/project. The server echoes every
  *   save to all open windows; an echo equal to what we have is ignored, a
  *   different project (an agent edited project.json) replaces ours and can
- *   be undone like any other step.
+ *   be undone like any other step. Echoes of our own earlier saves can
+ *   arrive after newer local edits, so the last saves sent are remembered.
  */
 import { parseProject, type Project } from "../../../src/schema/project.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
@@ -47,6 +48,8 @@ export class EditorStore {
   private transientBase: Project | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private lastSaved = "";
+  /** Recent projects we sent to the server: their echoes may arrive after newer local edits. */
+  private sent: string[] = [];
   private listeners = new Set<Listener>();
 
   on(fn: Listener): () => void {
@@ -82,7 +85,7 @@ export class EditorStore {
       this.emit("project");
       return;
     }
-    if (incoming === stableJson(this.project) || incoming === this.lastSaved || this.dragging) {
+    if (incoming === stableJson(this.project) || incoming === this.lastSaved || this.sent.includes(incoming) || this.dragging) {
       // Our own save coming back (or a media/proxy update): keep local state.
       this.emit("media");
       return;
@@ -198,6 +201,8 @@ export class EditorStore {
   private async save(): Promise<void> {
     const body = this.project;
     const json = stableJson(body);
+    this.sent.push(json);
+    if (this.sent.length > 20) this.sent.shift();
     this.saveState = "saving";
     this.emit("save");
     try {
