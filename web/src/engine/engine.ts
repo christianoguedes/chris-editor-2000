@@ -6,7 +6,8 @@
  * the UI; the UI calls play/pause/seek and listens to "time"/"state".
  */
 import { placeClip } from "../../../src/core/layout.js";
-import { resolveTimeline, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
+import { transformAt } from "../../../src/core/animation.js";
+import { opacityAt, resolveTimeline, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
 import { frameSize, resolveKeyColor, type Project } from "../../../src/schema/project.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { Compositor, type DrawItem } from "./compositor.js";
@@ -176,7 +177,7 @@ export class PreviewEngine {
     const frame = { width: tl.width, height: tl.height };
     return tl.clips
       .filter((c) => c.visible && this._time >= c.start && this._time < c.end)
-      .map((c) => ({ clip: c, placement: placeClip({ width: c.source.width, height: c.source.height }, frame, c.clip.transform) }))
+      .map((c) => ({ clip: c, placement: placementAt(c, frame, this._time) }))
       .reverse();
   }
 
@@ -301,7 +302,7 @@ export class PreviewEngine {
         key: c.source.kind === "image" ? `img:${c.asset.id}` : `clip:${c.clip.id}`,
         source,
         dynamic: c.source.kind !== "image",
-        placement: placeClip({ width: c.source.width, height: c.source.height }, frame, c.clip.transform),
+        placement: placementAt(c, frame, t),
         sourceSize: { width: c.source.width, height: c.source.height },
         chroma: key ? { color: resolveKeyColor(key.color), similarity: key.similarity, blend: key.blend } : undefined,
       });
@@ -316,4 +317,10 @@ export class PreviewEngine {
     }
     return this.pool.frameFor(c.clip.id);
   }
+}
+
+/** Where a clip is drawn at timeline time t: keyframes applied, opacity × transition ramps. */
+export function placementAt(c: ResolvedClip, frame: { width: number; height: number }, t: number): ReturnType<typeof placeClip> {
+  const p = placeClip({ width: c.source.width, height: c.source.height }, frame, transformAt(c.clip, t - c.clip.start));
+  return { ...p, opacity: opacityAt(c, t) };
 }

@@ -1,0 +1,42 @@
+/** Preview (Chrome canvas) vs render (ffmpeg) pixel comparison, shared by the browser tests. */
+import { spawn } from "node:child_process";
+import type { Page } from "playwright";
+import { ffmpegPath } from "../src/core/ffmpeg.js";
+
+function rawRgb(args: string[], w: number, h: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(ffmpegPath(), ["-v", "error", ...args, "-frames:v", "1", "-vf", `scale=${w}:${h}:flags=area${args.includes("-ss") ? ":in_color_matrix=bt709:in_range=tv" : ""},format=rgb24`, "-f", "rawvideo", "-"]);
+    const chunks: Buffer[] = [];
+    p.stdout.on("data", (d: Buffer) => chunks.push(d));
+    p.on("close", (code) => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`ffmpeg ${code}`))));
+  });
+}
+
+/**
+ * Compares the preview at t with the rendered frame at t, both reduced to
+ * 90x160 (so the proxy's lower sharpness does not count, only placement,
+ * timing and color). Returns the mean absolute difference (0..255) and the
+ * share of pixels that differ by more than 48.
+ */
+export async function comparePreview(page: Page, renderFile: string, t: number, shot: string): Promise<{ mean: number; bad: number }> {
+  await page.evaluate((t) => window.chrisEditor.seek(t), t);
+  await page.locator("#preview").screenshot({ path: shot });
+  const [w, h] = [90, 160];
+  // The render is decoded the way the browser decodes video (BT.709).
+  const a = await rawRgb(["-ss", String(t), "-i", renderFile], w, h);
+  const b = await rawRgb(["-i", shot], w, h);
+  let sum = 0;
+  let bad = 0;
+  let n = 0;
+  // Skip a 2px frame: the screenshot's last row can catch the page edge.
+  for (let y = 2; y < h - 2; y++) {
+    for (let x = 2; x < w - 2; x++) {
+      const i = (y * w + x) * 3;
+      const d = (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / 3;
+      sum += d;
+      n++;
+      if (d > 48) bad++;
+    }
+  }
+  return { mean: sum / n, bad: bad / n };
+}

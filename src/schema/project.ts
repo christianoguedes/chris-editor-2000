@@ -109,6 +109,43 @@ export const ChromaKeySchema = z
   })
   .describe("Removes a solid background color (green screen) from a clip.");
 
+/** Properties that can be animated with keyframes. */
+export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity"] as const;
+export type Animatable = (typeof ANIMATABLE)[number];
+
+export const EaseSchema = z
+  .enum(["linear", "ease", "easeIn", "easeOut", "hold"])
+  .describe("Interpolation from this keyframe to the next: linear, ease (in and out), easeIn, easeOut, or hold (jump at the next keyframe).");
+
+export const KeyframeSchema = z.object({
+  /** Time in seconds counted from the clip's `start` on the timeline (0 = first frame of the clip). */
+  t: z.number().finite(),
+  /** Value of the property at that time (same unit as in `transform`). */
+  v: z.number().finite(),
+  ease: EaseSchema.default("linear"),
+});
+
+const keyframeList = z.array(KeyframeSchema).min(1);
+
+export const KeyframesSchema = z
+  .object({
+    x: keyframeList.optional(),
+    y: keyframeList.optional(),
+    scale: keyframeList.optional(),
+    rotation: keyframeList.optional(),
+    opacity: keyframeList.optional(),
+  })
+  .describe("Animation. A property with keyframes ignores its value in `transform`. Before the first / after the last keyframe the value holds.");
+
+export const TransitionSchema = z
+  .object({
+    /** dissolve: cross dissolve when the clip touches another clip on the same track, fade from/to transparent otherwise. */
+    type: z.enum(["dissolve"]).default("dissolve"),
+    /** Length in seconds. */
+    duration: z.number().positive().max(30).default(1),
+  })
+  .describe("Transition at an edge of the clip.");
+
 export const ClipAudioSchema = z.object({
   volume: z.number().min(0).max(4).default(1),
   muted: z.boolean().default(false),
@@ -130,6 +167,16 @@ export const ClipSchema = z
     transform: TransformSchema.prefault({}),
     chromaKey: ChromaKeySchema.optional(),
     audio: ClipAudioSchema.prefault({}),
+    keyframes: KeyframesSchema.optional(),
+    /**
+     * Transition at the START of the clip. If another clip on the same track
+     * ends exactly where this one starts, it is a cross dissolve centered on
+     * the cut (both clips use extra footage around the cut, like Premiere);
+     * otherwise the clip fades in from transparent.
+     */
+    transitionIn: TransitionSchema.optional(),
+    /** Transition at the END of the clip (fade out to transparent, or cross dissolve into a touching next clip). */
+    transitionOut: TransitionSchema.optional(),
     name: z.string().optional(),
   })
   .describe("A piece of an asset placed on a track at a point in time.");
@@ -238,6 +285,22 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
     if (asset?.type === "image" && c.duration === undefined && c.out === undefined) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "duration"], message: "image clips need a `duration`" });
     }
+    if (c.keyframes) {
+      for (const prop of ANIMATABLE) {
+        const list = c.keyframes[prop];
+        list?.forEach((k, j) => {
+          if (j > 0 && k.t <= list[j - 1].t) {
+            ctx.addIssue({ code: "custom", path: ["clips", i, "keyframes", prop, j, "t"], message: "keyframe times must increase" });
+          }
+          if (prop === "opacity" && (k.v < 0 || k.v > 1)) {
+            ctx.addIssue({ code: "custom", path: ["clips", i, "keyframes", prop, j, "v"], message: "opacity must be between 0 and 1" });
+          }
+          if (prop === "scale" && (k.v <= 0 || k.v > 50)) {
+            ctx.addIssue({ code: "custom", path: ["clips", i, "keyframes", prop, j, "v"], message: "scale must be > 0 and <= 50" });
+          }
+        });
+      }
+    }
     if (asset?.type === "audio" && c.chromaKey) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "chromaKey"], message: "audio clips cannot have a chroma key" });
     }
@@ -259,6 +322,10 @@ export type Track = Project["tracks"][number];
 export type Clip = Project["clips"][number];
 export type Transform = Clip["transform"];
 export type ChromaKey = NonNullable<Clip["chromaKey"]>;
+export type Keyframe = z.output<typeof KeyframeSchema>;
+export type Keyframes = NonNullable<Clip["keyframes"]>;
+export type Transition = NonNullable<Clip["transitionIn"]>;
+export type Ease = Keyframe["ease"];
 export type Subtitles = Project["subtitles"];
 export type SubtitleItem = Subtitles["items"][number];
 export type SubtitleStyle = Subtitles["style"];

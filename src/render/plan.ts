@@ -14,8 +14,9 @@
  * to its timeline start with setpts. Geometry comes from core/layout so the
  * preview places things identically.
  */
+import { hasAnimatedGeometry, propExpr, valueRange } from "../core/animation.js";
 import { even, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
-import type { ResolvedClip, ResolvedTimeline } from "../core/timeline.js";
+import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
 import { buildAss } from "./ass.js";
 
@@ -31,6 +32,10 @@ export interface PlanOptions {
   fontsDir?: string;
   /** How to pass graph.txt to ffmpeg (depends on its version). Default: ffmpeg 7+ syntax. */
   filterScriptArgs?: string[];
+  /** Render only this part of the timeline (seconds). Default: everything. */
+  range?: { start: number; end: number };
+  /** Write a single image (PNG/JPG, chosen by the output extension) of the first frame of the range, no audio. */
+  still?: boolean;
 }
 
 export interface RenderPlan {
@@ -40,6 +45,8 @@ export interface RenderPlan {
   filterGraph: string;
   /** Contents of subs.ass, or null when there are no subtitles. */
   ass: string | null;
+  /** Other files the graph reads from the work dir (name → contents), e.g. opacity command files. */
+  files: Record<string, string>;
   width: number;
   height: number;
   duration: number;
@@ -51,28 +58,42 @@ const f = (n: number, d = 6) => Number(n.toFixed(d)).toString();
 /** "#RRGGBB" → "0xRRGGBB" (ffmpeg color syntax). */
 const ffColor = (hex: string) => "0x" + hex.slice(1).toUpperCase();
 
+/** What part of a clip falls inside the rendered range. */
+interface Span {
+  /** Seconds of the clip's drawn span skipped at its beginning (range starts later). */
+  skip: number;
+  /** Seconds rendered. */
+  take: number;
+  /** Output time where it starts. */
+  at: number;
+}
+
 export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: PlanOptions): RenderPlan {
   const k = opts.outputScale ?? 1;
   const W = even(tl.width * k);
   const H = even(tl.height * k);
   const fps = tl.fps;
-  const D = tl.duration;
+  const R0 = Math.max(0, opts.range?.start ?? 0);
+  const R1 = Math.min(tl.duration, opts.range?.end ?? tl.duration);
+  const D = opts.still ? 1 / fps : R1 - R0;
+  if (D <= 0) throw new Error("empty render range");
   const warnings = [...tl.warnings];
   const q = opts.quality ?? project.render;
 
   const inputs: string[] = [];
   const graph: string[] = [];
+  const files: Record<string, string> = {};
   const audioLabels: string[] = [];
 
   graph.push(`color=c=${ffColor(project.format.background)}:s=${W}x${H}:r=${f(fps)}:d=${f(D)},format=yuv420p,setsar=1[base]`);
   let last = "base";
 
-  const addInput = (c: ResolvedClip): number => {
+  const addInput = (c: ResolvedClip, sp: Span): number => {
     const file = opts.inputFor(c.asset.id);
     if (c.source.kind === "image") {
-      inputs.push("-loop", "1", "-framerate", f(fps), "-t", f(c.duration), "-i", file);
+      inputs.push("-loop", "1", "-framerate", f(fps), "-t", f(sp.take), "-i", file);
     } else {
-      inputs.push("-ss", f(c.clip.in), "-t", f(c.duration), "-i", file);
+      inputs.push("-ss", f(c.srcIn + sp.skip), "-t", f(sp.take), "-i", file);
     }
     return inputs.filter((a) => a === "-i").length - 1;
   };
@@ -80,11 +101,14 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   let vi = 0;
   for (const c of tl.clips) {
     if (!c.visible && !c.audible) continue;
-    if (c.start >= D) continue;
-    const n = addInput(c);
+    const from = Math.max(c.start, R0);
+    const to = Math.min(c.end, R0 + D);
+    if (to - from < 1e-6) continue;
+    const sp: Span = { skip: from - c.start, take: to - from, at: from - R0 };
+    const n = addInput(c, sp);
 
     if (c.visible) {
-      const chain = buildVideoChain(c, n, tl, k, fps);
+      const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -96,12 +120,18 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       }
     }
 
-    if (c.audible) {
+    if (c.audible && !opts.still) {
       const label = `a${audioLabels.length}`;
-      const delayMs = Math.round(c.start * 1000);
+      const delayMs = Math.round(sp.at * 1000);
+      // Fades/dissolves: volume follows the ramps (t = seconds since this clip's first rendered sample).
+      const tt = `(t+${f(c.start + sp.skip)})`;
+      const ramps = [rampExpr(c.audioIn, tt, true), rampExpr(c.audioOut, tt, false)].filter(Boolean);
+      const vol = ramps.length
+        ? `volume='${f(c.clip.audio.volume, 4)}*${ramps.join("*")}':eval=frame`
+        : `volume=${f(c.clip.audio.volume, 4)}`;
       graph.push(
         `[${n}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
-          `volume=${f(c.clip.audio.volume, 4)}` +
+          vol +
           (delayMs > 0 ? `,adelay=delays=${delayMs}:all=1` : "") +
           `[${label}]`,
       );
@@ -109,20 +139,23 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     }
   }
 
-  // Subtitles on top of everything.
-  const ass = project.subtitles.hidden || project.subtitles.items.length === 0 ? null : buildAss(project, W, H, k);
+  // Subtitles on top of everything (shifted when rendering a range).
+  const subs = shiftSubtitles(project, R0, D);
+  const ass = subs.subtitles.hidden || subs.subtitles.items.length === 0 ? null : buildAss(subs, W, H, k);
   const fonts = opts.fontsDir ? `:fontsdir=${escapeFilterValue(opts.fontsDir)}` : "";
   graph.push(`[${last}]${ass ? `ass=subs.ass${fonts},` : ""}format=yuv420p[vout]`);
 
-  // Audio: silence of the full duration mixed with every clip's audio.
-  graph.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${f(D)},aformat=sample_fmts=fltp[asil]`);
-  if (audioLabels.length) {
-    graph.push(
-      `[asil]${audioLabels.map((l) => `[${l}]`).join("")}amix=inputs=${audioLabels.length + 1}:duration=first:dropout_transition=0:normalize=0,` +
-        `atrim=duration=${f(D)}[aout]`,
-    );
-  } else {
-    graph.push(`[asil]anull[aout]`);
+  if (!opts.still) {
+    // Audio: silence of the full duration mixed with every clip's audio.
+    graph.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${f(D)},aformat=sample_fmts=fltp[asil]`);
+    if (audioLabels.length) {
+      graph.push(
+        `[asil]${audioLabels.map((l) => `[${l}]`).join("")}amix=inputs=${audioLabels.length + 1}:duration=first:dropout_transition=0:normalize=0,` +
+          `atrim=duration=${f(D)}[aout]`,
+      );
+    } else {
+      graph.push(`[asil]anull[aout]`);
+    }
   }
 
   const codec =
@@ -133,22 +166,42 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
 
   // Tag the output as BT.709 so players decode it the same way the preview does.
   const colorTags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
+  const script = opts.filterScriptArgs ?? ["-/filter_complex", "graph.txt"];
 
-  const args = [
-    ...inputs,
-    ...(opts.filterScriptArgs ?? ["-/filter_complex", "graph.txt"]),
-    "-map", "[vout]",
-    "-map", "[aout]",
-    ...codec,
-    ...colorTags,
-    "-r", f(fps),
-    ...audioCodec,
-    "-t", f(D),
-    ...(q.videoCodec === "h264" ? ["-movflags", "+faststart"] : []),
-    opts.output,
-  ];
+  const args = opts.still
+    ? [...inputs, ...script, "-map", "[vout]", "-frames:v", "1", "-update", "1", opts.output]
+    : [
+        ...inputs,
+        ...script,
+        "-map", "[vout]",
+        "-map", "[aout]",
+        ...codec,
+        ...colorTags,
+        "-r", f(fps),
+        ...audioCodec,
+        "-t", f(D),
+        ...(q.videoCodec === "h264" ? ["-movflags", "+faststart"] : []),
+        opts.output,
+      ];
 
-  return { args, filterGraph: graph.join(";\n") + "\n", ass, width: W, height: H, duration: D, warnings };
+  return { args, filterGraph: graph.join(";\n") + "\n", ass, files, width: W, height: H, duration: D, warnings };
+}
+
+/** ffmpeg expression of a 0→1 (fade in) or 1→0 (fade out) ramp at timeline time `tt`. */
+function rampExpr(r: Ramp | undefined, tt: string, rising: boolean): string {
+  if (!r) return "";
+  return rising
+    ? `clip((${tt}-${f(r.start)})/${f(r.duration)},0,1)`
+    : `clip((${f(r.start + r.duration)}-${tt})/${f(r.duration)},0,1)`;
+}
+
+/** Subtitles moved to the range's time base (items outside it dropped). */
+function shiftSubtitles(project: Project, R0: number, D: number): Project {
+  if (R0 === 0) return project;
+  const items = project.subtitles.items
+    .filter((s) => s.end > R0 && s.start < R0 + D)
+    .map((s) => ({ ...s, start: Math.max(0, s.start - R0), end: s.end - R0 }));
+  return { ...project, subtitles: { ...project.subtitles, items } };
 }
 
 interface VideoChain {
@@ -157,17 +210,24 @@ interface VideoChain {
   y: number;
 }
 
-function buildVideoChain(c: ResolvedClip, n: number, tl: ResolvedTimeline, k: number, fps: number): VideoChain | null {
+function buildVideoChain(
+  c: ResolvedClip,
+  n: number,
+  tl: ResolvedTimeline,
+  k: number,
+  fps: number,
+  sp: Span,
+  vi: number,
+  files: Record<string, string>,
+): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
-  const p = placeClip({ width: c.source.width, height: c.source.height }, frame, c.clip.transform);
   const parts: string[] = [`[${n}:v]setpts=PTS-STARTPTS`];
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
 
   const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;
-  const keyFilter = key
-    ? `chromakey=color=${ffColor(resolveKeyColor(key.color))}:similarity=${f(key.similarity, 4)}:blend=${f(key.blend, 4)}`
-    : null;
-  const opacity = c.clip.transform.opacity;
+  if (key) {
+    parts.push(`chromakey=color=${ffColor(resolveKeyColor(key.color))}:similarity=${f(key.similarity, 4)}:blend=${f(key.blend, 4)}`);
+  }
   // RGB sources (PNG/JPG) are converted to YUV with BT.709, matching the
   // output tag below and how the browser shows them in the preview. Video
   // sources keep their YUV values untouched.
@@ -175,42 +235,117 @@ function buildVideoChain(c: ResolvedClip, n: number, tl: ResolvedTimeline, k: nu
 
   let x: number;
   let y: number;
-
-  if (p.rotation % 360 === 0) {
-    const vr = visibleRegion(p, frame);
-    if (!vr) return null;
-    const { src, dst } = vr;
-    const cropped = src.x > 1e-6 || src.y > 1e-6 || src.width < 1 - 1e-6 || src.height < 1 - 1e-6;
-    if (cropped) {
-      parts.push(
-        `crop=w='iw*${f(src.width)}':h='ih*${f(src.height)}':x='iw*${f(src.x)}':y='ih*${f(src.y)}'`,
-      );
-    }
-    if (keyFilter) parts.push(keyFilter);
-    const w = even(dst.width * k);
-    const h = even(dst.height * k);
-    parts.push(`scale=${w}:${h}:flags=lanczos${matrix}`, "setsar=1", "format=yuva420p");
-    x = Math.round(dst.x * k);
-    y = Math.round(dst.y * k);
+  if (hasAnimatedGeometry(c.clip)) {
+    parts.push(...animatedGeometry(c, frame, k, fps, sp, matrix));
+    x = 0;
+    y = 0;
   } else {
-    if (keyFilter) parts.push(keyFilter);
-    const w = even(p.width * k);
-    const h = even(p.height * k);
-    const rad = (p.rotation * Math.PI) / 180;
-    const b = rotatedBounds(w, h, p.rotation);
-    parts.push(
-      `scale=${w}:${h}:flags=lanczos${matrix}`,
-      "setsar=1",
-      "format=yuva420p",
-      `rotate=a=${f(rad)}:ow=${even(b.width)}:oh=${even(b.height)}:c=none`,
-    );
-    x = Math.round(p.cx * k - even(b.width) / 2);
-    y = Math.round(p.cy * k - even(b.height) / 2);
+    // Static geometry (keyframes with a single value still apply).
+    const tr = { ...c.clip.transform };
+    for (const prop of ["x", "y", "scale", "rotation"] as const) {
+      const kf = c.clip.keyframes?.[prop];
+      if (kf?.length) tr[prop] = kf[0].v;
+    }
+    const p = placeClip({ width: c.source.width, height: c.source.height }, frame, tr);
+    if (p.rotation % 360 === 0) {
+      const vr = visibleRegion(p, frame);
+      if (!vr) return null;
+      const { src, dst } = vr;
+      const cropped = src.x > 1e-6 || src.y > 1e-6 || src.width < 1 - 1e-6 || src.height < 1 - 1e-6;
+      if (cropped) {
+        // Crop before the chroma key (cheaper; the key only looks at a few neighbor pixels).
+        parts.splice(key ? parts.length - 1 : parts.length, 0, `crop=w='iw*${f(src.width)}':h='ih*${f(src.height)}':x='iw*${f(src.x)}':y='ih*${f(src.y)}'`);
+      }
+      const w = even(dst.width * k);
+      const h = even(dst.height * k);
+      parts.push(`scale=${w}:${h}:flags=lanczos${matrix}`, "setsar=1", "format=yuva420p");
+      x = Math.round(dst.x * k);
+      y = Math.round(dst.y * k);
+    } else {
+      const w = even(p.width * k);
+      const h = even(p.height * k);
+      const rad = (p.rotation * Math.PI) / 180;
+      const b = rotatedBounds(w, h, p.rotation);
+      parts.push(
+        `scale=${w}:${h}:flags=lanczos${matrix}`,
+        "setsar=1",
+        "format=yuva420p",
+        `rotate=a=${f(rad)}:ow=${even(b.width)}:oh=${even(b.height)}:c=none`,
+      );
+      x = Math.round(p.cx * k - even(b.width) / 2);
+      y = Math.round(p.cy * k - even(b.height) / 2);
+    }
   }
 
-  if (opacity < 1) parts.push(`lut=a='val*${f(opacity, 4)}'`);
-  if (c.start > 0) parts.push(`setpts=PTS+${f(c.start)}/TB`);
+  // Opacity: constant → lut; changing (keyframes, fades, dissolves) → per-frame commands.
+  if (hasAnimatedOpacity(c)) {
+    const name = `op${vi}.cmd`;
+    const lines: string[] = [];
+    let prev = NaN;
+    const frames = Math.ceil(sp.take * fps - 1e-6);
+    for (let i = 0; i < frames; i++) {
+      const tau = i / fps;
+      const v = Math.round(opacityAt(c, c.start + sp.skip + tau) * 1000) / 1000;
+      if (v !== prev) lines.push(`${f(Math.max(0, tau - 0.5 / fps))} lut@op${vi} a val*${f(v, 3)};`);
+      prev = v;
+    }
+    files[name] = lines.join("\n") + "\n";
+    parts.push(`sendcmd=f=${name}`, `lut@op${vi}=a='val*${f(opacityAt(c, c.start + sp.skip), 3)}'`);
+  } else {
+    const opacity = opacityAt(c, c.start);
+    if (opacity < 1) parts.push(`lut=a='val*${f(opacity, 4)}'`);
+  }
+  if (sp.at > 0) parts.push(`setpts=PTS+${f(sp.at)}/TB`);
   return { filters: parts.join(","), x, y };
+}
+
+/**
+ * Position/zoom/rotation that change over time. The clip is stretched onto a
+ * transparent canvas the shape of the frame (k× larger when it is zoomed in,
+ * to keep detail), then `perspective` moves the canvas corners to where the
+ * clip's corners are at each frame. The result is a full-frame layer.
+ */
+function animatedGeometry(c: ResolvedClip, frame: { width: number; height: number }, k: number, fps: number, sp: Span, matrix: string): string[] {
+  const base = placeClip({ width: c.source.width, height: c.source.height }, frame, { ...c.clip.transform, scale: 1 });
+  const maxScale = valueRange(c.clip, "scale", 1)[1];
+  const kc = Math.min(3, Math.max(1, (base.width * maxScale) / frame.width, (base.height * maxScale) / frame.height));
+  const OW = even(frame.width * k);
+  const OH = even(frame.height * k);
+  const CW = even(frame.width * k * kc);
+  const CH = even(frame.height * k * kc);
+  const sx = CW / frame.width;
+  const sy = CH / frame.height;
+  // 2 transparent pixels around the content: the canvas edge (which perspective repeats) stays clear.
+  const bu = 2 / (CW - 4);
+  const bv = 2 / (CH - 4);
+
+  // Local time (s from clip.start) of the frame being drawn: `in` counts frames from 0.
+  const T = `(in/${f(fps)}+${f(c.start + sp.skip - c.clip.start)})`;
+  const S = propExpr(c.clip, "scale", T, 1);
+  const R = `(${propExpr(c.clip, "rotation", T, 0)})*PI/180`;
+  const CX = propExpr(c.clip, "x", T, frame.width / 2);
+  const CY = propExpr(c.clip, "y", T, frame.height / 2);
+  const corner = (u: number, v: number) => {
+    const dx = `(${f(u - 0.5)}*${f(base.width)}*(${S}))`;
+    const dy = `(${f(v - 0.5)}*${f(base.height)}*(${S}))`;
+    return {
+      x: `'((${CX})+${dx}*cos(${R})-${dy}*sin(${R}))*${f(sx)}'`,
+      y: `'((${CY})+${dx}*sin(${R})+${dy}*cos(${R}))*${f(sy)}'`,
+    };
+  };
+  const c0 = corner(-bu, -bv);
+  const c1 = corner(1 + bu, -bv);
+  const c2 = corner(-bu, 1 + bv);
+  const c3 = corner(1 + bu, 1 + bv);
+  const parts = [
+    `scale=${CW - 4}:${CH - 4}:flags=lanczos${matrix}`,
+    "setsar=1",
+    "format=yuva420p",
+    `pad=${CW}:${CH}:2:2:color=black@0`,
+    `perspective=x0=${c0.x}:y0=${c0.y}:x1=${c1.x}:y1=${c1.y}:x2=${c2.x}:y2=${c2.y}:x3=${c3.x}:y3=${c3.y}:interpolation=linear:sense=destination:eval=frame`,
+  ];
+  if (CW !== OW || CH !== OH) parts.push(`scale=${OW}:${OH}:flags=bicubic`);
+  return parts;
 }
 
 /** Escapes a value for use inside a filter option (colons, backslashes, quotes). */

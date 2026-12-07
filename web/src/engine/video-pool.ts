@@ -9,7 +9,7 @@
  * - "HQ when paused": after the playhead rests for a moment, a second element
  *   loads the ORIGINAL file at the same instant so you can check detail/focus.
  */
-import { sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
+import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
 
 export const LOOKAHEAD = 2.0;
 const HARD_DRIFT = 0.15;
@@ -54,11 +54,11 @@ export class VideoPool {
       const slot = this.slotFor(c);
       const el = slot.el;
       el.muted = !c.audible;
-      el.volume = Math.min(1, c.clip.audio.volume);
+      el.volume = Math.min(1, c.clip.audio.volume * audioGainAt(c, t));
 
       if (!active) {
         if (!el.paused) el.pause();
-        this.seek(slot, c.clip.in, 1 / fps);
+        this.seek(slot, c.srcIn, 1 / fps);
         this.dropHq(slot);
         continue;
       }

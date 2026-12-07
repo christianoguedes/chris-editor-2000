@@ -21,6 +21,10 @@ export interface RenderOptions {
   probeCache?: ProbeCache;
   /** Keep the temp folder with graph.txt / subs.ass (debugging). */
   keepTemp?: boolean;
+  /** Render only this part of the timeline (seconds). */
+  range?: { start: number; end: number };
+  /** Single image of the frame at range.start (output: .png or .jpg). */
+  still?: boolean;
 }
 
 export interface RenderResult {
@@ -38,7 +42,10 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   const { timeline, media } = await resolveLoaded(lp, opts.probeCache);
   if (timeline.duration <= 0) throw new Error("nothing to render: the project has no clips or subtitles");
 
-  const output = path.resolve(lp.dir, opts.output ?? (opts.draft ? "out/draft.mp4" : lp.project.render.output));
+  const output = path.resolve(
+    lp.dir,
+    opts.output ?? (opts.still ? "out/frame.png" : opts.draft ? "out/draft.mp4" : lp.project.render.output),
+  );
   const inputs = new Map<string, string>();
   const videoAssets = [...new Set(timeline.clips.map((c) => c.asset.id))];
 
@@ -66,6 +73,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     quality: opts.draft ? { videoCodec: "h264", crf: 28, preset: "veryfast", audioBitrate: "128k" } : undefined,
     fontsDir: existsSync(fontsDir) ? path.relative(workDir, fontsDir) : undefined,
     filterScriptArgs: await filterScriptArgs("graph.txt"),
+    range: opts.range,
+    still: opts.still,
   });
   return { plan, workDir, output };
 }
@@ -76,6 +85,7 @@ export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promi
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(path.join(workDir, "graph.txt"), plan.filterGraph, "utf8");
   if (plan.ass) await writeFile(path.join(workDir, "subs.ass"), plan.ass, "utf8");
+  for (const [name, text] of Object.entries(plan.files)) await writeFile(path.join(workDir, name), text, "utf8");
 
   const command = commandLine(plan);
   try {

@@ -32,8 +32,11 @@ Uso: chris-editor <comando> [opções]
         Mostra as informações de mídia de um arquivo (JSON).
   proxy <project.json>
         Gera os proxies de preview (480p) de todos os vídeos do projeto.
-  render <project.json> [-o saida.mp4] [--draft] [--keep-temp]
+  render <project.json> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]
         Renderiza. --draft usa os proxies em ~480p (rápido, para conferência).
+        --from/--to renderizam só um trecho (em segundos).
+  snapshot <project.json> <segundos> [-o quadro.png] [--draft]
+        Salva um quadro do vídeo final naquele instante (para conferir a edição).
   plan <project.json> [--draft]
         Mostra o comando ffmpeg e o grafo de filtros sem renderizar.
   serve <project.json> [--port 4800] [--host 127.0.0.1] [--open]
@@ -79,6 +82,8 @@ async function main(argv: string[]): Promise<void> {
       host: { type: "string" },
       json: { type: "boolean" },
       open: { type: "boolean" },
+      from: { type: "string" },
+      to: { type: "string" },
     },
   });
 
@@ -199,12 +204,23 @@ async function main(argv: string[]): Promise<void> {
         output: o.output,
         draft: o.draft,
         keepTemp: o["keep-temp"],
+        range: o.from || o.to ? { start: Number(o.from ?? 0), end: Number(o.to ?? Infinity) } : undefined,
         probeCache: new ProbeCache(),
         onProgress: (p, stage) => bar(p, stage),
       });
       process.stderr.write("\n");
       for (const w of r.warnings) console.log(`aviso: ${w}`);
       console.log(`✔ ${r.output}  (${r.width}x${r.height}, ${r.duration.toFixed(2)}s, em ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+      return;
+    }
+
+    case "snapshot": {
+      const lp = await loadProject(need(0, "o project.json"));
+      const t = Number(need(1, "o instante em segundos"));
+      if (!Number.isFinite(t) || t < 0) fail("instante inválido");
+      const r = await render(lp, { output: o.output, draft: o.draft, still: true, range: { start: t, end: t + 1 }, probeCache: new ProbeCache() });
+      for (const w of r.warnings) console.log(`aviso: ${w}`);
+      console.log(`✔ ${r.output}`);
       return;
     }
 

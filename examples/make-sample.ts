@@ -1,7 +1,9 @@
 /**
  * Generates synthetic sample media + a project.json in examples/sample/,
  * exercising every phase-1 feature: several videos, layers, PNG with alpha,
- * chroma key (green), zoom/position, rotation, SRT subtitles.
+ * chroma key (green), zoom/position, rotation, SRT subtitles; with
+ * `animated`, also keyframes (zoom/rotation/position/opacity), a cross
+ * dissolve and fades.
  *
  *   npm run example
  *   npx chris-editor render examples/sample/project.json
@@ -12,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import type { ProjectInput } from "../src/schema/project.js";
 
-export async function makeSample(dir: string, opts: { long?: boolean } = {}): Promise<string> {
+export async function makeSample(dir: string, opts: { long?: boolean; animated?: boolean } = {}): Promise<string> {
   const media = path.join(dir, "media");
   await mkdir(media, { recursive: true });
   const d = opts.long === false ? 4 : 12;
@@ -91,6 +93,22 @@ export async function makeSample(dir: string, opts: { long?: boolean } = {}): Pr
   const { readFile } = await import("node:fs/promises");
   project.subtitles!.items = parseSrt(await readFile(path.join(media, "legenda.srt"), "utf8"));
 
+  if (opts.animated) {
+    const clip = (id: string) => project.clips!.find((c) => c.id === id)!;
+    // Cross dissolve at the cut between the two pieces of raw footage.
+    clip("c2").transitionIn = { type: "dissolve", duration: 1 };
+    // The b-roll flies in: grows, turns and slides right while fading in.
+    clip("c3").keyframes = {
+      scale: [{ t: 0, v: 0.5, ease: "ease" }, { t: 2, v: 1.1 }],
+      rotation: [{ t: 0, v: -20 }, { t: 2, v: 6 }],
+      x: [{ t: 0, v: 340, ease: "easeOut" }, { t: 2, v: 640 }],
+      opacity: [{ t: 0, v: 0.3 }, { t: 1, v: 1 }],
+    };
+    // Logo fades in and out.
+    clip("logo1").transitionIn = { type: "dissolve", duration: 0.5 };
+    clip("logo1").transitionOut = { type: "dissolve", duration: 1 };
+  }
+
   const file = path.join(dir, "project.json");
   await writeFile(file, JSON.stringify(project, null, 2) + "\n");
   return file;
@@ -98,5 +116,5 @@ export async function makeSample(dir: string, opts: { long?: boolean } = {}): Pr
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "sample");
-  makeSample(dir).then((f) => console.log(`exemplo criado: ${f}`));
+  makeSample(dir, { animated: true }).then((f) => console.log(`exemplo criado: ${f}`));
 }
