@@ -31,6 +31,7 @@ src/
   core/timeline.ts    resolve o projeto em clipes com tempos absolutos, camadas e transições [funciona no navegador]
   core/srt.ts         ler e escrever SRT                                                 [funciona no navegador]
   core/chroma.ts      fórmula do chroma key do ffmpeg (JS + GLSL)                        [funciona no navegador]
+  core/place-recurso.ts onde e como entra cada tipo de recurso (transição, logo, vinheta, música) [funciona no navegador]
   core/ffmpeg.ts      localizar e executar ffmpeg/ffprobe (Windows/Linux/macOS)
   core/probe.ts       ffprobe → MediaInfo (tamanho já com rotação aplicada, áudio, HDR)
   core/proxy.ts       proxies 480p em cache
@@ -40,6 +41,9 @@ src/
   render/render.ts    executa o render (final ou rascunho)
   server/             Express + WebSocket + fila de jobs (+ serve a interface compilada)
   server/chat.ts      chat com o Claude: loop de ferramentas com streaming
+  server/recursos.ts  pasta de recursos (categorias, metadados de crédito em .recursos.json)
+  server/catalog.ts   catálogos de música (Incompetech, Openverse): busca, preview, download
+  server/net.ts       fetch que respeita HTTPS_PROXY
   cli/index.ts        linha de comando
 web/
   index.html, src/main.ts   interface (TypeScript puro + Vite)
@@ -51,6 +55,9 @@ web/
   src/ui/inspector.ts       propriedades do clipe, keyframes, transições, chroma, legendas
   src/ui/shortcuts.ts       tabela de atalhos (estilo Premiere) e o painel "?"
   src/ui/chat.ts            painel do chat
+  src/ui/recursos.ts        aba Recursos
+  src/ui/music.ts           aba Músicas (busca, pré-escuta, download)
+  src/ui/player.ts          player de áudio único para pré-escuta
 ```
 
 Os módulos marcados com **[funciona no navegador]** não importam nada do Node. O preview da fase 2 vai importar exatamente o mesmo código de geometria e de timeline que o render usa. **É isso que garante que o preview e o render coloquem cada coisa no mesmo lugar.**
@@ -102,12 +109,21 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 
 ### Chat com o Claude
 - Roda no **servidor** (`src/server/chat.ts`): é lá que estão a credencial e as ferramentas. Um loop manual com `messages.stream`, *adaptive thinking* com resumo, `output_config.effort` e cache de prompt automático. O manual `docs/FORMATO-DO-PROJETO.md` vai no prompt de sistema.
-- **Ferramentas:** `get_project`, `patch_project` (JSON Patch), `update_project`, `view_frame` (render de um quadro em rascunho, devolvido como imagem), `import_media`, `list_folder`, `render_video`. As entradas são validadas com Zod antes de rodar; uma edição inválida volta para o modelo como erro com o caminho do campo, sem mudar nada.
+- **Ferramentas:** `get_project`, `patch_project` (JSON Patch), `update_project`, `view_frame` (render de um quadro em rascunho, devolvido como imagem), `import_media`, `list_folder`, `render_video`, `list_recursos`, `search_music`, `use_music`, `use_recurso`. As entradas são validadas com Zod antes de rodar; uma edição inválida volta para o modelo como erro com o caminho do campo, sem mudar nada.
 - As edições passam pelo mesmo `setProject` do `PUT /api/project`, então a interface recebe o novo projeto pelo WebSocket como qualquer edição externa (e pode desfazer).
 - Cada mensagem leva o contexto do editor: cursor, seleção e marcas I/O.
 - A interface recebe a conversa pelo WebSocket (`{type: "chat"}`: itens novos e pedaços de texto em streaming). A conversa (incluindo o histórico exato enviado à API) fica em `.chris-cache/chat.json`.
 - Credencial: o cliente sem argumentos do SDK, isto é, `ant auth login` ou `ANTHROPIC_API_KEY`. Sem credencial, o chat mostra como configurar.
 - Os testes (`test/chat.test.ts`) trocam a API por um modelo roteirizado (`chatStream`), sem rede.
+
+### Recursos e catálogos de música
+- A pasta de recursos é global (`~/Documents/chris-editor/Recursos`, ou `--recursos`/`CHRIS_EDITOR_RECURSOS`), com as subpastas Transições, Logos, Vinhetas e Músicas. Crédito, licença e origem de cada arquivo ficam em `.recursos.json` na raiz; ao importar um recurso no projeto, esses campos vão para o asset (`credit`, `license`, `source`).
+- Rotas: `GET /api/recursos`, `GET /api/recursos/file?path=` (com *range*), `POST /api/recursos/add|upload|from-asset|import`, `DELETE /api/recursos?path=`. Caminhos fora da pasta são recusados. Mudanças avisam a interface com `{type: "recursos"}`.
+- **Incompetech:** o índice `pieces.json` (~1.400 músicas) é baixado uma vez e guardado por 7 dias em `Recursos/.catalogo`; a busca (sem acento, por palavra, gênero, clima, duração) roda localmente. **Openverse:** a API pública (`/v1/audio/?category=music`), com cache de 1 h; o limite anônimo (429) vira uma mensagem com o tempo de espera.
+- **Pré-escuta:** `GET /api/catalog/preview?id=` repassa o áudio remoto em streaming, encaminhando o cabeçalho `Range` (dá para pular no meio da música) sem gravar nada. `POST /api/catalog/download` salva em `Músicas/` uma única vez.
+- O `fetch` do Node ignora `HTTPS_PROXY`; `net.ts` usa o `EnvHttpProxyAgent` do undici quando a variável existe.
+- `placeRecurso` (puro, roda no navegador e no servidor) decide trilha, tempo, transform e chroma de cada categoria; a interface e o chat usam a mesma função. Vinheta no início usa `insertGap` (empurra clipes e legendas).
+- Os testes (`test/recursos.test.ts`) usam um `catalogFetch` falso, sem rede.
 
 ### Cor
 - O render final é marcado como **BT.709** (`-colorspace/-color_primaries/-color_trc bt709`), que é o que players e navegadores assumem para HD.
@@ -125,6 +141,8 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 3. **Timeline e inspetor** ✅: trilhas, arrastar, aparar, cortar, encaixe magnético e zoom; alças de transform no preview; chroma key com presets, seletor RGB e conta-gotas; editor de legendas; biblioteca de mídia com importação; desfazer/refazer e salvamento automático.
 4. **Animação e chat** ✅: keyframes (posição, zoom, rotação, opacidade) no preview e no render, cross dissolve no estilo do Premiere, atalhos do Premiere, chat com o Claude dentro do editor (modelo e esforço escolhíveis), `snapshot` e render de trecho.
 5. **Acabamento:** legendas animadas no render (Chrome headless com fundo transparente, depois HyperFrames), mais tipos de transição, empacotamento Electron para Windows.
+
+6. **Recursos e músicas** ✅: pasta de recursos compartilhada (transições, logos, vinhetas, músicas) e busca de música de fundo em catálogos públicos com pré-escuta e download sob demanda.
 
 ## Limitações conhecidas
 - **HDR** (iPhone/Samsung) é detectado e gera aviso, mas ainda não é convertido para SDR.

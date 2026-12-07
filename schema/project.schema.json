@@ -79,6 +79,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "credit": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
           }
         },
         "required": [

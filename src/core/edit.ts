@@ -214,6 +214,24 @@ export function neighbors(p: Project, sources: Sources, id: string): { prev?: Cl
 }
 
 /** Deletes a clip and pulls the later clips of its track left to close the gap (Shift+Delete). */
+/**
+ * Opens a gap: every clip and subtitle starting at or after `at` moves `d`
+ * seconds later (used to put an opening vinheta in front of the edit).
+ */
+export function insertGap(p: Project, at: number, d: number): Project {
+  const next = clone(p);
+  const eps = 1e-6;
+  for (const c of next.clips) if (c.start >= at - eps) c.start = round(c.start + d);
+  for (const s of next.subtitles.items) {
+    if (s.start >= at - eps) {
+      s.start = round(s.start + d);
+      s.end = round(s.end + d);
+    }
+  }
+  if (next.duration !== undefined) next.duration = round(next.duration + d);
+  return next;
+}
+
 export function rippleDelete(p: Project, sources: Sources, id: string): Project {
   const c = findClip(p, id);
   const len = lengthOf(c, sources, p.assets);

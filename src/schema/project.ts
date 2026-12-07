@@ -62,6 +62,12 @@ export const AssetSchema = z
     /** Path to the media file: absolute, or relative to the project.json folder. */
     path: z.string().min(1),
     name: z.string().optional(),
+    /** Credit line required by the file's license (e.g. CC BY music), for the video description. */
+    credit: z.string().optional(),
+    /** License name, e.g. "CC BY 4.0". */
+    license: z.string().optional(),
+    /** Where the file came from (page URL). */
+    source: z.string().optional(),
   })
   .describe("A media file used by the edit. Clips reference assets by id.");
 

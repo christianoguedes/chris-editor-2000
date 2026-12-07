@@ -1,6 +1,16 @@
 /** Talks to the local server (HTTP + WebSocket). */
 import type { ProjectInput } from "../../src/schema/project.js";
-import type { ChatContext, ChatState, JobSummary, ProjectSnapshot, ServerEvent } from "../../src/server/types.js";
+import type {
+  CatalogQuery,
+  CatalogResult,
+  ChatContext,
+  ChatState,
+  JobSummary,
+  ProjectSnapshot,
+  RecursoCategory,
+  RecursosState,
+  ServerEvent,
+} from "../../src/server/types.js";
 
 export interface ApiError {
   error: string;
@@ -29,6 +39,29 @@ export const api = {
   jobs: () => req<JobSummary[]>("GET", "/api/jobs"),
   cancel: (id: string) => req<{ canceled: boolean }>("POST", `/api/jobs/${id}/cancel`),
   outputUrl: (id: string) => `/api/jobs/${id}/output`,
+  recursos: () => req<RecursosState>("GET", "/api/recursos"),
+  recursoUrl: (path: string) => `/api/recursos/file?path=${encodeURIComponent(path)}`,
+  recursosAdd: (category: RecursoCategory, paths: string[]) => req<{ paths: string[] }>("POST", "/api/recursos/add", { category, paths }),
+  recursosFromAsset: (category: RecursoCategory, assetId: string) => req<{ paths: string[] }>("POST", "/api/recursos/from-asset", { category, assetId }),
+  recursosRemove: (path: string) => req<{ ok: true }>("DELETE", `/api/recursos?path=${encodeURIComponent(path)}`),
+  recursosImport: (path: string) => req<{ assetId: string }>("POST", "/api/recursos/import", { path }),
+  recursosUpload: async (category: RecursoCategory, file: File): Promise<{ path: string }> => {
+    const r = await fetch(`/api/recursos/upload?category=${category}&name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: file,
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((data as ApiError).error || `HTTP ${r.status}`);
+    return data as { path: string };
+  },
+  catalogSearch: (q: CatalogQuery) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) params.set(k, String(v === true ? 1 : v));
+    return req<CatalogResult>("GET", `/api/catalog/search?${params}`);
+  },
+  catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
+  catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
   chat: () => req<ChatState>("GET", "/api/chat"),
   chatSend: (text: string, context: ChatContext) => req<{ ok: true }>("POST", "/api/chat", { text, context }),
   chatStop: () => req<{ ok: true }>("POST", "/api/chat/stop", {}),

@@ -30,6 +30,8 @@ export interface TimelineEnv {
   timeline(): ResolvedTimeline | null;
   /** In/out marks (I / O). */
   marks(): { in?: number; out?: number };
+  /** A recurso (from the Recursos tab) dropped on the timeline. */
+  dropRecurso(path: string, category: string, trackId: string | undefined, start: number): void;
 }
 
 export type Tool = "select" | "razor";
@@ -78,7 +80,7 @@ export class TimelineView {
     this.scroll.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
     this.scroll.addEventListener("scroll", () => (this.heads.scrollTop = this.scroll.scrollTop));
     this.content.addEventListener("dragover", (e) => {
-      if (e.dataTransfer?.types.includes("application/x-chris-asset")) {
+      if (e.dataTransfer?.types.includes("application/x-chris-asset") || e.dataTransfer?.types.includes("application/x-chris-recurso")) {
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
       }
@@ -730,6 +732,15 @@ export class TimelineView {
   }
 
   private onDrop(e: DragEvent): void {
+    const rec = e.dataTransfer?.getData("application/x-chris-recurso");
+    if (rec) {
+      e.preventDefault();
+      const { path, category } = JSON.parse(rec) as { path: string; category: string };
+      const lane = this.laneAt(e.clientY);
+      const t = this.magnet ? snapTo(this.timeAt(e.clientX), snapPoints(this.store.project, this.store.media, { playhead: this.env.time() }), SNAP_PX / this.pps).t : this.timeAt(e.clientX);
+      this.env.dropRecurso(path, category, lane && lane !== "subs" && lane !== "new" ? lane : undefined, t);
+      return;
+    }
     const assetId = e.dataTransfer?.getData("application/x-chris-asset");
     if (!assetId) return;
     e.preventDefault();

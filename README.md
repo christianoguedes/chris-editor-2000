@@ -38,6 +38,8 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Cross dissolve no estilo do Premiere (no corte, usando as alças), aparecer/sumir, com duração ajustável arrastando | ✅ |
 | Atalhos de teclado no estilo do Premiere (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, lâmina, ripple delete…) | ✅ |
 | Chat com o Claude dentro do editor, com escolha de modelo e esforço | ✅ |
+| Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
+| Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
 | Legendas animadas no render, Electron | ⏳ próxima fase |
 
@@ -98,7 +100,7 @@ chris-editor render project.json
 | `render <project.json> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]` | Renderiza (o projeto inteiro ou um trecho) |
 | `snapshot <project.json> <segundos> [-o quadro.png] [--draft]` | Imagem de um quadro do vídeo final |
 | `plan <project.json> [--draft]` | Mostra o comando ffmpeg e o grafo de filtros, sem renderizar |
-| `serve <project.json> [--port 4800] [--open]` | Abre o editor: servidor local + interface em http://127.0.0.1:4800 |
+| `serve <project.json> [--port 4800] [--open] [--recursos pasta]` | Abre o editor: servidor local + interface em http://127.0.0.1:4800 |
 | `schema [--out arquivo]` | JSON Schema do `project.json` |
 
 ## Usando o editor
@@ -136,9 +138,34 @@ Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo 
 - **Transições:** Ctrl+D no corte, ou "+ Dissolve" na seção Transições do inspetor. A transição aparece como uma caixa sobre o corte; arraste as bordas dela para mudar a duração, clique para selecionar e Delete para remover.
 - Tudo é salvo sozinho no `project.json` (o indicador ao lado de desfazer/refazer mostra "Salvo").
 
+### Recursos e músicas
+
+A coluna da esquerda tem três abas: **Mídia** (os arquivos do projeto), **Recursos** e **Músicas**.
+
+![Aba Recursos](docs/recursos.png)
+
+**Recursos** é uma pasta sua, a mesma para todos os projetos: por padrão `Documentos\chris-editor\Recursos` (mude com `serve --recursos D:\minha-pasta` ou com a variável `CHRIS_EDITOR_RECURSOS`). Ela tem quatro subpastas, e você pode pôr arquivos nelas pelo Explorer, pelo "+ Adicionar…" de cada categoria, arrastando arquivos para a categoria, ou pela ☆ de um item da aba Mídia. O botão **Usar** já coloca cada tipo no lugar certo (também dá para arrastar para a timeline):
+
+| Categoria | O que o "Usar" faz |
+|---|---|
+| **Transições** (vídeos com fundo verde, azul ou magenta) | Trilha "Transições", centralizada no corte mais perto do cursor, com chroma key (azul/magenta se o nome do arquivo disser) |
+| **Logos** (PNG com transparência) | Trilha "Logos" no topo, canto superior direito, ~22% da largura, o vídeo todo |
+| **Vinhetas** (abertura e encerramento) | **Início** empurra a edição (e as legendas) para depois; **Fim** coloca depois do último clipe |
+| **Músicas** | Trilha "Música", do começo, volume 30% e fade out de 2 s |
+
+![Aba Músicas](docs/musicas.png)
+
+**Músicas** busca trilhas de fundo em catálogos públicos. Nada é baixado até você pedir:
+
+- **Kevin MacLeod** (incompetech.com): ~1.400 músicas feitas para vídeo, com filtros de gênero, clima, duração e ordem. Licença **CC BY 4.0**: pode usar, inclusive em vídeo monetizado, **dando o crédito**.
+- **Openverse**: milhares de músicas Creative Commons (Jamendo e outros). Cada faixa tem sua licença; as marcadas **NC** (laranja) não podem ser usadas comercialmente; marque "Uso comercial" para escondê-las. Sem cadastro, o Openverse limita o número de buscas por minuto; se aparecer o aviso, espere os segundos indicados.
+- **▶ ouve antes de baixar**: o áudio vem direto do catálogo, sem salvar nada. **Baixar e usar** salva em `Recursos\Músicas` e põe no vídeo; **⬇** só baixa. Música já baixada mostra "✓ baixada" e não é baixada de novo.
+- O crédito pedido pela licença fica guardado junto com o arquivo e no projeto. O botão **Créditos** (aba Mídia) junta os créditos de tudo que está na edição, pronto para copiar para a descrição do vídeo.
+- Se a sua rede usa proxy, defina `HTTPS_PROXY` antes de abrir o editor.
+
 ### Chat com o Claude
 
-O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Peça edições em português ("põe um dissolve de meio segundo em todos os cortes", "faz o logo entrar com zoom", "o chroma desse clipe está sobrando verde"). O Claude lê e altera o `project.json`, olha quadros renderizados para conferir o resultado e pode começar renders. Cada mudança aparece na hora na timeline e se desfaz com Ctrl+Z. Ele sabe onde está o cursor, o que está selecionado e o trecho marcado (I/O), então "aqui" e "esse clipe" funcionam.
+O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Peça edições em português ("põe um dissolve de meio segundo em todos os cortes", "faz o logo entrar com zoom", "o chroma desse clipe está sobrando verde"). O Claude lê e altera o `project.json`, olha quadros renderizados para conferir o resultado e pode começar renders. Também busca e coloca músicas e usa os seus recursos ("põe uma música calma de fundo", "coloca o logo"). Cada mudança aparece na hora na timeline e se desfaz com Ctrl+Z. Ele sabe onde está o cursor, o que está selecionado e o trecho marcado (I/O), então "aqui" e "esse clipe" funcionam.
 
 - **Modelo:** Opus 5.5 (padrão), Sonnet 5.5 (mais rápido e barato), Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz e mais caro).
 - **Esforço:** de Baixo a Máximo: quanto o modelo pensa antes de agir. Mais esforço deixa a resposta mais lenta e mais cara; Médio é um bom padrão para edições.

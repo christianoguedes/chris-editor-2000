@@ -7,6 +7,9 @@ import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
 import { ChatPanel } from "./ui/chat.js";
+import { MusicPanel } from "./ui/music.js";
+import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
+import type { RecursoCategory } from "../../src/server/types.js";
 import { toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
@@ -31,6 +34,7 @@ const timeline = new TimelineView($("timeline"), store, {
   editSubtitle: (i) => inspector.focusSubtitleText(i),
   timeline: () => engine.timeline,
   marks: () => marks,
+  dropRecurso: (path, category, trackId, start) => void useRecurso(store, recursosEnv, path, category as RecursoCategory, { trackId, start }),
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
 const inspector = new Inspector($("inspector"), store, {
@@ -48,6 +52,18 @@ const inspector = new Inspector($("inspector"), store, {
   },
 });
 const library = new Library($("library"), store, { time: () => engine.time, message: showMessage });
+const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage };
+const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
+const music = new MusicPanel($("musicas"), store, recursosEnv);
+
+// Left panel tabs: Mídia | Recursos | Músicas.
+function showTab(tab: string): void {
+  for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
+  for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
+  if (tab === "recursos") void recursos.load();
+  if (tab === "musicas") music.show();
+}
+for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.onclick = () => showTab(b.dataset.tab!);
 const chat = new ChatPanel($("chat"), {
   context: () => ({ time: engine.time, selection: store.selection, marks: { ...marks } }),
   message: showMessage,
@@ -72,7 +88,8 @@ store.on((reason) => {
   switch (reason) {
     case "project":
     case "transient":
-      engine.setProject(store.project);
+      // The snapshot may carry media info for assets added outside the UI (agent, chat, recursos).
+      engine.setSnapshot({ ...store.snapshot, project: store.project });
       timeline.render();
       inspector.render();
       if (reason === "project") library.render();
@@ -395,6 +412,7 @@ connectEvents(
     if (ev.type === "project" && ev.reason !== "hello" && store.project) store.receive(ev.snapshot);
     else if (ev.type === "job") showJob(ev.job);
     else if (ev.type === "chat") chat.onEvent(ev.event);
+    else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
     else if (ev.type === "error") showMessage(ev.message, "error");
   },
   (on) => {

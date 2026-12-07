@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["src", "../src/schema", "../src/core/layout.ts", "../src/core/animation.ts", "../src/core/edit.ts", "../src/core/timeline.ts", "../src/core/srt.ts", "../src/core/chroma.ts", "../src/server/types.ts"]
+  "include": ["src", "../src/schema", "../src/core/layout.ts", "../src/core/animation.ts", "../src/core/edit.ts", "../src/core/timeline.ts", "../src/core/srt.ts", "../src/core/chroma.ts", "../src/core/place-recurso.ts", "../src/server/types.ts"]
 }

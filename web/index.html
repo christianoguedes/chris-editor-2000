@@ -28,7 +28,16 @@
       <button class="btn primary" id="renderFinal" title="Render em qualidade máxima a partir dos originais (Ctrl+M)">Render</button>
     </header>
 
-    <aside class="panel left" id="library"></aside>
+    <aside class="panel left" id="left">
+      <nav class="tabs" id="leftTabs" role="tablist">
+        <button data-tab="library" class="on" title="Arquivos deste projeto">Mídia</button>
+        <button data-tab="recursos" title="Transições, logos, vinhetas e músicas guardadas para usar em qualquer projeto">Recursos</button>
+        <button data-tab="musicas" title="Buscar músicas de fundo livres, ouvir e baixar">Músicas</button>
+      </nav>
+      <div class="tabpane" id="library"></div>
+      <div class="tabpane" id="recursos" hidden></div>
+      <div class="tabpane" id="musicas" hidden></div>
+    </aside>
 
     <div class="center">
       <main class="stage" id="stage">

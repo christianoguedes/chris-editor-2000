@@ -18,6 +18,14 @@
  *   GET  /api/jobs/:id/output             the rendered file of a finished render job
  *   POST /api/jobs/:id/cancel
  *   POST /api/render         {output?, draft?, range?: {start, end}}
+ *   GET  /api/recursos                    reusable media folder (transições, logos, vinhetas, músicas)
+ *   GET  /api/recursos/file?path=         a file from it (range support)
+ *   POST /api/recursos/add {category, paths} | /api/recursos/upload?category=&name= | /api/recursos/from-asset {assetId, category}
+ *   POST /api/recursos/import {path}      add a recurso to the project → {assetId}
+ *   DELETE /api/recursos?path=
+ *   GET  /api/catalog/search?provider=incompetech|openverse&q=&genre=&mood=&length=&commercial=&sort=&page=
+ *   GET  /api/catalog/preview?id=         stream a track before downloading (range support)
+ *   POST /api/catalog/download {id}       save a track into Recursos/Músicas
  *   GET  /api/chat                        chat state (items, model, effort, options)
  *   POST /api/chat           {text, context?}   send a message to Claude (answer arrives over WS)
  *   POST /api/chat/stop | /api/chat/config {model?, effort?} | DELETE /api/chat
@@ -28,6 +36,7 @@ import { createServer, type Server } from "node:http";
 import { createWriteStream, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import os from "node:os";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,9 +47,13 @@ import { CACHE_DIR, ensureProxy, hasProxy, proxyPath } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
 import { ProjectValidationError, projectJsonSchema } from "../schema/project.js";
 import { render } from "../render/render.js";
+import { placeRecurso } from "../core/place-recurso.js";
+import { CatalogError, MusicCatalog } from "./catalog.js";
 import { ChatSession, type StreamFactory } from "./chat.js";
+import type { netFetch } from "./net.js";
+import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { JobQueue, type Job } from "./jobs.js";
-import type { JobSummary, MediaSummary, ProjectSnapshot } from "./types.js";
+import type { CatalogQuery, JobSummary, MediaSummary, ProjectSnapshot } from "./types.js";
 
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
@@ -55,6 +68,10 @@ export interface ServerOptions {
   log?: boolean;
   /** Replaces the Claude API stream (tests). */
   chatStream?: StreamFactory;
+  /** Folder of reusable media (default: Documents/chris-editor/Recursos). */
+  recursosDir?: string;
+  /** Replaces fetch for the music catalogs (tests). */
+  catalogFetch?: typeof netFetch;
 }
 
 export interface RunningServer {
@@ -76,6 +93,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let media = new Map<string, MediaInfo>();
   const proxyJobs = new Map<string, Job>(); // asset path → running proxy job
   let watcher: FSWatcher | undefined;
+  const recursos = new Recursos(path.resolve(opts.recursosDir ?? defaultRecursosDir()), probes);
+  const catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
 
   const app = express();
   app.use(express.json({ limit: "20mb" }));
@@ -418,6 +437,141 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.status(202).json(startRender({ draft: !!req.body?.draft, output: req.body?.output, range }));
   });
 
+  // ---------- recursos and music catalog ----------
+
+  const assetOf = (abs: string) => lp.project.assets.find((a) => path.resolve(lp.dir, a.path) === path.resolve(abs))?.id;
+  const recursosChanged = () => broadcast({ type: "recursos" });
+  const rwrap = (fn: (req: Request, res: Response) => Promise<unknown>) =>
+    wrap(async (req, res) => {
+      try {
+        await fn(req, res);
+      } catch (e) {
+        if (e instanceof RecursosError || e instanceof CatalogError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    });
+
+  app.get(
+    "/api/recursos",
+    rwrap(async (_req, res) => {
+      res.json(await recursos.list(assetOf));
+    }),
+  );
+  app.get(
+    "/api/recursos/file",
+    rwrap(async (req, res) => {
+      const file = recursos.resolve(String(req.query.path ?? ""));
+      if (!existsSync(file)) throw new HttpError(404, "arquivo não encontrado");
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(file, { dotfiles: "allow", acceptRanges: true });
+    }),
+  );
+  app.post(
+    "/api/recursos/add",
+    rwrap(async (req, res) => {
+      const paths: string[] = Array.isArray(req.body?.paths) ? req.body.paths.map(String) : [];
+      if (!paths.length) throw new HttpError(400, "missing `paths`");
+      const added = await recursos.addFiles(String(req.body?.category ?? ""), paths);
+      recursosChanged();
+      res.status(201).json({ paths: added });
+    }),
+  );
+  app.post(
+    "/api/recursos/upload",
+    rwrap(async (req, res) => {
+      const rel = await recursos.addStream(String(req.query.category ?? ""), String(req.query.name ?? ""), req);
+      recursosChanged();
+      res.status(201).json({ path: rel });
+    }),
+  );
+  app.post(
+    "/api/recursos/from-asset",
+    rwrap(async (req, res) => {
+      const asset = lp.project.assets.find((a) => a.id === req.body?.assetId);
+      if (!asset) throw new HttpError(404, "asset não existe");
+      const added = await recursos.addFiles(String(req.body?.category ?? ""), [assetPath(lp.dir, asset.path)]);
+      recursosChanged();
+      res.status(201).json({ paths: added });
+    }),
+  );
+  app.delete(
+    "/api/recursos",
+    rwrap(async (req, res) => {
+      await recursos.remove(String(req.query.path ?? ""));
+      recursosChanged();
+      res.json({ ok: true });
+    }),
+  );
+  /** Adds a recurso to the project (by path, no copy), with its credit and license. */
+  async function importRecurso(rel: string): Promise<string> {
+    const file = recursos.resolve(rel);
+    if (!existsSync(file)) throw new HttpError(404, "arquivo não encontrado");
+    const [id] = await importFiles([file]);
+    const meta = await recursos.meta(rel);
+    if (meta.credit || meta.license || meta.source) {
+      const project = structuredClone(lp.project);
+      const a = project.assets.find((x) => x.id === id)!;
+      Object.assign(a, { credit: meta.credit, license: meta.license, source: meta.source });
+      await setProject(project, "asset-added");
+    }
+    recursosChanged();
+    return id;
+  }
+  app.post(
+    "/api/recursos/import",
+    rwrap(async (req, res) => {
+      res.status(201).json({ assetId: await importRecurso(String(req.body?.path ?? "")) });
+    }),
+  );
+
+  app.get(
+    "/api/catalog/search",
+    rwrap(async (req, res) => {
+      const q = req.query;
+      const query: CatalogQuery = {
+        provider: q.provider === "openverse" ? "openverse" : "incompetech",
+        q: q.q ? String(q.q) : undefined,
+        genre: q.genre ? String(q.genre) : undefined,
+        mood: q.mood ? String(q.mood) : undefined,
+        length: ["short", "medium", "long"].includes(String(q.length)) ? (String(q.length) as CatalogQuery["length"]) : undefined,
+        commercial: q.commercial === "1" || q.commercial === "true",
+        sort: ["relevance", "newest", "title", "duration"].includes(String(q.sort)) ? (String(q.sort) as CatalogQuery["sort"]) : undefined,
+        page: q.page ? Number(q.page) : 1,
+      };
+      const result = await catalog.search(query);
+      const done = await recursos.downloaded();
+      for (const t of result.tracks) t.downloaded = done.get(t.id);
+      res.json(result);
+    }),
+  );
+  app.get(
+    "/api/catalog/preview",
+    rwrap(async (req, res) => {
+      const id = String(req.query.id ?? "");
+      const ctrl = new AbortController();
+      res.on("close", () => ctrl.abort());
+      const r = await catalog.open(id, typeof req.headers.range === "string" ? req.headers.range : undefined);
+      res.status(r.status);
+      for (const h of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
+        const v = r.headers.get(h);
+        if (v) res.setHeader(h, v);
+      }
+      const type = r.headers.get("content-type") ?? "";
+      res.setHeader("content-type", type.startsWith("audio/") ? type : "audio/mpeg");
+      if (!r.body) return void res.end();
+      await pipeline(Readable.fromWeb(r.body as never), res).catch(() => {});
+    }),
+  );
+  app.post(
+    "/api/catalog/download",
+    rwrap(async (req, res) => {
+      const rel = await recursos.download(catalog, String(req.body?.id ?? ""));
+      recursosChanged();
+      const assetId = req.body?.import ? await importRecurso(rel) : undefined;
+      res.status(201).json({ path: rel, assetId });
+    }),
+  );
+
   // ---------- chat with Claude ----------
 
   const chat = new ChatSession(
@@ -442,6 +596,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
       },
       startRender,
+      listRecursos: () => recursos.list(assetOf),
+      searchMusic: (q) => catalog.search(q),
+      downloadMusic: async (id) => {
+        const rel = await recursos.download(catalog, id);
+        recursosChanged();
+        return rel;
+      },
+      useRecurso: async (o) => {
+        const assetId = await importRecurso(o.path);
+        const tl = snapshot().timeline;
+        const r = placeRecurso(lp.project, snapshot().media, { category: o.category, assetId, playhead: o.playhead, duration: tl?.duration ?? 0, where: o.where });
+        await setProject(r.project, "chat");
+        return { clipId: r.clipId };
+      },
       emit: (event) => broadcast({ type: "chat", event }),
     },
     opts.chatStream,

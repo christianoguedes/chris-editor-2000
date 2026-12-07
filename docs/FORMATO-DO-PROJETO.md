@@ -42,6 +42,8 @@ Este é o manual do arquivo que descreve uma edição. Ele foi escrito para ser 
 
 `type`: `"video"`, `"image"` (PNG/JPG; a transparência do PNG é respeitada) ou `"audio"`.
 
+Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou da aba Músicas: `credit` (texto do crédito pedido pela licença), `license` (ex.: `"CC BY 4.0"`) e `source` (página de origem). Não afetam o render; o botão "Créditos" junta os `credit` dos assets usados na edição.
+
 ### `tracks`: camadas
 
 ```json
@@ -207,5 +209,5 @@ Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois c
 3. Para conferir visualmente: `chris-editor snapshot project.json 2.5 -o quadro.png --draft` gera a imagem do quadro em 2,5 s (rápido, a partir dos proxies). `chris-editor render project.json --draft --from 10 --to 15` renderiza só um trecho.
 4. Com o servidor rodando (`chris-editor serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
 5. Para adicionar mídia com o servidor rodando: `POST /api/assets` com `{"paths": ["D:\\brutos\\a.mp4", ...]}` registra os arquivos (o id vem do nome do arquivo; um arquivo já importado não é duplicado) e já começa a gerar os proxies.
-6. Dentro do editor há um **chat com o Claude** que usa exatamente este manual e estas ferramentas (ler e alterar o projeto com JSON Patch, ver quadros, importar mídia, renderizar).
+6. Dentro do editor há um **chat com o Claude** que usa exatamente este manual e estas ferramentas (ler e alterar o projeto com JSON Patch, ver quadros, importar mídia, renderizar, buscar e colocar música de fundo, usar transições/logos/vinhetas da pasta de Recursos).
 7. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo `project.json`, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).

@@ -39,13 +39,16 @@ Uso: chris-editor <comando> [opções]
         Salva um quadro do vídeo final naquele instante (para conferir a edição).
   plan <project.json> [--draft]
         Mostra o comando ffmpeg e o grafo de filtros sem renderizar.
-  serve <project.json> [--port 4800] [--host 127.0.0.1] [--open]
+  serve <project.json> [--port 4800] [--host 127.0.0.1] [--open] [--recursos pasta]
         Abre o editor: servidor local + interface no navegador (http://127.0.0.1:4800).
         --open abre o navegador automaticamente.
+        --recursos escolhe a pasta de recursos (transições, logos, vinhetas, músicas);
+        padrão: Documentos/chris-editor/Recursos.
   schema [--out arquivo.json]
         Imprime o JSON Schema do project.json.
 
 Variáveis: CHRIS_FFMPEG / CHRIS_FFPROBE = caminho do ffmpeg/ffprobe.
+           CHRIS_EDITOR_RECURSOS = pasta de recursos. HTTPS_PROXY = proxy para os catálogos de música.
 `;
 
 function openBrowser(url: string): void {
@@ -84,6 +87,7 @@ async function main(argv: string[]): Promise<void> {
       open: { type: "boolean" },
       from: { type: "string" },
       to: { type: "string" },
+      recursos: { type: "string" },
     },
   });
 
@@ -227,7 +231,7 @@ async function main(argv: string[]): Promise<void> {
     case "serve": {
       const { startServer } = await import("../server/server.js");
       const file = need(0, "o project.json");
-      const srv = await startServer({ projectFile: file, port: Number(o.port ?? 4800), host: o.host ?? "127.0.0.1" });
+      const srv = await startServer({ projectFile: file, port: Number(o.port ?? 4800), host: o.host ?? "127.0.0.1", recursosDir: o.recursos });
       if (o.open) openBrowser(srv.url);
       return;
     }

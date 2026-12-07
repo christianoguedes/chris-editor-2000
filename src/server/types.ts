@@ -45,6 +45,84 @@ export interface JobSummary {
   finishedAt?: number;
 }
 
+// ---------------------------------------------------------------- recursos (reusable assets)
+
+export type RecursoCategory = "transicoes" | "logos" | "vinhetas" | "musicas";
+
+export interface RecursoItem {
+  category: RecursoCategory;
+  /** Path relative to the recursos folder, with "/" (e.g. "Músicas/Sneaky Snitch.mp3"). */
+  path: string;
+  name: string;
+  kind: "video" | "image" | "audio" | null;
+  size: number;
+  duration?: number;
+  width?: number;
+  height?: number;
+  /** Text to put in the video credits (CC BY etc.). */
+  credit?: string;
+  license?: string;
+  source?: string;
+  /** Catalog track id, for downloaded music. */
+  catalogId?: string;
+  /** Asset id when the file is already in the open project. */
+  assetId?: string;
+}
+
+export interface RecursosState {
+  dir: string;
+  categories: { id: RecursoCategory; label: string; folder: string; hint: string; items: RecursoItem[] }[];
+}
+
+// ---------------------------------------------------------------- music catalog
+
+export type CatalogProvider = "incompetech" | "openverse";
+
+export interface CatalogTrack {
+  id: string;
+  provider: CatalogProvider;
+  title: string;
+  artist: string;
+  /** Seconds. */
+  duration: number;
+  genres: string[];
+  moods: string[];
+  bpm?: number;
+  description?: string;
+  instruments?: string;
+  license: string;
+  licenseUrl: string;
+  /** False for NonCommercial licenses. */
+  commercial: boolean;
+  credit: string;
+  source: string;
+  /** Path in the recursos folder when already downloaded. */
+  downloaded?: string;
+}
+
+export interface CatalogQuery {
+  provider: CatalogProvider;
+  q?: string;
+  genre?: string;
+  mood?: string;
+  /** "short" < 1 min, "medium" 1–3 min, "long" > 3 min. */
+  length?: "short" | "medium" | "long";
+  commercial?: boolean;
+  sort?: "relevance" | "newest" | "title" | "duration";
+  page?: number;
+}
+
+export interface CatalogResult {
+  provider: CatalogProvider;
+  total: number;
+  page: number;
+  pages: number;
+  tracks: CatalogTrack[];
+  /** Filter options (with counts) for the provider. */
+  genres: { id: string; label: string; count?: number }[];
+  moods: { id: string; label: string; count?: number }[];
+}
+
 // ---------------------------------------------------------------- chat
 
 /** One entry of the chat as the UI shows it. */
@@ -89,4 +167,5 @@ export type ServerEvent =
   | { type: "project"; reason: string; snapshot: ProjectSnapshot }
   | { type: "job"; job: JobSummary }
   | { type: "chat"; event: ChatEvent }
+  | { type: "recursos" }
   | { type: "error"; message: string };

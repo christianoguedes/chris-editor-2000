@@ -10,9 +10,10 @@
  */
 import { addClip, addTrack } from "../../../src/core/edit.js";
 import type { Project } from "../../../src/schema/project.js";
-import { api, type FsListing } from "../api.js";
+import { api } from "../api.js";
+import { pickFiles } from "./filebrowser.js";
 import type { EditorStore } from "../state/store.js";
-import { fmtBytes, fmtDuration, h } from "./dom.js";
+import { fmtDuration, h } from "./dom.js";
 
 export interface LibraryEnv {
   time(): number;
@@ -26,14 +27,37 @@ export class Library {
   private list = h("div", { class: "lib-list" });
   private uploads = h("div", { class: "lib-uploads" });
 
-  constructor(host: HTMLElement, private readonly store: EditorStore, private readonly env: LibraryEnv) {
+  constructor(
+    host: HTMLElement,
+    private readonly store: EditorStore,
+    private readonly env: LibraryEnv,
+  ) {
     const head = h(
       "div",
       { class: "lib-head" },
       h("b", {}, "Mídia"),
-      h("button", { class: "btn sm", onclick: () => void this.openBrowser(), title: "Adicionar arquivos deste computador (sem copiar)" }, "+ Importar…"),
+      h("span", { class: "spacer" }),
+      h("button", { class: "btn sm", onclick: () => this.showCredits(), title: "Créditos pedidos pelas licenças das músicas e arquivos usados" }, "Créditos"),
+      h(
+        "button",
+        {
+          class: "btn sm",
+          onclick: () => void this.openBrowser(),
+          title: "Adicionar arquivos deste computador (sem copiar)",
+        },
+        "+ Importar…",
+      ),
     );
-    this.root.append(head, this.list, this.uploads, h("div", { class: "lib-drop-hint" }, "Arraste arquivos do Explorer para cá (cria uma cópia em media/)"));
+    this.root.append(
+      head,
+      this.list,
+      this.uploads,
+      h(
+        "div",
+        { class: "lib-drop-hint" },
+        "Arraste arquivos do Explorer para cá (cria uma cópia em media/)",
+      ),
+    );
     host.appendChild(this.root);
 
     this.root.addEventListener("dragover", (e) => {
@@ -42,7 +66,9 @@ export class Library {
         this.root.classList.add("dropping");
       }
     });
-    this.root.addEventListener("dragleave", () => this.root.classList.remove("dropping"));
+    this.root.addEventListener("dragleave", () =>
+      this.root.classList.remove("dropping"),
+    );
     this.root.addEventListener("drop", (e) => {
       this.root.classList.remove("dropping");
       const files = [...(e.dataTransfer?.files ?? [])];
@@ -56,7 +82,13 @@ export class Library {
     const p = this.store.project;
     const used = new Set(p.clips.map((c) => c.asset));
     if (!p.assets.length) {
-      this.list.replaceChildren(h("p", { class: "hint" }, "Nenhum arquivo ainda. Use “+ Importar…” ou arraste arquivos para cá."));
+      this.list.replaceChildren(
+        h(
+          "p",
+          { class: "hint" },
+          "Nenhum arquivo ainda. Use “+ Importar…” ou arraste arquivos para cá.",
+        ),
+      );
       return;
     }
     this.list.replaceChildren(
@@ -64,20 +96,52 @@ export class Library {
         const m = this.store.media[a.id];
         const kind = m?.kind ?? a.type;
         const meta = m
-          ? [kind !== "audio" ? `${m.width}×${m.height}` : "", m.duration ? fmtDuration(m.duration) : "", kind === "video" ? (m.proxyReady ? "proxy ✓" : "proxy…") : ""]
+          ? [
+              kind !== "audio" ? `${m.width}×${m.height}` : "",
+              m.duration ? fmtDuration(m.duration) : "",
+              kind === "video" ? (m.proxyReady ? "proxy ✓" : "proxy…") : "",
+            ]
               .filter(Boolean)
               .join(" · ")
           : "arquivo não encontrado";
         const item = h(
           "div",
-          { class: `lib-item${m ? "" : " missing"}${used.has(a.id) ? " used" : ""}`, draggable: "true", title: `${a.path}\nArraste para a timeline` },
+          {
+            class: `lib-item${m ? "" : " missing"}${used.has(a.id) ? " used" : ""}`,
+            draggable: "true",
+            title: `${a.path}\nArraste para a timeline`,
+          },
           h("span", { class: "ico" }, ICON[kind]),
-          h("div", { class: "txt" }, h("div", { class: "name" }, a.name ?? a.id), h("div", { class: "meta" }, meta)),
+          h(
+            "div",
+            { class: "txt" },
+            h("div", { class: "name" }, a.name ?? a.id),
+            h("div", { class: "meta" }, meta),
+          ),
           h(
             "div",
             { class: "acts" },
-            h("button", { class: "hb", title: "Inserir no cursor, numa trilha nova", onclick: () => this.insert(a.id) }, "＋"),
-            h("button", { class: "hb", title: used.has(a.id) ? "Em uso na timeline" : "Remover do projeto (o arquivo não é apagado)", disabled: used.has(a.id), onclick: () => this.remove(a.id) }, "✕"),
+            h(
+              "button",
+              {
+                class: "hb",
+                title: "Inserir no cursor, numa trilha nova",
+                onclick: () => this.insert(a.id),
+              },
+              "＋",
+            ),
+            h(
+              "button",
+              {
+                class: "hb",
+                title: used.has(a.id)
+                  ? "Em uso na timeline"
+                  : "Remover do projeto (o arquivo não é apagado)",
+                disabled: used.has(a.id),
+                onclick: () => this.remove(a.id),
+              },
+              "✕",
+            ),
           ),
         );
         item.addEventListener("dragstart", (e) => {
@@ -93,8 +157,84 @@ export class Library {
     let p: Project = this.store.project;
     const r = addTrack(p);
     p = r.project;
-    const { project, clipId } = addClip(p, this.store.media, { assetId, trackId: r.trackId, start: this.env.time() });
-    if (this.store.apply(project)) this.store.select({ kind: "clip", id: clipId });
+    const { project, clipId } = addClip(p, this.store.media, {
+      assetId,
+      trackId: r.trackId,
+      start: this.env.time(),
+    });
+    if (this.store.apply(project))
+      this.store.select({ kind: "clip", id: clipId });
+  }
+
+  private saveToRecursos(assetId: string, e: MouseEvent): void {
+    document.querySelector(".lib-menu")?.remove();
+    const menu = h(
+      "div",
+      { class: "lib-menu" },
+      h("b", {}, "Guardar em:"),
+      ...(
+        [
+          ["transicoes", "Transições"],
+          ["logos", "Logos"],
+          ["vinhetas", "Vinhetas"],
+          ["musicas", "Músicas"],
+        ] as const
+      ).map(([id, label]) =>
+        h(
+          "button",
+          {
+            onclick: async () => {
+              menu.remove();
+              try {
+                await api.recursosFromAsset(id, assetId);
+                this.env.message(`Guardado em Recursos › ${label}.`, "info");
+              } catch (err) {
+                this.env.message((err as Error).message, "error");
+              }
+            },
+          },
+          label,
+        ),
+      ),
+    );
+    menu.style.left = `${e.clientX}px`;
+    menu.style.top = `${e.clientY}px`;
+    document.body.appendChild(menu);
+    setTimeout(() => document.addEventListener("pointerdown", (ev) => !menu.contains(ev.target as Node) && menu.remove(), { once: true }));
+  }
+
+  /** Credits required by the licenses of the files used in the edit. */
+  private showCredits(): void {
+    const p = this.store.project;
+    const used = new Set(p.clips.map((c) => c.asset));
+    const withCredit = p.assets.filter((a) => a.credit && used.has(a.id));
+    const text = withCredit.map((a) => a.credit).join("\n\n");
+    const ta = h("textarea", { readonly: true }, text);
+    const dlg = h(
+      "dialog",
+      { class: "credits" },
+      h("header", {}, h("h2", {}, "Créditos"), h("button", { class: "icon", onclick: () => dlg.close() }, "✕")),
+      h(
+        "div",
+        { class: "body" },
+        h(
+          "p",
+          { class: "hint" },
+          withCredit.length
+            ? "Estes arquivos usados na edição pedem crédito pela licença (por exemplo CC BY). Cole na descrição do vídeo ou ponha nos créditos finais."
+            : "Nenhum arquivo usado na edição pede crédito. Músicas baixadas pela aba Músicas trazem o crédito automaticamente.",
+        ),
+        ta,
+        h(
+          "div",
+          { class: "row end" },
+          h("button", { class: "btn primary", disabled: !text, onclick: () => void navigator.clipboard.writeText(text).then(() => this.env.message("Créditos copiados.", "info")) }, "Copiar"),
+        ),
+      ),
+    );
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.appendChild(dlg);
+    dlg.showModal();
   }
 
   private remove(assetId: string): void {
@@ -115,11 +255,19 @@ export class Library {
   private async upload(files: File[]): Promise<void> {
     await this.store.flush();
     for (const f of files) {
-      const row = h("div", { class: "lib-upload" }, h("span", {}, `Enviando ${f.name}`), h("div", { class: "bar-bg" }, h("div", { class: "bar-fg" })));
+      const row = h(
+        "div",
+        { class: "lib-upload" },
+        h("span", {}, `Enviando ${f.name}`),
+        h("div", { class: "bar-bg" }, h("div", { class: "bar-fg" })),
+      );
       this.uploads.appendChild(row);
       const bar = row.querySelector<HTMLElement>(".bar-fg")!;
       try {
-        await api.upload(f, (p) => (bar.style.width = `${Math.round(p * 100)}%`));
+        await api.upload(
+          f,
+          (p) => (bar.style.width = `${Math.round(p * 100)}%`),
+        );
       } catch (e) {
         this.env.message(`${f.name}: ${(e as Error).message}`, "error");
       }
@@ -127,80 +275,8 @@ export class Library {
     }
   }
 
-  // ------------------------------------------------------------ file browser
-
   private async openBrowser(): Promise<void> {
-    const selected = new Set<string>();
-    const dlg = h("dialog", { class: "fsdlg" });
-    const pathInput = h("input", { type: "text", class: "fs-path" });
-    const places = h("div", { class: "fs-places" });
-    const listing = h("div", { class: "fs-list" });
-    const count = h("span", { class: "fs-count" });
-    const ok = h("button", { class: "btn primary" }, "Importar");
-    const close = () => {
-      dlg.close();
-      dlg.remove();
-    };
-    const go = async (path?: string) => {
-      let l: FsListing;
-      try {
-        l = await api.listDir(path);
-      } catch (e) {
-        listing.replaceChildren(h("p", { class: "hint" }, (e as Error).message));
-        return;
-      }
-      pathInput.value = l.path;
-      places.replaceChildren(...l.places.map((pl) => h("button", { class: "place", onclick: () => void go(pl.path), title: pl.path }, pl.label)));
-      const join = (name: string) => (l.path.endsWith(l.sep) ? l.path + name : l.path + l.sep + name);
-      listing.replaceChildren(
-        ...(l.parent ? [h("div", { class: "fs-row dir", ondblclick: () => void go(l.parent!), onclick: () => void go(l.parent!) }, "⬆ ..")] : []),
-        ...l.dirs.map((d) => h("div", { class: "fs-row dir", onclick: () => void go(join(d)) }, `📁 ${d}`)),
-        ...l.files.map((f) => {
-          const full = join(f.name);
-          const row = h(
-            "div",
-            { class: `fs-row file${selected.has(full) ? " on" : ""}` },
-            h("input", { type: "checkbox", checked: selected.has(full) }),
-            h("span", { class: "n" }, f.name),
-            h("em", {}, fmtBytes(f.size)),
-          );
-          row.onclick = () => {
-            selected.has(full) ? selected.delete(full) : selected.add(full);
-            row.classList.toggle("on");
-            row.querySelector("input")!.checked = selected.has(full);
-            update();
-          };
-          row.ondblclick = () => {
-            selected.add(full);
-            void finish();
-          };
-          return row;
-        }),
-        ...(!l.dirs.length && !l.files.length ? [h("p", { class: "hint" }, "Nenhuma pasta ou arquivo de mídia aqui.")] : []),
-      );
-    };
-    const update = () => {
-      count.textContent = selected.size ? `${selected.size} arquivo(s) selecionado(s)` : "Selecione um ou mais arquivos";
-      ok.disabled = !selected.size;
-    };
-    const finish = async () => {
-      if (!selected.size) return;
-      const paths = [...selected];
-      close();
-      await this.importPaths(paths);
-    };
-    ok.onclick = () => void finish();
-    pathInput.addEventListener("keydown", (e) => e.key === "Enter" && void go(pathInput.value));
-    dlg.append(
-      h("div", { class: "fs-head" }, h("b", {}, "Importar mídia"), h("button", { class: "hb", onclick: close }, "✕")),
-      h("div", { class: "fs-bar" }, pathInput, h("button", { class: "btn sm", onclick: () => void go(pathInput.value) }, "Ir")),
-      h("div", { class: "fs-main" }, places, listing),
-      h("div", { class: "fs-foot" }, count, h("span", { class: "spacer" }), h("button", { class: "btn", onclick: close }, "Cancelar"), ok),
-    );
-    document.body.appendChild(dlg);
-    dlg.addEventListener("cancel", close);
-    dlg.showModal();
-    update();
-    await go();
+    const paths = await pickFiles({ title: "Importar mídia", ok: "Importar" });
+    if (paths.length) await this.importPaths(paths);
   }
 }

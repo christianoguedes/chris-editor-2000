@@ -104,7 +104,8 @@ export class PreviewEngine {
     this.subs.setProject(s.project);
     this.preloadImages();
     this.relayout();
-    if (this._time > this.duration) this.seek(this.duration);
+    // A broken timeline (e.g. media info not there yet) has no duration: keep the playhead.
+    if (this.timeline && this._time > this.duration) this.seek(this.duration);
     this.emit("timeline", this.timeline);
   }
 

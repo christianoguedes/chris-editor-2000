@@ -19,6 +19,9 @@ import { z } from "zod";
 import { CACHE_DIR } from "../core/proxy.js";
 import { ProjectValidationError, type Project } from "../schema/project.js";
 import type {
+  CatalogQuery,
+  CatalogResult,
+  RecursoCategory,
   ChatContext,
   ChatEffort,
   ChatEvent,
@@ -77,6 +80,13 @@ export interface ChatHost {
     draft: boolean;
     range?: { start: number; end: number };
   }): JobSummary;
+  /** Recursos folder (transições, logos, vinhetas, músicas). */
+  listRecursos(): Promise<unknown>;
+  searchMusic(q: CatalogQuery): Promise<CatalogResult>;
+  /** Downloads a catalog track into Recursos/Músicas; returns its recursos path. */
+  downloadMusic(id: string): Promise<string>;
+  /** Adds a recurso to the project and places it on the timeline (category defaults). */
+  useRecurso(o: { path: string; category: RecursoCategory; where?: "start" | "end"; playhead: number }): Promise<{ clipId: string }>;
   emit(ev: ChatEvent): void;
 }
 
@@ -116,6 +126,22 @@ const inputs = {
     draft: z.boolean().default(true),
     start: z.number().min(0).optional(),
     end: z.number().positive().optional(),
+  }),
+  list_recursos: z.object({}),
+  search_music: z.object({
+    provider: z.enum(["incompetech", "openverse"]).default("incompetech"),
+    q: z.string().optional(),
+    genre: z.string().optional(),
+    mood: z.string().optional(),
+    length: z.enum(["short", "medium", "long"]).optional(),
+    commercial: z.boolean().optional(),
+    page: z.number().int().min(1).optional(),
+  }),
+  use_music: z.object({ id: z.string().min(1) }),
+  use_recurso: z.object({
+    path: z.string().min(1),
+    category: z.enum(["transicoes", "logos", "vinhetas", "musicas"]),
+    where: z.enum(["start", "end"]).optional(),
   }),
 } as const;
 type ToolName = keyof typeof inputs;
@@ -201,6 +227,49 @@ const TOOLS: Anthropic.Tool[] = [
       },
     },
   },
+  {
+    name: "list_recursos",
+    description:
+      "Lista a pasta de recursos do usuário, compartilhada entre projetos: transições (vídeos com fundo verde/azul), logos (PNG), vinhetas (abertura/encerramento) e músicas já baixadas, com duração, resolução e licença.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "search_music",
+    description:
+      'Busca músicas de fundo livres. provider "incompetech" (padrão): ~1.400 trilhas de Kevin MacLeod, CC BY 4.0; o resultado traz os ids de gênero e de clima (mood, ex.: "Uplifting", "Calming", "Epic") para filtrar. provider "openverse": músicas Creative Commons de vários artistas (Jamendo etc.), busca em inglês funciona melhor; commercial=true exclui licenças NC. length: short (<1 min), medium (1–3 min), long (>3 min).',
+    input_schema: {
+      type: "object",
+      properties: {
+        provider: { type: "string", enum: ["incompetech", "openverse"] },
+        q: { type: "string" },
+        genre: { type: "string" },
+        mood: { type: "string" },
+        length: { type: "string", enum: ["short", "medium", "long"] },
+        commercial: { type: "boolean" },
+        page: { type: "integer" },
+      },
+    },
+  },
+  {
+    name: "use_music",
+    description:
+      "Baixa uma música do catálogo (id de search_music) para Recursos/Músicas, se ainda não foi baixada, e a coloca como trilha de fundo: trilha \"Música\", do início ao fim do vídeo, volume 30% e fade de 2 s no fim. Depois ajuste com patch_project se precisar. O crédito da licença fica no asset (campo credit).",
+    input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+  },
+  {
+    name: "use_recurso",
+    description:
+      'Coloca um arquivo da pasta de recursos (path de list_recursos) na edição com o padrão da categoria: transição com chroma key verde centrada no corte mais perto do cursor; logo no canto superior direito durante o vídeo todo; vinheta no início (where="start", empurra o resto) ou no fim (where="end"); música como trilha de fundo.',
+    input_schema: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        category: { type: "string", enum: ["transicoes", "logos", "vinhetas", "musicas"] },
+        where: { type: "string", enum: ["start", "end"] },
+      },
+      required: ["path", "category"],
+    },
+  },
 ];
 
 /** Applies RFC 6902 replace/add/remove operations to a copy. */
@@ -276,6 +345,7 @@ Como trabalhar:
 - Ao terminar, diga em poucas frases o que mudou (tempos e ids ajudam o usuário a achar na timeline).
 - Renders finais demoram: só chame render_video com draft=false quando o usuário pedir.
 - Caminhos de arquivo são do computador do usuário.
+- Para música de fundo, transições, logos e vinhetas, use os recursos (list_recursos, use_recurso) e o catálogo de músicas livres (search_music, use_music). Ao usar música com licença CC BY, lembre o usuário de pôr o crédito na descrição (botão "Créditos" na aba Mídia).
 
 # Manual do project.json
 
@@ -336,6 +406,8 @@ export class ChatSession {
   private model = CHAT_MODELS[0].id;
   private effort: ChatEffort = "medium";
   private abort: AbortController | null = null;
+  /** Playhead of the editor at the last message (for "here"). */
+  private playhead = 0;
   private loaded = false;
 
   constructor(
@@ -442,6 +514,7 @@ export class ChatSession {
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
     this.push({ kind: "user", text, at: Date.now() });
+    if (context?.time !== undefined) this.playhead = context.time;
     this.messages.push({
       role: "user",
       content: [
@@ -696,6 +769,42 @@ export class ChatSession {
           note: "O render roda em segundo plano; o usuário vê o progresso e o link do arquivo na interface.",
         };
       }
+      case "list_recursos":
+        return (await h.listRecursos()) as object;
+      case "search_music": {
+        const r = await h.searchMusic(input as unknown as CatalogQuery);
+        // Keep the answer compact: the model does not need everything.
+        return {
+          total: r.total,
+          page: r.page,
+          pages: r.pages,
+          genres: r.genres.map((g) => `${g.id}=${g.label}`).join(", "),
+          moods: r.moods.map((m) => `${m.id}=${m.label}`).join(", "),
+          tracks: r.tracks.map((t) => ({
+            id: t.id,
+            title: t.title,
+            artist: t.artist,
+            duration: Math.round(t.duration),
+            genres: t.genres,
+            moods: t.moods,
+            bpm: t.bpm,
+            license: t.license,
+            commercial: t.commercial,
+            description: t.description?.slice(0, 160),
+            downloaded: !!t.downloaded,
+          })),
+        };
+      }
+      case "use_music": {
+        const path = await h.downloadMusic(input.id as string);
+        const r = await h.useRecurso({ path, category: "musicas", playhead: this.playhead });
+        return { ok: true, recurso: path, clip: r.clipId, summary: h.describe() };
+      }
+      case "use_recurso": {
+        const o = input as { path: string; category: RecursoCategory; where?: "start" | "end" };
+        const r = await h.useRecurso({ ...o, playhead: this.playhead });
+        return { ok: true, clip: r.clipId, summary: h.describe() };
+      }
     }
   }
 }
@@ -717,6 +826,14 @@ function describeCall(name: string, input: unknown): string {
       return `Importou ${Array.isArray(i.paths) ? i.paths.length : 0} arquivo(s)`;
     case "list_folder":
       return `Listou a pasta ${i.path ?? "do projeto"}`;
+    case "list_recursos":
+      return "Olhou a pasta de recursos";
+    case "search_music":
+      return `Buscou músicas${i.q ? `: “${i.q}”` : ""}${i.mood ? ` (${i.mood})` : ""}`;
+    case "use_music":
+      return "Colocou uma música de fundo";
+    case "use_recurso":
+      return `Usou o recurso ${String(i.path ?? "").split("/").pop()}`;
     case "render_video":
       return i.draft === false
         ? "Começou o render final"
