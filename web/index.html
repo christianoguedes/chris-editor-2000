@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>chris-editor-2000</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand">chris-editor<span>2000</span></div>
+      <div class="project-name" id="projectName">—</div>
+      <div class="spacer"></div>
+      <div class="seg" id="aspect" role="group" aria-label="Formato">
+        <button data-aspect="9:16" title="Vertical (Reels/Stories)">9:16</button>
+        <button data-aspect="16:9" title="Horizontal">16:9</button>
+      </div>
+      <label class="toggle" title="Ao pausar, mostra o quadro do arquivo original em vez do proxy">
+        <input type="checkbox" id="hq" checked /> Original ao pausar
+      </label>
+      <button class="btn" id="renderDraft" title="Render rápido a partir dos proxies (~480p)">Rascunho</button>
+      <button class="btn primary" id="renderFinal" title="Render em qualidade máxima a partir dos originais">Render</button>
+    </header>
+
+    <main class="stage" id="stage">
+      <div class="viewport" id="viewport">
+        <canvas id="preview"></canvas>
+        <div class="overlay" id="overlay"></div>
+      </div>
+      <div class="message" id="message" hidden></div>
+    </main>
+
+    <section class="transport">
+      <button class="icon" id="toStart" title="Início (Home)">⏮</button>
+      <button class="icon" id="prevFrame" title="Quadro anterior (←)">◀︎◀︎</button>
+      <button class="icon play" id="play" title="Play/Pausa (Espaço)">▶</button>
+      <button class="icon" id="nextFrame" title="Próximo quadro (→)">▶︎▶︎</button>
+      <button class="icon" id="toEnd" title="Fim (End)">⏭</button>
+      <div class="time"><span id="time">00:00:00</span> / <span id="duration">00:00:00</span></div>
+      <div class="spacer"></div>
+      <div class="status" id="status"></div>
+    </section>
+
+    <section class="timeline" id="timeline"></section>
+
+    <aside class="jobs" id="jobs"></aside>
+
+    <div id="media" hidden></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

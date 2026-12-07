@@ -13,12 +13,12 @@ export async function freshDir(name: string): Promise<string> {
   return dir;
 }
 
-/** RGB of pixel (x, y) of the frame at time t of a video. */
+/** RGB of pixel (x, y) of the frame at time t, decoded as BT.709 (like players and the browser). */
 export function pixelAt(file: string, t: number, x: number, y: number): Promise<[number, number, number]> {
   return new Promise((resolve, reject) => {
     const p = spawn(ffmpegPath(), [
       "-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1",
-      "-vf", `format=rgb24,crop=1:1:${x}:${y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+      "-vf", `crop=2:2:${x - (x % 2)}:${y - (y % 2)},scale=1:1:flags=area:in_color_matrix=bt709:in_range=tv,format=rgb24`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]);
     const chunks: Buffer[] = [];
     p.stdout.on("data", (d: Buffer) => chunks.push(d));

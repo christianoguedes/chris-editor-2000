@@ -7,6 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { spawn } from "node:child_process";
 import { ProbeCache, probe } from "../core/probe.js";
 import { assetIdFor, loadProject, portablePath, probeAssets, saveProject } from "../core/project-io.js";
 import { ensureProxy } from "../core/proxy.js";
@@ -15,7 +16,7 @@ import { ProjectValidationError, projectJsonSchema, type ProjectInput } from "..
 import { commandLine, prepareRender, render } from "../render/render.js";
 import { resolveTimeline } from "../core/timeline.js";
 
-const HELP = `chris-editor — motor de edição (fase 1: núcleo + render)
+const HELP = `chris-editor — motor de edição (fase 2: preview no navegador)
 
 Uso: chris-editor <comando> [opções]
 
@@ -35,13 +36,20 @@ Uso: chris-editor <comando> [opções]
         Renderiza. --draft usa os proxies em ~480p (rápido, para conferência).
   plan <project.json> [--draft]
         Mostra o comando ffmpeg e o grafo de filtros sem renderizar.
-  serve <project.json> [--port 4800] [--host 127.0.0.1]
-        Sobe o servidor local (API HTTP + WebSocket) com o projeto carregado.
+  serve <project.json> [--port 4800] [--host 127.0.0.1] [--open]
+        Abre o editor: servidor local + interface no navegador (http://127.0.0.1:4800).
+        --open abre o navegador automaticamente.
   schema [--out arquivo.json]
         Imprime o JSON Schema do project.json.
 
 Variáveis: CHRIS_FFMPEG / CHRIS_FFPROBE = caminho do ffmpeg/ffprobe.
 `;
+
+function openBrowser(url: string): void {
+  const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => {}).unref();
+}
 
 function fail(msg: string): never {
   console.error(msg);
@@ -70,6 +78,7 @@ async function main(argv: string[]): Promise<void> {
       port: { type: "string" },
       host: { type: "string" },
       json: { type: "boolean" },
+      open: { type: "boolean" },
     },
   });
 
@@ -202,7 +211,8 @@ async function main(argv: string[]): Promise<void> {
     case "serve": {
       const { startServer } = await import("../server/server.js");
       const file = need(0, "o project.json");
-      await startServer({ projectFile: file, port: Number(o.port ?? 4800), host: o.host ?? "127.0.0.1" });
+      const srv = await startServer({ projectFile: file, port: Number(o.port ?? 4800), host: o.host ?? "127.0.0.1" });
+      if (o.open) openBrowser(srv.url);
       return;
     }
 

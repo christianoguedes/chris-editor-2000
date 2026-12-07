@@ -131,12 +131,16 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       : ["-c:v", "libx264", "-preset", q.preset, "-crf", String(q.crf), "-pix_fmt", "yuv420p", "-profile:v", "high"];
   const audioCodec = q.videoCodec === "prores" ? ["-c:a", "pcm_s16le"] : ["-c:a", "aac", "-b:a", q.audioBitrate];
 
+  // Tag the output as BT.709 so players decode it the same way the preview does.
+  const colorTags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
+
   const args = [
     ...inputs,
     ...(opts.filterScriptArgs ?? ["-/filter_complex", "graph.txt"]),
     "-map", "[vout]",
     "-map", "[aout]",
     ...codec,
+    ...colorTags,
     "-r", f(fps),
     ...audioCodec,
     "-t", f(D),
@@ -164,6 +168,10 @@ function buildVideoChain(c: ResolvedClip, n: number, tl: ResolvedTimeline, k: nu
     ? `chromakey=color=${ffColor(resolveKeyColor(key.color))}:similarity=${f(key.similarity, 4)}:blend=${f(key.blend, 4)}`
     : null;
   const opacity = c.clip.transform.opacity;
+  // RGB sources (PNG/JPG) are converted to YUV with BT.709, matching the
+  // output tag below and how the browser shows them in the preview. Video
+  // sources keep their YUV values untouched.
+  const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
 
   let x: number;
   let y: number;
@@ -181,7 +189,7 @@ function buildVideoChain(c: ResolvedClip, n: number, tl: ResolvedTimeline, k: nu
     if (keyFilter) parts.push(keyFilter);
     const w = even(dst.width * k);
     const h = even(dst.height * k);
-    parts.push(`scale=${w}:${h}:flags=lanczos`, "setsar=1", "format=yuva420p");
+    parts.push(`scale=${w}:${h}:flags=lanczos${matrix}`, "setsar=1", "format=yuva420p");
     x = Math.round(dst.x * k);
     y = Math.round(dst.y * k);
   } else {
@@ -191,7 +199,7 @@ function buildVideoChain(c: ResolvedClip, n: number, tl: ResolvedTimeline, k: nu
     const rad = (p.rotation * Math.PI) / 180;
     const b = rotatedBounds(w, h, p.rotation);
     parts.push(
-      `scale=${w}:${h}:flags=lanczos`,
+      `scale=${w}:${h}:flags=lanczos${matrix}`,
       "setsar=1",
       "format=yuva420p",
       `rotate=a=${f(rad)}:ow=${even(b.width)}:oh=${even(b.height)}:c=none`,

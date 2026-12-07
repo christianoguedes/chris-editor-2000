@@ -11,15 +11,18 @@
  *   POST /api/project/open   {file}       open another project.json
  *   POST /api/assets         {path, id?}  import a media file (probe + proxy)
  *   GET  /media/:assetId?variant=proxy|original
+ *   GET  /fonts/:file                     fonts from <project>/fonts (used by the preview)
  *   GET  /api/jobs | /api/jobs/:id
+ *   GET  /api/jobs/:id/output             the rendered file of a finished render job
  *   POST /api/jobs/:id/cancel
  *   POST /api/render         {output?, draft?}
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
-import { existsSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { ProbeCache, type MediaInfo } from "../core/probe.js";
 import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
@@ -28,6 +31,11 @@ import { resolveTimeline } from "../core/timeline.js";
 import { ProjectValidationError, projectJsonSchema } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { JobQueue, type Job } from "./jobs.js";
+import type { MediaSummary, ProjectSnapshot } from "./types.js";
+
+/** Built browser UI (vite build → dist/web). */
+const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
+const FONT_EXT = /\.(ttf|otf)$/i;
 
 export interface ServerOptions {
   projectFile: string;
@@ -55,7 +63,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let lp: LoadedProject = await loadProject(opts.projectFile);
   let media = new Map<string, MediaInfo>();
   const proxyJobs = new Map<string, Job>(); // asset path → running proxy job
-  let selfWrite = 0;
   let watcher: FSWatcher | undefined;
 
   const app = express();
@@ -93,8 +100,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     proxyJobs.set(info.path, job);
   }
 
-  function snapshot() {
-    const mediaOut: Record<string, unknown> = {};
+  function fontUrls(): string[] {
+    const dir = path.join(lp.dir, "fonts");
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((f) => FONT_EXT.test(f))
+      .map((f) => `/fonts/${encodeURIComponent(f)}`);
+  }
+
+  function snapshot(): ProjectSnapshot & { fonts: string[] } {
+    const mediaOut: Record<string, MediaSummary> = {};
     const missing: string[] = [];
     for (const a of lp.project.assets) {
       const m = media.get(a.id);
@@ -114,7 +129,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         url: `/media/${encodeURIComponent(a.id)}`,
       };
     }
-    let timeline: unknown = null;
+    let timeline: ProjectSnapshot["timeline"] = null;
     let error: string | undefined;
     if (!missing.length) {
       try {
@@ -131,11 +146,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         error = (e as Error).message;
       }
     }
-    return { file: lp.file, project: lp.project, media: mediaOut, missing, timeline, error };
+    return { file: lp.file, project: lp.project, media: mediaOut, missing, timeline, error, fonts: fontUrls() };
   }
 
   async function setProject(next: unknown, reason: string): Promise<void> {
-    selfWrite = Date.now();
     const project = await saveProject(lp.file, next as never);
     lp = { ...lp, project };
     await refreshMedia();
@@ -145,13 +159,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   function watchFile(): void {
     watcher?.close();
     // Agents may edit project.json directly: reload when it changes on disk.
+    // Watch the FOLDER, not the file: atomic saves (temp file + rename, done by
+    // us and by most editors) replace the file, which kills a file watcher.
     let timer: NodeJS.Timeout | undefined;
-    watcher = watch(lp.file, () => {
+    const name = path.basename(lp.file);
+    watcher = watch(lp.dir, (_event, changed) => {
+      if (changed && changed.toString() !== name) return;
       clearTimeout(timer);
       timer = setTimeout(async () => {
-        if (Date.now() - selfWrite < 1000) return;
         try {
-          lp = await loadProject(lp.file);
+          const next = await loadProject(lp.file);
+          if (JSON.stringify(next.project) === JSON.stringify(lp.project)) return;
+          lp = next;
           await refreshMedia();
           broadcast({ type: "project", reason: "file-changed", snapshot: snapshot() });
         } catch (e) {
@@ -165,10 +184,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
       fn(req, res).catch(next);
 
-  app.get("/", (_req, res) => {
-    res.type("text/plain").send(
-      `chris-editor-2000 — servidor local\nprojeto: ${lp.file}\n\nA interface de edição chega na fase 2.\nAPI: /api/project, /api/jobs, /api/schema, /media/:assetId, WS /api/events\n`,
-    );
+  if (existsSync(path.join(WEB_DIR, "index.html"))) {
+    app.use(express.static(WEB_DIR, { index: "index.html" }));
+  } else {
+    app.get("/", (_req, res) => {
+      res
+        .type("text/plain")
+        .send(`chris-editor-2000 — servidor local\nprojeto: ${lp.file}\n\nA interface não foi compilada: rode "npm run build".\n`);
+    });
+  }
+  app.get("/fonts/:file", (req, res) => {
+    const name = path.basename(req.params.file);
+    const file = path.join(lp.dir, "fonts", name);
+    if (!FONT_EXT.test(name) || !existsSync(file)) res.status(404).end();
+    else res.sendFile(file);
   });
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
@@ -244,6 +273,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const job = jobs.get(req.params.id);
     if (!job) res.status(404).json({ error: "unknown job" });
     else res.json(job);
+  });
+  app.get("/api/jobs/:id/output", (req, res) => {
+    const job = jobs.get(req.params.id);
+    const out = (job?.result as { output?: string } | undefined)?.output;
+    if (!job || job.type !== "render" || job.status !== "done" || !out || !existsSync(out)) res.status(404).json({ error: "no output" });
+    else res.sendFile(out);
   });
   app.post("/api/jobs/:id/cancel", (req, res) => {
     res.json({ canceled: jobs.cancel(req.params.id) });

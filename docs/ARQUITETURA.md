@@ -28,6 +28,7 @@ src/
   core/layout.ts      geometria: fit/scale/posição/região visível                        [funciona no navegador]
   core/timeline.ts    resolve o projeto em clipes com tempos absolutos e camadas         [funciona no navegador]
   core/srt.ts         ler e escrever SRT                                                 [funciona no navegador]
+  core/chroma.ts      fórmula do chroma key do ffmpeg (JS + GLSL)                        [funciona no navegador]
   core/ffmpeg.ts      localizar e executar ffmpeg/ffprobe (Windows/Linux/macOS)
   core/probe.ts       ffprobe → MediaInfo (tamanho já com rotação aplicada, áudio, HDR)
   core/proxy.ts       proxies 480p em cache
@@ -35,8 +36,15 @@ src/
   render/plan.ts      project → comando ffmpeg + grafo de filtros
   render/ass.ts       legendas estáticas (ASS/libass)
   render/render.ts    executa o render (final ou rascunho)
-  server/             Express + WebSocket + fila de jobs
+  server/             Express + WebSocket + fila de jobs (+ serve a interface compilada)
   cli/index.ts        linha de comando
+web/
+  index.html, src/main.ts   interface (TypeScript puro + Vite)
+  src/engine/engine.ts      PreviewEngine: relógio mestre + pool + compositor + legendas
+  src/engine/video-pool.ts  um <video> por clipe ativo ou próximo; sincronia; original ao pausar
+  src/engine/compositor.ts  WebGL2: transform, opacidade, chroma key em shader
+  src/engine/subtitles.ts   legendas em HTML imitando a libass
+  src/ui/timeline.ts        timeline para visualizar e navegar (edição na fase 3)
 ```
 
 Os módulos marcados com **[funciona no navegador]** não importam nada do Node. O preview da fase 2 vai importar exatamente o mesmo código de geometria e de timeline que o render usa. **É isso que garante que o preview e o render coloquem cada coisa no mesmo lugar.**
@@ -57,19 +65,35 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - O grafo de filtros vai num arquivo (`graph.txt`), para não esbarrar no limite de tamanho da linha de comando do Windows. Com ffmpeg 7 ou mais novo, o arquivo é passado com `-/filter_complex`; nas versões mais antigas, com `-filter_complex_script`.
 - **Rascunho (`--draft`):** usa os proxies e uma saída com o lado menor de 480 px, com todas as coordenadas escaladas proporcionalmente.
 
+### Preview (fase 2)
+- **Relógio mestre** baseado em `performance.now()`. Os vídeos o seguem: um desvio pequeno é corrigido ajustando `playbackRate` (±5%), e um desvio grande (> 150 ms) com um seek.
+- **Pool de `<video>`:** cada clipe ativo ganha um elemento, e os clipes que começam nos próximos 2 s já ficam carregados e posicionados no ponto `in`. Assim o corte não engasga. Os elementos que saem da janela são liberados.
+- **Compositor WebGL2:** desenha cada clipe como um retângulo nas coordenadas do quadro final, usando o mesmo `placeClip()` do render. O resultado é pré-multiplicado e as camadas são combinadas de baixo para cima.
+- **Chroma key no shader:** reproduz a fórmula do `chromakey` do ffmpeg (`src/core/chroma.ts`). A cor-chave vira U/V em BT.601 de faixa completa; cada pixel volta de RGB para YUV em BT.709 de faixa limitada; o shader calcula a média da distância numa vizinhança 3×3 com passo de 2 pixels da origem e aplica a mesma regra de `similarity`/`blend`.
+- **Legendas em HTML** por cima do canvas, numa caixa do tamanho do quadro final escalada para a tela. O tamanho de fonte é convertido como a libass faz (o tamanho ASS corresponde a ascendente + descendente da fonte, medido via canvas); a altura de linha, o contorno externo (`paint-order: stroke`), a caixa de fundo e a quebra de linha balanceada (`text-wrap: balance`) também imitam a libass. As fontes da pasta `fonts/` do projeto são carregadas na página, com o nome de família lido do próprio arquivo.
+- **Original ao pausar:** 350 ms depois de o cursor parar, um segundo `<video>` carrega o original no mesmo instante e substitui o proxy no desenho.
+- **Gancho de automação:** `window.chrisEditor` oferece `seek(t)` (que espera o quadro exato ficar pronto), `state()` e `engine`. Os testes usam esse gancho, e o `snapshot` da fase 4 também vai usar.
+- **Teste de fidelidade:** o `test/preview.test.ts` abre a interface no Chrome headless, posiciona em vários instantes e compara pixel a pixel com o quadro do render final. Na amostra, a diferença média fica em 6–7 numa escala de 0 a 255; o que sobra são bordas e detalhes finos que o proxy de 480p naturalmente perde.
+
+### Cor
+- O render final é marcado como **BT.709** (`-colorspace/-color_primaries/-color_trc bt709`), que é o que players e navegadores assumem para HD.
+- Imagens RGB (PNG/JPG) são convertidas para YUV com BT.709. Os valores YUV das fontes de vídeo passam sem alteração. Assim o preview (o navegador decodificando o proxy) e o render exibido num player mostram as mesmas cores.
+
 ### Servidor
-- Mantém um projeto aberto por vez. Valida cada gravação (erros com status 422 e caminhos legíveis) e recarrega sozinho se o arquivo for editado no disco por um agente.
+- Mantém um projeto aberto por vez. Valida cada gravação (erros com status 422 e caminhos legíveis) e recarrega sozinho se o arquivo for editado no disco por um agente. Para isso vigia a **pasta** do projeto, não o arquivo: gravações atômicas (temporário + renomear) trocam o arquivo e "cegariam" um vigia de arquivo.
 - Serve a mídia com suporte a *range*, necessário para o `<video>` posicionar em qualquer ponto. Por padrão entrega o proxy quando ele existe; `?variant=original` força o original.
 - A fila de jobs (proxies e renders) roda 2 jobs ao mesmo tempo, com progresso e cancelamento, e manda os eventos pelo WebSocket `/api/events`.
 
 ## Fases
 
 1. **Núcleo** ✅: schema, servidor, import com proxies, render via ffmpeg pela CLI e pela API, testes de ponta a ponta.
-2. **Preview:** compositor WebGL2 no navegador, pool de `<video>` com preparação antecipada dos próximos clipes, relógio mestre, chroma key em shader (mesma fórmula do ffmpeg), PNG, transform, legendas em HTML por cima, troca 16:9/9:16, quadro do original 4K quando pausado.
+2. **Preview** ✅: compositor WebGL2 no navegador, pool de `<video>` com preparação antecipada dos próximos clipes, relógio mestre, chroma key em shader (mesma fórmula do ffmpeg), PNG, transform, legendas em HTML por cima, troca 16:9/9:16, quadro do original 4K quando pausado.
 3. **Timeline e inspetor:** trilhas, arrastar, aparar, cortar, encaixe magnético e zoom; alças de transform no preview; chroma key com presets, seletor RGB e conta-gotas; editor de legendas; desfazer/refazer.
 4. **Acabamento:** legendas e transições animadas no render (Chrome headless com fundo transparente, depois HyperFrames), `snapshot` para o agente conferir quadros, empacotamento Electron para Windows.
 
-## Limitações conhecidas (fase 1)
+## Limitações conhecidas
 - **HDR** (iPhone/Samsung) é detectado e gera aviso, mas ainda não é convertido para SDR.
 - Clipes de vídeo são normalizados para o `fps` do projeto (`fps=`). Ainda não há controle de velocidade nem de reverso.
 - Legendas sem animação.
+- No preview, `audio.volume` acima de 1 fica limitado a 1 (o render aplica o valor real).
+- Precisão do preview em torno de 1 quadro durante a reprodução; com o vídeo pausado, o quadro é exato.
