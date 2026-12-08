@@ -23,8 +23,14 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ffmpeg-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $zip = Join-Path $tmp "ffmpeg.zip"
 Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $zip
-Expand-Archive -Path $zip -DestinationPath $tmp
+# tar (bsdtar, built into Windows 10+) instead of Expand-Archive, which fails on some PowerShell 5.1 setups.
+& tar.exe -xf $zip -C $tmp
+if ($LASTEXITCODE -ne 0) {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
+}
 $dir = Get-ChildItem -Path $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName "bin\ffmpeg.exe") } | Select-Object -First 1
+if (-not $dir) { throw "ffmpeg.exe não encontrado no zip" }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Copy-Item (Join-Path $dir.FullName "bin\ffmpeg.exe"), (Join-Path $dir.FullName "bin\ffprobe.exe") $out
 Copy-Item (Join-Path $dir.FullName "LICENSE.txt") (Join-Path $out "LICENSE-ffmpeg.txt") -ErrorAction SilentlyContinue
