@@ -6,7 +6,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
 - **Uma fonte da verdade:** o `project.json`. A UI, o render e os agentes leem e escrevem o mesmo arquivo.
 
-> **Status: app para Windows (instalador) e Mac Apple Silicon (instalação manual, [veja abaixo](#instalação-no-mac-apple-silicon-manual)).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e um instalador `.exe` publicado em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+> **Status: app para Windows (instalador `.exe`) e Mac Apple Silicon (`.dmg`, [veja abaixo](#instalação-no-mac-apple-silicon-o-app)).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e instaladores (`.exe` e `.dmg`) publicados em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
 ![Editor com keyframes, cross dissolve e o chat com o Claude](docs/fase4.png)
 
@@ -24,7 +24,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | HDR (iPhone/Samsung) convertido para SDR no preview e no render | ✅ |
 | Forma de onda do áudio nos clipes da timeline | ✅ |
 | Configurações (⚙): chave da API, modelo e esforço padrão, pasta de recursos, qualidade do preview | ✅ |
-| App para Windows (instalador `.exe`) com tela inicial e projetos recentes | ✅ |
+| App para Windows (instalador `.exe`) e Mac Apple Silicon (`.dmg`) com tela inicial e projetos recentes | ✅ |
 | Render final (H.264 ou ProRes) e render de rascunho (`--draft`, a partir dos proxies) | ✅ |
 | Servidor local: API HTTP + WebSocket + mídia com suporte a *range* | ✅ |
 | Preview no navegador (WebGL): camadas, chroma key, zoom, legendas, play/pausa quadro a quadro | ✅ |
@@ -78,9 +78,25 @@ Cada versão nova (veja [Versões](#versões)) aparece em Releases com a lista d
 
 Sem o `npm link`, use `npx chris-editor ...` dentro da pasta do repositório.
 
-## Instalação no Mac (Apple Silicon), manual
+## Instalação no Mac (Apple Silicon): o app
 
-Ainda não há instalador para Mac: o app roda a partir do código. Testado só no Windows e no Linux; no Mac (M1 ou mais novo) a ideia é funcionar igual, e o código já cuida das diferenças (veja abaixo).
+Para Macs com chip Apple (M1 ou mais novo). Macs com processador Intel não são suportados.
+
+1. No GitHub, abra a aba **Releases** do repositório e baixe o `chris-editor-2000-<versão>-mac-arm64.dmg` mais recente (precisa estar logado no GitHub).
+2. Abra o `.dmg` e arraste o **chris-editor-2000** para a pasta **Aplicativos**.
+3. **Primeira vez:** o app não é assinado pela Apple, então o macOS não o abre com duplo clique. Clique com o botão direito no app (em Aplicativos) → **Abrir** → **Abrir**. No macOS 15 (Sequoia) ou mais novo, se não aparecer o botão **Abrir**: tente abrir uma vez, depois vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**. Se o macOS disser que o app "está danificado", rode no Terminal:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/chris-editor-2000.app
+   ```
+   Depois disso ele abre normalmente.
+4. O app já vem com o ffmpeg (com legendas, HDR→SDR e VP9 para as animações) e com o Claude Code. Não precisa de Homebrew, Node nem de nada mais.
+5. Para usar o chat, abra **chris-editor-2000 → Configurações…** (Cmd+,) **→ Claude Code → Entrar com a conta Claude**. Para abrir um `project.json` com duplo clique: botão direito no arquivo → **Abrir com** → chris-editor-2000.
+
+Para atualizar, baixe o `.dmg` novo e arraste o app de novo para Aplicativos (substituir): os projetos e as configurações continuam. Veja também [o que muda em relação ao Windows](#o-que-muda-no-mac).
+
+## Instalação no Mac (Apple Silicon), manual (desenvolvimento)
+
+Para rodar a partir do código (desenvolvimento, ou para testar algo antes de uma versão). Quem só quer usar o editor deve instalar o `.dmg` acima.
 
 1. **Ferramentas de linha de comando da Apple** (traz o `git`, que o Claude Code usa). No Terminal:
    ```sh
@@ -91,6 +107,7 @@ Ainda não há instalador para Mac: o app roda a partir do código. Testado só 
    ```sh
    brew install node ffmpeg-full
    ```
+   (Em vez do `ffmpeg-full` do Homebrew dá para usar o mesmo ffmpeg que vai no app: `npm run ffmpeg:mac` baixa para `vendor/ffmpeg/`; aí defina `CHRIS_FFMPEG` e `CHRIS_FFPROBE` com o caminho completo de cada um.)
    - `node`: Node.js 20 ou mais novo (o `brew install node` traz o atual). Só serve para instalar e compilar; o app em si roda no Node que vem com o Electron.
    - `ffmpeg-full`: **não use o `ffmpeg` simples do Homebrew**: ele vem sem `libass` (legendas no render) e sem `zimg` (o filtro `zscale`, que converte vídeo HDR de iPhone para SDR). O `ffmpeg-full` tem tudo, mas o Homebrew não o coloca no PATH; o editor o encontra sozinho em `/opt/homebrew/opt/ffmpeg-full/bin`.
    - Para conferir: `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg -hide_banner -filters | grep -E " (zscale|ass|chromakey|perspective) "` deve listar os quatro filtros.
@@ -102,17 +119,19 @@ Ainda não há instalador para Mac: o app roda a partir do código. Testado só 
    npm run app        # compila e abre o app
    ```
    Para atualizar depois: `git pull && npm ci && npm run app`.
-5. **Opcional: um app de verdade na pasta Aplicativos.**
+5. **Opcional: gerar o app na própria máquina.**
    ```sh
-   npm run dist:mac
+   npm run ffmpeg:mac   # baixa o ffmpeg que vai dentro do app (vendor/ffmpeg)
+   npm run dist:mac     # gera release/chris-editor-2000-<versão>-mac-arm64.dmg e release/mac-arm64/chris-editor-2000.app
    cp -R release/mac-arm64/chris-editor-2000.app /Applications/
    ```
-   Ele não é assinado pela Apple. Gerado na própria máquina, abre normalmente; se você copiar o `.app` de outro computador (AirDrop, pendrive, download), o macOS diz que ele "está danificado" ou "não pode ser verificado": rode `xattr -dr com.apple.quarantine /Applications/chris-editor-2000.app` ou clique com o botão direito → **Abrir**. Para abrir um `project.json` com duplo clique: botão direito no arquivo → **Abrir com** → chris-editor-2000.
+   O app recebe uma assinatura ad-hoc (sem conta de desenvolvedor da Apple). Gerado na própria máquina, abre normalmente.
 
-O que muda em relação ao Windows:
+<a id="o-que-muda-no-mac"></a>
+O que muda em relação ao Windows (vale para o app e para a instalação manual):
 
 - **Atalhos:** onde o README diz Ctrl, use **⌘ Cmd** (Cmd+K corta, Cmd+Z desfaz, Cmd+. abre o chat…). Configurações ficam em **chris-editor-2000 → Configurações…** (Cmd+,).
-- **Claude Code** vem junto (a versão para Mac ARM é instalada pelo `npm ci`); o login da conta Claude é igual. Os comandos que ele roda usam o seu shell (normalmente o `zsh`) e enxergam o que está no Homebrew mesmo quando o app é aberto pelo Finder ou pelo Dock.
+- **Claude Code** vem junto (no app, e na instalação manual pelo `npm ci`); o login da conta Claude é igual. Os comandos que ele roda usam o seu shell (normalmente o `zsh`) e enxergam o que está no Homebrew mesmo quando o app é aberto pelo Finder ou pelo Dock.
 - **HyperFrames:** na primeira animação ou legenda animada ele baixa o Chrome que usa para renderizar (uns 150 MB, uma vez só).
 - **Configurações** em `~/Library/Application Support/chris-editor/` (`settings.json`, `memoria.md`); a chave da API, se usar, fica criptografada com o **Chaves (Keychain)** do macOS. Na primeira vez o macOS pode perguntar se o app pode usar o Chaves: clique em **Sempre Permitir**.
 - **Pendrives e cartões de memória** aparecem em **Volumes** no diálogo "Importar…".
@@ -265,10 +284,11 @@ Ficam em `%APPDATA%\chris-editor\settings.json` (no Mac, `~/Library/Application 
 npm run app          # compila e abre o app Electron a partir do código
 npm run ffmpeg:win   # baixa o ffmpeg para vendor\ffmpeg (usado pelo instalador)
 npm run dist:win     # gera release\chris-editor-2000-<versão>-setup.exe
-npm run dist:mac     # (no Mac) gera release/mac-arm64/chris-editor-2000.app, sem assinatura
+npm run ffmpeg:mac   # (no Mac) baixa o ffmpeg estático arm64 para vendor/ffmpeg (usado pelo app)
+npm run dist:mac     # (no Mac) gera release/chris-editor-2000-<versão>-mac-arm64.dmg (assinatura ad-hoc, sem notarização)
 ```
 
-O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions para cada versão.
+O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions para cada versão. Para testar o build sem criar versão, rode o workflow à mão (aba **Actions → Testes e instaladores → Run workflow**): ele gera o `.exe` e o `.dmg` como artefatos do run, sem publicar Release.
 
 ### Versões
 
@@ -280,7 +300,7 @@ O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions para cada
   git push origin main --follow-tags
   ```
 
-- O CI confere se a tag bate com a versão do `package.json`, roda os testes, gera o `.exe` e publica a Release com os títulos dos commits desde a versão anterior.
+- O CI confere se a tag bate com a versão do `package.json`, roda os testes, gera o `.exe` (Windows) e o `.dmg` (Mac Apple Silicon) e publica os dois na mesma Release, com os títulos dos commits desde a versão anterior.
 
 ## Documentação
 

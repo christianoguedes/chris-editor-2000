@@ -190,14 +190,20 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 
 ### App desktop (Electron)
 - `src/electron/main.ts` (ESM) roda o mesmo `startServer` no processo principal e abre a janela em `http://127.0.0.1:<porta>`. A tela inicial (`electron/start.html`) lista projetos recentes (guardados em `desktop.json`, junto com o tamanho da janela).
-- O ffmpeg vem em `resources/ffmpeg` (builds win64 GPL do BtbN, baixados por `scripts/get-ffmpeg-win.ps1`); o main define `CHRIS_FFMPEG`/`CHRIS_FFPROBE`.
+- O ffmpeg vem em `resources/ffmpeg` (Windows: builds win64 GPL do BtbN, baixados por `scripts/get-ffmpeg-win.ps1`; Mac: builds estáticos arm64 de ffmpeg.martin-riedl.de, baixados por `scripts/get-ffmpeg-mac.sh`, em `Contents/Resources/ffmpeg`); o main define `CHRIS_FFMPEG`/`CHRIS_FFPROBE`.
 - `enable-unsafe-swiftshader`: garante WebGL2 mesmo sem GPU (máquinas virtuais, CI).
 - Links externos abrem no navegador; fechar a janela com edição não salva pergunta antes.
-- Instalador: electron-builder, NSIS de um clique por usuário (`npm run dist:win`).
-- macOS (Apple Silicon, instalação manual pelo README; `npm run dist:mac` gera um `.app` sem assinatura): o ffmpeg vem do Homebrew (`ffmpeg-full`, procurado em `/opt/homebrew/opt/ffmpeg-full/bin` por `core/ffmpeg.ts`); o main põe `/opt/homebrew/bin` e `/usr/local/bin` no PATH (app aberto pelo Finder recebe um PATH mínimo), cria o menu do app (Configurações, Sair) e o Editar, e trata `open-file` (project.json aberto pelo Finder ou solto no Dock). Fechar a janela encerra o app, como no Windows.
+- Instalador: electron-builder, NSIS de um clique por usuário (`npm run dist:win`); no Mac, um `.dmg` arm64 (`npm run dist:mac`). O `extraResources` do ffmpeg fica nos blocos `win` e `mac` do `package.json`.
+- Sem conta de desenvolvedor da Apple: `identity: null` e o hook `afterPack` (`scripts/mac-adhoc-sign.cjs`) assina o `.app` ad-hoc (`codesign --sign -`) antes do `.dmg`. O Apple Silicon não roda binário Mach-O sem assinatura válida, e as mudanças do electron-builder no bundle quebram a do Electron. Binários em `Resources` (ffmpeg, o CLI do Claude Code, módulos nativos) mantêm a assinatura que já é válida; os outros recebem a ad-hoc. Sem notarização: na primeira abertura o usuário usa botão direito → Abrir (ou `xattr -dr com.apple.quarantine`).
+- macOS (Apple Silicon): no app o ffmpeg vem embutido; na instalação manual (desenvolvimento) vem do Homebrew (`ffmpeg-full`, procurado em `/opt/homebrew/opt/ffmpeg-full/bin` por `core/ffmpeg.ts`) ou de `npm run ffmpeg:mac` com `CHRIS_FFMPEG`; o main põe `/opt/homebrew/bin` e `/usr/local/bin` no PATH (app aberto pelo Finder recebe um PATH mínimo), cria o menu do app (Configurações, Sair) e o Editar, e trata `open-file` (project.json aberto pelo Finder ou solto no Dock). Fechar a janela encerra o app, como no Windows.
 
 ### CI (GitHub Actions)
-- `.github/workflows/build.yml`: job `test` no Ubuntu (ffmpeg, xvfb, Chromium do Playwright, typecheck e todos os testes, incluindo o app Electron) a cada push e pull request; só numa tag `vX.Y.Z` (igual à versão do `package.json`) roda também o job `windows`: baixa o ffmpeg, confere os filtros necessários, roda os testes de render no Windows, gera o `.exe` e publica o Release com as notas tiradas dos commits desde a tag anterior. O Mac ainda não tem build no CI.
+- `.github/workflows/build.yml`: job `test` no Ubuntu (ffmpeg, xvfb, Chromium do Playwright, typecheck e todos os testes, incluindo o app Electron) a cada push e pull request.
+- Numa tag `vX.Y.Z` (igual à versão do `package.json`) ou rodando o workflow à mão (`workflow_dispatch`) rodam também:
+  - `windows`: baixa o ffmpeg, confere filtros (`zscale`, `tonemap`, `ass`, `chromakey`, `perspective`), codificadores e o decodificador VP9, roda os testes de render no Windows, confere o `claude.exe` e o HyperFrames e gera o `.exe`;
+  - `macos` (runner arm64 `macos-15`): baixa o ffmpeg estático arm64, confere os mesmos recursos, que é arm64 e que só depende de bibliotecas do sistema, roda os testes de render, mídia e HyperFrames (headless shell do Playwright) com ele, confere o CLI do Claude Code (darwin-arm64) e o HyperFrames, gera o `.dmg` e confere o `.app` (`codesign --verify --deep --strict`, assinatura válida em todo binário Mach-O, ffmpeg e Claude Code dentro do app, o Electron do app rodando).
+  - Os dois sobem o instalador como artefato do run.
+- Só na tag, o job `release` (depois de `test`, `windows` e `macos`) baixa os artefatos e publica uma Release com o `.exe` e o `.dmg` e as notas tiradas dos commits desde a tag anterior. À mão, nada é publicado.
 
 ## Fases
 
@@ -206,13 +212,13 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 3. **Timeline e inspetor** ✅: trilhas, arrastar, aparar, cortar, encaixe magnético e zoom; alças de transform no preview; chroma key com presets, seletor RGB e conta-gotas; editor de legendas; biblioteca de mídia com importação; desfazer/refazer e salvamento automático.
 4. **Animação e chat** ✅: keyframes (posição, zoom, rotação, opacidade) no preview e no render, cross dissolve no estilo do Premiere, atalhos do Premiere, chat com o Claude dentro do editor (modelo e esforço escolhíveis), `snapshot` e render de trecho.
 5. **Recursos e músicas** ✅: pasta de recursos compartilhada (transições, logos, vinhetas, músicas) e busca de música de fundo em catálogos públicos com pré-escuta e download sob demanda.
-6. **App e mídia** ✅: app Electron com instalador para Windows gerado no CI, Configurações (chave, modelo, esforço), HDR→SDR, proxies 720p com fps constante, forma de onda.
+6. **App e mídia** ✅: app Electron com instaladores para Windows e Mac Apple Silicon gerados no CI, Configurações (chave, modelo, esforço), HDR→SDR, proxies 720p com fps constante, forma de onda.
 7. **Agente e HyperFrames** ✅: chat com o Claude Code (age no computador, permissões com freio, login da assinatura), contexto exato em cada mensagem, screenshot sob demanda, memórias global e do projeto, animações HyperFrames como clipes, legendas animadas palavra por palavra (padrão UFCAT) na exportação.
 8. **Acabamento:** mais tipos de transição, atualização automática do app e instalador assinado.
 
 ## Limitações conhecidas
 - O tone mapping HDR é fixo (hable, 100 nits); ainda não há ajuste por clipe.
-- O instalador não é assinado (aviso do SmartScreen) e não se atualiza sozinho.
+- Os instaladores não são assinados (aviso do SmartScreen no Windows; no Mac, assinatura ad-hoc sem notarização: botão direito → Abrir na primeira vez) e não se atualizam sozinhos. Não há build para Mac Intel.
 - Clipes de vídeo são normalizados para o `fps` do projeto (`fps=`). Ainda não há controle de velocidade nem de reverso.
 - Legendas animadas: um estilo de animação (palavra por palavra), visto em movimento só no vídeo exportado.
 - Só existe um tipo de transição (dissolve). Keyframes não animam o chroma key, o volume nem o recorte.

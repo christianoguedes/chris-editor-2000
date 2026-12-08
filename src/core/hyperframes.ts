@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { ffmpegPath } from "./ffmpeg.js";
+import { ffmpegPath, ffprobePath } from "./ffmpeg.js";
 
 const require = createRequire(import.meta.url);
 
@@ -151,6 +151,10 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
     const k = Object.keys(env).find((x) => x.toUpperCase() === "PATH") ?? "PATH";
     env[k] = `${ff}${sep}${env[k] ?? ""}`;
   }
+  // HyperFrames ignores PATH folders inside the composition's project (e.g. a
+  // repo's vendor/ffmpeg); explicit paths are always used.
+  if (path.isAbsolute(ffmpegPath())) env.HYPERFRAMES_FFMPEG_PATH = ffmpegPath();
+  if (path.isAbsolute(ffprobePath())) env.HYPERFRAMES_FFPROBE_PATH = ffprobePath();
   await new Promise<void>((resolve, reject) => {
     const p = spawn(r.command, args, { cwd: dir, env, windowsHide: true });
     let log = "";

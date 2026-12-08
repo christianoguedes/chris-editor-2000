@@ -1,7 +1,10 @@
 # Testes a cada commit na main (e em pull requests).
-# Instalador do Windows + Release do GitHub só para uma tag de versão vX.Y.Z
-# (criada com `npm version X.Y.Z` e enviada com `git push origin main --follow-tags`).
-name: Testes e instalador do Windows
+# Instaladores (Windows .exe e Mac Apple Silicon .dmg) + Release do GitHub só para
+# uma tag de versão vX.Y.Z (criada com `npm version X.Y.Z` e enviada com
+# `git push origin main --follow-tags`).
+# Rodar o workflow à mão (workflow_dispatch) gera os dois instaladores como
+# artefatos do run, sem publicar Release: serve para testar o build sem tag.
+name: Testes e instaladores
 
 on:
   push:
@@ -40,27 +43,26 @@ jobs:
 
   windows:
     name: Instalador do Windows
-    needs: test
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # tags and history, for the release notes
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Versão (da tag)
+      - name: Versão
         id: version
         shell: bash
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag $GITHUB_REF_NAME não é vX.Y.Z"; exit 1; }
           pkg=$(node -p "require('./package.json').version")
-          [ "$pkg" = "$v" ] || { echo "::error::a tag é $v mas o package.json diz $pkg (use: npm version $v)"; exit 1; }
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            v="${GITHUB_REF_NAME#v}"
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag $GITHUB_REF_NAME não é vX.Y.Z"; exit 1; }
+            [ "$pkg" = "$v" ] || { echo "::error::a tag é $v mas o package.json diz $pkg (use: npm version $v)"; exit 1; }
+          fi
+          echo "version=$pkg" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - name: ffmpeg para Windows
         run: npm run ffmpeg:win
@@ -70,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           $f = & vendor\ffmpeg\ffmpeg.exe -hide_banner -filters
-          foreach ($n in "zscale", "tonemap", "ass", "chromakey") {
+          foreach ($n in "zscale", "tonemap", "ass", "chromakey", "perspective") {
             if (-not ($f | Select-String -Pattern " $n ")) { throw "ffmpeg sem o filtro $n" }
           }
           $e = & vendor\ffmpeg\ffmpeg.exe -hide_banner -encoders
@@ -79,8 +81,7 @@ jobs:
           $d = & vendor\ffmpeg\ffmpeg.exe -hide_banner -decoders
           if (-not ($d | Select-String "libvpx-vp9")) { throw "ffmpeg sem o decodificador libvpx-vp9 (transparência das animações)" }
           & vendor\ffmpeg\ffprobe.exe -version | Select-Object -First 1
-      # Confere o render e a mídia com o ffmpeg que vai no instalador. Uma falha
-      # aqui aparece em vermelho no resumo, mas não impede o instalador.
+      # Confere o render e a mídia com o ffmpeg que vai no instalador.
       - name: Testes do motor no Windows (render e mídia)
         run: npx vitest run test/render.test.ts test/media.test.ts test/schema.test.ts
         env:
@@ -96,15 +97,137 @@ jobs:
         run: npx electron-builder --win --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: chris-editor-2000-${{ steps.version.outputs.version }}-setup
+          name: windows
           path: release/*.exe
           if-no-files-found: error
+
+  macos:
+    name: App para Mac (Apple Silicon)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Versão
+        id: version
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            v="${GITHUB_REF_NAME#v}"
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag $GITHUB_REF_NAME não é vX.Y.Z"; exit 1; }
+            [ "$pkg" = "$v" ] || { echo "::error::a tag é $v mas o package.json diz $pkg (use: npm version $v)"; exit 1; }
+          fi
+          echo "version=$pkg" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - name: ffmpeg para Mac
+        run: npm run ffmpeg:mac
+      - name: Conferir o ffmpeg (HDR, legendas, H.264, VP9, estático)
+        run: |
+          ff=vendor/ffmpeg/ffmpeg
+          fail() { echo "::error::$1"; exit 1; }
+          file "$ff" vendor/ffmpeg/ffprobe
+          lipo -archs "$ff" | grep -q arm64 || fail "ffmpeg não é arm64"
+          "$ff" -hide_banner -version | head -n 3
+          filters=$("$ff" -hide_banner -filters)
+          for n in zscale tonemap ass chromakey perspective; do
+            grep -q -E "^ *[A-Z.|]+ +$n +" <<<"$filters" || fail "ffmpeg sem o filtro $n"
+          done
+          encoders=$("$ff" -hide_banner -encoders)
+          for n in libx264 aac libvpx-vp9; do
+            grep -q -E "^ *[A-Z.]+ +$n +" <<<"$encoders" || fail "ffmpeg sem o codificador $n"
+          done
+          "$ff" -hide_banner -decoders | grep -q -E "^ *[A-Z.]+ +libvpx-vp9 +" || fail "ffmpeg sem o decodificador libvpx-vp9 (transparência das animações)"
+          # Must not depend on Homebrew or other non-system libraries.
+          for b in vendor/ffmpeg/ffmpeg vendor/ffmpeg/ffprobe; do
+            libs=$(otool -L "$b" | tail -n +2 | awk '{print $1}')
+            echo "$b:"; echo "$libs"
+            bad=$(grep -v -E '^(/usr/lib/|/System/Library/)' <<<"$libs" || true)
+            [ -z "$bad" ] || fail "$b depende de bibliotecas fora do sistema: $bad"
+            codesign --verify --verbose=2 "$b"
+          done
+          vendor/ffmpeg/ffprobe -version | head -n 1
+      - name: Chrome headless para as animações HyperFrames
+        run: npx playwright install chromium chromium-headless-shell
+      # Confere o render, a mídia e as animações com o ffmpeg que vai no app.
+      - name: Testes do motor no Mac (render, mídia e HyperFrames)
+        run: npx vitest run test/render.test.ts test/media.test.ts test/schema.test.ts test/hyperframes.test.ts
+        env:
+          CHRIS_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
+          CHRIS_FFPROBE: ${{ github.workspace }}/vendor/ffmpeg/ffprobe
+      - name: Conferir o Claude Code e o HyperFrames
+        run: |
+          c=node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude
+          [ -x "$c" ] || { echo "::error::o Claude Code (darwin-arm64) não foi instalado"; exit 1; }
+          "$c" --version
+          node node_modules/hyperframes/bin/hyperframes.mjs --version
+      - name: Gerar o app e o .dmg
+        run: npx electron-builder --mac --arm64 --publish never
+      - name: Conferir o app (assinatura ad-hoc, ffmpeg, Claude Code)
+        run: |
+          app=release/mac-arm64/chris-editor-2000.app
+          res="$app/Contents/Resources"
+          fail() { echo "::error::$1"; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|Format"
+          [ -x "$res/ffmpeg/ffmpeg" ] && [ -x "$res/ffmpeg/ffprobe" ] || fail "ffmpeg não está no app"
+          "$res/ffmpeg/ffmpeg" -hide_banner -version | head -n 1
+          c="$res/app/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"
+          [ -x "$c" ] || fail "o Claude Code não está no app"
+          "$c" --version
+          [ -f "$res/app/node_modules/hyperframes/bin/hyperframes.mjs" ] || fail "o HyperFrames não está no app"
+          # Every Mach-O binary in the app must have a valid signature (Apple Silicon refuses to run it otherwise).
+          n=0
+          while IFS= read -r -d '' f; do
+            if file -b "$f" | grep -q "Mach-O"; then
+              n=$((n + 1))
+              codesign --verify --strict "$f" || fail "assinatura inválida: $f"
+            fi
+          done < <(find "$app" -type f -print0)
+          echo "$n binários Mach-O com assinatura válida"
+          # The app's own Electron runs as Node (as it does for HyperFrames).
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/chris-editor-2000" -e "console.log('electron', process.versions.electron, process.arch)"
+          ls -lh release/*.dmg
+          du -sh "$app"
+          hdiutil verify release/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: release/*.dmg
+          if-no-files-found: error
+
+  release:
+    name: Publicar a Release
+    needs: [test, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history, for the release notes
+      - name: Versão (da tag)
+        id: version
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag $GITHUB_REF_NAME não é vX.Y.Z"; exit 1; }
+          pkg=$(node -p "require('./package.json').version")
+          [ "$pkg" = "$v" ] || { echo "::error::a tag é $v mas o package.json diz $pkg (use: npm version $v)"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
       - name: Publicar a Release
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           v="${{ steps.version.outputs.version }}"
+          ls -l dist-release
+          ls dist-release/*.exe dist-release/*.dmg >/dev/null || { echo "::error::faltam os instaladores"; exit 1; }
           # What changed since the previous version tag (commit titles, without the version bumps).
           prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
           range="${prev:+$prev..}$GITHUB_REF_NAME"
@@ -116,6 +239,8 @@ jobs:
             echo
             echo "## Instalação"
             echo
-            echo 'Baixe o arquivo .exe abaixo e execute. O Windows pode avisar que o app não é reconhecido (ele não é assinado digitalmente): clique em "Mais informações" e depois em "Executar assim mesmo". Os projetos e as configurações continuam.'
+            echo '**Windows:** baixe o arquivo .exe abaixo e execute. O Windows pode avisar que o app não é reconhecido (ele não é assinado digitalmente): clique em "Mais informações" e depois em "Executar assim mesmo". Os projetos e as configurações continuam.'
+            echo
+            echo '**Mac (Apple Silicon, M1 ou mais novo):** baixe o arquivo .dmg abaixo, abra e arraste o chris-editor-2000 para Aplicativos. Ele não é assinado pela Apple: na primeira vez, clique com o botão direito no app → **Abrir** (no macOS 15 ou mais novo, se não aparecer a opção, vá em Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**). Se o macOS disser que o app "está danificado", rode no Terminal: `xattr -dr com.apple.quarantine /Applications/chris-editor-2000.app`.'
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" release/*.exe --verify-tag --title "chris-editor-2000 $v" --notes-file notes.md --latest
+          gh release create "$GITHUB_REF_NAME" dist-release/*.exe dist-release/*.dmg --verify-tag --title "chris-editor-2000 $v" --notes-file notes.md --latest

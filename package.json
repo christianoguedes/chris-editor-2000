@@ -22,7 +22,8 @@
     "app": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "dist:mac": "npm run build && electron-builder --mac --arm64 --publish never",
-    "ffmpeg:win": "powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg-win.ps1"
+    "ffmpeg:win": "powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg-win.ps1",
+    "ffmpeg:mac": "bash scripts/get-ffmpeg-mac.sh"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
@@ -65,17 +66,19 @@
       "package.json"
     ],
     "asar": false,
-    "extraResources": [
-      {
-        "from": "vendor/ffmpeg",
-        "to": "ffmpeg",
-        "filter": [
-          "*.exe",
-          "LICENSE*"
-        ]
-      }
-    ],
+    "afterPack": "scripts/mac-adhoc-sign.cjs",
     "win": {
+      "extraResources": [
+        {
+          "from": "vendor/ffmpeg",
+          "to": "ffmpeg",
+          "filter": [
+            "ffmpeg.exe",
+            "ffprobe.exe",
+            "LICENSE*"
+          ]
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -98,7 +101,7 @@
     "mac": {
       "target": [
         {
-          "target": "dir",
+          "target": "dmg",
           "arch": [
             "arm64"
           ]
@@ -106,7 +109,19 @@
       ],
       "icon": "build/icon.png",
       "category": "public.app-category.video",
-      "identity": null
+      "identity": null,
+      "artifactName": "chris-editor-2000-${version}-mac-arm64.${ext}",
+      "extraResources": [
+        {
+          "from": "vendor/ffmpeg",
+          "to": "ffmpeg",
+          "filter": [
+            "ffmpeg",
+            "ffprobe",
+            "LICENSE*"
+          ]
+        }
+      ]
     },
     "linux": {
       "target": [
