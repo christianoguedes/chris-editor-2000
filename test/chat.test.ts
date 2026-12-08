@@ -252,9 +252,11 @@ describe("chat in the editor", () => {
   });
 
   it("the conversation is saved and survives a reload; Nova conversa clears it", async () => {
+    const users = (await chatState()).items.filter((i) => i.kind === "user").length;
+    expect(users).toBeGreaterThan(5);
     await page.reload();
     await page.waitForSelector(".msg.user");
-    expect(await page.locator(".msg.user").count()).toBe(7);
+    expect(await page.locator(".msg.user").count()).toBe(users);
     expect(existsSync(path.join(dir, ".chris-cache", "chat.json"))).toBe(true);
     page.once("dialog", (d) => void d.accept());
     await page.click("text=Nova conversa");

@@ -32,6 +32,8 @@ export default defineConfig({
     testTimeout: 120_000,
     hookTimeout: 120_000,
     fileParallelism: false,
+    // Agent worktrees (.claude/worktrees) hold copies of the test files.
+    exclude: ["**/node_modules/**", "**/dist/**", ".claude/**"],
     // Never read or write the developer's own settings, key or recursos folder.
     env: {
       CHRIS_EDITOR_SETTINGS: path.join(tmp, "user-settings", "settings.json"),
