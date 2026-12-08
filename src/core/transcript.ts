@@ -17,7 +17,9 @@
  *
  * All times here are seconds in the SOURCE media unless the name says otherwise.
  */
-import type { Project } from "../schema/project.js";
+import type { Clip, Project, SubtitleItem } from "../schema/project.js";
+import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
+import { nextId, snapFrame } from "./edit.js";
 
 /** One token of the verbatim transcript. */
 export interface TranscriptWord {
@@ -121,30 +123,156 @@ export interface KeptRange {
   end: number;
 }
 
+/** Default silence kept on each side of a cut (s). */
+export const DEFAULT_PAD = 0.12;
+/** Kept pieces shorter than this are dropped (2 frames at 30 fps). */
+const MIN_PIECE = 2 / 30;
+/** Seconds a caption stays after its last word (same as the animated subtitles). */
+const CAPTION_HOLD = 0.35;
+
+const r6 = (t: number) => Math.round(t * 1e6) / 1e6;
+
+/** Length of the media: the reported duration, or the end of the last word. */
+function mediaEnd(t: Transcript): number {
+  const last = t.words.length ? t.words[t.words.length - 1].end : 0;
+  return t.duration > 0 ? Math.max(t.duration, last) : last;
+}
+
 /**
  * Cuts for pauses longer than `pauseMin` between consecutive words (also before
  * the first and after the last word). Ids are "p<fromWordId>"; enabled: true.
  * The removed range leaves `pad` of silence next to each word.
+ *
+ * The pause before the first word has from = -1 (id "p-1"); the one after the
+ * last word has to = words.length.
  */
-export function pauseCuts(t: Transcript, pauseMin: number, pad = 0.12): CutSuggestion[] {
-  void t, pauseMin, pad;
-  throw new Error("not implemented");
+export function pauseCuts(t: Transcript, pauseMin: number, pad = DEFAULT_PAD): CutSuggestion[] {
+  const w = t.words;
+  if (!w.length) return [];
+  const end = mediaEnd(t);
+  const out: CutSuggestion[] = [];
+  const add = (from: number, to: number, a: number, b: number, gap: number) => {
+    if (gap > pauseMin && b - a > 1e-6) out.push({ id: `p${from}`, reason: "pausa", from, to, start: r6(a), end: r6(b), enabled: true });
+  };
+  add(-1, 0, 0, w[0].start - pad, w[0].start);
+  for (let i = 0; i + 1 < w.length; i++) add(w[i].id, w[i + 1].id, w[i].end + pad, w[i + 1].start - pad, w[i + 1].start - w[i].end);
+  const last = w[w.length - 1];
+  add(last.id, w.length, last.end + pad, end, end - last.end);
+  return out;
+}
+
+/**
+ * Source range removed by a word cut: the words plus the silence around them,
+ * keeping `pad` (or half the gap, when shorter) next to the neighbours. A cut
+ * at the very start/end of the media removes up to the edge.
+ */
+function wordCutRange(t: Transcript, c: CutSuggestion, pad: number): KeptRange | null {
+  const w = t.words;
+  const from = Math.max(0, Math.min(c.from, c.to));
+  const to = Math.min(w.length - 1, Math.max(c.from, c.to));
+  if (!w.length || from > to) return null;
+  const first = w[from];
+  const last = w[to];
+  const prev = from > 0 ? w[from - 1] : null;
+  const next = to + 1 < w.length ? w[to + 1] : null;
+  const start = prev ? prev.end + Math.min(pad, Math.max(0, first.start - prev.end) / 2) : 0;
+  const end = next ? next.start - Math.min(pad, Math.max(0, next.start - last.end) / 2) : mediaEnd(t);
+  return { start: Math.min(start, first.start), end: Math.max(end, last.end) };
+}
+
+/**
+ * The pause cuts in effect: those of the `pauseMin` rule (minus any the user
+ * turned off, i.e. a "pausa" cut with the same id and enabled: false in
+ * `cuts`), plus enabled "pausa" cuts passed in `cuts`.
+ */
+function activePauseCuts(t: Transcript, cuts: CutSuggestion[], opts: CutOptions): CutSuggestion[] {
+  const pad = opts.pad ?? DEFAULT_PAD;
+  const given = new Map(cuts.filter((c) => c.reason === "pausa").map((c) => [c.id, c]));
+  const out = opts.pauseMin === null || opts.pauseMin === undefined ? [] : pauseCuts(t, opts.pauseMin, pad).filter((c) => given.get(c.id)?.enabled !== false);
+  const ids = new Set(out.map((c) => c.id));
+  for (const c of given.values()) if (c.enabled && !ids.has(c.id)) out.push(c);
+  return out;
 }
 
 /**
  * Source ranges to keep, in order: the whole media minus the enabled cuts
  * (word cuts expanded to the silence around them, keeping `pad`), merged,
  * dropping pieces shorter than 2 frames at 30 fps.
+ *
+ * Pause cuts come from `opts.pauseMin` (see `pauseCuts`); a "pausa" cut in
+ * `cuts` with enabled: false turns that pause off, an enabled one is applied.
  */
 export function keptRanges(t: Transcript, cuts: CutSuggestion[], opts: CutOptions): KeptRange[] {
-  void t, cuts, opts;
-  throw new Error("not implemented");
+  const pad = opts.pad ?? DEFAULT_PAD;
+  const end = mediaEnd(t);
+  if (end <= 0) return [];
+  const removed: KeptRange[] = [];
+  for (const c of cuts) {
+    if (!c.enabled || c.reason === "pausa") continue;
+    const r = wordCutRange(t, c, pad);
+    if (r) removed.push(r);
+  }
+  for (const c of activePauseCuts(t, cuts, opts)) removed.push({ start: c.start, end: c.end });
+  const sorted = removed
+    .map((r) => ({ start: Math.max(0, r.start), end: Math.min(end, r.end) }))
+    .filter((r) => r.end > r.start)
+    .sort((a, b) => a.start - b.start);
+  const kept: KeptRange[] = [];
+  let cursor = 0;
+  for (const r of sorted) {
+    if (r.start > cursor) kept.push({ start: cursor, end: r.start });
+    cursor = Math.max(cursor, r.end);
+  }
+  if (cursor < end) kept.push({ start: cursor, end });
+  return kept.filter((k) => k.end - k.start >= MIN_PIECE - 1e-9).map((k) => ({ start: r6(k.start), end: r6(k.end) }));
+}
+
+/** Ids of the words removed by enabled word cuts (pauses remove no words). */
+function cutWordIds(t: Transcript, cuts: CutSuggestion[]): Set<number> {
+  const ids = new Set<number>();
+  for (const c of cuts) {
+    if (!c.enabled || c.reason === "pausa") continue;
+    const a = Math.max(0, Math.min(c.from, c.to));
+    const b = Math.min(t.words.length - 1, Math.max(c.from, c.to));
+    for (let i = a; i <= b; i++) ids.add(i);
+  }
+  return ids;
+}
+
+/** Readable text of a kept word ("" = left out of text and captions). Events only show when the analysis gives them a text. */
+function displayOf(w: TranscriptWord, a: TranscriptAnalysis | null): string {
+  const d = a?.display?.[w.id];
+  if (typeof d === "string") return d.trim();
+  return w.type === "event" ? "" : w.text.trim();
+}
+
+/** The kept words with their readable text, in order. */
+function cleanWords(t: Transcript, a: TranscriptAnalysis | null, cuts: CutSuggestion[]): { w: TranscriptWord; text: string }[] {
+  const cut = cutWordIds(t, cuts);
+  const out: { w: TranscriptWord; text: string }[] = [];
+  for (const w of t.words) {
+    if (cut.has(w.id)) continue;
+    const text = displayOf(w, a);
+    if (text) out.push({ w, text });
+  }
+  return out;
 }
 
 /** Clean ("bonito") text of what stays, sentences joined with spaces. */
 export function cleanText(t: Transcript, a: TranscriptAnalysis | null, cuts: CutSuggestion[]): string {
-  void t, a, cuts;
-  throw new Error("not implemented");
+  return cleanWords(t, a, cuts)
+    .map((x) => x.text)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;:!?…])/g, "$1")
+    .trim();
+}
+
+/** Timeline end of a clip, Infinity when it cannot be known without the media. */
+function clipEnd(c: Clip): number {
+  if (c.duration !== undefined) return c.start + c.duration;
+  if (c.out !== undefined) return c.start + (c.out - c.in);
+  return Infinity;
 }
 
 /**
@@ -154,11 +282,101 @@ export function cleanText(t: Transcript, a: TranscriptAnalysis | null, cuts: Cut
  * per-word timings mapped to timeline time (grouped like the subtitles
  * inspector does; existing subtitles overlapping the inserted span are
  * replaced). Returns a new project (does not mutate `p`).
+ *
+ * Track: the first track (bottom up) that holds video and has nothing in the
+ * inserted span, else the first empty track, else a new track on top. Each
+ * clip plays picture and sound of the asset, like any clip. Clip starts land
+ * on whole frames, each clip running up to the next one (no gaps).
  */
 export function insertTranscribed(
   p: Project,
   args: { assetId: string; transcript: Transcript; analysis: TranscriptAnalysis | null; cuts: CutSuggestion[]; options: CutOptions; at: number; captions: boolean },
 ): Project {
-  void p, args;
-  throw new Error("not implemented");
+  const next = structuredClone(p);
+  const asset = next.assets.find((a) => a.id === args.assetId);
+  if (!asset) throw new Error(`asset "${args.assetId}" não existe`);
+  if (asset.type === "image" || asset.type === "hyperframes") throw new Error(`o asset "${args.assetId}" não é um vídeo nem um áudio`);
+  const fps = next.format.fps;
+  const t = args.transcript;
+  const kept = keptRanges(t, args.cuts, args.options);
+  const at = snapFrame(Math.max(0, args.at), fps);
+
+  const pieces: { start: number; in: number; out: number }[] = [];
+  let cum = 0;
+  for (const k of kept) {
+    const start = snapFrame(at + cum, fps);
+    cum += k.end - k.start;
+    const end = snapFrame(at + cum, fps);
+    if (end - start < 1 / fps - 1e-9) continue;
+    pieces.push({ start: r6(start), in: r6(k.start), out: r6(k.start + (end - start)) });
+  }
+  if (!pieces.length) throw new Error("nada sobra do vídeo depois dos cortes");
+  const last = pieces[pieces.length - 1];
+  const spanEnd = r6(last.start + (last.out - last.in));
+
+  const busy = (trackId: string) => next.clips.some((c) => c.track === trackId && c.start < spanEnd - 1e-6 && clipEnd(c) > at + 1e-6);
+  const videoAssets = new Set(next.assets.filter((a) => a.type === "video").map((a) => a.id));
+  const holdsVideo = (trackId: string) => next.clips.some((c) => c.track === trackId && videoAssets.has(c.asset));
+  const free = next.tracks.filter((tr) => !busy(tr.id));
+  let trackId = (free.find((tr) => holdsVideo(tr.id)) ?? free.find((tr) => !next.clips.some((c) => c.track === tr.id)))?.id;
+  if (!trackId) {
+    trackId = nextId("v", next.tracks.map((tr) => tr.id));
+    next.tracks.push({ id: trackId, name: next.tracks.length ? `Trilha ${next.tracks.length + 1}` : "Vídeo", hidden: false, muted: false, locked: false });
+  }
+  const taken = next.clips.map((c) => c.id);
+  for (const pc of pieces) {
+    const id = nextId("c", taken);
+    taken.push(id);
+    next.clips.push({
+      id,
+      asset: asset.id,
+      track: trackId,
+      start: pc.start,
+      in: pc.in,
+      out: pc.out,
+      transform: { fit: "contain", scale: 1, rotation: 0, opacity: 1 },
+      audio: { volume: 1, muted: false },
+    });
+  }
+  if (next.duration !== undefined && next.duration < spanEnd) next.duration = spanEnd;
+
+  if (args.captions) {
+    const words: CaptionWord[] = [];
+    for (const { w, text } of cleanWords(t, args.analysis, args.cuts)) {
+      // The clip that plays the middle of the word; words inside a removed range get no caption.
+      const mid = (w.start + w.end) / 2;
+      const pc = pieces.find((x) => mid >= x.in - 1e-6 && mid <= x.out + 1e-6);
+      if (!pc) continue;
+      const map = (s: number) => pc.start + (Math.min(Math.max(s, pc.in), pc.out) - pc.in);
+      let start = r6(map(w.start));
+      const end = r6(Math.max(map(w.end), start + 1 / fps));
+      const prev = words[words.length - 1];
+      if (prev && start < prev.end) {
+        // Overlapping timings (or two words of the same instant): keep them in order.
+        prev.end = r6(Math.max(prev.start + 0.01, start));
+        start = Math.max(start, prev.end);
+      }
+      words.push({ text, start, end: Math.max(end, start + 0.01) });
+    }
+    const groups = groupWords(words, next.subtitles.style.wordsPerGroup, captionMaxChars(next));
+    next.subtitles.items = next.subtitles.items.filter((it) => !(it.start < spanEnd - 1e-6 && it.end > at + 1e-6));
+    const ids = next.subtitles.items.map((it) => it.id ?? "");
+    const items: SubtitleItem[] = groups.map((g, i) => {
+      const lastEnd = g[g.length - 1].end;
+      const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : spanEnd;
+      const end = Math.max(lastEnd, Math.min(lastEnd + CAPTION_HOLD, nextStart, spanEnd));
+      const id = nextId("s", ids);
+      ids.push(id);
+      return {
+        id,
+        start: g[0].start,
+        end: r6(Math.max(end, g[0].start + 1 / fps)),
+        text: g.map((x) => x.text).join(" "),
+        words: g.map((x) => ({ text: x.text, start: x.start, end: x.end })),
+      };
+    });
+    next.subtitles.items.push(...items);
+    next.subtitles.items.sort((a, b) => a.start - b.start);
+  }
+  return next;
 }

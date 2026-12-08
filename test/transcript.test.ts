@@ -1,0 +1,288 @@
+/**
+ * Transcripts and automatic cuts: the pure functions shared by the server, the
+ * chat tools and the Transcrição screen (pauses, padding, merging, edge cuts,
+ * clean text, insertion with captions mapped across the cuts).
+ */
+import { describe, expect, it } from "vitest";
+import { captionGroups } from "../src/core/captions.js";
+import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
+import { parseProject, type Project } from "../src/schema/project.js";
+
+/** Words as [text, start, end] (or [text, start, end, "event"]). */
+function tr(words: [string, number, number, ("word" | "event")?][], duration = 10): Transcript {
+  return {
+    assetId: "v",
+    language: "por",
+    duration,
+    model: "scribe_v1",
+    createdAt: "2026-12-08T00:00:00.000Z",
+    words: words.map(([text, start, end, type], id): TranscriptWord => ({ id, text, start, end, type: type ?? "word" })),
+  };
+}
+
+const cut = (id: string, from: number, to: number, t: Transcript, extra: Partial<CutSuggestion> = {}): CutSuggestion => ({
+  id,
+  reason: "repeticao",
+  from,
+  to,
+  start: t.words[from].start,
+  end: t.words[to].end,
+  enabled: true,
+  ...extra,
+});
+
+const analysis = (display: Record<number, string>, cuts: CutSuggestion[] = []): TranscriptAnalysis => ({ display, cuts, createdAt: "2026-12-08T00:00:00.000Z" });
+
+// "olá pessoal ... é ... hoje vamos falar hoje vamos falar de ciência"
+const T = tr(
+  [
+    ["olá", 1.0, 1.4], // 0
+    ["pessoal", 1.5, 2.0], // 1
+    ["é", 3.5, 3.8], // 2   (1.5 s pause before)
+    ["hoje", 4.0, 4.3], // 3
+    ["vamos", 4.35, 4.7], // 4
+    ["falar", 4.75, 5.1], // 5
+    ["hoje", 5.6, 5.9], // 6
+    ["vamos", 5.95, 6.3], // 7
+    ["falar", 6.35, 6.7], // 8
+    ["de", 6.75, 6.9], // 9
+    ["ciência", 6.95, 7.6], // 10
+    ["(risos)", 7.7, 8.2, "event"], // 11
+  ],
+  9,
+);
+
+const base = (extra: object = {}): Project =>
+  parseProject({
+    format: { fps: 30 },
+    assets: [
+      { id: "v", type: "video", path: "v.mp4" },
+      { id: "other", type: "video", path: "o.mp4" },
+    ],
+    tracks: [{ id: "v1" }],
+    clips: [],
+    ...extra,
+  });
+
+describe("pauseCuts", () => {
+  it("finds pauses longer than the minimum, leaving the padding next to the words", () => {
+    const p = pauseCuts(T, 0.7, 0.1);
+    expect(p.map((c) => c.id)).toEqual(["p-1", "p1", "p11"]);
+    expect(p[0]).toMatchObject({ reason: "pausa", from: -1, to: 0, start: 0, end: 0.9, enabled: true });
+    expect(p[1]).toMatchObject({ from: 1, to: 2, start: 2.1, end: 3.4 });
+    expect(p[2]).toMatchObject({ from: 11, to: 12, start: 8.3, end: 9 });
+  });
+
+  it("nothing below the threshold; no words, no cuts", () => {
+    expect(pauseCuts(T, 2)).toEqual([]);
+    expect(pauseCuts(tr([]), 0.1)).toEqual([]);
+    // 0.5 s gap between "falar" and "hoje" counts at 0.4, not at 0.5.
+    expect(pauseCuts(T, 0.4).map((c) => c.id)).toContain("p5");
+    expect(pauseCuts(T, 0.5).map((c) => c.id)).not.toContain("p5");
+  });
+
+  it("default padding is 0.12 s", () => {
+    expect(pauseCuts(T, 0.7)[1]).toMatchObject({ start: 2.12, end: 3.38 });
+  });
+});
+
+describe("keptRanges", () => {
+  it("no cuts, no pause rule: the whole media", () => {
+    expect(keptRanges(T, [], { pauseMin: null })).toEqual([{ start: 0, end: 9 }]);
+  });
+
+  it("pause rule cuts the silences", () => {
+    expect(keptRanges(T, [], { pauseMin: 0.7, pad: 0.1 })).toEqual([
+      { start: 0.9, end: 2.1 },
+      { start: 3.4, end: 8.3 },
+    ]);
+  });
+
+  it("a word cut takes the silence around it, keeping the padding (or half a short gap)", () => {
+    // Cut the first take "hoje vamos falar" (3..5): gap before is 0.2 (keep 0.1), after is 0.5 (keep 0.1).
+    const r = keptRanges(T, [cut("c1", 3, 5, T)], { pauseMin: null, pad: 0.1 });
+    expect(r).toEqual([
+      { start: 0, end: 3.9 },
+      { start: 5.5, end: 9 },
+    ]);
+    // Tight gaps: half of it on each side.
+    const r2 = keptRanges(T, [cut("c1", 4, 4, T)], { pauseMin: null, pad: 0.1 });
+    expect(r2).toEqual([
+      { start: 0, end: 4.325 },
+      { start: 4.725, end: 9 },
+    ]);
+  });
+
+  it("disabled cuts are ignored; overlapping and touching cuts merge", () => {
+    expect(keptRanges(T, [cut("c1", 3, 5, T, { enabled: false })], { pauseMin: null })).toEqual([{ start: 0, end: 9 }]);
+    const merged = keptRanges(T, [cut("c1", 2, 3, T), cut("c2", 3, 5, T), cut("c3", 4, 4, T)], { pauseMin: null, pad: 0.1 });
+    expect(merged).toEqual([
+      { start: 0, end: 2.1 },
+      { start: 5.5, end: 9 },
+    ]);
+    // Adjacent words cut separately leave nothing between them.
+    const adj = keptRanges(T, [cut("c1", 3, 3, T), cut("c2", 4, 5, T)], { pauseMin: null, pad: 0.1 });
+    expect(adj).toEqual([
+      { start: 0, end: 3.9 },
+      { start: 5.5, end: 9 },
+    ]);
+  });
+
+  it("cuts at the edges remove up to the start/end of the media", () => {
+    expect(keptRanges(T, [cut("c1", 0, 1, T)], { pauseMin: null, pad: 0.1 })).toEqual([{ start: 3.4, end: 9 }]);
+    expect(keptRanges(T, [cut("c1", 11, 11, T, { reason: "som" })], { pauseMin: null, pad: 0.1 })).toEqual([{ start: 0, end: 7.65 }]);
+    expect(keptRanges(T, [cut("c1", 0, 11, T)], { pauseMin: null })).toEqual([]);
+  });
+
+  it("drops slivers shorter than 2 frames at 30 fps", () => {
+    const t = tr([["a", 0, 1], ["b", 1.05, 1.08], ["c", 1.1, 2]], 2);
+    // Cutting a and c leaves only the tiny "b" (0.06 s with padding clipped) → dropped.
+    const r = keptRanges(t, [cut("x", 0, 0, t), cut("y", 2, 2, t)], { pauseMin: null, pad: 0.01 });
+    expect(r).toEqual([]);
+  });
+
+  it("a pause turned off by the user stays; an enabled pause cut passed in is applied", () => {
+    const off: CutSuggestion = { ...pauseCuts(T, 0.7, 0.1)[1], enabled: false };
+    expect(keptRanges(T, [off], { pauseMin: 0.7, pad: 0.1 })).toEqual([{ start: 0.9, end: 8.3 }]);
+    const on = pauseCuts(T, 0.7, 0.1)[1];
+    expect(keptRanges(T, [on], { pauseMin: null, pad: 0.1 })).toEqual([
+      { start: 0, end: 2.1 },
+      { start: 3.4, end: 9 },
+    ]);
+  });
+
+  it("duration 0 falls back to the end of the last word", () => {
+    const t = { ...tr([["a", 0.5, 1]]), duration: 0 };
+    expect(keptRanges(t, [], { pauseMin: 0.3, pad: 0.1 })).toEqual([{ start: 0.4, end: 1 }]);
+  });
+});
+
+describe("cleanText", () => {
+  it("display text for kept words, verbatim fallback, cut words and events left out", () => {
+    const a = analysis({ 0: "Olá,", 1: "pessoal!", 2: "", 6: "Hoje", 10: "ciência." });
+    const cuts = [cut("c1", 3, 5, T)];
+    expect(cleanText(T, a, cuts)).toBe("Olá, pessoal! Hoje vamos falar de ciência.");
+    // A disabled cut brings its words back verbatim.
+    expect(cleanText(T, a, [{ ...cuts[0], enabled: false }])).toBe("Olá, pessoal! hoje vamos falar Hoje vamos falar de ciência.");
+    // Without analysis: verbatim, no events.
+    expect(cleanText(T, null, [])).toBe("olá pessoal é hoje vamos falar hoje vamos falar de ciência");
+    // An event with a display text shows.
+    expect(cleanText(T, analysis({ 11: "(risos)" }), [cut("c1", 0, 9, T)])).toBe("ciência (risos)");
+  });
+
+  it("pause cuts never remove words", () => {
+    expect(cleanText(T, null, pauseCuts(T, 0.3))).toBe(cleanText(T, null, []));
+  });
+});
+
+describe("insertTranscribed", () => {
+  const a = analysis({ 0: "Olá,", 1: "pessoal!", 2: "", 6: "Hoje", 10: "ciência." });
+  const cuts = [cut("c1", 3, 5, T)];
+
+  it("one clip per kept range, back to back on frames, valid project, input untouched", () => {
+    const p0 = base();
+    const before = JSON.stringify(p0);
+    const p = insertTranscribed(p0, { assetId: "v", transcript: T, analysis: a, cuts, options: { pauseMin: 0.7, pad: 0.1 }, at: 2, captions: false });
+    expect(JSON.stringify(p0)).toBe(before);
+    expect(() => parseProject(p)).not.toThrow();
+    // kept: [0.9, 2.1], [3.4, 3.9], [5.5, 8.3]
+    const clips = p.clips;
+    expect(clips.map((c) => c.track)).toEqual(["v1", "v1", "v1"]);
+    expect(clips.map((c) => c.asset)).toEqual(["v", "v", "v"]);
+    expect(clips.map((c) => c.in)).toEqual([0.9, 3.4, 5.5]);
+    expect(clips[0].start).toBe(2);
+    for (let i = 0; i + 1 < clips.length; i++) {
+      const end = clips[i].start + clips[i].out! - clips[i].in;
+      expect(end).toBeCloseTo(clips[i + 1].start, 6);
+      expect(Math.abs(clips[i + 1].start * 30 - Math.round(clips[i + 1].start * 30))).toBeLessThan(1e-6);
+    }
+    const last = clips.at(-1)!;
+    expect(last.start + last.out! - last.in).toBeCloseTo(2 + 1.2 + 0.5 + 2.8, 1);
+    expect(p.subtitles.items).toEqual([]);
+  });
+
+  it("uses a free track holding video, else a new one on top", () => {
+    const busy = base({ clips: [{ id: "c1", asset: "other", track: "v1", start: 0, out: 5 }] });
+    const p = insertTranscribed(busy, { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 1, captions: false });
+    expect(p.tracks.map((t) => t.id)).toEqual(["v1", "v2"]);
+    expect(p.clips.filter((c) => c.asset === "v").map((c) => c.track)).toEqual(["v2"]);
+    expect(p.clips.find((c) => c.id === "c2")).toMatchObject({ start: 1, in: 0, out: 9 });
+    // After the existing clip: same track.
+    const after = insertTranscribed(busy, { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 5, captions: false });
+    expect(after.tracks.length).toBe(1);
+    expect(after.clips.at(-1)).toMatchObject({ track: "v1", start: 5 });
+    // A project without tracks gets one.
+    const none = insertTranscribed(base({ tracks: [] }), { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false });
+    expect(none.tracks).toHaveLength(1);
+    expect(() => parseProject(none)).not.toThrow();
+  });
+
+  it("captions: clean words mapped to timeline time across the cuts, grouped, replacing overlapped subtitles", () => {
+    const p0 = base({
+      subtitles: {
+        style: { wordsPerGroup: 3 },
+        items: [
+          { start: 0, end: 1.5, text: "antes" },
+          { start: 3, end: 4, text: "velha" },
+          { start: 30, end: 31, text: "depois" },
+        ],
+      },
+    });
+    const p = insertTranscribed(p0, { assetId: "v", transcript: T, analysis: a, cuts, options: { pauseMin: 0.7, pad: 0.1 }, at: 2, captions: true });
+    expect(() => parseProject(p)).not.toThrow();
+    const items = p.subtitles.items;
+    expect(items[0].text).toBe("antes");
+    expect(items.at(-1)!.text).toBe("depois");
+    expect(items.map((i) => i.text)).not.toContain("velha");
+    const mine = items.slice(1, -1);
+    expect(mine.map((i) => i.text)).toEqual(["Olá, pessoal!", "Hoje vamos falar", "de ciência."]);
+    // Sorted, ids unique, words inside their items.
+    for (let i = 0; i + 1 < items.length; i++) expect(items[i].start).toBeLessThanOrEqual(items[i + 1].start);
+    expect(new Set(mine.map((i) => i.id)).size).toBe(mine.length);
+    expect(mine.every((i) => /^s\d+$/.test(i.id!))).toBe(true);
+    // Timing: "Olá" at source 1.0 → kept piece [0.9, 2.1] starts at 2 → timeline 2.1.
+    expect(mine[0].words![0]).toEqual({ text: "Olá,", start: 2.1, end: 2.5 });
+    // "Hoje" (source 5.6) is in piece 3 (in 5.5) which starts at 2 + 1.2 + 0.5 = 3.7 (snapped to frames).
+    const piece3 = p.clips[2];
+    expect(mine[1].words![0].start).toBeCloseTo(piece3.start + (5.6 - piece3.in), 6);
+    for (const it of mine) {
+      expect(it.start).toBe(it.words![0].start);
+      expect(it.end).toBeGreaterThanOrEqual(it.words!.at(-1)!.end);
+      expect(it.end).toBeLessThanOrEqual(p.clips.at(-1)!.start + p.clips.at(-1)!.out! - p.clips.at(-1)!.in + 1e-6);
+    }
+    // The animated subtitles keep the phrases as made here.
+    const groups = captionGroups(p).filter((g) => g.item >= 1 && g.item <= mine.length);
+    expect(groups.map((g) => g.words.map((w) => w.text).join(" "))).toEqual(mine.map((i) => i.text));
+  });
+
+  it("captions follow wordsPerGroup and sentence ends", () => {
+    const t = tr([
+      ["um", 0, 0.2],
+      ["dois", 0.25, 0.5],
+      ["três", 0.55, 0.8],
+      ["quatro", 0.85, 1.1],
+      ["cinco", 1.15, 1.4],
+      ["seis.", 1.45, 1.7],
+      ["Sete", 1.75, 2],
+    ], 2);
+    const p = insertTranscribed(base({ subtitles: { style: { wordsPerGroup: 2 } } }), { assetId: "v", transcript: t, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: true });
+    expect(p.subtitles.items.map((i) => i.text)).toEqual(["um dois", "três quatro", "cinco seis.", "Sete"]);
+  });
+
+  it("words inside a removed pause range or overlapping keep order and validity", () => {
+    const t = tr([["a", 0, 0.5], ["b", 0.4, 0.6], ["c", 3, 3.5]], 4);
+    const p = insertTranscribed(base(), { assetId: "v", transcript: t, analysis: null, cuts: [], options: { pauseMin: 1, pad: 0.1 }, at: 0, captions: true });
+    expect(() => parseProject(p)).not.toThrow();
+    const ws = p.subtitles.items.flatMap((i) => i.words!);
+    for (let i = 0; i + 1 < ws.length; i++) expect(ws[i].end).toBeLessThanOrEqual(ws[i + 1].start + 1e-9);
+  });
+
+  it("extends an explicit project duration; refuses images and missing assets; nothing left is an error", () => {
+    const p = insertTranscribed(base({ duration: 1 }), { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false });
+    expect(p.duration).toBe(9);
+    expect(() => insertTranscribed(base(), { assetId: "nope", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false })).toThrow(/não existe/);
+    const img = base({ assets: [{ id: "v", type: "image", path: "a.png" }] });
+    expect(() => insertTranscribed(img, { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false })).toThrow(/vídeo/);
+    expect(() => insertTranscribed(base(), { assetId: "v", transcript: T, analysis: null, cuts: [cut("x", 0, 11, T)], options: { pauseMin: null }, at: 0, captions: false })).toThrow(/nada sobra/);
+  });
+});
