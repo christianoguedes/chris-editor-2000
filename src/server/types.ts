@@ -38,7 +38,7 @@ export interface ProjectSnapshot {
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe";
+  type: "proxy" | "render" | "transcribe" | "export";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;

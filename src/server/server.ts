@@ -18,6 +18,7 @@
  *   GET  /api/jobs/:id/output             the rendered file of a finished render job
  *   POST /api/jobs/:id/cancel
  *   POST /api/render         {output?, draft?, range?: {start, end}}
+ *   POST /api/export/plan {options} | POST /api/export {dest, folderName?, options}   export the project (see export-project.ts)
  *   GET  /api/recursos                    reusable media folder (transições, logos, vinhetas, músicas)
  *   GET  /api/recursos/file?path=         a file from it (range support)
  *   POST /api/recursos/add {category, paths} | /api/recursos/upload?category=&name= | /api/recursos/from-asset {assetId, category}
@@ -63,6 +64,7 @@ import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { checkApiKey, defaultSettingsDir, UserSettings, type SettingsPatch } from "./settings.js";
 import { APP_VERSION } from "./version.js";
 import { JobQueue, type Job } from "./jobs.js";
+import { registerExportRoutes } from "./export-project.js";
 import type { AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, SettingsView } from "./types.js";
 
 /** Built browser UI (vite build → dist/web). */
@@ -651,6 +653,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       r && Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start ? { start: Number(r.start), end: Number(r.end) } : undefined;
     res.status(202).json(startRender({ draft: !!req.body?.draft, output: req.body?.output, range }));
   });
+
+  registerExportRoutes(app, { project: () => lp, probes, jobs });
 
   // ---------- recursos and music catalog ----------
 
