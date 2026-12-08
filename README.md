@@ -48,6 +48,8 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
 | Legendas animadas palavra por palavra (padrão UFCAT e outros estilos), feitas com HyperFrames na exportação | ✅ |
+| Transcrição com a ElevenLabs (lista de chaves com troca automática) e cortes automáticos sugeridos pelo Claude, com aprovação numa tela de diff | ✅ |
+| App para Mac Apple Silicon (`.dmg`) | ✅ |
 
 ## Instalação (Windows): o app
 
@@ -244,7 +246,7 @@ A coluna da esquerda tem três abas: **Mídia** (os arquivos do projeto), **Recu
 O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele roda o **Claude Code** no seu computador (vem junto com o app): ele não só responde, ele age. Peça em português: "põe um dissolve de meio segundo em todos os cortes", "cria uma tarja com meu nome aparecendo aqui por 4 segundos", "baixa uma animação de contagem regressiva e coloca no começo", "deixa as legendas animadas". Ele altera o `project.json`, cria e renderiza animações HyperFrames, baixa arquivos, roda comandos, tira screenshots para conferir o resultado e começa renders. Cada mudança no projeto aparece na hora na timeline e se desfaz com Ctrl+Z.
 
 - **Contexto em toda mensagem:** o tempo exato do cursor (ex.: `00:12.400`, quadro 372) e tudo o que está na tela nesse instante (clipes de cima para baixo, com posição, zoom, opacidade e chroma; a legenda; o áudio), mais a seleção e o trecho marcado (I/O). "Aqui", "agora" e "esse clipe" funcionam.
-- **Screenshot quando ele achar preciso:** por tempo ("em 12 s"), por frase falada ("onde ela diz *nossa região*") ou na posição atual do cursor; no app, também da janela do editor.
+- **Screenshot quando ele achar preciso:** por tempo ("em 12 s"), por número do quadro ("quadro 372"), por frase falada ("onde ela diz *nossa região*") ou na posição atual do cursor; no app, também da janela do editor.
 - **Autonomia com freio:** ele trabalha sozinho dentro da pasta do projeto, da pasta de recursos e das memórias. Antes de **apagar arquivos** ou **mexer fora dessas pastas**, aparece um pedido no chat com **Permitir** e **Negar**.
 - **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. O editor renderiza a animação em segundo plano ("renderizando…" no bloco) e refaz quando os arquivos mudam. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
 - **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do `project.json`). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
@@ -266,11 +268,27 @@ No editor a legenda aparece **parada**, já dividida nas frases que vão aparece
 - Use o **Chrome** ou o **Edge** (ou o app).
 - Os clipes com áudio mostram a **forma de onda** na timeline, já com o volume do clipe.
 
+### Transcrição e cortes automáticos
+
+Na biblioteca, o botão **📝** de um vídeo (ou áudio) transcreve com a **ElevenLabs** e manda o Claude ler a fala. Abre a tela **Transcrição**, como um diff:
+
+- **À esquerda, "O que foi dito"**: tudo, exatamente como foi falado, com hesitações ("é…", "né"), frases repetidas, sons ("(risos)", tosse) e pausas ("⏸ 3,2 s"). O que o Claude sugere cortar aparece **tachado**, com o motivo (erro, repetição, hesitação, som, pausa, fora de contexto). Clique num corte para ligar ou desligar; sugestões em dúvida vêm desligadas (sublinhado tracejado). Arraste sobre as palavras (ou Shift + clique) e aperte **X** para cortar um trecho você mesmo.
+- **À direita, "Texto final"**: o texto "bonito", com pontuação, só com o que fica. Muda na hora conforme os cortes.
+- **Cortar pausas maiores que _N_ s**: corta silêncios longos entre uma frase e outra (1, 2, 3, 5, 10 s ou o valor que quiser; desmarque para desativar).
+- Clique numa palavra para ouvir dali; **▶ Ouvir resultado** toca só o que fica.
+- **Reanalisar com o Claude** (com instruções, ex.: "seja mais agressivo nas hesitações") e **Transcrever de novo**.
+- **Aprovar e inserir na timeline**: o vídeo entra no cursor já cortado, um clipe por trecho. Com **Gerar legenda com o texto final** marcado (o padrão), a legenda vai junto, na faixa de legendas do topo, com o tempo de cada palavra (a legenda animada acompanha a fala). Ctrl+Z desfaz tudo de uma vez.
+
+O Claude do chat também sabe usar isso ("transcreve o bruto e me sugere os cortes"), mas sempre pede a sua aprovação antes de inserir. As transcrições ficam em `.chris-cache/transcricoes/` na pasta do projeto; transcrever o mesmo arquivo de novo não gasta créditos, a menos que você peça.
+
+**Chaves da ElevenLabs:** em **⚙ Configurações → Transcrição (ElevenLabs)**, adicione uma ou mais chaves (crie em elevenlabs.io → API Keys). Elas são tentadas em ordem: se uma ficar sem crédito, for recusada ou atingir o limite, o app passa para a próxima e marca o erro na lista. **Testar** mostra os créditos restantes. As chaves ficam só no seu computador (criptografadas no app) e nunca voltam para a tela.
+
 ### Configurações (⚙)
 
 O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferências que valem para todos os projetos:
 
 - **Claude Code**: entrar com a conta Claude (ou sair), ou usar uma chave da API (salvar, testar e remover; ela nunca volta para a tela: aparece só o final, `…wxyz`).
+- **Transcrição (ElevenLabs)**: a lista de chaves, em ordem (adicionar, remover, reordenar, testar).
 - **Memórias do Claude**: a permanente e a do projeto, para ler, editar ou limpar.
 - **Modelo padrão** e **esforço padrão** do chat.
 - **Pasta de recursos** (transições, logos, vinhetas, músicas).
