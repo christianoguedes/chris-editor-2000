@@ -6,7 +6,7 @@ export type JobStatus = "queued" | "running" | "done" | "error" | "canceled";
 
 export interface Job {
   id: string;
-  type: "proxy" | "render";
+  type: "proxy" | "render" | "transcribe";
   label: string;
   status: JobStatus;
   progress: number;

@@ -803,6 +803,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       agentAuth: v.agentAuth,
       models: CHAT_MODELS,
       efforts: CHAT_EFFORTS,
+      elevenLabsKeys: [], // TODO(transcription): settings.elevenLabsKeys()
       settingsFile: settings.file,
       version: APP_VERSION,
       desktop: !!opts.desktop,

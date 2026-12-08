@@ -38,7 +38,7 @@ export interface ProjectSnapshot {
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render";
+  type: "proxy" | "render" | "transcribe";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;
@@ -194,11 +194,28 @@ export type ServerEvent =
   | { type: "recursos" }
   | { type: "agent"; status: AgentStatus }
   | { type: "memory" }
+  /** A transcript or its analysis was created/changed (GET /api/transcripts/:assetId to read it). */
+  | { type: "transcript"; assetId: string }
   | { type: "error"; message: string }
   /** project.json on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
   | { type: "file-error"; message: string | null };
 
 /** User settings as the UI sees them (GET /api/settings). The key itself is never sent. */
+/**
+ * One ElevenLabs API key of the list in Configurações (the key itself never
+ * leaves the server). Transcription tries the keys in order and moves on to the
+ * next one when a key is out of credits, invalid or rate limited.
+ */
+export interface ElevenLabsKeySummary {
+  id: string;
+  /** Last characters, e.g. "…a1B2". */
+  hint: string;
+  label?: string;
+  /** Last failure (e.g. "sem créditos"), cleared on the next success. */
+  lastError?: string;
+  lastUsedAt?: number;
+}
+
 export interface SettingsView {
   model: string;
   effort: ChatEffort;
@@ -215,6 +232,8 @@ export interface SettingsView {
   efforts: { id: ChatEffort; label: string }[];
   /** How Claude Code signs in: the user's Claude subscription, or the API key above. */
   agentAuth: "subscription" | "apiKey";
+  /** ElevenLabs keys for transcription, in the order they are tried. */
+  elevenLabsKeys: ElevenLabsKeySummary[];
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */
