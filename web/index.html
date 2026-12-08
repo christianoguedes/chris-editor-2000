@@ -11,25 +11,27 @@
     <header class="bar">
       <div class="brand"><img class="brand-mark" src="./icon.svg" alt="" />Chris<span>Cut</span></div>
       <div class="project-name" id="projectName">—</div>
-      <div class="undo">
-        <button class="icon" id="undo" title="Desfazer (Ctrl+Z)" disabled>↶</button>
-        <button class="icon" id="redo" title="Refazer (Ctrl+Y)" disabled>↷</button>
+      <div class="ibar" role="group" aria-label="Desfazer e refazer">
+        <button class="ib" id="undo" data-icon="undo" data-tip="Desfazer" data-key="Ctrl+Z" aria-label="Desfazer" disabled></button>
+        <button class="ib" id="redo" data-icon="redo" data-tip="Refazer" data-key="Ctrl+Y" aria-label="Refazer" disabled></button>
       </div>
       <span class="save saved" id="save">Salvo</span>
       <div class="spacer"></div>
-      <div class="seg" id="aspect" role="group" aria-label="Formato">
-        <button data-aspect="9:16" title="Vertical (Reels/Stories)">9:16</button>
-        <button data-aspect="16:9" title="Horizontal">16:9</button>
+      <div class="ibar seg-ib" id="aspect" role="group" aria-label="Formato">
+        <button class="ib" data-aspect="9:16" data-icon="portrait" data-tip="Vertical 9:16 (Reels, Stories)" aria-label="Vertical 9:16"></button>
+        <button class="ib" data-aspect="16:9" data-icon="landscape" data-tip="Horizontal 16:9" aria-label="Horizontal 16:9"></button>
       </div>
-      <label class="toggle" title="Ao pausar, mostra o quadro do arquivo original em vez do proxy">
-        <input type="checkbox" id="hq" checked /> Original ao pausar
+      <label class="ib ib-toggle" data-tip="Original ao pausar: mostra o quadro do arquivo original em vez do proxy" aria-label="Original ao pausar">
+        <input type="checkbox" id="hq" checked /><span data-icon="hq"></span>
       </label>
-      <button class="icon" id="settings" title="Configurações (chave do Claude, modelo padrão, pasta de recursos…)">⚙</button>
-      <button class="btn" id="chatToggle" title="Conversar com o Claude (Ctrl+.)">💬 Claude</button>
-      <button class="icon" id="driveImport" title="Abrir projeto do Google Drive (baixa a pasta ou o .zip do projeto e abre)">☁</button>
-      <button class="btn" id="exportProject" title="Exportar o projeto: uma pasta com o project.json e todas as mídias usadas (como o Gerenciador de Projetos do Premiere)">📦 Exportar projeto</button>
-      <button class="btn" id="renderDraft" title="Render rápido a partir dos proxies (~480p) (Ctrl+Shift+M)">Rascunho</button>
-      <button class="btn primary" id="renderFinal" title="Render em qualidade máxima a partir dos originais (Ctrl+M)">Render</button>
+      <span class="ib-sep"></span>
+      <button class="ib" id="chatToggle" data-icon="chat" data-tip="Conversar com o Claude" data-key="Ctrl+." aria-label="Conversar com o Claude"></button>
+      <button class="ib" id="driveImport" data-icon="cloudDown" data-tip="Abrir projeto do Google Drive" aria-label="Abrir projeto do Google Drive"></button>
+      <button class="ib" id="exportProject" data-icon="package" data-tip="Exportar projeto (pasta ou .zip com todas as mídias)" aria-label="Exportar projeto"></button>
+      <button class="ib" id="settings" data-icon="settings" data-tip="Configurações" aria-label="Configurações"></button>
+      <span class="ib-sep"></span>
+      <button class="ib" id="renderDraft" data-icon="draft" data-tip="Render rascunho: rápido, ~480p, a partir dos proxies" data-key="Ctrl+Shift+M" aria-label="Render rascunho"></button>
+      <button class="ib primary" id="renderFinal" data-icon="render" data-tip="Render final: qualidade máxima, a partir dos originais" data-key="Ctrl+M" aria-label="Render final"></button>
     </header>
 
     <aside class="panel left" id="left">
@@ -54,15 +56,15 @@
         <div class="message" id="message" hidden></div>
       </main>
       <section class="transport">
-        <button class="icon" id="toStart" title="Início (Home)">⏮</button>
-        <button class="icon" id="prevFrame" title="Quadro anterior (←)">◀︎◀︎</button>
-        <button class="icon play" id="play" title="Play/Pausa (Espaço)">▶</button>
-        <button class="icon" id="nextFrame" title="Próximo quadro (→)">▶︎▶︎</button>
-        <button class="icon" id="toEnd" title="Fim (End)">⏭</button>
+        <button class="ib flat" id="toStart" data-icon="toStart" data-tip="Início" data-key="Home" aria-label="Início"></button>
+        <button class="ib flat" id="prevFrame" data-icon="prevFrame" data-tip="Quadro anterior" data-key="←" aria-label="Quadro anterior"></button>
+        <button class="ib play" id="play" data-icon="play" data-tip="Play / pausa" data-key="Espaço" aria-label="Play / pausa"></button>
+        <button class="ib flat" id="nextFrame" data-icon="nextFrame" data-tip="Próximo quadro" data-key="→" aria-label="Próximo quadro"></button>
+        <button class="ib flat" id="toEnd" data-icon="toEnd" data-tip="Fim" data-key="End" aria-label="Fim"></button>
         <div class="time"><span id="time">00:00:00</span> / <span id="duration">00:00:00</span></div>
         <div class="spacer"></div>
         <div class="status" id="status"></div>
-        <button class="icon" id="help" title="Atalhos de teclado (?)">⌨</button>
+        <button class="ib flat" id="help" data-icon="keyboard" data-tip="Atalhos de teclado" data-key="?" aria-label="Atalhos de teclado"></button>
       </section>
     </div>
 

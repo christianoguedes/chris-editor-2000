@@ -1,4 +1,6 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
+import { applyIcons, setIcon } from "./ui/icons.js";
+import { installTooltips } from "./ui/tooltip.js";
 import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
 import { loadProjectFonts } from "./fonts.js";
@@ -22,6 +24,8 @@ import { ANIMATABLE } from "../../src/schema/project.js";
 import type { JobSummary } from "../../src/server/types.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+applyIcons();
+installTooltips();
 
 const store = new EditorStore();
 store.onConflict = () =>
@@ -232,7 +236,7 @@ engine.on("time", (t) => {
   savePlayhead();
 });
 engine.on("state", ({ playing }) => {
-  $("play").textContent = playing ? "❚❚" : "▶";
+  setIcon($("play"), playing ? "pause" : "play");
   savePlayhead();
 });
 engine.on("timeline", () => ($("duration").textContent = fmtTime(engine.duration, engine.fps)));
