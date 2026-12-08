@@ -247,6 +247,15 @@ No editor a legenda aparece **parada**, já dividida nas frases que vão aparece
 - Use o **Chrome** ou o **Edge** (ou o app).
 - Os clipes com áudio mostram a **forma de onda** na timeline, já com o volume do clipe.
 
+### Exportar projeto
+
+Como o **Gerenciador de Projetos** do Premiere: o botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…** no app) cria uma pasta, por padrão `<nome do projeto> - exportado` ao lado da pasta do projeto, com um `project.json` novo (caminhos relativos, abre no Windows e no Mac) e tudo o que a edição usa. O projeto aberto não é alterado.
+
+- **O que levar** (cada grupo mostra quantos arquivos e o tamanho): vídeos, áudios/músicas, imagens, animações HyperFrames (a pasta inteira de cada uma), legendas (um `.srt` gerado das legendas do projeto, em `legendas/`), fontes do projeto, vídeos exportados (cada arquivo de `out/`, com tamanho e data; o mais recente vem marcado, e eles vão para `renders/`), transcrições e a memória do projeto (`memoria.md`). Um grupo usado na timeline que fica de fora continua apontando para o arquivo original neste computador (a tela avisa).
+- Só vão as mídias **usadas** por clipes; marque **Incluir também mídias não usadas da biblioteca** para levar todas.
+- **Copiar arquivos inteiros** ou **Cortar no trecho usado (como o Premiere)**: cada vídeo/áudio vira um arquivo por trecho usado (somando as sobras dos dissolves e a **margem**, 1 s por padrão), recodificado em alta qualidade (H.264 CRF 16, AAC 256k, mesma resolução, quadros e cores); os clipes passam a apontar para os trechos, com a edição idêntica.
+- **Gerar também um .zip** da pasta, ao lado dela. No fim, **Mostrar na pasta** (no app) ou o caminho para copiar.
+
 ### Configurações (⚙)
 
 O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferências que valem para todos os projetos:
