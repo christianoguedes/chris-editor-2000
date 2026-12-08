@@ -17,6 +17,7 @@ interface Window {
       saveState: string;
       flush(): Promise<void>;
     };
+    transcription: { onJob(job: import("../src/server/types.js").JobSummary): void };
     seek(t: number): Promise<void>;
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
   };

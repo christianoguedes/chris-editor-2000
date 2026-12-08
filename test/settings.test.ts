@@ -71,17 +71,17 @@ describe("settings", () => {
     await page.click("#settings");
     await expect.poll(() => page.locator(".set-acct").textContent()).toContain("não está conectado");
     expect(await page.locator("dialog.settings button:has-text('Entrar com a conta Claude')").count()).toBe(1);
-    expect(await page.locator("dialog.settings input[type=password]").isVisible()).toBe(false);
+    expect(await page.locator("dialog.settings input[type=password][placeholder^=sk-ant]").isVisible()).toBe(false);
     await page.selectOption("dialog.settings select >> nth=0", "apiKey");
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).agentAuth).toBe("apiKey");
-    await expect.poll(() => page.locator("dialog.settings input[type=password]").isVisible()).toBe(true);
+    await expect.poll(() => page.locator("dialog.settings input[type=password][placeholder^=sk-ant]").isVisible()).toBe(true);
   });
 
   it("a wrong key is reported; a good one is saved apart and never sent back", async () => {
-    await page.fill("dialog.settings input[type=password]", "sk-ant-errada");
+    await page.fill("dialog.settings input[type=password][placeholder^=sk-ant]", "sk-ant-errada");
     await page.click("text=Salvar chave");
     await expect.poll(() => page.locator(".set-status").textContent()).toContain("Chave inválida");
-    await page.fill("dialog.settings input[type=password]", GOOD);
+    await page.fill("dialog.settings input[type=password][placeholder^=sk-ant]", GOOD);
     await page.click("text=Salvar chave");
     await expect.poll(() => page.locator(".set-status").textContent()).toContain("funcionando");
     expect(await page.locator(".set-key-state").textContent()).toContain("…wxyz");
@@ -107,9 +107,9 @@ describe("settings", () => {
 
   it("recursos folder and preview quality", async () => {
     const rec = path.join(dir, "MeusRecursos");
-    await page.fill("dialog.settings input[type=text]", rec);
-    await page.locator("dialog.settings input[type=text]").press("Enter");
-    await page.locator("dialog.settings input[type=text]").blur();
+    await page.fill("dialog.settings .set-row input[type=text]", rec);
+    await page.locator("dialog.settings .set-row input[type=text]").press("Enter");
+    await page.locator("dialog.settings .set-row input[type=text]").blur();
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).recursosDir).toBe(rec);
     await fetch(srv.url + "/api/recursos"); // the category folders are created when listed
     expect(existsSync(path.join(rec, "Logos"))).toBe(true);

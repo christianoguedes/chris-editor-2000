@@ -14,6 +14,14 @@ import type {
   AgentStatus,
   MemoryView,
 } from "../../src/server/types.js";
+import type { TranscriptBundle } from "../../src/core/transcript.js";
+
+/** One entry of GET /api/transcripts. */
+export interface TranscriptListItem {
+  assetId: string;
+  hasAnalysis: boolean;
+  createdAt: string;
+}
 
 /** Thrown by saveProject when project.json changed on disk since `base`: carries the current snapshot. */
 export interface SaveConflict extends Error {
@@ -76,6 +84,22 @@ export const api = {
   settings: () => req<SettingsView>("GET", "/api/settings"),
   saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
+  addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
+  removeElevenLabsKey: (id: string) => req<SettingsView>("DELETE", `/api/settings/elevenlabs-keys/${encodeURIComponent(id)}`),
+  orderElevenLabsKeys: (ids: string[]) => req<SettingsView>("PUT", "/api/settings/elevenlabs-keys/order", { ids }),
+  testElevenLabsKey: (id: string) => req<{ ok: true; detail?: string }>("POST", `/api/settings/elevenlabs-keys/${encodeURIComponent(id)}/test`, {}),
+  transcripts: () => req<TranscriptListItem[]>("GET", "/api/transcripts"),
+  /** The transcript of an asset, or null when there is none yet. */
+  transcript: async (assetId: string): Promise<TranscriptBundle | null> => {
+    const r = await fetch(`/api/transcripts/${encodeURIComponent(assetId)}`);
+    if (r.status === 404) return null;
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((data as ApiError).error || `HTTP ${r.status}`);
+    return data as TranscriptBundle;
+  },
+  transcribe: (assetId: string, o: { force?: boolean; language?: string } = {}) => req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}`, o),
+  analyzeTranscript: (assetId: string, instructions?: string) =>
+    req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
   checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),
   chat: () => req<ChatState>("GET", "/api/chat"),
   chatPermission: (id: string, allow: boolean) => req<{ ok: true }>("POST", "/api/chat/permission", { id, allow }),

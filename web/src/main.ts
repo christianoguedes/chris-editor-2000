@@ -12,6 +12,7 @@ import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { openSettings, settingsAgentStatus, settingsMemoryChanged } from "./ui/settings.js";
+import { TranscriptionScreen } from "./ui/transcription.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
@@ -55,7 +56,19 @@ const inspector = new Inspector($("inspector"), store, {
     if (store.apply(r.project)) store.select({ kind: "transition", clipId: r.clipId, side: r.side });
   },
 });
-const library = new Library($("library"), store, { time: () => engine.time, message: showMessage });
+const transcription = new TranscriptionScreen(store, {
+  time: () => engine.time,
+  pauseMain: () => stop(),
+  message: showMessage,
+});
+const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => void transcription.open(id) });
+/** Refreshes the library's "📝" badges. */
+function loadTranscripts(): void {
+  api.transcripts().then(
+    (list) => library.setTranscribed(list.map((t) => t.assetId)),
+    () => {}, // older server without transcripts
+  );
+}
 const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage };
 const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
 const music = new MusicPanel($("musicas"), store, recursosEnv);
@@ -314,6 +327,8 @@ function setMark(which: "in" | "out"): void {
 }
 
 window.addEventListener("keydown", (e) => {
+  // Transcription screen: X / Delete cut the selected words, Space plays its preview, Esc clears the selection.
+  if (transcription.handleKey(e)) return;
   const el = e.target as HTMLElement;
   if (el.closest("input, textarea, select, [contenteditable], dialog")) return;
   const mod = e.ctrlKey || e.metaKey;
@@ -420,9 +435,11 @@ function showJob(job: JobSummary): void {
     $("jobs").prepend(el);
   }
   const pct = Math.round(job.progress * 100);
-  const stage = job.stage === "proxies" ? "preparando proxies" : job.type === "proxy" ? "proxy" : "render";
+  const stage =
+    job.type === "transcribe" ? (job.stage ?? "") : job.stage === "proxies" ? "preparando proxies" : job.type === "proxy" ? "proxy" : "render";
   el.className = `job ${job.status}`;
-  const title = job.type === "proxy" ? `Proxy: ${job.label}` : job.label === "render (draft)" ? "Render rascunho" : "Render final";
+  const title =
+    job.type === "proxy" ? `Proxy: ${job.label}` : job.type === "transcribe" ? `Transcrição: ${job.label}` : job.label === "render (draft)" ? "Render rascunho" : "Render final";
   let body = "";
   if (job.status === "done" && job.type === "render") {
     const out = (job.result as { output?: string })?.output ?? "";
@@ -441,7 +458,7 @@ function showJob(job: JobSummary): void {
       jobEls.delete(job.id);
     }
   };
-  if (job.type === "proxy" && job.status === "done") {
+  if ((job.type === "proxy" || job.type === "transcribe") && job.status === "done") {
     setTimeout(() => {
       el?.remove();
       jobEls.delete(job.id);
@@ -460,7 +477,13 @@ function escapeHtml(s: string): string {
 connectEvents(
   (ev) => {
     if (ev.type === "project" && ev.reason !== "hello" && store.project) store.receive(ev.snapshot);
-    else if (ev.type === "job") showJob(ev.job);
+    else if (ev.type === "job") {
+      showJob(ev.job);
+      transcription.onJob(ev.job);
+    } else if (ev.type === "transcript") {
+      loadTranscripts();
+      transcription.onTranscript(ev.assetId);
+    }
     else if (ev.type === "chat") chat.onEvent(ev.event);
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
     else if (ev.type === "agent") {
@@ -475,7 +498,10 @@ connectEvents(
   },
   (on) => {
     $("status").innerHTML = `<span class="dot ${on ? "on" : ""}"></span>${on ? "conectado" : "sem conexão com o servidor"}`;
-    if (on) void chat.load();
+    if (on) {
+      void chat.load();
+      loadTranscripts();
+    }
   },
 );
 
@@ -504,6 +530,7 @@ declare global {
       engine: PreviewEngine;
       store: EditorStore;
       booted: Promise<void>;
+      transcription: TranscriptionScreen;
       seek: (t: number) => Promise<void>;
       state: () => { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
     };
@@ -513,6 +540,7 @@ window.chrisEditor = {
   engine,
   store,
   booted,
+  transcription,
   seek: async (t) => {
     await booted;
     engine.pause();

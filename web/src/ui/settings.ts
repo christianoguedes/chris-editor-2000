@@ -2,7 +2,8 @@
  * Settings (⚙): the user's own preferences, kept outside the projects — how
  * Claude Code signs in (Claude account or API key), the chat's default model
  * and effort, the agent's memories (global and of this project), the
- * recursos folder and the preview quality.
+ * recursos folder, the preview quality and the ElevenLabs keys used to
+ * transcribe videos.
  */
 import type { AgentStatus, SettingsView } from "../../../src/server/types.js";
 import { api } from "../api.js";
@@ -10,6 +11,7 @@ import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
 
 const KEY_HELP = "https://console.anthropic.com/settings/keys";
+const ELEVEN_HELP = "https://elevenlabs.io/app/settings/api-keys";
 
 /** Live updates of Claude Code's sign-in while the dialog is open (fed by main.ts from the WebSocket). */
 let agentListener: ((s: AgentStatus) => void) | null = null;
@@ -21,7 +23,16 @@ export function settingsMemoryChanged(): void {
   memoryListener?.();
 }
 
-export async function openSettings(message: (text: string, kind?: "error" | "warn" | "info") => void, onSaved?: (s: SettingsView) => void): Promise<void> {
+export interface SettingsOptions {
+  /** Scrolls to a section when the dialog opens. */
+  section?: "transcricao";
+}
+
+export async function openSettings(
+  message: (text: string, kind?: "error" | "warn" | "info") => void,
+  onSaved?: (s: SettingsView) => void,
+  opts: SettingsOptions = {},
+): Promise<void> {
   let s: SettingsView;
   try {
     s = await api.settings();
@@ -234,6 +245,90 @@ export async function openSettings(message: (text: string, kind?: "error" | "war
   );
   proxy.onchange = () => void savePref({ proxySize: Number(proxy.value) as SettingsView["proxySize"] }, "Qualidade do preview");
 
+  // ---- ElevenLabs keys (transcription)
+  const elList = h("div", { class: "set-eleven" });
+  const elKey = h("input", { type: "password", placeholder: "chave do ElevenLabs", autocomplete: "off", spellcheck: false });
+  const elLabel = h("input", { type: "text", placeholder: "nome (opcional), ex.: conta 2", autocomplete: "off", spellcheck: false, class: "set-eleven-label" });
+  const elAdd = h("button", { class: "btn primary sm" }, "Adicionar");
+  const elUpdate = (next: SettingsView) => {
+    s = next;
+    showEleven();
+  };
+  const showEleven = () => {
+    const keys = s.elevenLabsKeys ?? [];
+    if (!keys.length) {
+      elList.replaceChildren(h("p", { class: "set-eleven-empty" }, "Nenhuma chave ainda: adicione uma para transcrever vídeos."));
+      return;
+    }
+    elList.replaceChildren(
+      ...keys.map((k, i) => {
+        const result = h("span", { class: "set-eleven-result" });
+        const move = async (dir: -1 | 1) => {
+          const ids = keys.map((x) => x.id);
+          const j = i + dir;
+          [ids[i], ids[j]] = [ids[j], ids[i]];
+          try {
+            elUpdate(await api.orderElevenLabsKeys(ids));
+          } catch (e) {
+            showStatus((e as Error).message, "error");
+          }
+        };
+        return h(
+          "div",
+          { class: "set-eleven-key", "data-key": k.id },
+          h("span", { class: "n" }, `${i + 1}.`),
+          h("code", {}, k.hint),
+          h("span", { class: "label" }, k.label ?? ""),
+          h(
+            "span",
+            { class: "info" },
+            k.lastError ? h("span", { class: "err" }, k.lastError) : null,
+            k.lastUsedAt ? h("span", { class: "used" }, `usada ${fmtWhen(k.lastUsedAt)}`) : null,
+            result,
+          ),
+          h("button", { class: "icon", title: "Subir (tentar antes)", disabled: i === 0, onclick: () => void move(-1) }, "↑"),
+          h("button", { class: "icon", title: "Descer (tentar depois)", disabled: i === keys.length - 1, onclick: () => void move(1) }, "↓"),
+          h("button", { class: "btn sm", onclick: async () => {
+            result.className = "set-eleven-result";
+            result.textContent = "testando…";
+            try {
+              const r = await api.testElevenLabsKey(k.id);
+              result.className = "set-eleven-result ok";
+              result.textContent = r.detail ? `funciona: ${r.detail}` : "funciona";
+            } catch (e) {
+              result.className = "set-eleven-result err";
+              result.textContent = (e as Error).message;
+            }
+          } }, "Testar"),
+          h("button", { class: "btn sm", onclick: async () => {
+            if (!confirm(`Remover a chave ${k.hint}${k.label ? ` (${k.label})` : ""}?`)) return;
+            try {
+              elUpdate(await api.removeElevenLabsKey(k.id));
+              showStatus("Chave do ElevenLabs removida.");
+            } catch (e) {
+              showStatus((e as Error).message, "error");
+            }
+          } }, "Remover"),
+        );
+      }),
+    );
+  };
+  elAdd.onclick = async () => {
+    const k = elKey.value.trim();
+    if (!k) return showStatus("Cole a chave do ElevenLabs no campo.", "error");
+    try {
+      elUpdate(await api.addElevenLabsKey(k, elLabel.value.trim() || undefined));
+      elKey.value = "";
+      elLabel.value = "";
+      showStatus("Chave do ElevenLabs adicionada.", "ok");
+    } catch (e) {
+      showStatus((e as Error).message, "error");
+    }
+  };
+  elKey.addEventListener("keydown", (e) => e.key === "Enter" && elAdd.click());
+  showEleven();
+  const elHead = h("h3", { id: "set-transcricao" }, "Transcrição (ElevenLabs)");
+
   const row = (label: string, ...field: (HTMLElement | null)[]) => h("label", { class: "set-row" }, h("span", {}, label), h("div", { class: "set-field" }, ...field));
   const dlg = h(
     "dialog",
@@ -265,6 +360,16 @@ export async function openSettings(message: (text: string, kind?: "error" | "war
       h("p", { class: "hint" }, "Transições, logos, vinhetas e músicas guardadas para todos os projetos."),
       row("Qualidade do preview", proxy),
       h("p", { class: "hint" }, "Tamanho das cópias otimizadas que o editor cria para tocar o vídeo com fluidez. O render final sempre usa os originais."),
+      elHead,
+      h(
+        "p",
+        { class: "hint" },
+        "A transcrição dos vídeos usa o ElevenLabs. As chaves são tentadas em ordem; se uma ficar sem crédito, o app passa para a próxima. Crie chaves em ",
+        h("a", { href: ELEVEN_HELP, target: "_blank", rel: "noreferrer" }, "elevenlabs.io"),
+        ". Elas ficam guardadas só neste computador e nunca são mostradas de novo.",
+      ),
+      elList,
+      h("div", { class: "set-field set-eleven-add" }, elKey, elLabel, elAdd),
       status,
       h("p", { class: "set-foot" }, `chris-editor-2000 ${s.version} · configurações em ${s.settingsFile}`),
     ),
@@ -290,4 +395,17 @@ export async function openSettings(message: (text: string, kind?: "error" | "war
   });
   document.body.appendChild(dlg);
   dlg.showModal();
+  if (opts.section === "transcricao") {
+    elHead.scrollIntoView({ block: "start" });
+    elKey.focus();
+  }
+}
+
+/** "hoje às 14:05", "em 03/12/2026". */
+function fmtWhen(ms: number): string {
+  const d = new Date(ms);
+  const today = new Date().toDateString() === d.toDateString();
+  return today
+    ? `hoje às ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
+    : `em ${d.toLocaleDateString("pt-BR")}`;
 }
