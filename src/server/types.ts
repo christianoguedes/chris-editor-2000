@@ -47,6 +47,8 @@ export interface JobSummary {
   error?: string;
   createdAt: number;
   finishedAt?: number;
+  /** Asset the job works on (transcribe jobs), to match a running job to its video after a reload. */
+  assetId?: string;
 }
 
 // ---------------------------------------------------------------- recursos (reusable assets)

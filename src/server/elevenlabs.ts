@@ -22,7 +22,7 @@ export const SCRIBE_MODEL = "scribe_v1";
 
 export type ElevenFetch = typeof netFetch;
 
-export const NO_KEYS_MESSAGE = "Nenhuma chave da ElevenLabs configurada. Adicione uma em ⚙ Configurações → Transcrição.";
+export const NO_KEYS_MESSAGE = "Nenhuma chave do ElevenLabs configurada. Adicione uma em ⚙ Configurações → Transcrição.";
 
 /** A failed ElevenLabs call. `nextKey`: another key may work (credits, invalid key, permission, rate limit). */
 export class ElevenLabsError extends Error {

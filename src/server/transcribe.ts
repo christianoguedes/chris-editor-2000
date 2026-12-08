@@ -169,7 +169,7 @@ export class Transcripts {
         return { assetId, analysis: true };
       }
       return this.runAnalysis(bundle, undefined, progress, signal);
-    });
+    }, { assetId });
     this.running.set(assetId, job);
     return job;
   }
@@ -180,7 +180,7 @@ export class Transcripts {
     if (this.job(assetId)) throw new TranscriptError(409, "a transcrição desse vídeo ainda está rodando");
     const bundle = await this.read(assetId);
     if (!bundle) throw new TranscriptError(404, "esse vídeo ainda não foi transcrito");
-    const job = this.host.jobs.add("transcribe", this.label(assetId), ({ progress, signal }) => this.runAnalysis(bundle, o.instructions, progress, signal));
+    const job = this.host.jobs.add("transcribe", this.label(assetId), ({ progress, signal }) => this.runAnalysis(bundle, o.instructions, progress, signal), { assetId });
     this.running.set(assetId, job);
     return job;
   }

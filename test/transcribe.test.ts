@@ -130,8 +130,12 @@ describe("ElevenLabs keys in the settings", () => {
   it("transcribing without a key is refused with a clear message", async () => {
     const r = await api<{ error: string }>("POST", "/api/transcripts/bruto", {});
     expect(r.status).toBe(400);
+    expect(r.json.error).toMatch(/^Nenhuma chave do ElevenLabs/);
     expect(r.json.error).toContain("Configurações → Transcrição");
     expect(calls).toEqual([]);
+    const list = await api<unknown[]>("GET", "/api/transcripts");
+    expect(list.status).toBe(200);
+    expect(list.json).toEqual([]);
   });
 
   it("adds, lists (without the keys), orders and removes keys; secrets stay out of settings.json and GET", async () => {
@@ -189,7 +193,8 @@ describe("transcription", () => {
     agent.script.push([{ text: "", structured: ANSWER }]);
     const r = await api<JobSummary>("POST", "/api/transcripts/bruto", {});
     expect(r.status).toBe(202);
-    expect(r.json).toMatchObject({ type: "transcribe", label: "Transcrição: bruto.mp4" });
+    expect(r.json).toMatchObject({ type: "transcribe", label: "Transcrição: bruto.mp4", assetId: "bruto" });
+    expect((await api<JobSummary[]>("GET", "/api/jobs")).json.find((j) => j.id === r.json.id)?.assetId).toBe("bruto");
     const job = await waitJob(r.json.id);
     expect(job.status).toBe("done");
 

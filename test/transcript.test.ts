@@ -151,6 +151,23 @@ describe("keptRanges", () => {
     ]);
   });
 
+  it("UI style: pause cuts computed by the caller, toggled, passed in `cuts` with pauseMin null; never counted twice", () => {
+    const pauses = pauseCuts(T, 0.4, 0.1); // p-1, p1, p5, p11
+    expect(pauses.map((c) => c.id)).toEqual(["p-1", "p1", "p5", "p11"]);
+    const toggled = pauses.map((c) => (c.id === "p5" ? { ...c, enabled: false } : c));
+    const ui = keptRanges(T, toggled, { pauseMin: null, pad: 0.1 });
+    expect(ui).toEqual([
+      { start: 0.9, end: 2.1 },
+      { start: 3.4, end: 8.3 },
+    ]);
+    // The same cuts plus the rule with the same threshold: identical result (union, no double count).
+    expect(keptRanges(T, toggled, { pauseMin: 0.4, pad: 0.1 })).toEqual(ui);
+    // Leading pause: ends at/before the first word; trailing: starts after the last one.
+    expect(pauses[0]).toMatchObject({ from: -1, to: 0, start: 0 });
+    expect(pauses[0].end).toBeLessThanOrEqual(T.words[0].start);
+    expect(pauses.at(-1)).toMatchObject({ from: 11, to: 12, end: 9 });
+  });
+
   it("duration 0 falls back to the end of the last word", () => {
     const t = { ...tr([["a", 0.5, 1]]), duration: 0 };
     expect(keptRanges(t, [], { pauseMin: 0.3, pad: 0.1 })).toEqual([{ start: 0.4, end: 1 }]);

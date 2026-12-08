@@ -143,8 +143,12 @@ function mediaEnd(t: Transcript): number {
  * the first and after the last word). Ids are "p<fromWordId>"; enabled: true.
  * The removed range leaves `pad` of silence next to each word.
  *
- * The pause before the first word has from = -1 (id "p-1"); the one after the
- * last word has to = words.length.
+ * - between words i and i+1: id "p<i>", from = i, to = i + 1;
+ * - before the first word (leading): id "p-1", from = -1, to = 0, start = 0,
+ *   end = words[0].start - pad (≤ the first word's start);
+ * - after the last word (trailing): id "p<lastId>", from = lastId,
+ *   to = words.length, start = last.end + pad, end = media duration.
+ * Pause cuts remove no words (cleanText ignores them).
  */
 export function pauseCuts(t: Transcript, pauseMin: number, pad = DEFAULT_PAD): CutSuggestion[] {
   const w = t.words;

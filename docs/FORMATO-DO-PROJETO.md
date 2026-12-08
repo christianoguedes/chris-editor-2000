@@ -194,7 +194,7 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
 ```
 
 **Legendas animadas** (`"animation": "palavra"`, o padrão dos projetos novos): as palavras entram uma a uma quando são ditas (sobem e crescem com um pequeno salto), a palavra falada fica em `highlightColor` e a frase some logo depois da última palavra. As frases têm até `wordsPerGroup` palavras, cabem numa linha de `maxWidth` e nunca terminam em artigo ou preposição ("transforma | a nossa região"). Enquanto um clipe com `"role": "tarja"` está na tela, as frases sobem 13,5% da altura para não cobrir a tarja. A animação é feita com HyperFrames só no render final (WebM transparente por cima de tudo, guardado em `.chris-cache/legendas/`); o editor, os rascunhos (`--draft`) e os quadros (`snapshot`) mostram as mesmas frases paradas, com a mesma fonte, tamanho e posição.
-- `words` (opcional) dá o tempo exato de cada palavra, no tempo da timeline (por exemplo de `hyperframes transcribe`). Sem ele, as palavras são distribuídas pelo item conforme o tamanho.
+- `words` (opcional) dá o tempo exato de cada palavra, no tempo da timeline (por exemplo da tela Transcrição, que insere o vídeo já cortado e cria as legendas com os tempos de cada palavra, ou de `hyperframes transcribe`). Sem ele, as palavras são distribuídas pelo item conforme o tamanho.
 - O **estilo UFCAT** (botão no inspetor) é: Work Sans ExtraBold (vem com o editor), texto branco com contorno cinza noite `#0D2428`, palavra falada em laranja `#FC831E`, base a 65% da altura (y 1248 em 1920) no vertical.
 
 - Os tempos das legendas estão no **tempo da timeline**, ou seja, do vídeo editado.
@@ -240,7 +240,7 @@ O editor grava aqui, enquanto você trabalha, tudo o que não muda o vídeo mas 
 | `panel` | aba da esquerda: `"library"`, `"recursos"` ou `"musicas"` |
 | `chatOpen` | coluna do chat aberta |
 
-Todos os campos são opcionais. Fora isso, tudo o que a interface faz (clipes, trilhas, transform, keyframes, transições, chroma, legendas, formato) já está nas seções acima: não há configuração escondida fora do arquivo. As únicas exceções são o modelo e o esforço do chat, que ficam em `.chris-cache/chat.json` (são da pessoa, não da edição).
+Todos os campos são opcionais. Fora isso, tudo o que a interface faz (clipes, trilhas, transform, keyframes, transições, chroma, legendas, formato) já está nas seções acima: não há configuração escondida fora do arquivo. As únicas exceções são o modelo e o esforço do chat, que ficam em `.chris-cache/chat.json` (são da pessoa, não da edição), e as transcrições com os cortes sugeridos, em `.chris-cache/transcricoes/<assetId>.json` (material de trabalho: só o que é inserido na timeline entra no `project.json`).
 
 ## Exemplo completo
 
