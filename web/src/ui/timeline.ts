@@ -415,7 +415,8 @@ export class TimelineView {
       lane.dataset.lane = track.id;
       for (const c of p.clips.filter((c) => c.track === track.id)) {
         const asset = p.assets.find((a) => a.id === c.asset);
-        const kind = this.store.media[c.asset]?.kind ?? asset?.type ?? "video";
+        const hf = this.store.media[c.asset]?.hyperframes;
+        const kind = asset?.type === "hyperframes" ? "hyperframes" : (this.store.media[c.asset]?.kind ?? asset?.type ?? "video");
         let len = 0;
         try {
           len = lengthOf(c, this.store.media, p.assets);
@@ -427,13 +428,15 @@ export class TimelineView {
         );
         b.dataset.clip = c.id;
         place(b, c.start, c.start + len, this.pps);
-        b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
+        const hfNote = hf?.status === "rendering" ? " · renderizando…" : hf?.status === "error" ? " · erro no render" : "";
+        if (hf && hf.status !== "ready") b.classList.add(`tl-hf-${hf.status}`);
+        b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})${hf ? "\nanimação HyperFrames" : ""}${hf?.error ? `\n${hf.error}` : hfNote}\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
         const m = this.store.media[c.asset];
         if (m?.hasAudio && kind !== "image") {
           const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}`, c.in, len, len * this.pps, 30, c.audio.volume, () => this.render());
           if (wave) b.appendChild(wave);
         }
-        b.append(div("tl-edge l"), text(c.name ?? asset?.name ?? c.asset), div("tl-edge r"));
+        b.append(div("tl-edge l"), text(`${hf ? "✦ " : ""}${c.name ?? asset?.name ?? c.asset}${hfNote}`), div("tl-edge r"));
         if (sel?.kind === "clip" && sel.id === c.id) {
           for (const kt of keyframeTimes(c)) {
             if (kt < 0 || kt > len) continue;

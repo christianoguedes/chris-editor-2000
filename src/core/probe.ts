@@ -2,6 +2,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { runFfprobe } from "./ffmpeg.js";
+import { compositionEntry, compositionFingerprint, isHyperframesPath, readComposition } from "./hyperframes.js";
 
 export interface MediaInfo {
   path: string;
@@ -27,6 +28,10 @@ export interface MediaInfo {
   vfr: boolean;
   size: number;
   mtimeMs: number;
+  /** HyperFrames composition: rendered to a WebM with alpha (its "proxy"), used by preview and render. */
+  hyperframes?: { entry: string; key: string };
+  /** The playable file has transparency (VP9 alpha): decode with libvpx-vp9. */
+  alpha?: boolean;
 }
 
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"]);
@@ -60,7 +65,32 @@ function isVfr(v: FfStream | undefined): boolean {
   return avg > 0 && r > 0 && Math.abs(avg - r) / r > 0.01;
 }
 
+/** A HyperFrames composition, described from its HTML (no ffprobe). */
+async function probeComposition(file: string): Promise<MediaInfo> {
+  const entry = compositionEntry(file);
+  const c = await readComposition(entry);
+  const fp = await compositionFingerprint(entry);
+  return {
+    path: entry,
+    kind: "video",
+    duration: c.duration,
+    width: c.width,
+    height: c.height,
+    fps: c.fps,
+    hasAudio: false,
+    rotation: 0,
+    hdr: false,
+    colorSpace: "bt709",
+    vfr: false,
+    size: fp.size,
+    mtimeMs: fp.mtimeMs,
+    hyperframes: { entry, key: fp.key },
+    alpha: true,
+  };
+}
+
 export async function probe(file: string): Promise<MediaInfo> {
+  if (isHyperframesPath(file)) return probeComposition(file);
   const abs = path.resolve(file);
   const st = await stat(abs);
   const out = await runFfprobe(["-print_format", "json", "-show_format", "-show_streams", abs]);
@@ -108,8 +138,11 @@ export class ProbeCache {
 
   async get(file: string): Promise<MediaInfo> {
     const abs = path.resolve(file);
-    const st = await stat(abs);
-    const key = `${abs}|${st.size}|${st.mtimeMs}`;
+    // A composition depends on every file in its folder.
+    const key = isHyperframesPath(abs) ? `${abs}|${(await compositionFingerprint(compositionEntry(abs))).key}` : await (async () => {
+      const st = await stat(abs);
+      return `${abs}|${st.size}|${st.mtimeMs}`;
+    })();
     let p = this.cache.get(key);
     if (!p) {
       p = probe(abs);

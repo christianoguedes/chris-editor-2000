@@ -1,0 +1,193 @@
+/**
+ * HyperFrames animations (HTML + GSAP compositions) as clips.
+ *
+ * An asset of type "hyperframes" points at a composition .html (usually the
+ * index.html of a HyperFrames project folder). The editor renders it with the
+ * HyperFrames CLI to a WebM with transparency (VP9 + alpha), which then plays
+ * like any video: in the preview (Chrome decodes the alpha) and in the final
+ * render (decoded with libvpx-vp9 to keep the alpha). The render is cached by
+ * a fingerprint of the folder, so editing any file of the animation renders
+ * it again.
+ */
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { ffmpegPath } from "./ffmpeg.js";
+
+const require = createRequire(import.meta.url);
+
+/** Bump to re-render every cached animation (e.g. new render settings). */
+const RENDER_VERSION = 1;
+const SKIP_DIRS = new Set(["node_modules", ".git", "renders", ".chris-cache", ".hyperframes", "snapshots"]);
+
+/** True for a composition: an .html file, or a folder with index.html. */
+export function isHyperframesPath(p: string): boolean {
+  const ext = path.extname(p).toLowerCase();
+  if (ext === ".html" || ext === ".htm") return true;
+  return !ext && existsSync(path.join(p, "index.html"));
+}
+
+/** The composition file of a path (folder → its index.html). */
+export function compositionEntry(p: string): string {
+  const abs = path.resolve(p);
+  return isHtml(abs) ? abs : path.join(abs, "index.html");
+}
+const isHtml = (p: string) => /\.html?$/i.test(p);
+
+export interface CompositionInfo {
+  width: number;
+  height: number;
+  /** Seconds. */
+  duration: number;
+  fps: number;
+}
+
+function attr(tag: string, name: string): string | undefined {
+  return tag.match(new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "i"))?.[1];
+}
+
+/** Size, duration and frame rate from the root element (data-composition-id with data-width/height/duration). */
+export function parseComposition(html: string): CompositionInfo {
+  const tags = html.match(/<[a-z][^>]*data-composition-id[^>]*>/gi) ?? [];
+  const tag = tags.find((t) => attr(t, "data-width") && attr(t, "data-duration")) ?? tags[0];
+  if (!tag) throw new Error("não é uma composição HyperFrames: falta o elemento com data-composition-id");
+  const width = Number(attr(tag, "data-width"));
+  const height = Number(attr(tag, "data-height"));
+  const duration = Number(attr(tag, "data-duration"));
+  const fps = Number(attr(tag, "data-fps") ?? attr(html.match(/<html[^>]*>/i)?.[0] ?? "", "data-fps") ?? 30) || 30;
+  if (!(width > 0 && height > 0)) throw new Error("composição HyperFrames sem data-width/data-height");
+  if (!(duration > 0)) throw new Error("composição HyperFrames sem data-duration");
+  return { width, height, duration, fps };
+}
+
+export async function readComposition(entry: string): Promise<CompositionInfo> {
+  return parseComposition(await readFile(entry, "utf8"));
+}
+
+/**
+ * Fingerprint of the composition's folder (paths, sizes and dates of its
+ * files): changes whenever the animation is edited.
+ */
+export async function compositionFingerprint(entry: string): Promise<{ key: string; size: number; mtimeMs: number }> {
+  const root = path.dirname(entry);
+  const h = createHash("sha1").update(`v${RENDER_VERSION}|${path.basename(entry)}`);
+  let size = 0;
+  let mtimeMs = 0;
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 6) return;
+    const items = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+    for (const it of items) {
+      const full = path.join(dir, it.name);
+      if (it.isDirectory()) {
+        if (!SKIP_DIRS.has(it.name)) await walk(full, depth + 1);
+      } else if (it.isFile()) {
+        const st = await stat(full);
+        size += st.size;
+        mtimeMs = Math.max(mtimeMs, st.mtimeMs);
+        h.update(`${path.relative(root, full)}|${st.size}|${Math.round(st.mtimeMs)}\n`);
+      }
+    }
+  };
+  await walk(root, 0);
+  return { key: h.digest("hex").slice(0, 16), size, mtimeMs };
+}
+
+export interface HyperframesRunner {
+  /** Command + args prefix that runs the HyperFrames CLI (e.g. [node, hyperframes.mjs]). */
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+let runner: HyperframesRunner | null = null;
+/** Set by the server (it knows how to run Node in the desktop app, where Chrome is, etc.). */
+export function setHyperframesRunner(r: HyperframesRunner): void {
+  runner = r;
+}
+/**
+ * The runner set by the server, or the HyperFrames CLI bundled with the
+ * editor run by this same Node/Electron binary (command line renders).
+ */
+export function getHyperframesRunner(): HyperframesRunner | null {
+  if (runner) return runner;
+  try {
+    const cli = path.join(path.dirname(require.resolve("hyperframes/package.json")), "bin", "hyperframes.mjs");
+    const env: Record<string, string> = { HYPERFRAMES_NO_TELEMETRY: "1" };
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+    if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
+    return { command: process.execPath, args: [cli], env };
+  } catch {
+    return null;
+  }
+}
+
+export interface HyperframesRenderOptions {
+  fps?: number;
+  /** Render only this part (composition seconds). */
+  range?: { start: number; end: number };
+  signal?: AbortSignal;
+  onLine?: (line: string) => void;
+}
+
+/** Renders a composition to a WebM with transparency. */
+export async function renderHyperframes(entry: string, out: string, o: HyperframesRenderOptions = {}): Promise<void> {
+  const r = getHyperframesRunner();
+  if (!r) throw new Error("o HyperFrames não está configurado neste editor");
+  const dir = path.dirname(entry);
+  await mkdir(path.dirname(out), { recursive: true });
+  const tmp = out.replace(/\.webm$/, `.part-${process.pid}-${Date.now()}.webm`);
+  const args = [...r.args, "render", dir, "--format", "webm", "-o", tmp, "--json", "--no-wait"];
+  if (path.basename(entry).toLowerCase() !== "index.html") args.push("-c", path.relative(dir, entry).replace(/\\/g, "/"));
+  if (o.fps) args.push("-f", String(o.fps));
+  if (o.range) args.push("--start", String(o.range.start), "--end", String(o.range.end));
+  const env = { ...r.env };
+  // ffmpeg for HyperFrames' own encode: the same one the editor uses.
+  const ff = path.dirname(ffmpegPath());
+  if (ff && ff !== ".") {
+    const sep = process.platform === "win32" ? ";" : ":";
+    const k = Object.keys(env).find((x) => x.toUpperCase() === "PATH") ?? "PATH";
+    env[k] = `${ff}${sep}${env[k] ?? ""}`;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const p = spawn(r.command, args, { cwd: dir, env, windowsHide: true });
+    let log = "";
+    const onData = (d: Buffer) => {
+      const s = d.toString();
+      log = (log + s).slice(-8000);
+      for (const line of s.split(/\r?\n/)) if (line.trim()) o.onLine?.(line.trim());
+    };
+    p.stdout.on("data", onData);
+    p.stderr.on("data", onData);
+    const abort = () => p.kill();
+    o.signal?.addEventListener("abort", abort, { once: true });
+    p.on("error", (e) => reject(e));
+    p.on("close", (code) => {
+      o.signal?.removeEventListener("abort", abort);
+      if (o.signal?.aborted) return reject(new Error("cancelado"));
+      if (code === 0 && existsSync(tmp)) return resolve();
+      reject(new Error(`HyperFrames falhou (${code}): ${errorMessage(log)}`));
+    });
+  }).catch(async (e) => {
+    await rm(tmp, { force: true });
+    throw e;
+  });
+  await rename(tmp, out);
+}
+
+/** The useful part of a failed render's output (its --json error envelope when present). */
+function errorMessage(log: string): string {
+  const j = log.match(/\{[\s\S]*"error"[\s\S]*\}/);
+  if (j) {
+    try {
+      const e = JSON.parse(j[0]) as { error?: { message?: string } | string; message?: string };
+      const m = typeof e.error === "string" ? e.error : e.error?.message ?? e.message;
+      if (m) return m;
+    } catch {
+      /* not JSON after all */
+    }
+  }
+  return log.trim().split("\n").slice(-6).join("\n");
+}

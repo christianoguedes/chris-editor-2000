@@ -1,4 +1,5 @@
 /** Reading/writing project.json and resolving asset paths (Node only). */
+import { ufcatCaptionStyle } from "./captions.js";
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { parseProject, type Project, type ProjectInput } from "../schema/project.js";
@@ -86,6 +87,8 @@ export function newProject(name: string, aspect: "9:16" | "16:9" = "9:16", fps =
     $schema: "https://raw.githubusercontent.com/christianoguedes/chris-editor-2000/main/schema/project.schema.json",
     name,
     format: { aspect, fps },
+    // New projects start with the UFCAT animated subtitles (word by word, made with HyperFrames on export).
+    subtitles: { style: ufcatCaptionStyle(aspect === "9:16" ? 1080 : 1920, aspect === "9:16" ? 1920 : 1080) },
     tracks: [
       { id: "v1", name: "Base" },
       { id: "v2", name: "Meio" },

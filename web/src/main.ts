@@ -11,7 +11,7 @@ import { MusicPanel } from "./ui/music.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { toggleShortcutsHelp } from "./ui/shortcuts.js";
-import { openSettings } from "./ui/settings.js";
+import { openSettings, settingsAgentStatus, settingsMemoryChanged } from "./ui/settings.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
@@ -463,6 +463,10 @@ connectEvents(
     else if (ev.type === "job") showJob(ev.job);
     else if (ev.type === "chat") chat.onEvent(ev.event);
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
+    else if (ev.type === "agent") {
+      chat.onAgent(ev.status);
+      settingsAgentStatus(ev.status);
+    } else if (ev.type === "memory") settingsMemoryChanged();
     else if (ev.type === "error") showMessage(ev.message, "error");
     else if (ev.type === "file-error") {
       fileError = ev.message ? `O project.json no disco tem um erro; a tela continua na última versão válida.\n${ev.message}` : "";

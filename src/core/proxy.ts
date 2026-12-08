@@ -16,6 +16,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters } from "./color.js";
 import { runFfmpeg } from "./ffmpeg.js";
+import { renderHyperframes } from "./hyperframes.js";
 import type { MediaInfo } from "./probe.js";
 
 export const PROXY_SHORT_SIDES = [480, 720, 1080] as const;
@@ -30,7 +31,11 @@ export function getProxyShortSide(): ProxySize {
 }
 export const CACHE_DIR = ".chris-cache";
 
-export function proxyPath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs">): string {
+export function proxyPath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs" | "hyperframes">): string {
+  if (info.hyperframes) {
+    const name = path.basename(path.dirname(info.hyperframes.entry)).slice(0, 40) || "animacao";
+    return path.join(projectDir, CACHE_DIR, "hyperframes", `${name}-${info.hyperframes.key}.webm`);
+  }
   const hash = createHash("sha1")
     .update(`${info.path}|${info.size}|${Math.round(info.mtimeMs)}|v2|${proxyShortSide}`)
     .digest("hex")
@@ -81,6 +86,12 @@ export async function ensureProxy(
   if (info.kind !== "video") return null;
   const out = proxyPath(projectDir, info);
   if (existsSync(out)) {
+    onProgress?.(1);
+    return out;
+  }
+  if (info.hyperframes) {
+    // Animations are rendered whole, at their own size, keeping the transparency.
+    await renderHyperframes(info.hyperframes.entry, out, { fps: info.fps, signal });
     onProgress?.(1);
     return out;
   }

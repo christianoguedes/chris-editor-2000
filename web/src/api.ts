@@ -11,6 +11,8 @@ import type {
   RecursosState,
   ServerEvent,
   SettingsView,
+  AgentStatus,
+  MemoryView,
 } from "../../src/server/types.js";
 
 /** Thrown by saveProject when project.json changed on disk since `base`: carries the current snapshot. */
@@ -72,10 +74,18 @@ export const api = {
   catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
   catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
   settings: () => req<SettingsView>("GET", "/api/settings"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize">> & { apiKey?: string | null }) =>
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),
   chat: () => req<ChatState>("GET", "/api/chat"),
+  chatPermission: (id: string, allow: boolean) => req<{ ok: true }>("POST", "/api/chat/permission", { id, allow }),
+  agent: () => req<AgentStatus>("GET", "/api/agent"),
+  agentLogin: () => req<AgentStatus>("POST", "/api/agent/login", {}),
+  agentLoginCode: (code: string) => req<{ ok: true }>("POST", "/api/agent/login/code", { code }),
+  agentLoginCancel: () => req<AgentStatus>("POST", "/api/agent/login/cancel", {}),
+  agentLogout: () => req<AgentStatus>("POST", "/api/agent/logout", {}),
+  memory: () => req<MemoryView>("GET", "/api/memory"),
+  saveMemory: (m: { global?: string; project?: string }) => req<MemoryView>("PUT", "/api/memory", m),
   chatSend: (text: string, context: ChatContext) => req<{ ok: true }>("POST", "/api/chat", { text, context }),
   chatStop: () => req<{ ok: true }>("POST", "/api/chat/stop", {}),
   chatConfig: (o: { model?: string; effort?: string }) => req<ChatState>("POST", "/api/chat/config", o),

@@ -16,6 +16,7 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
       title: o.title,
       filters: [
         { name: "Vídeo, áudio e imagem", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mp3", "wav", "m4a", "aac", "ogg", "flac", "png", "jpg", "jpeg", "webp"] },
+        { name: "Animação HyperFrames (index.html)", extensions: ["html", "htm"] },
         { name: "Todos os arquivos", extensions: ["*"] },
       ],
     });

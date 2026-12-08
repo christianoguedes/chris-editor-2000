@@ -4,7 +4,6 @@
  * chat tools. The catalogs are faked (no network).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type Anthropic from "@anthropic-ai/sdk";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,7 +14,7 @@ import { ffmpegPath, run } from "../src/core/ffmpeg.js";
 import { placeRecurso } from "../src/core/place-recurso.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { MusicCatalog } from "../src/server/catalog.js";
-import type { StreamFactory } from "../src/server/chat.js";
+import { fakeAgent } from "./fake-agent.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ProjectSnapshot } from "../src/server/types.js";
 import { freshDir } from "./helpers.js";
@@ -180,24 +179,7 @@ describe("placing recursos", () => {
 
 // ---------------------------------------------------------------- UI + server
 
-const chatCalls: Anthropic.MessageStreamParams[] = [];
-let chatScript: { tools?: { name: string; input: unknown }[]; text?: string }[] = [];
-const fakeChat: StreamFactory = (params) => {
-  chatCalls.push(structuredClone(params));
-  const t = chatScript.shift() ?? { text: "ok" };
-  const s = {
-    on: () => s,
-    finalMessage: async () =>
-      ({
-        content: [
-          ...(t.text ? [{ type: "text", text: t.text }] : []),
-          ...(t.tools ?? []).map((x, i) => ({ type: "tool_use", id: `tu${chatCalls.length}_${i}`, name: x.name, input: x.input })),
-        ],
-        stop_reason: t.tools ? "tool_use" : "end_turn",
-      }) as unknown as Anthropic.Message,
-  };
-  return s;
-};
+const agent = fakeAgent();
 
 describe("recursos and músicas in the editor", () => {
   let srv: RunningServer;
@@ -214,7 +196,7 @@ describe("recursos and músicas in the editor", () => {
     await mkdir(pdir, { recursive: true });
     const file = await makeSample(pdir, { long: false });
     rec = path.join(dir, "Recursos");
-    srv = await startServer({ projectFile: file, port: 0, log: false, recursosDir: rec, catalogFetch: fakeFetch as never, chatStream: fakeChat });
+    srv = await startServer({ projectFile: file, port: 0, log: false, recursosDir: rec, catalogFetch: fakeFetch as never, agentQuery: agent.query });
     browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
@@ -288,18 +270,18 @@ describe("recursos and músicas in the editor", () => {
   });
 
   it("the chat can search and use music", async () => {
-    chatScript = [
+    agent.script.push([
       { tools: [{ name: "search_music", input: { q: "happy" } }] },
       { tools: [{ name: "use_music", input: { id: "incompetech:Sunny Walk.mp3" } }] },
       { text: "Coloquei Sunny Walk." },
-    ];
-    const before = chatCalls.length;
+    ]);
     await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "põe uma música alegre", context: { time: 1 } }) });
     const snap = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
-    // An earlier test already imported this song: wait for the chat to finish (3rd model call), not just for the asset.
-    await expect.poll(() => chatCalls.length, { timeout: 20000 }).toBeGreaterThanOrEqual(before + 3);
+    // An earlier test already imported this song: wait for the chat to finish, not just for the asset.
+    await expect.poll(() => agent.results[0]?.length ?? 0, { timeout: 20000 }).toBe(2);
+    await expect.poll(async () => ((await (await fetch(srv.url + "/api/chat")).json()) as { busy: boolean }).busy).toBe(false);
     await expect.poll(async () => (await snap()).project.assets.some((a) => a.name === "Sunny Walk - Kevin MacLeod.mp3" && a.credit?.includes("Sunny Walk")), { timeout: 20000 }).toBe(true);
-    const searchResult = JSON.parse(String((chatCalls[before + 1].messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0].content));
+    const searchResult = JSON.parse((agent.results[0][0].result as { content: { text: string }[] }).content[0].text);
     expect(searchResult.tracks.map((t: { title: string }) => t.title)).toEqual(["Sunny Walk"]);
     const s = await snap();
     expect(s.project.assets.some((a) => a.name === "Sunny Walk - Kevin MacLeod.mp3" && a.credit?.includes("Sunny Walk"))).toBe(true);

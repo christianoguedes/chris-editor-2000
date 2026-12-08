@@ -6,7 +6,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
 - **Uma fonte da verdade:** o `project.json`. A UI, o render e os agentes leem e escrevem o mesmo arquivo.
 
-> **Status: app para Windows.** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude, recursos e músicas, e um instalador `.exe` gerado a cada commit na `main`. Legendas animadas ficam para a próxima fase. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+> **Status: app para Windows.** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e um instalador `.exe` gerado a cada commit na `main`. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
 ![Editor com keyframes, cross dissolve e o chat com o Claude](docs/fase4.png)
 
@@ -41,11 +41,13 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Keyframes de posição, zoom, rotação e opacidade, com suavização (linear, suave, acelerando, desacelerando, parado) | ✅ |
 | Cross dissolve no estilo do Premiere (no corte, usando as alças), aparecer/sumir, com duração ajustável arrastando | ✅ |
 | Atalhos de teclado no estilo do Premiere (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, lâmina, ripple delete…) | ✅ |
-| Chat com o Claude dentro do editor, com escolha de modelo e esforço | ✅ |
+| Chat com o Claude Code dentro do editor (age no seu computador, pede permissão para apagar), com escolha de modelo e esforço | ✅ |
+| Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
+| Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline | ✅ |
 | Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
-| Legendas animadas no render | ⏳ próxima fase |
+| Legendas animadas palavra por palavra (padrão UFCAT e outros estilos), feitas com HyperFrames na exportação | ✅ |
 
 ## Instalação (Windows): o app
 
@@ -53,7 +55,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 2. Execute. O Windows pode mostrar "O Windows protegeu o computador" (o instalador ainda não é assinado): clique em **Mais informações** e depois em **Executar assim mesmo**.
 3. O app instala só para o seu usuário (sem pedir administrador), cria atalho na área de trabalho e no menu Iniciar, e já vem com o ffmpeg. Não precisa de Node nem de nada mais.
 4. Na tela inicial: **Novo projeto** (escolha uma pasta e o formato 9:16 ou 16:9) ou **Abrir projeto…** (um `project.json`). Os projetos recentes ficam listados.
-5. Para usar o chat, abra **⚙ Configurações** e cole a sua chave da API do Claude.
+5. Para usar o chat, abra **⚙ Configurações → Claude Code → Entrar com a conta Claude** (assinatura Pro/Max) e termine o login no navegador. Quem preferir pode usar uma chave da API.
 
 Cada commit na `main` roda os testes e, se passarem, publica uma nova versão em Releases (`v0.1.N`). Para atualizar, baixe e execute o instalador novo: os projetos e as configurações continuam.
 
@@ -177,16 +179,23 @@ A coluna da esquerda tem três abas: **Mídia** (os arquivos do projeto), **Recu
 - O crédito pedido pela licença fica guardado junto com o arquivo e no projeto. O botão **Créditos** (aba Mídia) junta os créditos de tudo que está na edição, pronto para copiar para a descrição do vídeo.
 - Se a sua rede usa proxy, defina `HTTPS_PROXY` antes de abrir o editor.
 
-### Chat com o Claude
+### Chat com o Claude Code
 
-O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Peça edições em português ("põe um dissolve de meio segundo em todos os cortes", "faz o logo entrar com zoom", "o chroma desse clipe está sobrando verde"). O Claude lê e altera o `project.json`, olha quadros renderizados para conferir o resultado e pode começar renders. Também busca e coloca músicas e usa os seus recursos ("põe uma música calma de fundo", "coloca o logo"). Cada mudança aparece na hora na timeline e se desfaz com Ctrl+Z. Ele sabe onde está o cursor, o que está selecionado e o trecho marcado (I/O), então "aqui" e "esse clipe" funcionam.
+O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele roda o **Claude Code** no seu computador (vem junto com o app): ele não só responde, ele age. Peça em português: "põe um dissolve de meio segundo em todos os cortes", "cria uma tarja com meu nome aparecendo aqui por 4 segundos", "baixa uma animação de contagem regressiva e coloca no começo", "deixa as legendas animadas". Ele altera o `project.json`, cria e renderiza animações HyperFrames, baixa arquivos, roda comandos, tira screenshots para conferir o resultado e começa renders. Cada mudança no projeto aparece na hora na timeline e se desfaz com Ctrl+Z.
 
-- **Modelo:** Opus 5.5 (padrão), Sonnet 5.5 (mais rápido e barato), Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz e mais caro).
-- **Esforço:** de Baixo a Máximo: quanto o modelo pensa antes de agir. Mais esforço deixa a resposta mais lenta e mais cara; Médio é um bom padrão para edições.
-- **Acesso à API:** o chat usa a API do Claude, cobrada por uso numa conta do **Claude Console** (separada da assinatura do claude.ai). Crie uma chave no Console e cole em **⚙ Configurações → Chave da API** (o botão **Testar** confere se ela funciona). A chave fica só no seu computador: no app, criptografada pelo Windows; nunca a cole no chat. Alternativas, sem o app: `ant auth login` (precisa do CLI `ant`) ou a variável de ambiente `ANTHROPIC_API_KEY`.
-- **Modelo e esforço padrão** também ficam nas Configurações; o seletor do chat muda só a conversa atual.
-- Se você usa o Claude Code no mesmo computador e ele avisar que o `/login` dele está expirando ou expirou, rode `/login` lá antes de continuar; senão ele pode passar a usar esta mesma conta do Console, cobrando a conversa dele nela.
-- A conversa fica salva em `.chris-cache/chat.json` na pasta do projeto; "Nova conversa" apaga.
+- **Contexto em toda mensagem:** o tempo exato do cursor (ex.: `00:12.400`, quadro 372) e tudo o que está na tela nesse instante (clipes de cima para baixo, com posição, zoom, opacidade e chroma; a legenda; o áudio), mais a seleção e o trecho marcado (I/O). "Aqui", "agora" e "esse clipe" funcionam.
+- **Screenshot quando ele achar preciso:** por tempo ("em 12 s"), por frase falada ("onde ela diz *nossa região*") ou na posição atual do cursor; no app, também da janela do editor.
+- **Autonomia com freio:** ele trabalha sozinho dentro da pasta do projeto, da pasta de recursos e das memórias. Antes de **apagar arquivos** ou **mexer fora dessas pastas**, aparece um pedido no chat com **Permitir** e **Negar**.
+- **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. O editor renderiza a animação em segundo plano ("renderizando…" no bloco) e refaz quando os arquivos mudam. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
+- **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do `project.json`). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
+- **Conta:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Claude Code → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): escolha "Chave da API" em **Entrar com** e cole a chave. A chave fica só no seu computador (no app, criptografada pelo Windows); nunca a cole no chat.
+- **Modelo:** Opus 5.5 (padrão), Sonnet 5.5 (mais rápido), Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz). **Esforço:** de Baixo a Máximo: quanto ele pensa antes de agir. O padrão de cada um fica nas Configurações; o seletor do chat muda só a conversa atual.
+- Os seus ajustes e skills do Claude Code (pasta `~/.claude`) também valem aqui.
+- A conversa fica salva em `.chris-cache/chat.json` na pasta do projeto e continua a mesma sessão do Claude Code; "Nova conversa" começa outra.
+
+### Legendas animadas
+
+Projetos novos já vêm com legendas animadas no **padrão UFCAT**: as palavras entram uma a uma quando são ditas, a palavra falada fica em laranja `#FC831E`, o texto é Work Sans branco com contorno cinza noite, acima da interface do Instagram, e as frases sobem quando uma tarja de nome está na tela. No inspetor de legendas: **Animação** (palavra por palavra ou texto fixo), **Palavra falada** (cor), **Palavras juntas**, **Aplicar estilo UFCAT**, e os campos de sempre (fonte, tamanho, cores, posição). O preview mostra a animação; na exportação, ela é feita com HyperFrames e colocada por cima do vídeo. Com tempos por palavra (ex.: `hyperframes transcribe`, que o Claude sabe usar), a animação acompanha a fala exatamente.
 
 - O preview usa os **proxies** (720p por padrão; **⚙ Configurações → Qualidade do preview** troca para 480p, mais leve, ou 1080p). Vídeo com taxa de quadros variável (comum em celular) vira taxa constante no proxy, e HDR vira SDR. Enquanto um proxy não fica pronto, o preview usa o arquivo original. O progresso aparece no canto superior direito.
 - **Original ao pausar:** com o vídeo parado, o editor carrega o quadro do arquivo original para você conferir foco e detalhes. Vídeos que o navegador não consegue tocar (por exemplo, HEVC sem suporte de hardware) continuam no proxy.
@@ -199,12 +208,13 @@ O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Peça edições e
 
 O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferências que valem para todos os projetos:
 
-- **Chave da API do Claude**: salvar, testar e remover. Ela nunca volta para a tela: aparece só o final (`…wxyz`).
+- **Claude Code**: entrar com a conta Claude (ou sair), ou usar uma chave da API (salvar, testar e remover; ela nunca volta para a tela: aparece só o final, `…wxyz`).
+- **Memórias do Claude**: a permanente e a do projeto, para ler, editar ou limpar.
 - **Modelo padrão** e **esforço padrão** do chat.
 - **Pasta de recursos** (transições, logos, vinhetas, músicas).
 - **Qualidade do preview**: 480p, 720p ou 1080p. Os proxies são refeitos no novo tamanho.
 
-Ficam em `%APPDATA%\chris-editor\settings.json`; a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows).
+Ficam em `%APPDATA%\chris-editor\settings.json`; a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows), e a memória permanente em `%APPDATA%\chris-editor\memoria.md`.
 
 ### App para desenvolvimento
 

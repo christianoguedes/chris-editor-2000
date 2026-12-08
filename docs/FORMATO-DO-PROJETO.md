@@ -41,7 +41,9 @@ Este é o manual do arquivo que descreve uma edição. Ele foi escrito para ser 
 { "id": "entrevista", "type": "video", "path": "media/entrevista.mp4" }
 ```
 
-`type`: `"video"`, `"image"` (PNG/JPG; a transparência do PNG é respeitada) ou `"audio"`.
+`type`: `"video"`, `"image"` (PNG/JPG; a transparência do PNG é respeitada), `"audio"` ou `"hyperframes"`.
+
+**Animações HyperFrames** (`"type": "hyperframes"`): `path` aponta para a composição HTML, normalmente o `index.html` de uma pasta de animação (ex.: `animacoes/tarja/index.html`). O elemento raiz da composição precisa de `data-composition-id`, `data-width`, `data-height` e `data-duration`, e a timeline GSAP fica registrada em `window.__timelines`. O editor renderiza a animação sozinho com o HyperFrames (WebM com fundo transparente, em `.chris-cache/hyperframes/`) e a usa no preview e no render como um vídeo sem áudio. Editar qualquer arquivo da pasta faz o render de novo. Fundo transparente: não pinte o `body`.
 
 Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou da aba Músicas: `credit` (texto do crédito pedido pela licença), `license` (ex.: `"CC BY 4.0"`) e `source` (página de origem). Não afetam o render; o botão "Créditos" junta os `credit` dos assets usados na edição.
 
@@ -73,7 +75,8 @@ Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou d
   "keyframes": { ... },      // opcional: animação de posição, zoom, rotação, opacidade
   "transitionIn": { "type": "dissolve", "duration": 1 },   // opcional
   "transitionOut": { "type": "dissolve", "duration": 1 },  // opcional
-  "audio": { "volume": 1, "muted": false }
+  "audio": { "volume": 1, "muted": false },
+  "role": "tarja"            // opcional: tarja de nome (as legendas animadas sobem enquanto ela aparece)
 }
 ```
 
@@ -175,14 +178,24 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
     "x": 540,          // padrão: centro
     "y": 1536,         // padrão: 80% da altura. É a BASE (parte de baixo) do bloco de texto
     "maxWidth": 918,   // padrão: 85% da largura; acima disso o texto quebra a linha
-    "align": "center"  // center | left | right
+    "align": "center", // center | left | right
+    "animation": "palavra",      // "none" (texto fixo, padrão do schema) | "palavra" (palavra por palavra)
+    "highlightColor": "#FC831E", // cor da palavra que está sendo falada ("palavra")
+    "wordsPerGroup": 5           // máximo de palavras juntas na tela ("palavra")
   },
   "items": [
     { "id": "s1", "start": 0.5, "end": 2.5, "text": "Primeira linha\nsegunda linha" },
-    { "id": "s2", "start": 3.0, "end": 5.0, "text": "Esta aparece mais alto", "y": 1200 }
+    { "id": "s2", "start": 3.0, "end": 5.0, "text": "Esta aparece mais alto", "y": 1200 },
+    { "start": 5.2, "end": 6.4, "text": "Com tempo por palavra",
+      "words": [ { "text": "Com", "start": 5.2, "end": 5.4 }, { "text": "tempo", "start": 5.4, "end": 5.8 },
+                 { "text": "por", "start": 5.8, "end": 5.95 }, { "text": "palavra", "start": 5.95, "end": 6.4 } ] }
   ]
 }
 ```
+
+**Legendas animadas** (`"animation": "palavra"`, o padrão dos projetos novos): as palavras entram uma a uma quando são ditas (sobem e crescem com um pequeno salto), a palavra falada fica em `highlightColor` e a frase some logo depois da última palavra. As frases têm até `wordsPerGroup` palavras, cabem numa linha de `maxWidth` e nunca terminam em artigo ou preposição ("transforma | a nossa região"). Enquanto um clipe com `"role": "tarja"` está na tela, as frases sobem 13,5% da altura para não cobrir a tarja. São feitas com HyperFrames na exportação (WebM transparente por cima de tudo, guardado em `.chris-cache/legendas/`); o preview mostra a mesma composição.
+- `words` (opcional) dá o tempo exato de cada palavra, no tempo da timeline (por exemplo de `hyperframes transcribe`). Sem ele, as palavras são distribuídas pelo item conforme o tamanho.
+- O **estilo UFCAT** (botão no inspetor) é: Work Sans ExtraBold (vem com o editor), texto branco com contorno cinza noite `#0D2428`, palavra falada em laranja `#FC831E`, base a 65% da altura (y 1248 em 1920) no vertical.
 
 - Os tempos das legendas estão no **tempo da timeline**, ou seja, do vídeo editado.
 - Cada item pode sobrescrever `x`/`y`.
@@ -240,6 +253,6 @@ Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois c
 3. Para conferir visualmente: `chris-editor snapshot project.json 2.5 -o quadro.png --draft` gera a imagem do quadro em 2,5 s (rápido, a partir dos proxies). `chris-editor render project.json --draft --from 10 --to 15` renderiza só um trecho.
 4. Com o servidor rodando (`chris-editor serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
 5. Para adicionar mídia com o servidor rodando: `POST /api/assets` com `{"paths": ["D:\\brutos\\a.mp4", ...]}` registra os arquivos (o id vem do nome do arquivo; um arquivo já importado não é duplicado) e já começa a gerar os proxies.
-6. Dentro do editor há um **chat com o Claude** que usa exatamente este manual e estas ferramentas (ler e alterar o projeto com JSON Patch, ver quadros, importar mídia, renderizar, buscar e colocar música de fundo, usar transições/logos/vinhetas da pasta de Recursos).
+6. Dentro do editor há um **chat com o Claude Code** rodando no computador da pessoa, com este manual e as ferramentas do editor (ler e alterar o projeto com JSON Patch, screenshot por tempo/frase/cursor, importar mídia, colocar animações HyperFrames na timeline, renderizar, buscar e colocar música de fundo, usar transições/logos/vinhetas da pasta de Recursos), além das ferramentas normais do Claude Code (terminal, arquivos, internet). Cada mensagem leva o tempo exato do cursor e o que está na tela.
 7. **Editar o arquivo basta.** Com o editor aberto, qualquer mudança gravada no `project.json` (inclusive assets novos, que o servidor lê e para os quais gera proxies) aparece na hora na tela, e pode ser desfeita com Ctrl+Z. Para mostrar algo à pessoa, mude `editor.playhead` e `editor.selection`. Um asset com caminho errado deixa só os clipes dele de fora (com aviso); um arquivo inválido mantém a última versão válida na tela, com a mensagem de erro, até ser corrigido. Prefira gravar o arquivo de uma vez (ou temporário + renomear).
 8. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo `project.json`, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).

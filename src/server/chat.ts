@@ -1,17 +1,32 @@
 /**
- * Chat with Claude inside the editor.
+ * The editor's agent: Claude Code (the CLI) running on the user's machine.
  *
- * A manual, streaming tool loop on the Messages API. Claude sees the project
- * and edits it through tools (the same project.json the UI edits, so every
- * change shows up live in the editor and can be undone with Ctrl+Z), looks at
- * rendered frames, imports media and starts renders.
+ * The chat panel is a front end for the Claude Code CLI, driven through the
+ * Agent SDK (which launches the CLI binary bundled with it). Claude Code has
+ * its own tools (files, terminal, web) plus the editor's tools, served
+ * in-process over MCP: read/patch project.json (the same path the UI edits,
+ * so every change shows up live and can be undone), screenshots of the edit
+ * at any time or phrase, media import, renders, recursos, music and
+ * HyperFrames animations.
  *
- * Credentials: the key saved in the user settings (⚙); without one, the
- * zero-argument Anthropic client, i.e. `ant auth login` or
- * the ANTHROPIC_API_KEY environment variable on the machine running the server.
- * The conversation is saved in <project>/.chris-cache/chat.json.
+ * Autonomy with brakes: it acts without asking, except that deleting files
+ * and changing anything outside the project, the recursos folder and its
+ * memory files need the user's OK in the chat panel.
+ *
+ * Every message carries the exact edit time and what is on screen. The two
+ * memories (global and project, see memory.ts) go into the system prompt.
+ * The conversation (CLI session id + what the panel shows) is saved in
+ * <project>/.chris-cache/chat.json.
  */
-import Anthropic from "@anthropic-ai/sdk";
+import {
+  createSdkMcpServer,
+  query as sdkQuery,
+  tool,
+  type CanUseTool,
+  type Options,
+  type PermissionResult,
+  type SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -19,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { CACHE_DIR } from "../core/proxy.js";
 import { ProjectValidationError, type Project } from "../schema/project.js";
+import { memoryForPrompt, type MemoryFiles } from "./memory.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -33,26 +49,10 @@ import type {
 } from "./types.js";
 
 export const CHAT_MODELS: ChatModelOption[] = [
-  {
-    id: "claude-opus-5-5",
-    label: "Claude Opus 5.5",
-    note: "padrão: o melhor equilíbrio para editar",
-  },
-  {
-    id: "claude-sonnet-5-5",
-    label: "Claude Sonnet 5.5",
-    note: "mais rápido e barato",
-  },
-  {
-    id: "claude-haiku-5-5",
-    label: "Claude Haiku 5.5",
-    note: "o mais rápido, para pedidos simples",
-  },
-  {
-    id: "claude-fable-5-2",
-    label: "Claude Fable 5.2",
-    note: "o mais capaz, mais caro",
-  },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5", note: "padrão: o melhor equilíbrio para editar" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", note: "mais rápido" },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", note: "o mais rápido, para pedidos simples" },
+  { id: "claude-fable-5-2", label: "Claude Fable 5.2", note: "o mais capaz" },
 ];
 
 export const CHAT_EFFORTS: ChatState["efforts"] = [
@@ -63,69 +63,63 @@ export const CHAT_EFFORTS: ChatState["efforts"] = [
   { id: "max", label: "Máximo" },
 ];
 
-const MAX_TOOL_ROUNDS = 40;
-const MAX_TOKENS = 32_000;
-
-/** What the chat needs from the server. */
+/** What the agent needs from the server. */
 export interface ChatHost {
   dir(): string;
+  projectFile(): string;
   project(): Project;
-  /** Timeline summary, media info, warnings (JSON-able). */
+  /** Summary for the model: timeline, media, warnings. */
   describe(): unknown;
+  /** Exact time + what is on screen at t (see core/describe-moment.ts). */
+  moment(t: number): string[];
+  /** Where a phrase is said (subtitles). */
+  findPhrase(phrase: string): { index: number; time: number; text: string }[];
+  /** The playhead as last saved by the editor. */
+  playhead(): number;
   setProject(next: unknown): Promise<void>;
   importFiles(paths: string[]): Promise<string[]>;
-  listDir(path?: string): Promise<unknown>;
-  /** PNG of the frame at time t (draft quality). */
+  /** PNG of the edit at t (draft render). */
   frame(t: number): Promise<Buffer>;
-  startRender(o: {
-    draft: boolean;
-    range?: { start: number; end: number };
-  }): JobSummary;
-  /** Recursos folder (transições, logos, vinhetas, músicas). */
+  /** PNG of the editor window (desktop app only). */
+  captureWindow?(): Promise<Buffer>;
+  startRender(o: { draft: boolean; range?: { start: number; end: number } }): JobSummary;
   listRecursos(): Promise<unknown>;
   searchMusic(q: CatalogQuery): Promise<CatalogResult>;
-  /** Downloads a catalog track into Recursos/Músicas; returns its recursos path. */
+  /** Downloads a catalog track into the recursos folder; returns its relative path there. */
   downloadMusic(id: string): Promise<string>;
-  /** Adds a recurso to the project and places it on the timeline (category defaults). */
   useRecurso(o: { path: string; category: RecursoCategory; where?: "start" | "end"; playhead: number }): Promise<{ clipId: string }>;
+  /** Puts a HyperFrames composition on the timeline (or refreshes it). */
+  addHyperframes(o: { path: string; start?: number; track?: string; duration?: number; role?: "tarja"; name?: string }): Promise<{ assetId: string; clipId?: string; status: string }>;
+  /** Render state of the HyperFrames animations in the project. */
+  hyperframesStatus(): Promise<unknown>;
+  memoryFiles(): MemoryFiles;
+  readMemory(): Promise<{ global: string; project: string }>;
+  /** Folders the agent may change without asking (besides the project folder). */
+  extraDirs(): string[];
   emit(ev: ChatEvent): void;
 }
 
-/** The parts of the SDK's MessageStream the loop uses (tests inject a fake). */
-export interface StreamLike {
-  on(ev: "text" | "thinking", cb: (delta: string) => void): unknown;
-  finalMessage(): Promise<Anthropic.Message>;
+/** Result of an editor tool, in MCP form. */
+export interface ToolResult {
+  content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
+  isError?: boolean;
 }
-export type StreamFactory = (
-  params: Anthropic.MessageStreamParams,
-  signal: AbortSignal,
-) => StreamLike;
 
 /**
- * The real API. `apiKey()`: the key saved in the settings, or null to use the
- * SDK's own lookup (ANTHROPIC_API_KEY, `ant auth login`). A new key takes
- * effect on the next message.
+ * Starts one agent turn. The default runs the real Claude Code CLI; tests pass
+ * a scripted fake, which can call the editor's tools through `helpers`.
  */
-export const defaultFactory = (apiKey: () => string | null = () => null): StreamFactory => {
-  let client: Anthropic | undefined;
-  let usedKey: string | null = null;
-  return (params, signal) => {
-    const key = apiKey();
-    if (!client || key !== usedKey) {
-      client = key ? new Anthropic({ apiKey: key }) : new Anthropic();
-      usedKey = key;
-    }
-    return client.messages.stream(params, { signal });
-  };
-};
+export type AgentQuery = (
+  params: { prompt: string; options: Options },
+  helpers: { callTool(name: string, input: unknown): Promise<ToolResult> },
+) => AsyncIterable<SDKMessage>;
 
-/** Checks a key with a free call (model info). Throws a friendly message. */
-export async function checkApiKey(key: string, model: string): Promise<void> {
-  try {
-    await new Anthropic({ apiKey: key }).models.retrieve(model);
-  } catch (e) {
-    throw new Error(friendlyError(e));
-  }
+export interface AgentRuntime {
+  query?: AgentQuery;
+  /** Path of the Claude Code binary (default: the one bundled with the SDK). */
+  executable?: () => string | undefined;
+  /** Environment of the CLI process (PATH with ffmpeg and hyperframes, API key when chosen…). */
+  env?: () => Record<string, string>;
 }
 
 // ------------------------------------------------------------------ tools
@@ -135,168 +129,9 @@ const PatchOp = z.object({
   path: z.string().startsWith("/"),
   value: z.unknown().optional(),
 });
-const inputs = {
-  get_project: z.object({}),
-  update_project: z.object({ project: z.record(z.string(), z.unknown()) }),
-  patch_project: z.object({ ops: z.array(PatchOp).min(1) }),
-  view_frame: z.object({ time: z.number().min(0) }),
-  import_media: z.object({ paths: z.array(z.string().min(1)).min(1) }),
-  list_folder: z.object({ path: z.string().optional() }),
-  render_video: z.object({
-    draft: z.boolean().default(true),
-    start: z.number().min(0).optional(),
-    end: z.number().positive().optional(),
-  }),
-  list_recursos: z.object({}),
-  search_music: z.object({
-    provider: z.enum(["incompetech", "openverse"]).default("incompetech"),
-    q: z.string().optional(),
-    genre: z.string().optional(),
-    mood: z.string().optional(),
-    length: z.enum(["short", "medium", "long"]).optional(),
-    commercial: z.boolean().optional(),
-    page: z.number().int().min(1).optional(),
-  }),
-  use_music: z.object({ id: z.string().min(1) }),
-  use_recurso: z.object({
-    path: z.string().min(1),
-    category: z.enum(["transicoes", "logos", "vinhetas", "musicas"]),
-    where: z.enum(["start", "end"]).optional(),
-  }),
-} as const;
-type ToolName = keyof typeof inputs;
-
-const TOOLS: Anthropic.Tool[] = [
-  {
-    name: "get_project",
-    description:
-      "Lê o project.json atual (exatamente como está salvo) e um resumo: duração, avisos da timeline e informações das mídias (duração, resolução, áudio). Chame antes de editar se não tiver certeza do estado atual: o usuário pode ter editado na interface.",
-    input_schema: { type: "object", properties: {} },
-  },
-  {
-    name: "patch_project",
-    description:
-      'Edita partes do project.json com operações JSON Patch (RFC 6902: replace, add, remove; caminhos JSON Pointer, ex.: "/clips/2/start", "/clips/-" para acrescentar, "/subtitles/items/0/text"). Aplicado de uma vez; se o resultado for inválido nada muda e o erro diz o campo. Prefira esta ferramenta para mudanças pontuais.',
-    input_schema: {
-      type: "object",
-      properties: {
-        ops: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              op: { type: "string", enum: ["replace", "add", "remove"] },
-              path: { type: "string" },
-              value: {},
-            },
-            required: ["op", "path"],
-          },
-        },
-      },
-      required: ["ops"],
-    },
-    eager_input_streaming: true,
-  },
-  {
-    name: "update_project",
-    description:
-      "Substitui o project.json inteiro (validado antes de salvar). Use para reestruturações grandes; para ajustes, use patch_project.",
-    input_schema: {
-      type: "object",
-      properties: { project: { type: "object" } },
-      required: ["project"],
-    },
-    eager_input_streaming: true,
-  },
-  {
-    name: "view_frame",
-    description:
-      "Renderiza (em rascunho, ~480p) o quadro do vídeo final no instante dado, em segundos, e devolve a imagem. Use para conferir enquadramento, chroma key, legendas e animações.",
-    input_schema: {
-      type: "object",
-      properties: { time: { type: "number" } },
-      required: ["time"],
-    },
-  },
-  {
-    name: "import_media",
-    description:
-      "Adiciona arquivos de mídia (vídeo, imagem, áudio) do computador do usuário aos assets do projeto, por caminho absoluto. Devolve os ids criados.",
-    input_schema: {
-      type: "object",
-      properties: { paths: { type: "array", items: { type: "string" } } },
-      required: ["paths"],
-    },
-  },
-  {
-    name: "list_folder",
-    description:
-      "Lista as subpastas e os arquivos de mídia de uma pasta do computador do usuário (padrão: a pasta do projeto).",
-    input_schema: { type: "object", properties: { path: { type: "string" } } },
-  },
-  {
-    name: "render_video",
-    description:
-      "Começa um render em segundo plano (a interface mostra o progresso). draft=true é rápido, a partir dos proxies; draft=false é a qualidade final. start/end limitam o trecho. Só renderize em qualidade final quando o usuário pedir.",
-    input_schema: {
-      type: "object",
-      properties: {
-        draft: { type: "boolean" },
-        start: { type: "number" },
-        end: { type: "number" },
-      },
-    },
-  },
-  {
-    name: "list_recursos",
-    description:
-      "Lista a pasta de recursos do usuário, compartilhada entre projetos: transições (vídeos com fundo verde/azul), logos (PNG), vinhetas (abertura/encerramento) e músicas já baixadas, com duração, resolução e licença.",
-    input_schema: { type: "object", properties: {} },
-  },
-  {
-    name: "search_music",
-    description:
-      'Busca músicas de fundo livres. provider "incompetech" (padrão): ~1.400 trilhas de Kevin MacLeod, CC BY 4.0; o resultado traz os ids de gênero e de clima (mood, ex.: "Uplifting", "Calming", "Epic") para filtrar. provider "openverse": músicas Creative Commons de vários artistas (Jamendo etc.), busca em inglês funciona melhor; commercial=true exclui licenças NC. length: short (<1 min), medium (1–3 min), long (>3 min).',
-    input_schema: {
-      type: "object",
-      properties: {
-        provider: { type: "string", enum: ["incompetech", "openverse"] },
-        q: { type: "string" },
-        genre: { type: "string" },
-        mood: { type: "string" },
-        length: { type: "string", enum: ["short", "medium", "long"] },
-        commercial: { type: "boolean" },
-        page: { type: "integer" },
-      },
-    },
-  },
-  {
-    name: "use_music",
-    description:
-      "Baixa uma música do catálogo (id de search_music) para Recursos/Músicas, se ainda não foi baixada, e a coloca como trilha de fundo: trilha \"Música\", do início ao fim do vídeo, volume 30% e fade de 2 s no fim. Depois ajuste com patch_project se precisar. O crédito da licença fica no asset (campo credit).",
-    input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-  },
-  {
-    name: "use_recurso",
-    description:
-      'Coloca um arquivo da pasta de recursos (path de list_recursos) na edição com o padrão da categoria: transição com chroma key verde centrada no corte mais perto do cursor; logo no canto superior direito durante o vídeo todo; vinheta no início (where="start", empurra o resto) ou no fim (where="end"); música como trilha de fundo.',
-    input_schema: {
-      type: "object",
-      properties: {
-        path: { type: "string" },
-        category: { type: "string", enum: ["transicoes", "logos", "vinhetas", "musicas"] },
-        where: { type: "string", enum: ["start", "end"] },
-      },
-      required: ["path", "category"],
-    },
-  },
-];
 
 /** Applies RFC 6902 replace/add/remove operations to a copy. */
-export function applyPatch(
-  doc: unknown,
-  ops: z.infer<typeof PatchOp>[],
-): unknown {
+export function applyPatch(doc: unknown, ops: z.infer<typeof PatchOp>[]): unknown {
   const root = structuredClone(doc) as Record<string, unknown>;
   for (const [i, o] of ops.entries()) {
     const parts = o.path
@@ -307,25 +142,18 @@ export function applyPatch(
     let parent: unknown = root;
     for (const p of parts) {
       parent = (parent as Record<string, unknown>)?.[p];
-      if (parent === undefined || parent === null || typeof parent !== "object")
-        throw new Error(`ops[${i}]: caminho inexistente: ${o.path}`);
+      if (parent === undefined || parent === null || typeof parent !== "object") throw new Error(`ops[${i}]: caminho inexistente: ${o.path}`);
     }
     if (Array.isArray(parent)) {
       const idx = key === "-" ? parent.length : Number(key);
-      if (
-        !Number.isInteger(idx) ||
-        idx < 0 ||
-        idx > parent.length ||
-        (o.op !== "add" && idx >= parent.length)
-      )
+      if (!Number.isInteger(idx) || idx < 0 || idx > parent.length || (o.op !== "add" && idx >= parent.length))
         throw new Error(`ops[${i}]: índice inválido: ${o.path}`);
       if (o.op === "add") parent.splice(idx, 0, o.value);
       else if (o.op === "replace") parent[idx] = o.value;
       else parent.splice(idx, 1);
     } else {
       const obj = parent as Record<string, unknown>;
-      if (o.op !== "add" && !(key in obj))
-        throw new Error(`ops[${i}]: campo inexistente: ${o.path}`);
+      if (o.op !== "add" && !(key in obj)) throw new Error(`ops[${i}]: campo inexistente: ${o.path}`);
       if (o.op === "remove") delete obj[key];
       else obj[key] = o.value;
     }
@@ -334,472 +162,131 @@ export function applyPatch(
 }
 
 function validationMessage(e: unknown): string {
-  if (e instanceof ProjectValidationError)
-    return `Projeto inválido, nada foi alterado:\n${e.issues.map((i) => `${i.path}: ${i.message}`).join("\n")}`;
+  if (e instanceof ProjectValidationError) return `Projeto inválido, nada foi alterado:\n${e.issues.map((i) => `${i.path}: ${i.message}`).join("\n")}`;
   return (e as Error).message;
 }
 
-// ------------------------------------------------------------------ prompt
+const text = (v: unknown): ToolResult => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v) }] });
 
-const DOCS = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "docs",
-  "FORMATO-DO-PROJETO.md",
-);
+interface ToolDef {
+  description: string;
+  shape: z.ZodRawShape;
+  run(input: Record<string, unknown>): Promise<ToolResult>;
+}
 
-function systemPrompt(): Anthropic.TextBlockParam[] {
-  const manual = existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "";
-  return [
-    {
-      type: "text",
-      text: `Você é o assistente de edição do chris-editor-2000, um editor de vídeo que roda no computador do usuário (Windows). Você conversa com o usuário dentro do próprio editor, em português do Brasil.
+/** Name of the in-process MCP server: its tools reach the model as mcp__editor__<name>. */
+export const EDITOR_SERVER = "editor";
 
-A edição inteira é o arquivo project.json, descrito no manual abaixo. Você a altera com as ferramentas: cada mudança aparece na hora na timeline e no preview do usuário, e ele pode desfazer com Ctrl+Z. O usuário também edita pela interface enquanto vocês conversam, então releia o projeto (get_project) quando precisar do estado atual.
-
-Cada mensagem do usuário começa com um bloco <editor> com a posição do cursor da timeline, a seleção e o trecho marcado (I/O): "aqui", "esse clipe" e "este trecho" se referem a eles.
-
-Como trabalhar:
-- Faça o que foi pedido e confira o resultado visual com view_frame quando mexer em enquadramento, chroma key, legendas, animações ou transições.
-- Ao terminar, diga em poucas frases o que mudou (tempos e ids ajudam o usuário a achar na timeline).
-- Renders finais demoram: só chame render_video com draft=false quando o usuário pedir.
-- Caminhos de arquivo são do computador do usuário.
-- Para música de fundo, transições, logos e vinhetas, use os recursos (list_recursos, use_recurso) e o catálogo de músicas livres (search_music, use_music). Ao usar música com licença CC BY, lembre o usuário de pôr o crédito na descrição (botão "Créditos" na aba Mídia).
-
-# Manual do project.json
-
-${manual}`,
-      cache_control: { type: "ephemeral" },
+function editorTools(h: ChatHost): Record<string, ToolDef> {
+  return {
+    get_project: {
+      description:
+        "Lê o project.json atual (exatamente como está salvo) e um resumo: duração, avisos da timeline e informações das mídias. Releia antes de editar se não tiver certeza do estado atual: o usuário edita na interface enquanto vocês conversam.",
+      shape: {},
+      run: async () => text({ file: h.projectFile(), project: h.project(), summary: h.describe() }),
     },
-  ];
-}
-
-function contextBlock(c: ChatContext | undefined, p: Project): string {
-  if (!c) return "";
-  const lines: string[] = [];
-  if (c.time !== undefined) lines.push(`cursor: ${c.time.toFixed(2)}s`);
-  const s = c.selection as
-    | {
-        kind?: string;
-        id?: string;
-        index?: number;
-        clipId?: string;
-        side?: string;
-      }
-    | null
-    | undefined;
-  if (s?.kind === "clip") {
-    const clip = p.clips.find((x) => x.id === s.id);
-    lines.push(
-      `seleção: clipe "${s.id}"${clip ? ` (asset ${clip.asset}, trilha ${clip.track}, começa em ${clip.start}s)` : ""}`,
-    );
-  } else if (s?.kind === "subtitle")
-    lines.push(
-      `seleção: legenda ${s.index} ("${p.subtitles.items[s.index!]?.text ?? ""}")`,
-    );
-  else if (s?.kind === "transition")
-    lines.push(
-      `seleção: transição ${s.side === "in" ? "de entrada" : "de saída"} do clipe "${s.clipId}"`,
-    );
-  else lines.push("seleção: nenhuma");
-  if (c.marks && (c.marks.in !== undefined || c.marks.out !== undefined))
-    lines.push(
-      `trecho marcado: ${c.marks.in?.toFixed(2) ?? "início"}s → ${c.marks.out?.toFixed(2) ?? "fim"}s`,
-    );
-  return `<editor>\n${lines.join("\n")}\n</editor>\n\n`;
-}
-
-// ------------------------------------------------------------------ session
-
-interface Saved {
-  version: 1;
-  model: string;
-  effort: ChatEffort;
-  items: ChatItem[];
-  messages: Anthropic.MessageParam[];
-}
-
-export class ChatSession {
-  private items: ChatItem[] = [];
-  private messages: Anthropic.MessageParam[] = [];
-  private model = CHAT_MODELS[0].id;
-  private effort: ChatEffort = "medium";
-  private abort: AbortController | null = null;
-  /** Playhead of the editor at the last message (for "here"). */
-  private playhead = 0;
-  private loaded = false;
-
-  constructor(
-    private readonly host: ChatHost,
-    private readonly stream: StreamFactory = defaultFactory(),
-    /** Model and effort for conversations without a saved choice (user settings). */
-    private readonly defaults: () => { model: string; effort: ChatEffort } = () => ({ model: CHAT_MODELS[0].id, effort: "medium" }),
-  ) {}
-
-  private get file(): string {
-    return path.join(this.host.dir(), CACHE_DIR, "chat.json");
-  }
-
-  async load(): Promise<void> {
-    this.loaded = true;
-    this.items = [];
-    this.messages = [];
-    const d = this.defaults();
-    if (CHAT_MODELS.some((m) => m.id === d.model)) this.model = d.model;
-    if (CHAT_EFFORTS.some((e) => e.id === d.effort)) this.effort = d.effort;
-    try {
-      const s = JSON.parse(await readFile(this.file, "utf8")) as Saved;
-      if (s.version === 1) {
-        this.items = s.items;
-        this.messages = s.messages;
-        if (CHAT_MODELS.some((m) => m.id === s.model)) this.model = s.model;
-        if (CHAT_EFFORTS.some((e) => e.id === s.effort)) this.effort = s.effort;
-      }
-    } catch {
-      /* no saved chat */
-    }
-  }
-
-  private async save(): Promise<void> {
-    const s: Saved = {
-      version: 1,
-      model: this.model,
-      effort: this.effort,
-      items: this.items,
-      messages: this.messages,
-    };
-    await mkdir(path.dirname(this.file), { recursive: true });
-    await writeFile(this.file, JSON.stringify(s), "utf8");
-  }
-
-  async state(): Promise<ChatState> {
-    if (!this.loaded) await this.load();
-    return {
-      items: this.items,
-      busy: !!this.abort,
-      model: this.model,
-      effort: this.effort,
-      models: CHAT_MODELS,
-      efforts: CHAT_EFFORTS,
-    };
-  }
-
-  async configure(o: { model?: string; effort?: string }): Promise<ChatState> {
-    if (o.model !== undefined) {
-      if (!CHAT_MODELS.some((m) => m.id === o.model))
-        throw new Error(`modelo desconhecido: ${o.model}`);
-      this.model = o.model;
-    }
-    if (o.effort !== undefined) {
-      if (!CHAT_EFFORTS.some((e) => e.id === o.effort))
-        throw new Error(`esforço desconhecido: ${o.effort}`);
-      this.effort = o.effort as ChatEffort;
-    }
-    await this.save();
-    const st = await this.state();
-    this.host.emit({ op: "state", state: st });
-    return st;
-  }
-
-  async reset(): Promise<void> {
-    this.stop();
-    this.items = [];
-    this.messages = [];
-    await this.save();
-    this.host.emit({ op: "state", state: await this.state() });
-  }
-
-  stop(): void {
-    this.abort?.abort();
-  }
-
-  /** The project file changed (another project opened): start a new conversation. */
-  async reopen(): Promise<void> {
-    this.stop();
-    await this.load();
-    this.host.emit({ op: "state", state: await this.state() });
-  }
-
-  private push(item: ChatItem): number {
-    this.items.push(item);
-    const index = this.items.length - 1;
-    this.host.emit({ op: "set", index, item });
-    return index;
-  }
-  private update(index: number, item: ChatItem): void {
-    this.items[index] = item;
-    this.host.emit({ op: "set", index, item });
-  }
-
-  /** Sends a message and runs the tool loop to the end (resolves when Claude is done). */
-  async send(text: string, context?: ChatContext): Promise<void> {
-    if (!this.loaded) await this.load();
-    if (this.abort) throw new Error("o Claude ainda está respondendo");
-    const abort = (this.abort = new AbortController());
-    this.host.emit({ op: "busy", busy: true });
-    this.push({ kind: "user", text, at: Date.now() });
-    if (context?.time !== undefined) this.playhead = context.time;
-    this.messages.push({
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text: contextBlock(context, this.host.project()) + text,
-        },
-      ],
-    });
-    try {
-      await this.loop(abort.signal);
-    } finally {
-      // A turn must not end on an unanswered user message (stopped mid-stream).
-      if (this.messages.at(-1)?.role === "user")
-        this.messages.push({
-          role: "assistant",
-          content: [{ type: "text", text: "(interrompido pelo usuário)" }],
-        });
-      this.abort = null;
-      await this.save().catch(() => {});
-      this.host.emit({ op: "busy", busy: false });
-    }
-  }
-
-  private async loop(signal: AbortSignal): Promise<void> {
-    let retries = 0;
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      let textIdx = -1;
-      let thinkIdx = -1;
-      let last: "text" | "thinking" | null = null;
-      let s: StreamLike;
-      try {
-        s = this.stream(
-          {
-            model: this.model,
-            max_tokens: MAX_TOKENS,
-            system: systemPrompt(),
-            tools: TOOLS,
-            messages: this.messages,
-            thinking: { type: "adaptive", display: "summarized" },
-            output_config: { effort: this.effort },
-            cache_control: { type: "ephemeral" },
-          },
-          signal,
-        );
-      } catch (e) {
-        this.push({ kind: "error", text: friendlyError(e) });
-        return;
-      }
-      s.on("thinking", (d) => {
-        if (last !== "thinking")
-          thinkIdx = this.push({ kind: "thinking", text: "" });
-        last = "thinking";
-        (this.items[thinkIdx] as { text: string }).text += d;
-        this.host.emit({ op: "append", index: thinkIdx, text: d });
-      });
-      s.on("text", (d) => {
-        if (last !== "text")
-          textIdx = this.push({ kind: "assistant", text: "" });
-        last = "text";
-        (this.items[textIdx] as { text: string }).text += d;
-        this.host.emit({ op: "append", index: textIdx, text: d });
-      });
-
-      let msg: Anthropic.Message;
-      try {
-        msg = await s.finalMessage();
-        retries = 0;
-      } catch (e) {
-        if (signal.aborted || e instanceof Anthropic.APIUserAbortError) {
-          this.push({ kind: "error", text: "Interrompido." });
-          return;
-        }
-        if (e instanceof Anthropic.APIError || retries++ >= 2) {
-          this.push({ kind: "error", text: friendlyError(e) });
-          return;
-        }
-        continue; // unparseable tool input or dropped connection: re-issue the turn
-      }
-
-      if (msg.stop_reason === "refusal") {
-        this.push({ kind: "error", text: "O modelo recusou este pedido." });
-        return;
-      }
-      const uses = msg.content.filter(
-        (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
-      );
-      if (msg.stop_reason === "pause_turn") {
-        this.messages.push({ role: "assistant", content: msg.content });
-        continue;
-      }
-      if (uses.length && msg.stop_reason === "max_tokens") {
-        this.push({
-          kind: "error",
-          text: "A resposta ficou longa demais e foi cortada. Tente pedir em partes.",
-        });
-        return;
-      }
-      this.messages.push({ role: "assistant", content: msg.content });
-      if (!uses.length) return;
-
-      const results: Anthropic.ToolResultBlockParam[] = [];
-      for (const u of uses) {
-        if (signal.aborted) {
-          results.push({
-            type: "tool_result",
-            tool_use_id: u.id,
-            is_error: true,
-            content: "interrompido pelo usuário",
-          });
-          continue;
-        }
-        results.push(await this.runTool(u));
-      }
-      this.messages.push({ role: "user", content: results });
-      if (signal.aborted) {
-        this.push({ kind: "error", text: "Interrompido." });
-        return;
-      }
-    }
-    this.push({
-      kind: "error",
-      text: `Parei depois de ${MAX_TOOL_ROUNDS} rodadas de ferramentas. Peça para continuar se precisar.`,
-    });
-  }
-
-  private async runTool(
-    u: Anthropic.ToolUseBlock,
-  ): Promise<Anthropic.ToolResultBlockParam> {
-    const name = u.name as ToolName;
-    const schema = inputs[name];
-    const idx = this.push({
-      kind: "tool",
-      name: u.name,
-      summary: describeCall(u.name, u.input),
-      status: "running",
-    });
-    const done = (ok: boolean, detail?: string, image?: string) =>
-      this.update(idx, {
-        kind: "tool",
-        name: u.name,
-        summary: describeCall(u.name, u.input),
-        status: ok ? "ok" : "error",
-        detail,
-        image,
-      });
-    if (!schema) {
-      done(false, "ferramenta desconhecida");
-      return {
-        type: "tool_result",
-        tool_use_id: u.id,
-        is_error: true,
-        content: `unknown tool ${u.name}`,
-      };
-    }
-    const parsed = schema.safeParse(u.input);
-    if (!parsed.success) {
-      done(false, "entrada inválida");
-      return {
-        type: "tool_result",
-        tool_use_id: u.id,
-        is_error: true,
-        content: JSON.stringify({
-          INVALID_JSON: JSON.stringify(u.input),
-          issues: parsed.error.issues,
-        }),
-      };
-    }
-    try {
-      const out = await this.exec(name, parsed.data as never);
-      if (typeof out === "object" && out && "image" in out) {
-        done(true, undefined, `data:image/png;base64,${out.image}`);
-        return {
-          type: "tool_result",
-          tool_use_id: u.id,
-          content: [
-            {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: "image/png",
-                data: out.image,
-              },
-            },
-            { type: "text", text: out.text },
-          ],
-        };
-      }
-      done(true);
-      return {
-        type: "tool_result",
-        tool_use_id: u.id,
-        content: typeof out === "string" ? out : JSON.stringify(out),
-      };
-    } catch (e) {
-      const m = validationMessage(e);
-      done(false, m);
-      return {
-        type: "tool_result",
-        tool_use_id: u.id,
-        is_error: true,
-        content: m,
-      };
-    }
-  }
-
-  private async exec(
-    name: ToolName,
-    input: Record<string, unknown>,
-  ): Promise<string | object | { image: string; text: string }> {
-    const h = this.host;
-    switch (name) {
-      case "get_project":
-        return { project: h.project(), summary: h.describe() };
-      case "update_project":
-        await h.setProject(input.project);
-        return { ok: true, summary: h.describe() };
-      case "patch_project": {
-        const next = applyPatch(
-          h.project(),
-          input.ops as z.infer<typeof PatchOp>[],
-        );
-        await h.setProject(next);
-        return { ok: true, summary: h.describe() };
-      }
-      case "view_frame": {
-        const t = input.time as number;
+    patch_project: {
+      description:
+        'Edita partes do project.json com operações JSON Patch (RFC 6902: replace, add, remove; caminhos JSON Pointer, ex.: "/clips/2/start", "/clips/-" para acrescentar, "/subtitles/items/0/text"). Aplicado de uma vez e validado; se o resultado for inválido nada muda e o erro diz o campo. Prefira esta ferramenta para mudanças pontuais. A mudança aparece na hora na interface e o usuário pode desfazer.',
+      shape: { ops: z.array(PatchOp).min(1) },
+      run: async (i) => {
+        await h.setProject(applyPatch(h.project(), i.ops as z.infer<typeof PatchOp>[]));
+        return text({ ok: true, summary: h.describe() });
+      },
+    },
+    update_project: {
+      description: "Substitui o project.json inteiro (validado antes de salvar). Use para reestruturações grandes; para ajustes, use patch_project.",
+      shape: { project: z.record(z.string(), z.unknown()) },
+      run: async (i) => {
+        await h.setProject(i.project);
+        return text({ ok: true, summary: h.describe() });
+      },
+    },
+    screenshot: {
+      description:
+        'Mostra como fica a edição (o vídeo final, em rascunho) em um instante, para você conferir algo. Diga o instante de um destes jeitos: time (segundos na timeline), phrase (um trecho de fala/legenda: usa o momento em que ela é dita) ou at="cursor" (a posição atual do cursor do usuário na timeline). Use sempre que precisar validar enquadramento, legendas, animações, chroma key etc. interface=true mostra também a janela do editor (só no app).',
+      shape: {
+        time: z.number().min(0).optional(),
+        phrase: z.string().min(1).optional(),
+        at: z.enum(["cursor"]).optional(),
+        interface: z.boolean().optional(),
+      },
+      run: async (i) => {
+        let t: number;
+        let note = "";
+        if (typeof i.time === "number") t = i.time;
+        else if (typeof i.phrase === "string") {
+          const found = h.findPhrase(i.phrase);
+          if (!found.length) return { isError: true, content: [{ type: "text", text: `A frase "${i.phrase}" não está nas legendas. Use time em segundos.` }] };
+          t = found[0].time;
+          note = ` (legenda ${found[0].index}: "${found[0].text}")` + (found.length > 1 ? `; também aparece em ${found.slice(1).map((f) => `${f.time.toFixed(2)} s`).join(", ")}` : "");
+        } else t = h.playhead();
+        const content: ToolResult["content"] = [];
         const png = await h.frame(t);
-        return {
-          image: png.toString("base64"),
-          text: `Quadro em ${t}s (rascunho).`,
-        };
-      }
-      case "import_media":
-        return { ids: await h.importFiles(input.paths as string[]) };
-      case "list_folder":
-        return (await h.listDir(input.path as string | undefined)) as object;
-      case "render_video": {
-        const { draft, start, end } = input as {
-          draft: boolean;
-          start?: number;
-          end?: number;
-        };
-        const range =
-          start !== undefined || end !== undefined
-            ? { start: start ?? 0, end: end ?? Number.MAX_SAFE_INTEGER }
-            : undefined;
-        const job = h.startRender({ draft, range });
-        return {
-          job: job.id,
-          status: job.status,
-          note: "O render roda em segundo plano; o usuário vê o progresso e o link do arquivo na interface.",
-        };
-      }
-      case "list_recursos":
-        return (await h.listRecursos()) as object;
-      case "search_music": {
-        const r = await h.searchMusic(input as unknown as CatalogQuery);
-        // Keep the answer compact: the model does not need everything.
-        return {
+        content.push({ type: "image", data: png.toString("base64"), mimeType: "image/png" });
+        if (i.interface && h.captureWindow) {
+          const win = await h.captureWindow().catch(() => null);
+          if (win) content.push({ type: "image", data: win.toString("base64"), mimeType: "image/png" });
+        }
+        content.push({ type: "text", text: `Quadro em ${t.toFixed(3)} s${note}.\n${h.moment(t).join("\n")}` });
+        return { content };
+      },
+    },
+    import_media: {
+      description: "Adiciona arquivos de mídia (vídeo, imagem, áudio) do computador aos assets do projeto, por caminho absoluto. Devolve os ids criados.",
+      shape: { paths: z.array(z.string().min(1)).min(1) },
+      run: async (i) => text({ ids: await h.importFiles(i.paths as string[]) }),
+    },
+    add_hyperframes: {
+      description:
+        "Coloca uma animação HyperFrames (composição HTML: a pasta dela ou o caminho do index.html/composição .html) na timeline como um bloco, igual a um vídeo com fundo transparente. O editor renderiza a animação sozinho (em segundo plano) e refaz o render quando os arquivos mudam; chame de novo com o mesmo path depois de editar para atualizar já. start (s, padrão: cursor), track (id da trilha; padrão: uma trilha nova no topo), duration (padrão: a da composição), role=\"tarja\" para uma tarja de nome (as legendas animadas sobem enquanto ela aparece).",
+      shape: {
+        path: z.string().min(1),
+        start: z.number().min(0).optional(),
+        track: z.string().optional(),
+        duration: z.number().positive().optional(),
+        role: z.enum(["tarja"]).optional(),
+        name: z.string().optional(),
+      },
+      run: async (i) => text(await h.addHyperframes(i as Parameters<ChatHost["addHyperframes"]>[0])),
+    },
+    hyperframes_status: {
+      description: "Estado do render das animações HyperFrames do projeto (pronta, renderizando, erro com a mensagem).",
+      shape: {},
+      run: async () => text(await h.hyperframesStatus()),
+    },
+    render_video: {
+      description:
+        "Começa um render em segundo plano (a interface mostra o progresso). draft=true é rápido, a partir dos proxies; draft=false é a qualidade final. start/end limitam o trecho. Só renderize em qualidade final quando o usuário pedir.",
+      shape: { draft: z.boolean().default(true), start: z.number().min(0).optional(), end: z.number().positive().optional() },
+      run: async (i) => {
+        const { draft, start, end } = i as { draft: boolean; start?: number; end?: number };
+        const range = start !== undefined || end !== undefined ? { start: start ?? 0, end: end ?? Number.MAX_SAFE_INTEGER } : undefined;
+        const job = h.startRender({ draft: draft !== false, range });
+        return text({ job: job.id, status: job.status, note: "O render roda em segundo plano; o usuário vê o progresso e o link do arquivo na interface." });
+      },
+    },
+    list_recursos: {
+      description:
+        "Lista a pasta de recursos do usuário, compartilhada entre projetos: transições (vídeos com fundo verde/azul), logos (PNG), vinhetas e músicas já baixadas, com duração, resolução e licença.",
+      shape: {},
+      run: async () => text(await h.listRecursos()),
+    },
+    search_music: {
+      description:
+        'Busca músicas de fundo livres. provider "incompetech" (padrão): ~1.400 trilhas de Kevin MacLeod, CC BY 4.0; o resultado traz os ids de gênero e de clima (mood, ex.: "Uplifting", "Calming", "Epic") para filtrar. provider "openverse": músicas Creative Commons de vários artistas, busca em inglês funciona melhor; commercial=true exclui licenças NC. length: short (<1 min), medium (1–3 min), long (>3 min).',
+      shape: {
+        provider: z.enum(["incompetech", "openverse"]).default("incompetech"),
+        q: z.string().optional(),
+        genre: z.string().optional(),
+        mood: z.string().optional(),
+        length: z.enum(["short", "medium", "long"]).optional(),
+        commercial: z.boolean().optional(),
+        page: z.number().int().min(1).optional(),
+      },
+      run: async (i) => {
+        const r = await h.searchMusic(i as unknown as CatalogQuery);
+        return text({
           total: r.total,
           page: r.page,
           pages: r.pages,
@@ -818,39 +305,448 @@ export class ChatSession {
             description: t.description?.slice(0, 160),
             downloaded: !!t.downloaded,
           })),
-        };
+        });
+      },
+    },
+    use_music: {
+      description:
+        'Baixa uma música do catálogo (id de search_music) para Recursos/Músicas, se ainda não foi baixada, e a coloca como trilha de fundo: trilha "Música", do início ao fim do vídeo, volume 30% e fade de 2 s no fim. O crédito da licença fica no asset (campo credit).',
+      shape: { id: z.string().min(1) },
+      run: async (i) => {
+        const p = await h.downloadMusic(i.id as string);
+        const r = await h.useRecurso({ path: p, category: "musicas", playhead: h.playhead() });
+        return text({ ok: true, recurso: p, clip: r.clipId, summary: h.describe() });
+      },
+    },
+    use_recurso: {
+      description:
+        'Coloca um arquivo da pasta de recursos (path de list_recursos) na edição com o padrão da categoria: transição com chroma key verde centrada no corte mais perto do cursor; logo no canto superior direito durante o vídeo todo; vinheta no início (where="start") ou no fim (where="end"); música como trilha de fundo.',
+      shape: {
+        path: z.string().min(1),
+        category: z.enum(["transicoes", "logos", "vinhetas", "musicas"]),
+        where: z.enum(["start", "end"]).optional(),
+      },
+      run: async (i) => {
+        const o = i as { path: string; category: RecursoCategory; where?: "start" | "end" };
+        const r = await h.useRecurso({ ...o, playhead: h.playhead() });
+        return text({ ok: true, clip: r.clipId, summary: h.describe() });
+      },
+    },
+  };
+}
+
+// ------------------------------------------------------------------ prompt
+
+const DOCS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "docs", "FORMATO-DO-PROJETO.md");
+
+function systemPrompt(h: ChatHost, memory: { global: string; project: string }): string {
+  const manual = existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "";
+  const mf = h.memoryFiles();
+  return `
+# chris-editor-2000
+
+Você é o Claude Code rodando dentro do chris-editor-2000, um editor de vídeo no computador do usuário (normalmente Windows). O usuário conversa com você pelo painel de chat do editor, em português do Brasil. Você tem autonomia: pode criar arquivos, rodar comandos, baixar coisas e usar a internet para cumprir o pedido. Apagar arquivos e mexer fora da pasta do projeto, da pasta de recursos e das suas memórias pedem a aprovação do usuário no painel (ele vê um pedido e clica em Permitir); se ele negar, siga sem aquilo.
+
+## O projeto
+- Pasta do projeto (diretório atual): ${h.dir()}
+- Arquivo da edição: ${h.projectFile()} (formato no manual abaixo).
+- Edite a edição pelas ferramentas mcp__${EDITOR_SERVER}__* (patch_project, update_project…): elas validam, a mudança aparece na hora na timeline e no preview do usuário, e ele pode desfazer com Ctrl+Z. Não escreva o project.json direto.
+- O usuário também edita pela interface: releia (get_project) quando precisar do estado atual.
+- Cada mensagem do usuário começa com um bloco <editor>: o tempo EXATO do cursor na timeline e o que está na tela nesse instante (clipes de cima para baixo, legenda, áudio), mais seleção e trecho marcado (I/O). "Aqui", "agora", "esse clipe" e "este trecho" se referem a ele.
+- Para validar algo visualmente, chame mcp__${EDITOR_SERVER}__screenshot quando achar necessário: por tempo, por frase falada (legenda) ou na posição atual do cursor.
+- Renders finais demoram: só chame render_video com draft=false quando o usuário pedir.
+
+## Animações HyperFrames
+O comando \`hyperframes\` está disponível no terminal (CLI do HyperFrames: composições HTML + GSAP renderizadas em vídeo). Para criar ou baixar uma animação:
+- crie em ${path.join(h.dir(), "animacoes", "<nome>")} (\`hyperframes init\`, ou escreva o index.html: elemento raiz com data-composition-id, data-width/data-height iguais ao tamanho do vídeo, data-duration; timeline GSAP pausada registrada em window.__timelines); para baixar blocos prontos: \`hyperframes catalog\` / \`hyperframes add <bloco>\`; \`hyperframes docs\` explica o formato;
+- confira com \`hyperframes lint\` e, se quiser ver quadros, \`hyperframes snapshot\`;
+- depois chame mcp__${EDITOR_SERVER}__add_hyperframes: a animação vira um bloco na timeline (vídeo com fundo transparente) e o editor cuida do render. Fundo transparente: não pinte o body.
+- Legendas animadas: subtitles.style.animation = "palavra" (palavra por palavra, renderizada com HyperFrames na exportação; estilo padrão UFCAT: Work Sans, destaque #FC831E, contorno #0D2428). Tempos por palavra deixam a animação exata: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
+
+## Memórias
+Você tem duas memórias permanentes, arquivos Markdown que o usuário também vê e edita nas Configurações:
+- Global (vale para todos os projetos): ${mf.global}
+- Deste projeto: ${mf.project}
+Quando perceber uma preferência duradoura do usuário (estilo, cores, jeito de editar, nomes), ou ele pedir "lembre que…", anote na memória certa editando o arquivo (crie se não existir). Decisões e fatos deste vídeo vão na do projeto. Mantenha curtas, em tópicos, sem repetir; corrija o que mudou. Não anote o que já está no project.json.
+
+<memoria-global>
+${memoryForPrompt(memory.global)}
+</memoria-global>
+
+<memoria-do-projeto>
+${memoryForPrompt(memory.project)}
+</memoria-do-projeto>
+
+## Como responder
+Faça o que foi pedido e, ao terminar, diga em poucas frases o que mudou (tempos e ids ajudam o usuário a achar na timeline). Para música de fundo, transições, logos e vinhetas, use os recursos (list_recursos, use_recurso) e o catálogo de músicas livres (search_music, use_music); com música CC BY, lembre o usuário do crédito (botão "Créditos" na aba Mídia).
+
+# Manual do project.json
+
+${manual}`;
+}
+
+function contextBlock(h: ChatHost, c: ChatContext | undefined): string {
+  const p = h.project();
+  const t = c?.time ?? h.playhead();
+  const lines = h.moment(t);
+  const s = c?.selection as { kind?: string; id?: string; index?: number; clipId?: string; side?: string } | null | undefined;
+  if (s?.kind === "clip") lines.push(`seleção: clipe "${s.id}"`);
+  else if (s?.kind === "subtitle") lines.push(`seleção: legenda ${s.index} ("${p.subtitles.items[s.index!]?.text ?? ""}")`);
+  else if (s?.kind === "transition") lines.push(`seleção: transição ${s.side === "in" ? "de entrada" : "de saída"} do clipe "${s.clipId}"`);
+  else lines.push("seleção: nenhuma");
+  if (c?.marks && (c.marks.in !== undefined || c.marks.out !== undefined))
+    lines.push(`trecho marcado: ${c.marks.in?.toFixed(3) ?? "início"} s → ${c.marks.out?.toFixed(3) ?? "fim"} s`);
+  return `<editor>\n${lines.join("\n")}\n</editor>\n\n`;
+}
+
+// ------------------------------------------------------------------ permissions
+
+const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "TodoWrite", "NotebookRead", "Task", "Agent", "Skill", "ToolSearch", "AskUserQuestion", "BashOutput", "KillShell", "Monitor"]);
+const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+/** Commands that delete files (bash, cmd and PowerShell spellings). */
+const DELETES = /(^|[\s;&|(`])(rm|rmdir|del|erase|rd|unlink|shred|Remove-Item|ri)(\s|$)|git\s+clean|\bfind\b[^|]*-delete|Clear-Content|\bformat\s+[a-z]:/i;
+
+function inside(file: string, dirs: string[]): boolean {
+  const f = path.resolve(file).toLowerCase();
+  return dirs.some((d) => {
+    const r = path.relative(path.resolve(d).toLowerCase(), f);
+    return r === "" || (!r.startsWith("..") && !path.isAbsolute(r));
+  });
+}
+
+/** null: allowed; otherwise what to ask the user. */
+export function needsApproval(toolName: string, input: Record<string, unknown>, allowed: string[], blockedPath?: string): string | null {
+  if (toolName.startsWith(`mcp__${EDITOR_SERVER}__`) || READ_ONLY_TOOLS.has(toolName)) return null;
+  if (WRITE_TOOLS.has(toolName)) {
+    const file = String(input.file_path ?? input.notebook_path ?? blockedPath ?? "");
+    return file && !inside(file, allowed) ? `Alterar um arquivo fora da pasta do projeto: ${file}` : null;
+  }
+  if (SHELL_TOOLS.has(toolName)) {
+    const cmd = String(input.command ?? "");
+    if (DELETES.test(cmd)) return `Rodar um comando que apaga arquivos:\n${cmd}`;
+    if (blockedPath && !inside(blockedPath, allowed)) return `Rodar um comando que mexe fora da pasta do projeto (${blockedPath}):\n${cmd}`;
+    return null;
+  }
+  if (blockedPath && !inside(blockedPath, allowed)) return `${toolName} fora da pasta do projeto: ${blockedPath}`;
+  return null;
+}
+
+// ------------------------------------------------------------------ session
+
+interface Saved {
+  version: 2;
+  model: string;
+  effort: ChatEffort;
+  items: ChatItem[];
+  /** Claude Code session, resumed on the next message. */
+  sessionId?: string;
+}
+
+export class ChatSession {
+  private items: ChatItem[] = [];
+  private sessionId: string | undefined;
+  private model = CHAT_MODELS[0].id;
+  private effort: ChatEffort = "medium";
+  private abort: AbortController | null = null;
+  private loaded = false;
+  private readonly tools: Record<string, ToolDef>;
+  /** Permission requests waiting for the user. */
+  private pending = new Map<string, (allow: boolean) => void>();
+  private nextPermission = 1;
+
+  constructor(
+    private readonly host: ChatHost,
+    private readonly runtime: AgentRuntime = {},
+    /** Model and effort for conversations without a saved choice (user settings). */
+    private readonly defaults: () => { model: string; effort: ChatEffort } = () => ({ model: CHAT_MODELS[0].id, effort: "medium" }),
+  ) {
+    this.tools = editorTools(host);
+  }
+
+  private get file(): string {
+    return path.join(this.host.dir(), CACHE_DIR, "chat.json");
+  }
+
+  async load(): Promise<void> {
+    this.loaded = true;
+    this.items = [];
+    this.sessionId = undefined;
+    const d = this.defaults();
+    if (CHAT_MODELS.some((m) => m.id === d.model)) this.model = d.model;
+    if (CHAT_EFFORTS.some((e) => e.id === d.effort)) this.effort = d.effort;
+    try {
+      const s = JSON.parse(await readFile(this.file, "utf8")) as Saved | { version: 1; items: ChatItem[]; model: string; effort: ChatEffort };
+      this.items = s.items ?? [];
+      if (s.version === 2) this.sessionId = s.sessionId;
+      if (CHAT_MODELS.some((m) => m.id === s.model)) this.model = s.model;
+      if (CHAT_EFFORTS.some((e) => e.id === s.effort)) this.effort = s.effort;
+      // A request left open when the editor closed cannot be answered anymore.
+      this.items = this.items.map((it) => (it.kind === "permission" && it.status === "pending" ? { ...it, status: "denied" } : it));
+    } catch {
+      /* no saved chat */
+    }
+  }
+
+  private async save(): Promise<void> {
+    const s: Saved = { version: 2, model: this.model, effort: this.effort, items: this.items, sessionId: this.sessionId };
+    await mkdir(path.dirname(this.file), { recursive: true });
+    await writeFile(this.file, JSON.stringify(s), "utf8");
+  }
+
+  async state(): Promise<ChatState> {
+    if (!this.loaded) await this.load();
+    return { items: this.items, busy: !!this.abort, model: this.model, effort: this.effort, models: CHAT_MODELS, efforts: CHAT_EFFORTS };
+  }
+
+  async configure(o: { model?: string; effort?: string }): Promise<ChatState> {
+    if (!this.loaded) await this.load();
+    if (o.model !== undefined) {
+      if (!CHAT_MODELS.some((m) => m.id === o.model)) throw new Error(`modelo desconhecido: ${o.model}`);
+      this.model = o.model;
+    }
+    if (o.effort !== undefined) {
+      if (!CHAT_EFFORTS.some((e) => e.id === o.effort)) throw new Error(`esforço desconhecido: ${o.effort}`);
+      this.effort = o.effort as ChatEffort;
+    }
+    await this.save();
+    const st = await this.state();
+    this.host.emit({ op: "state", state: st });
+    return st;
+  }
+
+  async reset(): Promise<void> {
+    this.stop();
+    this.items = [];
+    this.sessionId = undefined;
+    await this.save();
+    this.host.emit({ op: "state", state: await this.state() });
+  }
+
+  stop(): void {
+    for (const [, resolve] of this.pending) resolve(false);
+    this.abort?.abort();
+  }
+
+  /** Another project was opened: its own conversation. */
+  async reopen(): Promise<void> {
+    this.stop();
+    await this.load();
+    this.host.emit({ op: "state", state: await this.state() });
+  }
+
+  /** The user's answer to a permission request shown in the panel. */
+  answer(id: string, allow: boolean): void {
+    const r = this.pending.get(id);
+    if (!r) throw new Error("esse pedido já foi respondido");
+    r(allow);
+  }
+
+  private push(item: ChatItem): number {
+    this.items.push(item);
+    const index = this.items.length - 1;
+    this.host.emit({ op: "set", index, item });
+    return index;
+  }
+  private update(index: number, item: ChatItem): void {
+    this.items[index] = item;
+    this.host.emit({ op: "set", index, item });
+  }
+  private append(index: number, delta: string): void {
+    const it = this.items[index] as { text: string };
+    it.text += delta;
+    this.host.emit({ op: "append", index, text: delta });
+  }
+
+  private async callTool(name: string, input: unknown): Promise<ToolResult> {
+    const def = this.tools[name];
+    if (!def) return { isError: true, content: [{ type: "text", text: `ferramenta desconhecida: ${name}` }] };
+    const parsed = z.object(def.shape).safeParse(input ?? {});
+    if (!parsed.success) return { isError: true, content: [{ type: "text", text: `entrada inválida: ${JSON.stringify(parsed.error.issues)}` }] };
+    try {
+      return await def.run(parsed.data as Record<string, unknown>);
+    } catch (e) {
+      return { isError: true, content: [{ type: "text", text: validationMessage(e) }] };
+    }
+  }
+
+  private mcpServer() {
+    return createSdkMcpServer({
+      name: EDITOR_SERVER,
+      version: "1.0.0",
+      alwaysLoad: true,
+      tools: Object.entries(this.tools).map(([name, def]) =>
+        tool(name, def.description, def.shape, async (args) => (await this.callTool(name, args)) as never),
+      ),
+    });
+  }
+
+  private canUseTool(signal: AbortSignal): CanUseTool {
+    return async (toolName, input, opts): Promise<PermissionResult> => {
+      const mf = this.host.memoryFiles();
+      const allowed = [this.host.dir(), ...this.host.extraDirs(), mf.global, mf.project];
+      const ask = needsApproval(toolName, input, allowed, opts.blockedPath);
+      if (!ask) return { behavior: "allow", updatedInput: input, decisionClassification: "config" } as PermissionResult;
+      const id = String(this.nextPermission++);
+      const idx = this.push({ kind: "permission", id, summary: ask, status: "pending" });
+      const allow = await new Promise<boolean>((resolve) => {
+        this.pending.set(id, resolve);
+        const onAbort = () => resolve(false);
+        signal.addEventListener("abort", onAbort, { once: true });
+        opts.signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      this.pending.delete(id);
+      this.update(idx, { kind: "permission", id, summary: ask, status: allow ? "allowed" : "denied" });
+      void this.save().catch(() => {});
+      return allow
+        ? ({ behavior: "allow", updatedInput: input, decisionClassification: "user_temporary" } as PermissionResult)
+        : ({ behavior: "deny", message: "O usuário não permitiu esta ação. Siga sem ela ou pergunte o que ele prefere.", decisionClassification: "user_reject" } as PermissionResult);
+    };
+  }
+
+  /** Sends a message and runs the agent to the end of its turn. */
+  async send(userText: string, context?: ChatContext): Promise<void> {
+    if (!this.loaded) await this.load();
+    if (this.abort) throw new Error("o Claude ainda está respondendo");
+    const abort = (this.abort = new AbortController());
+    this.host.emit({ op: "busy", busy: true });
+    this.push({ kind: "user", text: userText, at: Date.now() });
+    try {
+      const memory = await this.host.readMemory();
+      const options: Options = {
+        cwd: this.host.dir(),
+        additionalDirectories: this.host.extraDirs(),
+        model: this.model,
+        effort: this.effort,
+        resume: this.sessionId,
+        abortController: abort,
+        permissionMode: "default",
+        canUseTool: this.canUseTool(abort.signal),
+        mcpServers: { [EDITOR_SERVER]: this.mcpServer() },
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(this.host, memory), snapshot: false },
+        includePartialMessages: true,
+        // The user's own Claude Code settings and skills (e.g. their video skills) are available; its auto-memory is not (ours is above).
+        settingSources: ["user"],
+        settings: { autoMemoryEnabled: false },
+        pathToClaudeCodeExecutable: this.runtime.executable?.(),
+        env: this.runtime.env?.(),
+        stderr: (d) => (this.stderr = (this.stderr + d).slice(-4000)),
+      };
+      this.stderr = "";
+      const run = this.runtime.query ?? ((p) => sdkQuery(p));
+      await this.consume(run({ prompt: contextBlock(this.host, context) + userText, options }, { callTool: (n, i) => this.callTool(n, i) }), abort.signal);
+    } catch (e) {
+      if (abort.signal.aborted) this.push({ kind: "error", text: "Interrompido." });
+      else this.push({ kind: "error", text: friendlyError(e, this.stderr) });
+    } finally {
+      this.abort = null;
+      for (const it of this.items) if (it.kind === "tool" && it.status === "running") it.status = abort.signal.aborted ? "error" : "ok";
+      await this.save().catch(() => {});
+      this.host.emit({ op: "state", state: await this.state() });
+      this.host.emit({ op: "busy", busy: false });
+    }
+  }
+
+  private stderr = "";
+
+  /** Turns the CLI's messages into chat items. */
+  private async consume(stream: AsyncIterable<SDKMessage>, signal: AbortSignal): Promise<void> {
+    const toolItems = new Map<string, number>();
+    let block: { kind: "assistant" | "thinking"; index: number } | null = null;
+    /** Messages whose text already arrived as stream events. */
+    const streamed = new Set<string>();
+    let currentMsg = "";
+    for await (const m of stream) {
+      if (signal.aborted) break;
+      if (m.type === "system" && m.subtype === "init") {
+        this.sessionId = m.session_id;
+        continue;
       }
-      case "use_music": {
-        const path = await h.downloadMusic(input.id as string);
-        const r = await h.useRecurso({ path, category: "musicas", playhead: this.playhead });
-        return { ok: true, recurso: path, clip: r.clipId, summary: h.describe() };
+      if (m.type === "stream_event") {
+        if (m.parent_tool_use_id) continue;
+        const ev = m.event;
+        if (ev.type === "message_start") currentMsg = ev.message.id;
+        else if (ev.type === "content_block_start") {
+          const t = ev.content_block.type;
+          block = t === "text" ? { kind: "assistant", index: this.push({ kind: "assistant", text: "" }) } : t === "thinking" ? { kind: "thinking", index: this.push({ kind: "thinking", text: "" }) } : null;
+          if (block) streamed.add(currentMsg);
+        } else if (ev.type === "content_block_delta" && block) {
+          if (ev.delta.type === "text_delta") this.append(block.index, ev.delta.text);
+          else if (ev.delta.type === "thinking_delta") this.append(block.index, ev.delta.thinking);
+        } else if (ev.type === "content_block_stop") block = null;
+        continue;
       }
-      case "use_recurso": {
-        const o = input as { path: string; category: RecursoCategory; where?: "start" | "end" };
-        const r = await h.useRecurso({ ...o, playhead: this.playhead });
-        return { ok: true, clip: r.clipId, summary: h.describe() };
+      if (m.type === "assistant") {
+        if (m.parent_tool_use_id) continue;
+        if (m.error === "authentication_failed" || m.error === "oauth_org_not_allowed") throw new Error("auth: " + m.error);
+        for (const b of m.message.content) {
+          if (b.type === "text" && !streamed.has(m.message.id) && b.text) this.push({ kind: "assistant", text: b.text });
+          else if (b.type === "tool_use") toolItems.set(b.id, this.push({ kind: "tool", name: b.name, summary: describeCall(b.name, b.input), status: "running" }));
+        }
+        continue;
+      }
+      if (m.type === "user") {
+        if (m.parent_tool_use_id) continue;
+        const content = m.message.content;
+        if (!Array.isArray(content)) continue;
+        for (const b of content) {
+          if (typeof b !== "object" || b.type !== "tool_result") continue;
+          const idx = toolItems.get(b.tool_use_id);
+          if (idx === undefined) continue;
+          const prev = this.items[idx] as Extract<ChatItem, { kind: "tool" }>;
+          const parts = Array.isArray(b.content) ? b.content : [{ type: "text" as const, text: String(b.content ?? "") }];
+          const img = parts.find((p) => p.type === "image");
+          const txt = parts
+            .filter((p): p is { type: "text"; text: string } => p.type === "text")
+            .map((p) => p.text)
+            .join("\n");
+          this.update(idx, {
+            ...prev,
+            status: b.is_error ? "error" : "ok",
+            detail: b.is_error ? txt.slice(0, 600) : undefined,
+            image: img && img.type === "image" && img.source.type === "base64" ? `data:${img.source.media_type};base64,${img.source.data}` : undefined,
+          });
+        }
+        continue;
+      }
+      if (m.type === "result") {
+        this.sessionId = m.session_id || this.sessionId;
+        if (m.subtype !== "success") {
+          const errs = "errors" in m && Array.isArray(m.errors) ? m.errors.join("\n") : "";
+          if (m.subtype === "error_max_turns") this.push({ kind: "error", text: "Parei no limite de rodadas. Peça para continuar se precisar." });
+          else if (!signal.aborted) this.push({ kind: "error", text: friendlyError(new Error(errs || m.subtype), this.stderr) });
+        } else if (m.is_error && m.result) this.push({ kind: "error", text: friendlyError(new Error(m.result), this.stderr) });
       }
     }
   }
 }
 
-function describeCall(name: string, input: unknown): string {
+function short(s: unknown, n = 70): string {
+  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n - 1) + "…" : t;
+}
+const base = (p: unknown) => String(p ?? "").split(/[\\/]/).pop();
+
+export function describeCall(name: string, input: unknown): string {
   const i = (input ?? {}) as Record<string, unknown>;
-  switch (name) {
+  const n = name.startsWith(`mcp__${EDITOR_SERVER}__`) ? name.slice(`mcp__${EDITOR_SERVER}__`.length) : name;
+  switch (n) {
     case "get_project":
       return "Leu o projeto";
     case "patch_project": {
-      const n = Array.isArray(i.ops) ? i.ops.length : 0;
-      return `Editou o projeto (${n} ${n === 1 ? "mudança" : "mudanças"})`;
+      const k = Array.isArray(i.ops) ? i.ops.length : 0;
+      return `Editou o projeto (${k} ${k === 1 ? "mudança" : "mudanças"})`;
     }
     case "update_project":
       return "Reescreveu o projeto";
-    case "view_frame":
-      return `Olhou o quadro em ${Number(i.time ?? 0).toFixed(2)}s`;
+    case "screenshot":
+      return typeof i.time === "number" ? `Olhou o quadro em ${i.time.toFixed(2)} s` : i.phrase ? `Olhou o quadro em “${short(i.phrase, 40)}”` : "Olhou o quadro no cursor";
     case "import_media":
       return `Importou ${Array.isArray(i.paths) ? i.paths.length : 0} arquivo(s)`;
-    case "list_folder":
-      return `Listou a pasta ${i.path ?? "do projeto"}`;
+    case "add_hyperframes":
+      return `Pôs a animação ${base(i.path)} na timeline`;
+    case "hyperframes_status":
+      return "Conferiu o render das animações";
     case "list_recursos":
       return "Olhou a pasta de recursos";
     case "search_music":
@@ -858,34 +754,45 @@ function describeCall(name: string, input: unknown): string {
     case "use_music":
       return "Colocou uma música de fundo";
     case "use_recurso":
-      return `Usou o recurso ${String(i.path ?? "").split("/").pop()}`;
+      return `Usou o recurso ${base(i.path)}`;
     case "render_video":
-      return i.draft === false
-        ? "Começou o render final"
-        : "Começou um render rascunho";
+      return i.draft === false ? "Começou o render final" : "Começou um render rascunho";
+    case "Bash":
+    case "PowerShell":
+      return `Rodou: ${short(i.command)}`;
+    case "Write":
+      return `Criou ${base(i.file_path)}`;
+    case "Edit":
+    case "MultiEdit":
+      return `Editou ${base(i.file_path)}`;
+    case "Read":
+      return `Leu ${base(i.file_path)}`;
+    case "Glob":
+    case "Grep":
+      return `Procurou ${short(i.pattern, 40)}`;
+    case "WebFetch":
+      return `Abriu ${short(i.url, 60)}`;
+    case "WebSearch":
+      return `Pesquisou “${short(i.query, 50)}”`;
+    case "Skill":
+      return `Usou a skill ${short(i.skill ?? i.command, 40)}`;
+    case "Task":
+    case "Agent":
+      return `Delegou: ${short(i.description, 50)}`;
+    case "TodoWrite":
+      return "Atualizou a lista de tarefas";
     default:
-      return name;
+      return n;
   }
 }
 
-function friendlyError(e: unknown): string {
-  if (
-    e instanceof Anthropic.AuthenticationError ||
-    e instanceof Anthropic.PermissionDeniedError
-  )
-    return "Sem acesso à API do Claude. Abra as Configurações (⚙) e cole uma chave da API criada no Claude Console (console.anthropic.com). Também funciona `ant auth login` ou a variável ANTHROPIC_API_KEY no computador onde o editor roda.";
-  if (e instanceof Anthropic.RateLimitError)
-    return "Limite de uso da API atingido. Espere um pouco e tente de novo.";
-  if (e instanceof Anthropic.NotFoundError)
-    return "Esse modelo não está disponível para a sua conta. Escolha outro no seletor.";
-  if (e instanceof Anthropic.BadRequestError)
-    return `A API recusou o pedido: ${e.message}`;
-  if (e instanceof Anthropic.APIConnectionError)
-    return "Sem conexão com a API do Claude. Confira a internet.";
-  if (e instanceof Anthropic.APIError)
-    return `Erro da API do Claude (${e.status ?? "?"}): ${e.message}`;
-  const m = (e as Error)?.message ?? String(e);
-  if (/api.?key|auth/i.test(m))
-    return "Sem acesso à API do Claude. Abra as Configurações (⚙) e cole uma chave da API criada no Claude Console (console.anthropic.com). Também funciona `ant auth login` ou a variável ANTHROPIC_API_KEY no computador onde o editor roda.";
-  return m;
+const LOGIN_HELP =
+  "O Claude Code não está conectado à sua conta. Abra as Configurações (⚙) e clique em “Entrar com a conta Claude” (ou escolha usar uma chave da API).";
+
+function friendlyError(e: unknown, stderr = ""): string {
+  const m = `${(e as Error)?.message ?? String(e)}\n${stderr}`;
+  if (/auth|login|logged in|401|invalid api key|oauth/i.test(m)) return LOGIN_HELP;
+  if (/rate.?limit|usage limit|429/i.test(m)) return "Limite de uso da sua conta atingido. Espere um pouco e tente de novo.";
+  if (/ENOENT|not found.*claude|spawn/i.test(m)) return `Não consegui iniciar o Claude Code: ${(e as Error)?.message ?? m}`;
+  return ((e as Error)?.message ?? String(e)).slice(0, 1000);
 }

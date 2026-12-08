@@ -31,6 +31,7 @@
  *   POST /api/chat/stop | /api/chat/config {model?, effort?} | DELETE /api/chat
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
+import { bundledAssetsDir, gsapFile } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
 import { createWriteStream, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
@@ -50,14 +51,19 @@ import { resolveTimeline } from "../core/timeline.js";
 import { parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
+import { addClip, addTrack } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
-import { CHAT_EFFORTS, CHAT_MODELS, ChatSession, checkApiKey, defaultFactory, type StreamFactory } from "./chat.js";
+import { CHAT_EFFORTS, CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
+import { agentEnv, authStatus, bundledClaudeExecutable, hyperframesCli, LoginFlow, logout, nodeRuntime, writeShims } from "./claude-code.js";
+import { memoryFiles, readMemory, writeMemory } from "./memory.js";
+import { describeMoment, findPhrase } from "../core/describe-moment.js";
+import { isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
 import type { netFetch } from "./net.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
-import { UserSettings, type SettingsPatch } from "./settings.js";
+import { checkApiKey, defaultSettingsDir, UserSettings, type SettingsPatch } from "./settings.js";
 import { APP_VERSION } from "./version.js";
 import { JobQueue, type Job } from "./jobs.js";
-import type { CatalogQuery, JobSummary, MediaSummary, ProjectSnapshot, SettingsView } from "./types.js";
+import type { AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, SettingsView } from "./types.js";
 
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
@@ -70,8 +76,16 @@ export interface ServerOptions {
   host?: string;
   /** Print the URL on start (default true). */
   log?: boolean;
-  /** Replaces the Claude API stream (tests). */
-  chatStream?: StreamFactory;
+  /** Replaces the Claude Code CLI (tests: a scripted agent). */
+  agentQuery?: AgentQuery;
+  /** Replaces the Claude Code sign-in check (tests). */
+  agentAuthStatus?: () => Promise<{ loggedIn: boolean; authMethod?: string; email?: string; error?: string }>;
+  /** Opens a URL in the user's browser (desktop app: the sign-in page). */
+  openExternal?: (url: string) => void;
+  /** PNG of the editor window, for the agent's screenshots (desktop app). */
+  captureWindow?: () => Promise<Buffer>;
+  /** Chrome used by HyperFrames renders (default: HYPERFRAMES_BROWSER_PATH, else HyperFrames downloads one). */
+  hyperframesBrowser?: string;
   /** Folder of reusable media (default: Documents/chris-editor/Recursos). */
   recursosDir?: string;
   /** Replaces fetch for the music catalogs (tests). */
@@ -105,6 +119,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let watcher: FSWatcher | undefined;
   const settings = opts.settings ?? (await new UserSettings().load());
   setProxyShortSide(settings.value.proxySize);
+  // Commands the agent's shell gets (hyperframes, node), and how HyperFrames renders run.
+  const binDir = path.join(path.dirname(settings.file), "bin");
+  await writeShims(binDir).catch(() => {});
+  const browserPath = opts.hyperframesBrowser ?? process.env.HYPERFRAMES_BROWSER_PATH;
+  const envFor = () => agentEnv({ binDir, browserPath, apiKey: settings.value.agentAuth === "apiKey" ? settings.apiKey : null });
+  setHyperframesRunner({ command: nodeRuntime().command, args: [hyperframesCli()], env: { ...envFor(), ...nodeRuntime().env } });
+  /** HyperFrames renders that failed (entry → message), shown on the clip. */
+  const hfErrors = new Map<string, string>();
   const recursosDirFor = () => path.resolve(opts.recursosDir ?? settings.value.recursosDir ?? defaultRecursosDir());
   let recursos = new Recursos(recursosDirFor(), probes);
   let catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
@@ -143,16 +165,49 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   function queueProxy(info: MediaInfo): void {
-    if (info.kind !== "video" || hasProxy(lp.dir, info) || proxyJobs.has(info.path)) return;
+    const key = info.hyperframes ? `${info.path}|${info.hyperframes.key}` : info.path;
+    if (info.kind !== "video" || hasProxy(lp.dir, info) || proxyJobs.has(key)) return;
+    if (info.hyperframes && hfErrors.get(info.path)?.startsWith(info.hyperframes.key + "|")) return; // this version already failed
     const dir = lp.dir;
-    const job = jobs.add("proxy", path.basename(info.path), ({ progress, signal }) =>
-      ensureProxy(dir, info, (f) => progress(f), signal).finally(() => {
-        proxyJobs.delete(info.path);
-        broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
-      }),
+    const label = info.hyperframes ? `animação ${path.basename(path.dirname(info.path))}` : path.basename(info.path);
+    const job = jobs.add("proxy", label, ({ progress, signal }) =>
+      ensureProxy(dir, info, (f) => progress(f), signal)
+        .then(() => void hfErrors.delete(info.path))
+        .catch((e: Error) => {
+          if (info.hyperframes) hfErrors.set(info.path, `${info.hyperframes.key}|${e.message}`);
+          throw e;
+        })
+        .finally(() => {
+          proxyJobs.delete(key);
+          broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
+        }),
     );
-    proxyJobs.set(info.path, job);
+    proxyJobs.set(key, job);
   }
+
+  /** HyperFrames animations change when the agent edits their files: look for that. */
+  async function checkHyperframes(): Promise<void> {
+    const assets = lp.project.assets.filter((a) => a.type === "hyperframes");
+    if (!assets.length) return;
+    let changed = false;
+    for (const a of assets) {
+      const info = await probes.get(assetPath(lp.dir, a.path)).catch(() => undefined);
+      const old = media.get(a.id);
+      if (info?.hyperframes?.key !== old?.hyperframes?.key) changed = true;
+    }
+    if (changed) {
+      await refreshMedia();
+      broadcast({ type: "project", reason: "media", snapshot: snapshot() });
+    }
+  }
+  let hfChecking = false;
+  const hfTimer = setInterval(() => {
+    if (hfChecking) return;
+    hfChecking = true;
+    void checkHyperframes()
+      .catch(() => {})
+      .finally(() => (hfChecking = false));
+  }, 2500);
 
   function fontUrls(): string[] {
     const dir = path.join(lp.dir, "fonts");
@@ -180,7 +235,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         hasAudio: m.hasAudio,
         hdr: m.hdr,
         proxyReady: hasProxy(lp.dir, m),
-        url: `/media/${encodeURIComponent(a.id)}`,
+        // An animation's URL changes with each render, so the preview reloads it.
+        url: `/media/${encodeURIComponent(a.id)}${m.hyperframes ? `?hf=${m.hyperframes.key}` : ""}`,
+        alpha: m.alpha,
+        hyperframes: m.hyperframes
+          ? hasProxy(lp.dir, m)
+            ? { status: "ready" }
+            : hfErrors.get(m.path)?.startsWith(m.hyperframes.key + "|")
+              ? { status: "error", error: hfErrors.get(m.path)!.slice(m.hyperframes.key.length + 1) }
+              : { status: "rendering" }
+          : undefined,
       };
     }
     let timeline: ProjectSnapshot["timeline"] = null;
@@ -297,6 +361,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         .send(`chris-editor-2000 — servidor local\nprojeto: ${lp.file}\n\nA interface não foi compilada: rode "npm run build".\n`);
     });
   }
+  // Files that come with the editor, for the preview of animated subtitles.
+  app.get("/assets/gsap.min.js", (_req, res) => {
+    res.setHeader("Cache-Control", "max-age=3600");
+    res.sendFile(gsapFile());
+  });
+  app.get("/assets/fonts/:file", (req, res) => {
+    const name = path.basename(String(req.params.file));
+    const file = path.join(bundledAssetsDir(), "fonts", name);
+    if (!/\.(ttf|otf|woff2?)$/i.test(name) || !existsSync(file)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader("Cache-Control", "max-age=3600");
+    res.sendFile(file);
+  });
   app.get("/fonts/:file", (req, res) => {
     const name = path.basename(req.params.file);
     const file = path.join(lp.dir, "fonts", name);
@@ -383,8 +462,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   function addAssets(project: Project, files: string[], infos: MediaInfo[]): string[] {
     const taken = new Set(project.assets.map((a) => a.id));
     const ids: string[] = [];
-    for (const [i, file] of files.entries()) {
+    for (let [i, file] of files.entries()) {
       const info = infos[i];
+      // A HyperFrames folder is stored as its composition file.
+      if (info.hyperframes) file = info.hyperframes.entry;
       const rel = portablePath(lp.dir, file);
       const existing = project.assets.find((a) => path.resolve(lp.dir, a.path) === path.resolve(file));
       if (existing) {
@@ -393,7 +474,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       const id = assetIdFor(file, taken);
       taken.add(id);
-      project.assets.push({ id, type: info.kind, path: rel, name: path.basename(file) });
+      const name = info.hyperframes ? path.basename(path.dirname(file)) : path.basename(file);
+      project.assets.push({ id, type: info.hyperframes ? "hyperframes" : info.kind, path: rel, name });
       ids.push(id);
     }
     return ids;
@@ -412,7 +494,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const id = String(req.body.id);
         await updateProject((project) => {
           if (project.assets.some((a) => a.id === id)) throw new HttpError(409, `asset id "${id}" already exists`);
-          project.assets.push({ id, type: info.kind, path: portablePath(lp.dir, file) });
+          project.assets.push({ id, type: info.hyperframes ? "hyperframes" : info.kind, path: portablePath(lp.dir, info.hyperframes?.entry ?? file) });
           return project;
         }, "asset-added");
         res.status(201).json({ id, ids: [id], media: snapshot().media[id] });
@@ -462,7 +544,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const e of entries) {
       if (e.name.startsWith(".") || e.name.startsWith("$")) continue;
       if (e.isDirectory()) dirs.push(e.name);
-      else if (e.isFile() && MEDIA_EXT.test(e.name)) {
+      else if (e.isFile() && (MEDIA_EXT.test(e.name) || /\.html?$/i.test(e.name))) {
         const size = (await stat(path.join(dir, e.name)).catch(() => null))?.size ?? 0;
         files.push({ name: e.name, size });
       }
@@ -515,6 +597,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!asset) throw new HttpError(404, "unknown asset");
       const original = assetPath(lp.dir, asset.path);
       let file = original;
+      const hf = media.get(asset.id)?.hyperframes;
+      if (hf || asset.type === "hyperframes") {
+        // An animation only plays from its render.
+        const info = media.get(asset.id);
+        const out = info && proxyPath(lp.dir, info);
+        if (!out || !existsSync(out)) throw new HttpError(404, "animação ainda renderizando");
+        res.setHeader("Cache-Control", "no-cache");
+        res.sendFile(out, { dotfiles: "allow", acceptRanges: true });
+        return;
+      }
       if (req.query.variant !== "original") {
         const info = media.get(asset.id);
         if (info && info.kind === "video") {
@@ -708,6 +800,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       recursosDirIsDefault: !v.recursosDir && !opts.recursosDir,
       proxySize: v.proxySize,
       apiKey: key ? { source: "settings", hint: `…${key.slice(-4)}` } : { source: process.env.ANTHROPIC_API_KEY ? "env" : "none" },
+      agentAuth: v.agentAuth,
       models: CHAT_MODELS,
       efforts: CHAT_EFFORTS,
       settingsFile: settings.file,
@@ -737,6 +830,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         patch.recursosDir = dir;
       }
       if (b.apiKey === null || typeof b.apiKey === "string") patch.apiKey = b.apiKey as string | null;
+      if (b.agentAuth === "subscription" || b.agentAuth === "apiKey") patch.agentAuth = b.agentAuth;
       try {
         await settings.update(patch);
       } catch (e) {
@@ -772,9 +866,72 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const s = snapshot();
         return { file: s.file, timeline: s.timeline, media: s.media, missing: s.missing, error: s.error };
       },
+      projectFile: () => lp.file,
+      moment: (t) => {
+        let tl = null;
+        try {
+          tl = resolveTimeline(lp.project, media, { skipMissing: true });
+        } catch {
+          /* described as unavailable */
+        }
+        return describeMoment(lp.project, tl, t);
+      },
+      findPhrase: (q) => findPhrase(lp.project, q),
+      playhead: () => lp.project.editor?.playhead ?? 0,
       setProject: (next) => setProject(next, "chat"),
       importFiles,
-      listDir,
+      captureWindow: opts.captureWindow,
+      addHyperframes: async (o) => {
+        const abs = path.resolve(lp.dir, o.path);
+        if (!isHyperframesPath(abs)) throw new Error(`não é uma composição HyperFrames (pasta com index.html ou arquivo .html): ${o.path}`);
+        const [assetId] = await importFiles([abs]);
+        let clipId: string | undefined;
+        const already = lp.project.clips.find((c) => c.asset === assetId);
+        if (already && o.start === undefined && o.track === undefined) clipId = already.id;
+        else {
+          await updateProject((project) => {
+            let p = project;
+            let trackId = o.track;
+            if (trackId && !p.tracks.some((t) => t.id === trackId)) throw new Error(`trilha "${trackId}" não existe`);
+            if (!trackId) {
+              const r = addTrack(p, o.role === "tarja" ? "Tarja" : "Animações");
+              p = r.project;
+              trackId = r.trackId;
+            }
+            const r = addClip(p, media, { assetId, trackId, start: o.start ?? p.editor?.playhead ?? 0, duration: o.duration });
+            clipId = r.clipId;
+            const c = r.project.clips.find((x) => x.id === clipId)!;
+            if (o.role) c.role = o.role;
+            if (o.name) c.name = o.name;
+            return r.project;
+          }, "chat");
+        }
+        // Edited files: render again now (the poll would notice too).
+        await checkHyperframes();
+        const st = snapshot().media[assetId]?.hyperframes;
+        return {
+          assetId,
+          clipId,
+          status:
+            st?.status === "ready"
+              ? "pronta: já aparece no preview"
+              : st?.status === "error"
+                ? `o render falhou: ${st.error}`
+                : "renderizando em segundo plano (aparece no preview quando terminar; use hyperframes_status para acompanhar)",
+        };
+      },
+      hyperframesStatus: async () => {
+        const snap = snapshot();
+        return lp.project.assets
+          .filter((a) => a.type === "hyperframes")
+          .map((a) => ({ asset: a.id, path: a.path, clips: lp.project.clips.filter((c) => c.asset === a.id).map((c) => c.id), ...(snap.media[a.id]?.hyperframes ?? { status: "error", error: "arquivo não encontrado" }) }));
+      },
+      memoryFiles: () => memoryFiles(path.dirname(settings.file), lp.dir),
+      readMemory: async () => {
+        const f = memoryFiles(path.dirname(settings.file), lp.dir);
+        return { global: await readMemory(f.global), project: await readMemory(f.project) };
+      },
+      extraDirs: () => [recursos.dir, os.tmpdir()],
       frame: async (t) => {
         const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}.png`);
         const fps = lp.project.format.fps;
@@ -803,10 +960,109 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }, "chat");
         return { clipId };
       },
-      emit: (event) => broadcast({ type: "chat", event }),
+      emit: (event) => {
+        if (event.op === "busy") onChat(event.busy);
+        broadcast({ type: "chat", event });
+      },
     },
-    opts.chatStream ?? defaultFactory(() => settings.apiKey),
+    {
+      query: opts.agentQuery,
+      executable: () => bundledClaudeExecutable(),
+      env: envFor,
+    },
     () => settings.value,
+  );
+  // After a turn the agent may have edited animation files or the memories.
+  let wasBusy = false;
+  const onChat = (busy: boolean) => {
+    if (wasBusy && !busy) {
+      void checkHyperframes().catch(() => {});
+      broadcast({ type: "memory" });
+    }
+    wasBusy = busy;
+  };
+
+  app.post(
+    "/api/chat/permission",
+    wrap(async (req, res) => {
+      try {
+        chat.answer(String(req.body?.id ?? ""), req.body?.allow === true);
+      } catch (e) {
+        throw new HttpError(409, (e as Error).message);
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------- Claude Code sign-in ----------
+
+  const login = new LoginFlow();
+  async function agentStatus(): Promise<AgentStatus> {
+    const st = opts.agentAuthStatus ? await opts.agentAuthStatus() : await authStatus(bundledClaudeExecutable(), envFor());
+    return { ...st, agentAuth: settings.value.agentAuth, login: login.current };
+  }
+  login.on("state", () => void agentStatus().then((status) => broadcast({ type: "agent", status })));
+  app.get(
+    "/api/agent",
+    wrap(async (_req, res) => {
+      res.json(await agentStatus());
+    }),
+  );
+  app.post(
+    "/api/agent/login",
+    wrap(async (_req, res) => {
+      login.start(bundledClaudeExecutable(), envFor(), opts.openExternal);
+      res.json(await agentStatus());
+    }),
+  );
+  app.post(
+    "/api/agent/login/code",
+    wrap(async (req, res) => {
+      const code = String(req.body?.code ?? "").trim();
+      if (!code) throw new HttpError(400, "cole o código mostrado no navegador");
+      try {
+        login.sendCode(code);
+      } catch (e) {
+        throw new HttpError(409, (e as Error).message);
+      }
+      res.json({ ok: true });
+    }),
+  );
+  app.post(
+    "/api/agent/login/cancel",
+    wrap(async (_req, res) => {
+      login.cancel();
+      res.json(await agentStatus());
+    }),
+  );
+  app.post(
+    "/api/agent/logout",
+    wrap(async (_req, res) => {
+      await logout(bundledClaudeExecutable(), envFor());
+      res.json(await agentStatus());
+    }),
+  );
+
+  // ---------- the agent's memories ----------
+
+  function memoryView(): Promise<MemoryView> {
+    const f = memoryFiles(path.dirname(settings.file), lp.dir);
+    return Promise.all([readMemory(f.global), readMemory(f.project)]).then(([g, p]) => ({ global: g, project: p, globalFile: f.global, projectFile: f.project }));
+  }
+  app.get(
+    "/api/memory",
+    wrap(async (_req, res) => {
+      res.json(await memoryView());
+    }),
+  );
+  app.put(
+    "/api/memory",
+    wrap(async (req, res) => {
+      const f = memoryFiles(path.dirname(settings.file), lp.dir);
+      if (typeof req.body?.global === "string") await writeMemory(f.global, req.body.global);
+      if (typeof req.body?.project === "string") await writeMemory(f.project, req.body.project);
+      res.json(await memoryView());
+    }),
   );
 
   app.get(
@@ -881,6 +1137,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     url,
     server,
     close: async () => {
+      clearInterval(hfTimer);
+      login.cancel();
+      chat.stop();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);
       for (const c of wss.clients) c.terminate();

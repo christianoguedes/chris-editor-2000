@@ -7,6 +7,7 @@
  *
  * Sliders update live (transient) and become one undo step on release.
  */
+import { ufcatCaptionStyle } from "../../../src/core/captions.js";
 import {
   deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle,
 } from "../../../src/core/edit.js";
@@ -469,9 +470,35 @@ export class Inspector {
     const check = (label: string, value: boolean, fn: (v: boolean) => Project) =>
       h("label", { class: "f check" }, h("input", { type: "checkbox", checked: value, onchange: (e: Event) => this.apply(fn((e.target as HTMLInputElement).checked)) }), h("span", {}, label));
 
+    const animSel = h(
+      "select",
+      {},
+      h("option", { value: "none", selected: st.animation === "none" }, "Nenhuma (texto fixo)"),
+      h("option", { value: "palavra", selected: st.animation === "palavra" }, "Palavra por palavra"),
+    );
+    animSel.addEventListener("change", () => this.apply(setStyle({ animation: animSel.value as typeof st.animation })));
+    const ufcat = h(
+      "button",
+      {
+        class: "btn sm",
+        title: "Work Sans, texto branco com contorno cinza noite, palavra falada em laranja #FC831E, acima de 65% da altura",
+        onclick: () => this.apply(setStyle(ufcatCaptionStyle(frame.width, frame.height))),
+      },
+      "Aplicar estilo UFCAT",
+    );
+
     return [
       this.section(
         "Estilo das legendas",
+        h("div", { class: "row" }, ufcat),
+        h("div", { class: "f" }, h("span", {}, "Animação"), animSel),
+        st.animation === "palavra" ? this.color("Palavra falada", st.highlightColor, (v) => setStyle({ highlightColor: v })) : null,
+        st.animation === "palavra"
+          ? this.slider("Palavras juntas", st.wordsPerGroup, (v) => setStyle({ wordsPerGroup: Math.round(v) }), { min: 1, max: 12, step: 1 })
+          : null,
+        st.animation === "palavra"
+          ? h("p", { class: "hint" }, "As legendas animadas são feitas com HyperFrames na exportação; o preview mostra a mesma animação. Elas sobem sozinhas quando um clipe com papel \"tarja\" está na tela.")
+          : null,
         h("label", { class: "f" }, h("span", {}, "Fonte"), font, fontList),
         this.slider("Tamanho", st.fontSize, (v) => setStyle({ fontSize: Math.max(8, v) }), { min: 16, max: 200, step: 1, suffix: "px" }),
         h("div", { class: "row" }, check("Negrito", st.bold, (v) => setStyle({ bold: v })), check("Itálico", st.italic, (v) => setStyle({ italic: v }))),

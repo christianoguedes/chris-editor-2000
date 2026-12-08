@@ -12,6 +12,10 @@ export interface MediaSummary {
   proxyReady: boolean;
   /** Base URL; add ?variant=proxy|original. */
   url: string;
+  /** Plays with transparency (HyperFrames animation). */
+  alpha?: boolean;
+  /** HyperFrames animation: state of its render. */
+  hyperframes?: { status: "ready" | "rendering" | "error"; error?: string };
 }
 
 export interface TimelineSummary {
@@ -131,7 +135,9 @@ export type ChatItem =
   | { kind: "assistant"; text: string }
   | { kind: "thinking"; text: string }
   | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; detail?: string; image?: string }
-  | { kind: "error"; text: string };
+  | { kind: "error"; text: string }
+  /** The agent wants to delete files or change something outside the project: the user allows or denies. */
+  | { kind: "permission"; id: string; summary: string; status: "pending" | "allowed" | "denied" };
 
 export interface ChatModelOption {
   id: string;
@@ -163,11 +169,31 @@ export type ChatEvent =
   | { op: "append"; index: number; text: string }
   | { op: "busy"; busy: boolean };
 
+/** Claude Code sign-in (Configurações). */
+export interface AgentStatus {
+  loggedIn: boolean;
+  authMethod?: string;
+  email?: string;
+  subscriptionType?: string;
+  error?: string;
+  agentAuth: "subscription" | "apiKey";
+  login: { state: "idle" } | { state: "waiting"; url?: string } | { state: "done" } | { state: "error"; message: string };
+}
+
+export interface MemoryView {
+  global: string;
+  project: string;
+  globalFile: string;
+  projectFile: string;
+}
+
 export type ServerEvent =
   | { type: "project"; reason: string; snapshot: ProjectSnapshot }
   | { type: "job"; job: JobSummary }
   | { type: "chat"; event: ChatEvent }
   | { type: "recursos" }
+  | { type: "agent"; status: AgentStatus }
+  | { type: "memory" }
   | { type: "error"; message: string }
   /** project.json on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
   | { type: "file-error"; message: string | null };
@@ -187,6 +213,8 @@ export interface SettingsView {
   };
   models: ChatModelOption[];
   efforts: { id: ChatEffort; label: string }[];
+  /** How Claude Code signs in: the user's Claude subscription, or the API key above. */
+  agentAuth: "subscription" | "apiKey";
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */

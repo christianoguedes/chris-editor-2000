@@ -5,6 +5,7 @@
  * proxies (and the original when paused, for detail). It knows nothing about
  * the UI; the UI calls play/pause/seek and listens to "time"/"state".
  */
+import { CaptionsLayer } from "./captions.js";
 import { placeClip } from "../../../src/core/layout.js";
 import { transformAt } from "../../../src/core/animation.js";
 import { opacityAt, resolveTimeline, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
@@ -27,6 +28,7 @@ export class PreviewEngine {
   private compositor: Compositor;
   private pool: VideoPool;
   private subs: SubtitleLayer;
+  private captions: CaptionsLayer;
   private images = new Map<string, HTMLImageElement>();
   private snapshot: ProjectSnapshot | null = null;
   private project: Project | null = null;
@@ -53,6 +55,7 @@ export class PreviewEngine {
       urlFor: (c, variant) => this.mediaUrl(c.asset.id, variant),
     });
     this.subs = new SubtitleLayer(overlay);
+    this.captions = new CaptionsLayer(overlay);
     this.raf = requestAnimationFrame(this.tick);
   }
 
@@ -102,6 +105,7 @@ export class PreviewEngine {
       this.emit("error", (e as Error).message);
     }
     this.subs.setProject(s.project);
+    this.captions.setProject(s.project, this.timeline, (s as { fonts?: string[] }).fonts ?? []);
     this.preloadImages();
     this.relayout();
     // A broken timeline (e.g. media info not there yet) has no duration: keep the playhead.
@@ -231,8 +235,9 @@ export class PreviewEngine {
   private mediaUrl(assetId: string, variant: "proxy" | "original"): string {
     const m = this.snapshot?.media[assetId];
     const base = m?.url ?? `/media/${encodeURIComponent(assetId)}`;
-    if (variant === "original" || !m?.proxyReady) return `${base}?variant=original`;
-    return `${base}?variant=proxy`;
+    const sep = base.includes("?") ? "&" : "?";
+    if (variant === "original" || !m?.proxyReady) return `${base}${sep}variant=original`;
+    return `${base}${sep}variant=proxy`;
   }
 
   private clockTime(): number {
@@ -268,6 +273,7 @@ export class PreviewEngine {
     this.canvas.style.height = `${cssH}px`;
     this.compositor.configure(frame, Math.round(frame.width * px), Math.round(frame.height * px), this.project.format.background);
     this.subs.layout(cssW, cssH);
+    this.captions.layout(cssW, cssH);
   }
 
   private tick = (): void => {
@@ -288,7 +294,11 @@ export class PreviewEngine {
     const t = this._time;
     this.pool.sync(tl.clips, t, this._playing, tl.fps);
     this.compositor.draw(this.drawList(tl, t));
-    this.subs.update(t);
+    // Animated subtitles replace the static ones.
+    if (this.captions.active) {
+      this.subs.update(-1);
+      this.captions.update(t);
+    } else this.subs.update(t);
   };
 
   private drawList(tl: ResolvedTimeline, t: number): DrawItem[] {

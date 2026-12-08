@@ -39,6 +39,11 @@ export interface PlanOptions {
   range?: { start: number; end: number };
   /** Write a single image (PNG/JPG, chosen by the output extension) of the first frame of the range, no audio. */
   still?: boolean;
+  /**
+   * Animated subtitles already rendered (WebM with transparency, starting at
+   * the range start): overlaid on top instead of the static ASS text.
+   */
+  captionsVideo?: string;
 }
 
 export interface RenderPlan {
@@ -96,7 +101,8 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     if (c.source.kind === "image") {
       inputs.push("-loop", "1", "-framerate", f(fps), "-t", f(sp.take), "-i", file);
     } else {
-      inputs.push("-ss", f(c.srcIn + sp.skip), "-t", f(sp.take), "-i", file);
+      // VP9 with alpha (HyperFrames): only libvpx keeps the transparency.
+      inputs.push(...(c.source.alpha ? ["-c:v", "libvpx-vp9"] : []), "-ss", f(c.srcIn + sp.skip), "-t", f(sp.take), "-i", file);
     }
     return inputs.filter((a) => a === "-i").length - 1;
   };
@@ -144,7 +150,14 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
 
   // Subtitles on top of everything (shifted when rendering a range).
   const subs = shiftSubtitles(project, R0, D);
-  const ass = subs.subtitles.hidden || subs.subtitles.items.length === 0 ? null : buildAss(subs, W, H, k);
+  if (opts.captionsVideo) {
+    const n = inputs.filter((a) => a === "-i").length;
+    inputs.push("-c:v", "libvpx-vp9", "-i", opts.captionsVideo);
+    graph.push(`[${n}:v]setpts=PTS-STARTPTS,scale=${W}:${H},format=rgba[caps]`);
+    graph.push(`[${last}][caps]overlay=x=0:y=0:eof_action=pass[withcaps]`);
+    last = "withcaps";
+  }
+  const ass = opts.captionsVideo || subs.subtitles.hidden || subs.subtitles.items.length === 0 ? null : buildAss(subs, W, H, k);
   const fonts = opts.fontsDir ? `:fontsdir=${escapeFilterValue(opts.fontsDir)}` : "";
   graph.push(`[${last}]${ass ? `ass=subs.ass${fonts},` : ""}format=yuv420p,${BT709_TAGS}[vout]`);
 
@@ -199,7 +212,7 @@ function rampExpr(r: Ramp | undefined, tt: string, rising: boolean): string {
 }
 
 /** Subtitles moved to the range's time base (items outside it dropped). */
-function shiftSubtitles(project: Project, R0: number, D: number): Project {
+export function shiftSubtitles(project: Project, R0: number, D: number): Project {
   if (R0 === 0) return project;
   const items = project.subtitles.items
     .filter((s) => s.end > R0 && s.start < R0 + D)

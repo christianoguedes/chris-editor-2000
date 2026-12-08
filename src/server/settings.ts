@@ -29,6 +29,8 @@ export const SettingsSchema = z.object({
   recursosDir: z.string().optional(),
   /** Short side of new preview proxies. */
   proxySize: z.union([z.literal(480), z.literal(720), z.literal(1080)]).default(720),
+  /** How Claude Code signs in: the user's Claude subscription (claude auth login) or the saved API key. */
+  agentAuth: z.enum(["subscription", "apiKey"]).default("subscription"),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };
@@ -116,5 +118,18 @@ export class UserSettings {
     }
     for (const fn of this.listeners) fn(next, keyChanged);
     return next;
+  }
+}
+
+/** Checks an API key with a cheap call (models.retrieve). */
+export async function checkApiKey(key: string, model: string): Promise<void> {
+  const { default: Anthropic } = await import("@anthropic-ai/sdk");
+  try {
+    await new Anthropic({ apiKey: key }).models.retrieve(model);
+  } catch (e) {
+    const status = (e as { status?: number }).status;
+    if (status === 401 || status === 403) throw new Error("Chave inválida ou sem permissão.");
+    if (status === 404) return; // valid key, model not visible to it
+    throw new Error(`Não consegui testar a chave: ${(e as Error).message}`);
   }
 }

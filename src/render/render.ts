@@ -9,7 +9,9 @@ import { CACHE_DIR, ensureProxy } from "../core/proxy.js";
 
 /** Short side of draft renders (px). */
 const DRAFT_SHORT_SIDE = 480;
-import { buildRenderPlan, type RenderPlan } from "./plan.js";
+import { buildRenderPlan, shiftSubtitles, type RenderPlan } from "./plan.js";
+import { animatedCaptions, tarjaSpans } from "../core/captions.js";
+import { ensureCaptionsVideo } from "./captions.js";
 
 export interface RenderOptions {
   /** Output file. Default: project.render.output (or out/draft.mp4 for drafts). */
@@ -55,7 +57,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   for (const [i, id] of videoAssets.entries()) {
     const info = media.get(id)!;
     let file = info.path;
-    if (opts.draft && info.kind === "video") {
+    // Animations always play from their render (WebM with alpha); videos use proxies in drafts.
+    if ((opts.draft && info.kind === "video") || info.hyperframes) {
       file =
         (await ensureProxy(
           lp.dir,
@@ -65,6 +68,27 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
         )) ?? file;
     }
     inputs.set(id, file);
+  }
+
+  // Animated subtitles: rendered by HyperFrames for exactly the rendered part.
+  let captionsVideo: string | undefined;
+  if (animatedCaptions(lp.project)) {
+    const scale = opts.draft ? DRAFT_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1;
+    const R0 = Math.max(0, opts.range?.start ?? 0);
+    const R1 = Math.min(timeline.duration, opts.range?.end ?? timeline.duration);
+    const D = opts.still ? 2 / timeline.fps : R1 - R0;
+    if (shiftSubtitles(lp.project, R0, D).subtitles.items.length) {
+      opts.onProgress?.(0, "legendas");
+      const whole = R0 === 0 && D >= timeline.duration - 1e-6;
+      captionsVideo = await ensureCaptionsVideo(lp.project, {
+        dir: lp.dir,
+        duration: timeline.duration,
+        range: whole ? undefined : { start: R0, end: R0 + D },
+        scale,
+        tarjas: tarjaSpans(timeline.clips),
+        signal: opts.signal,
+      });
+    }
   }
 
   const fontsDir = path.join(lp.dir, "fonts");
@@ -79,6 +103,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     filterScriptArgs: await filterScriptArgs("graph.txt"),
     range: opts.range,
     still: opts.still,
+    captionsVideo,
   });
   return { plan, workDir, output };
 }

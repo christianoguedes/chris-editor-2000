@@ -58,7 +58,12 @@ export const FormatSchema = z
 export const AssetSchema = z
   .object({
     id,
-    type: z.enum(["video", "image", "audio"]),
+    /**
+     * "hyperframes": an HTML animation (HyperFrames composition); `path` is its
+     * index.html (or another composition .html). The editor renders it to a
+     * video with transparency and uses it like a video clip.
+     */
+    type: z.enum(["video", "image", "audio", "hyperframes"]),
     /** Path to the media file: absolute, or relative to the project.json folder. */
     path: z.string().min(1),
     name: z.string().optional(),
@@ -184,6 +189,8 @@ export const ClipSchema = z
     /** Transition at the END of the clip (fade out to transparent, or cross dissolve into a touching next clip). */
     transitionOut: TransitionSchema.optional(),
     name: z.string().optional(),
+    /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */
+    role: z.enum(["tarja"]).optional(),
   })
   .describe("A piece of an asset placed on a track at a point in time.");
 
@@ -207,6 +214,14 @@ export const SubtitleStyleSchema = z
     /** Max line width in px before wrapping. Default: 85% of the frame width. */
     maxWidth: z.number().positive().optional(),
     align: z.enum(["left", "center", "right"]).default("center"),
+    /**
+     * "palavra": word by word, rendered with HyperFrames on export (words pop
+     * in, the word being said gets `highlightColor`). "none": static text.
+     */
+    animation: z.enum(["none", "palavra"]).default("none"),
+    highlightColor: hexColor.default("#FC831E"),
+    /** Animated subtitles: words shown together (a subtitle longer than this is split). */
+    wordsPerGroup: z.number().int().min(1).max(12).default(5),
   })
   .describe("Look of the subtitles. Applies to every item unless an item overrides x/y.");
 
@@ -216,6 +231,11 @@ export const SubtitleItemSchema = z.object({
   start: seconds,
   end: seconds,
   text: z.string(),
+  /**
+   * Word timings (timeline seconds), e.g. from a transcription. Optional: the
+   * animated subtitles spread the words over the item by their length otherwise.
+   */
+  words: z.array(z.object({ text: z.string(), start: seconds, end: seconds })).optional(),
   /** Per-item position override (output px). */
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),

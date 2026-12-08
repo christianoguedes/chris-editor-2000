@@ -42,7 +42,13 @@ src/
   render/ass.ts       legendas estáticas (ASS/libass)
   render/render.ts    executa o render (final ou rascunho)
   server/             Express + WebSocket + fila de jobs (+ serve a interface compilada)
-  server/chat.ts      chat com o Claude: loop de ferramentas com streaming
+  server/chat.ts      chat: Claude Code via Agent SDK, ferramentas do editor (MCP), permissões
+  server/claude-code.ts  binário do CLI, login, ambiente (atalhos hyperframes/node)
+  server/memory.ts    memórias global e do projeto
+  core/hyperframes.ts animações HyperFrames: composição, impressão digital, render WebM com alfa
+  core/captions.ts    legendas animadas: agrupamento e composição HTML+GSAP
+  core/describe-moment.ts  descrição do instante (contexto de cada mensagem)
+  render/captions.ts  render das legendas animadas (cache) para o ffmpeg sobrepor
   server/recursos.ts  pasta de recursos (categorias, metadados de crédito em .recursos.json)
   server/catalog.ts   catálogos de música (Incompetech, Openverse): busca, preview, download
   server/net.ts       fetch que respeita HTTPS_PROXY
@@ -112,15 +118,22 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 ### Atalhos
 - O despacho fica em `web/src/main.ts` e a lista mostrada no painel "?" em `web/src/ui/shortcuts.ts`: mudou um, mude o outro. J/K/L acima de 1× (e para trás) posiciona o preview a cada quadro de tela, em vez de tocar os vídeos.
 
-### Chat com o Claude
-- Roda no **servidor** (`src/server/chat.ts`): é lá que estão a credencial e as ferramentas. Um loop manual com `messages.stream`, *adaptive thinking* com resumo, `output_config.effort` e cache de prompt automático. O manual `docs/FORMATO-DO-PROJETO.md` vai no prompt de sistema.
-- **Ferramentas:** `get_project`, `patch_project` (JSON Patch), `update_project`, `view_frame` (render de um quadro em rascunho, devolvido como imagem), `import_media`, `list_folder`, `render_video`, `list_recursos`, `search_music`, `use_music`, `use_recurso`. As entradas são validadas com Zod antes de rodar; uma edição inválida volta para o modelo como erro com o caminho do campo, sem mudar nada.
-- As edições passam pelo mesmo `setProject` do `PUT /api/project`, então a interface recebe o novo projeto pelo WebSocket como qualquer edição externa (e pode desfazer).
-- Cada mensagem leva o contexto do editor: cursor, seleção e marcas I/O.
-- A interface recebe a conversa pelo WebSocket (`{type: "chat"}`: itens novos e pedaços de texto em streaming). A conversa (incluindo o histórico exato enviado à API) fica em `.chris-cache/chat.json`.
-- Credencial: a chave das Configurações (⚙) quando existe; senão o cliente sem argumentos do SDK (`ant auth login` ou `ANTHROPIC_API_KEY`). O cliente é recriado quando a chave muda. Sem credencial, o chat mostra um botão para abrir as Configurações.
-- Modelo e esforço padrão vêm das Configurações; o seletor do chat muda só a conversa.
-- Os testes (`test/chat.test.ts`) trocam a API por um modelo roteirizado (`chatStream`), sem rede.
+### Chat com o Claude Code
+- O agente é o **Claude Code** (CLI), dirigido pelo servidor com o Agent SDK (`@anthropic-ai/claude-agent-sdk`, `query()`), em `src/server/chat.ts`. O binário nativo do CLI vem no pacote do SDK para cada plataforma (`src/server/claude-code.ts`, `bundledClaudeExecutable`); nada precisa ser instalado. O instalador usa `asar: false` para o binário poder ser executado.
+- **Sessão:** `cwd` = pasta do projeto, `additionalDirectories` = recursos e a pasta temporária, `resume` com o `session_id` salvo (a conversa continua a mesma sessão), `includePartialMessages` (texto e raciocínio em streaming), `systemPrompt` = preset `claude_code` + o nosso trecho (regras, HyperFrames, memórias e o manual `docs/FORMATO-DO-PROJETO.md`), `settingSources: ["user"]` (ajustes e skills do próprio usuário) com a auto-memória do Claude Code desligada.
+- **Ferramentas do editor:** servidor MCP no próprio processo (`createSdkMcpServer`, nome `editor`, as ferramentas chegam ao modelo como `mcp__editor__*`): `get_project`, `patch_project` (JSON Patch), `update_project`, `screenshot` (por `time`, `phrase` ou `at: "cursor"`; quadro em rascunho + descrição do instante; `interface: true` captura a janela no app), `import_media`, `add_hyperframes`, `hyperframes_status`, `render_video`, `list_recursos`, `search_music`, `use_music`, `use_recurso`. Entradas validadas com Zod; as edições passam pelo mesmo `setProject` do `PUT /api/project`.
+- **Permissões (autonomia com freio):** `permissionMode: "default"` + `canUseTool`. `needsApproval` libera ferramentas de leitura e as do editor; pede aprovação para comandos que apagam (`rm`, `del`, `Remove-Item`, `git clean`…) e para escrever ou mexer fora da pasta do projeto, dos recursos e das memórias. O pedido vira um item `permission` no chat (Permitir/Negar → `POST /api/chat/permission`).
+- **Contexto:** cada mensagem começa com um bloco `<editor>` montado por `describeMoment` (`src/core/describe-moment.ts`, roda também no navegador): tempo exato (`MM:SS.mmm`, quadro), clipes visíveis de cima para baixo com transform/opacidade/chroma/papel, legenda e áudio; mais seleção e marcas I/O. `findPhrase` acha o instante de uma frase nas legendas (usa `words` quando há).
+- **Memórias** (`src/server/memory.ts`): `memoria.md` global (ao lado do `settings.json`) e do projeto (ao lado do `project.json`). Entram no prompt de sistema a cada mensagem; o agente as edita como arquivos. `GET/PUT /api/memory`; texto vazio apaga o arquivo. Depois de cada turno o servidor avisa a interface com `{type: "memory"}`.
+- **Conta:** `claude auth status --json` / `auth login --claudeai` / `auth logout` (`LoginFlow`: abre o navegador pelo `shell.openExternal` do Electron e aceita o código colado na interface). Rotas `/api/agent*`; mudanças chegam pelo WebSocket como `{type: "agent"}`. Com `agentAuth: "apiKey"`, a chave das Configurações vai como `ANTHROPIC_API_KEY` no ambiente do CLI; senão ela é retirada.
+- **Ambiente do CLI** (`agentEnv`): PATH com a pasta `bin` das Configurações (atalhos `hyperframes` e `node`, que rodam o próprio Electron como Node) e o ffmpeg do editor; variáveis de uma sessão do Claude Code que abriu o editor são removidas.
+- A conversa (itens e `sessionId`) fica em `.chris-cache/chat.json`.
+- Os testes trocam o CLI por um agente roteirizado (`test/fake-agent.ts`, opção `agentQuery` do servidor), que chama as ferramentas do editor e pede permissão pelo mesmo `canUseTool`. Nunca chamam o CLI nem a API de verdade.
+
+### HyperFrames: animações e legendas animadas
+- **Clipes:** asset `type: "hyperframes"` com `path` = composição HTML (`src/core/hyperframes.ts`). O probe lê tamanho e duração dos atributos `data-*`; a "cópia otimizada" (proxy) do asset é o render do HyperFrames em WebM VP9 com alfa (`.chris-cache/hyperframes/<pasta>-<impressão>.webm`), refeito quando a impressão digital da pasta muda (o servidor confere a cada 2,5 s). O preview toca esse WebM (o Chrome decodifica o alfa) e o render também o usa, decodificado com `-c:v libvpx-vp9` para manter a transparência. A URL da mídia muda com a impressão, para o preview recarregar.
+- **CLI do HyperFrames:** pacote npm `hyperframes`, rodado pelo próprio Node/Electron (`ELECTRON_RUN_AS_NODE`), com o ffmpeg do editor no PATH. `HYPERFRAMES_BROWSER_PATH` escolhe o Chrome (os testes usam o headless shell do Playwright); sem ele, o HyperFrames baixa o seu na primeira vez.
+- **Legendas animadas** (`subtitles.style.animation: "palavra"`): `src/core/captions.ts` (roda no navegador também) agrupa as palavras (regras do `make_captions.py` da UFCAT) e gera uma composição HTML + GSAP transparente do tamanho do quadro. No render (`src/render/captions.ts`) ela é renderizada pelo HyperFrames (cache por conteúdo em `.chris-cache/legendas/`; trechos e quadros isolados com `--start/--end`) e sobreposta no fim do grafo no lugar do ASS. No preview (`web/src/engine/captions.ts`) a mesma composição roda num iframe e a timeline GSAP é posicionada no cursor a cada quadro. Clipes com `role: "tarja"` sobem as frases (13,5% da altura). Work Sans e o GSAP vêm com o editor (`assets/fonts`, pacote `gsap`; servidos em `/assets/`).
 
 ### Recursos e catálogos de música
 - A pasta de recursos é global (`~/Documents/chris-editor/Recursos`, ou `--recursos`/`CHRIS_EDITOR_RECURSOS`), com as subpastas Transições, Logos, Vinhetas e Músicas. Crédito, licença e origem de cada arquivo ficam em `.recursos.json` na raiz; ao importar um recurso no projeto, esses campos vão para o asset (`credit`, `license`, `source`).
@@ -180,13 +193,14 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 4. **Animação e chat** ✅: keyframes (posição, zoom, rotação, opacidade) no preview e no render, cross dissolve no estilo do Premiere, atalhos do Premiere, chat com o Claude dentro do editor (modelo e esforço escolhíveis), `snapshot` e render de trecho.
 5. **Recursos e músicas** ✅: pasta de recursos compartilhada (transições, logos, vinhetas, músicas) e busca de música de fundo em catálogos públicos com pré-escuta e download sob demanda.
 6. **App e mídia** ✅: app Electron com instalador para Windows gerado no CI, Configurações (chave, modelo, esforço), HDR→SDR, proxies 720p com fps constante, forma de onda.
-7. **Acabamento:** legendas animadas no render (Chrome headless com fundo transparente, depois HyperFrames), mais tipos de transição, atualização automática do app e instalador assinado.
+7. **Agente e HyperFrames** ✅: chat com o Claude Code (age no computador, permissões com freio, login da assinatura), contexto exato em cada mensagem, screenshot sob demanda, memórias global e do projeto, animações HyperFrames como clipes, legendas animadas palavra por palavra (padrão UFCAT) na exportação.
+8. **Acabamento:** mais tipos de transição, atualização automática do app e instalador assinado.
 
 ## Limitações conhecidas
 - O tone mapping HDR é fixo (hable, 100 nits); ainda não há ajuste por clipe.
 - O instalador não é assinado (aviso do SmartScreen) e não se atualiza sozinho.
 - Clipes de vídeo são normalizados para o `fps` do projeto (`fps=`). Ainda não há controle de velocidade nem de reverso.
-- Legendas sem animação.
+- Legendas animadas: um estilo de animação (palavra por palavra); arrastar a legenda no preview só vale para o texto fixo.
 - Só existe um tipo de transição (dissolve). Keyframes não animam o chroma key, o volume nem o recorte.
 - No preview, `audio.volume` acima de 1 fica limitado a 1 (o render aplica o valor real).
 - Precisão do preview em torno de 1 quadro durante a reprodução; com o vídeo pausado, o quadro é exato.

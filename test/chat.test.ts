@@ -1,69 +1,24 @@
 /**
- * Chat with Claude: the tool loop, the server routes and the panel, with a
- * scripted fake model in place of the API (no network, no key needed).
+ * Chat with Claude Code: the server routes, the panel, the editor tools, the
+ * permission brake and the memories, with a scripted fake agent in place of
+ * the CLI (no network, no account needed).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type Anthropic from "@anthropic-ai/sdk";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
-import { applyPatch, type StreamFactory, type StreamLike } from "../src/server/chat.js";
+import { applyPatch, needsApproval } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
-import type { ChatState } from "../src/server/types.js";
+import type { ChatState, MemoryView } from "../src/server/types.js";
+import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-
-/** One scripted model turn: thinking, text, then tool calls. */
-interface Turn {
-  thinking?: string;
-  text?: string;
-  tools?: { name: string; input: unknown }[];
-}
-
-const calls: Anthropic.MessageStreamParams[] = [];
-let script: Turn[] = [];
-
-const fake: StreamFactory = (params) => {
-  calls.push(structuredClone(params));
-  const turn = script.shift() ?? { text: "(fim do roteiro)" };
-  const handlers: Record<string, ((d: string) => void)[]> = { text: [], thinking: [] };
-  const s: StreamLike = {
-    on(ev, cb) {
-      handlers[ev].push(cb);
-      return s;
-    },
-    async finalMessage() {
-      await new Promise((r) => setTimeout(r, 20));
-      const content: Anthropic.ContentBlock[] = [];
-      if (turn.thinking) {
-        for (const h of handlers.thinking) h(turn.thinking);
-        content.push({ type: "thinking", thinking: turn.thinking, signature: "x" } as Anthropic.ContentBlock);
-      }
-      if (turn.text) {
-        // Stream in two pieces, like real deltas.
-        const mid = Math.floor(turn.text.length / 2);
-        for (const piece of [turn.text.slice(0, mid), turn.text.slice(mid)]) for (const h of handlers.text) h(piece);
-        content.push({ type: "text", text: turn.text, citations: null } as Anthropic.ContentBlock);
-      }
-      for (const [i, t] of (turn.tools ?? []).entries()) content.push({ type: "tool_use", id: `tu_${calls.length}_${i}`, name: t.name, input: t.input } as Anthropic.ContentBlock);
-      return {
-        id: `msg_${calls.length}`,
-        type: "message",
-        role: "assistant",
-        model: params.model,
-        content,
-        stop_reason: turn.tools?.length ? "tool_use" : "end_turn",
-        stop_sequence: null,
-        usage: { input_tokens: 1, output_tokens: 1 },
-      } as unknown as Anthropic.Message;
-    },
-  };
-  return s;
-};
+const agent = fakeAgent();
+let loggedIn = true;
 
 let srv: RunningServer;
 let dir: string;
@@ -75,7 +30,13 @@ beforeAll(async () => {
   if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   dir = await freshDir("chat");
   const file = await makeSample(dir, { long: false });
-  srv = await startServer({ projectFile: file, port: 0, log: false, chatStream: fake });
+  srv = await startServer({
+    projectFile: file,
+    port: 0,
+    log: false,
+    agentQuery: agent.query,
+    agentAuthStatus: async () => ({ loggedIn, authMethod: "claude.ai" }),
+  });
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
@@ -91,6 +52,7 @@ afterAll(async () => {
 });
 
 const chatState = async () => (await (await fetch(srv.url + "/api/chat")).json()) as ChatState;
+const post = (url: string, body: unknown) => fetch(srv.url + url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const idle = async () => {
   for (let i = 0; i < 300; i++) {
     if (!(await chatState()).busy) return;
@@ -109,6 +71,20 @@ describe("applyPatch", () => {
   });
 });
 
+describe("needsApproval", () => {
+  const allowed = [path.resolve("/proj"), path.resolve("/recursos")];
+  it("asks before deleting or touching files outside the project", () => {
+    expect(needsApproval("mcp__editor__patch_project", {}, allowed)).toBeNull();
+    expect(needsApproval("Read", { file_path: "/etc/passwd" }, allowed)).toBeNull();
+    expect(needsApproval("Write", { file_path: path.resolve("/proj/animacoes/a/index.html") }, allowed)).toBeNull();
+    expect(needsApproval("Write", { file_path: path.resolve("/outro/x.txt") }, allowed)).toMatch(/fora da pasta/);
+    expect(needsApproval("Bash", { command: "hyperframes render animacoes/a" }, allowed)).toBeNull();
+    expect(needsApproval("Bash", { command: "rm -rf animacoes" }, allowed)).toMatch(/apaga/);
+    expect(needsApproval("PowerShell", { command: "Remove-Item x.mp4" }, allowed)).toMatch(/apaga/);
+    expect(needsApproval("Bash", { command: "cp a b" }, allowed, path.resolve("/outro/b"))).toMatch(/fora da pasta/);
+  });
+});
+
 describe("chat in the editor", () => {
   it("shows the panel with the model and effort choices", async () => {
     await page.waitForSelector(".chat .chat-model option", { state: "attached" });
@@ -121,16 +97,16 @@ describe("chat in the editor", () => {
     expect((await chatState()).effort).toBe("high");
   });
 
-  it("a message edits the project through tools, looks at a frame and answers", async () => {
-    script = [
+  it("a message carries the exact time and what is on screen; the agent edits through tools and takes a screenshot", async () => {
+    agent.script.push([
       {
         thinking: "Preciso de um dissolve no corte em 2 s.",
         text: "Vou colocar o dissolve.",
         tools: [{ name: "patch_project", input: { ops: [{ op: "add", path: "/clips/1/transitionIn", value: { type: "dissolve", duration: 0.5 } }] } }],
       },
-      { tools: [{ name: "view_frame", input: { time: 2 } }] },
+      { tools: [{ name: "screenshot", input: { at: "cursor" } }] },
       { text: "Pronto: **cross dissolve** de 0,5 s entre `c1` e `c2`." },
-    ];
+    ]);
     await page.evaluate(() => window.chrisEditor.seek(2));
     await page.fill(".chat textarea", "põe um dissolve aqui");
     await page.press(".chat textarea", "Enter");
@@ -142,15 +118,21 @@ describe("chat in the editor", () => {
     expect(onDisk.clips[1].transitionIn).toEqual({ type: "dissolve", duration: 0.5 });
     await expect.poll(() => page.locator('[data-trans="c2:in"]').count()).toBe(1);
 
-    // What the model received.
-    expect(calls).toHaveLength(3);
-    expect(calls[0]).toMatchObject({ model: "claude-sonnet-5-5", output_config: { effort: "high" }, thinking: { type: "adaptive" } });
-    const first = calls[0].messages[0].content as Anthropic.TextBlockParam[];
-    expect(first[0].text).toContain("cursor: 2.00s");
-    expect(first[0].text).toContain("põe um dissolve aqui");
-    expect(JSON.stringify(calls[0].system)).toContain("Manual do project.json");
-    const frameResult = (calls[2].messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0];
-    expect((frameResult.content as { type: string }[])[0].type).toBe("image");
+    // What the agent received: the moment in the prompt, the editor's tools, the model and effort chosen.
+    const call = agent.calls[0];
+    expect(call.prompt).toContain("<editor>");
+    expect(call.prompt).toContain("tempo: 00:02.000");
+    expect(call.prompt).toMatch(/na tela \(de cima para baixo\):\n- clipe "logo1", imagem "logo"[^\n]*\n- clipe "t1"[^\n]*chroma key\n- clipe "c3"[^\n]*\n- clipe "c2", vídeo "bruto", trilha "Base", 2–4 s, mostra 2 s do arquivo/);
+    expect(call.prompt).toContain("legenda 1 (1.63–2.47 s)");
+    expect(call.prompt).toContain("põe um dissolve aqui");
+    expect(call.options).toMatchObject({ model: "claude-sonnet-5-5", effort: "high", cwd: dir, permissionMode: "default" });
+    expect(Object.keys(call.options.mcpServers ?? {})).toEqual(["editor"]);
+    const sys = call.options.systemPrompt as { append: string };
+    expect(sys.append).toContain("Manual do project.json");
+    expect(sys.append).toContain(path.join(dir, "memoria.md"));
+    const shot = agent.results[0][1].result as { content: { type: string; text?: string }[] };
+    expect(shot.content[0].type).toBe("image");
+    expect(shot.content.at(-1)!.text).toContain("Quadro em 2.000 s");
 
     // What the user sees.
     const st = await chatState();
@@ -165,24 +147,101 @@ describe("chat in the editor", () => {
     await expect.poll(() => page.locator('[data-trans="c2:in"]').count()).toBe(0);
   });
 
-  it("an invalid edit comes back to the model as an error and changes nothing", async () => {
-    const before = await readFile(path.join(dir, "project.json"), "utf8");
-    script = [{ tools: [{ name: "patch_project", input: { ops: [{ op: "replace", path: "/clips/0/out", value: -3 }] } }] }, { text: "Ops, valor inválido." }];
-    const n = calls.length;
-    await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "teste" }) });
+  it("the next message continues the same Claude Code session", async () => {
+    agent.script.push([{ text: "ok" }]);
+    await post("/api/chat", { text: "e agora?" });
     await idle();
-    const result = (calls[n + 1].messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0];
-    expect(result.is_error).toBe(true);
-    expect(String(result.content)).toMatch(/clips\.0\.out/);
-    expect(await page.locator(".msg.tool.error").count()).toBe(1);
-    // The UI's own Ctrl+Z save above may have rewritten the file; compare the clip.
+    expect(agent.calls.at(-1)!.options.resume).toBe("sess-1");
+  });
+
+  it("screenshot by phrase finds the moment in the subtitles", async () => {
+    const project = JSON.parse(await readFile(path.join(dir, "project.json"), "utf8"));
+    project.subtitles.items = [{ start: 1, end: 3, text: "A universidade transforma a nossa região" }];
+    await fetch(srv.url + "/api/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(project) });
+    agent.script.push([{ tools: [{ name: "screenshot", input: { phrase: "nossa regiao" } }, { name: "screenshot", input: { phrase: "não existe" } }] }, { text: "visto" }]);
+    await post("/api/chat", { text: "confere a legenda" });
+    await idle();
+    const [found, missing] = agent.results.at(-1)!.map((r) => r.result as { content: { type: string; text?: string }[]; isError?: boolean });
+    const t = Number(found.content.at(-1)!.text!.match(/Quadro em ([\d.]+) s/)![1]);
+    expect(t).toBeGreaterThan(2);
+    expect(t).toBeLessThan(3);
+    expect(found.content.at(-1)!.text).toContain('legenda 0 (1–3 s): "A universidade transforma a nossa região"');
+    expect(missing.isError).toBe(true);
+  });
+
+  it("deleting files asks the user first: Negar and Permitir", async () => {
+    agent.script.push([{ text: "Vou limpar.", tools: [{ name: "Bash", input: { command: "rm -rf renders" } }] }, { text: "Certo, não apaguei." }]);
+    await page.fill(".chat textarea", "limpa os renders");
+    await page.press(".chat textarea", "Enter");
+    await page.waitForSelector(".msg.permission.pending");
+    expect(await page.locator(".msg.permission pre").textContent()).toContain("rm -rf renders");
+    await page.click(".msg.permission button:has-text('Negar')");
+    await idle();
+    expect(agent.results.at(-1)![0].result).toHaveProperty("denied");
+    expect(await page.locator(".msg.permission.denied").count()).toBe(1);
+
+    agent.script.push([{ tools: [{ name: "Bash", input: { command: "rm old.mp4" } }, { name: "Bash", input: { command: "ffmpeg -version" } }] }, { text: "feito" }]);
+    await page.fill(".chat textarea", "pode apagar o old.mp4");
+    await page.press(".chat textarea", "Enter");
+    await page.waitForSelector(".msg.permission.pending");
+    await page.click(".msg.permission.pending button:has-text('Permitir')");
+    await idle();
+    // The harmless command did not ask.
+    expect(agent.results.at(-1)!.map((r) => r.result)).toEqual([{ allowed: true }, { allowed: true }]);
+    expect(await page.locator(".msg.permission.allowed").count()).toBe(1);
+  });
+
+  it("an invalid edit comes back to the agent as an error and changes nothing", async () => {
+    const before = await readFile(path.join(dir, "project.json"), "utf8");
+    const errorsBefore = await page.locator(".msg.tool.error").count();
+    agent.script.push([{ tools: [{ name: "patch_project", input: { ops: [{ op: "replace", path: "/clips/0/out", value: -3 }] } }] }, { text: "Ops, valor inválido." }]);
+    await post("/api/chat", { text: "teste" });
+    await idle();
+    const result = agent.results.at(-1)![0].result as { isError?: boolean; content: { text: string }[] };
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/clips\.0\.out/);
+    await expect.poll(() => page.locator(".msg.tool.error").count()).toBe(errorsBefore + 1);
     expect(JSON.parse(await readFile(path.join(dir, "project.json"), "utf8")).clips[0].out).toBe(JSON.parse(before).clips[0].out);
+  });
+
+  it("memories: edited in the settings, sent to the agent, cleared", async () => {
+    await page.click("#settings");
+    await page.waitForSelector("dialog.settings .set-mem textarea");
+    const areas = page.locator("dialog.settings .set-mem textarea");
+    await areas.nth(0).fill("- Prefiro cortes secos.");
+    await page.locator("dialog.settings .set-mem").nth(0).locator("button:has-text('Salvar')").click();
+    await areas.nth(1).fill("- Locutora: Ana Souza, reitora.");
+    await page.locator("dialog.settings .set-mem").nth(1).locator("button:has-text('Salvar')").click();
+    await expect.poll(async () => ((await (await fetch(srv.url + "/api/memory")).json()) as MemoryView).project).toContain("Ana Souza");
+    const mem = (await (await fetch(srv.url + "/api/memory")).json()) as MemoryView;
+    expect(mem.global).toContain("cortes secos");
+    expect(await readFile(path.join(dir, "memoria.md"), "utf8")).toContain("Ana Souza");
+
+    agent.script.push([{ text: "ok" }]);
+    await post("/api/chat", { text: "oi" });
+    await idle();
+    const sys = (agent.calls.at(-1)!.options.systemPrompt as { append: string }).append;
+    expect(sys).toMatch(/<memoria-global>\n- Prefiro cortes secos\.\n<\/memoria-global>/);
+    expect(sys).toContain("- Locutora: Ana Souza, reitora.");
+
+    page.once("dialog", (d) => void d.accept());
+    await page.locator("dialog.settings .set-mem").nth(1).locator("button:has-text('Limpar')").click();
+    await expect.poll(() => existsSync(path.join(dir, "memoria.md"))).toBe(false);
+    await page.click("dialog.settings header .icon");
+  });
+
+  it("when Claude Code is not signed in, the panel offers to sign in", async () => {
+    loggedIn = false;
+    await page.reload();
+    await page.waitForSelector(".chat-login:not([hidden])");
+    expect(await page.locator(".chat-login").textContent()).toContain("não está conectado");
+    loggedIn = true;
   });
 
   it("the conversation is saved and survives a reload; Nova conversa clears it", async () => {
     await page.reload();
     await page.waitForSelector(".msg.user");
-    expect(await page.locator(".msg.user").count()).toBe(2);
+    expect(await page.locator(".msg.user").count()).toBe(7);
     expect(existsSync(path.join(dir, ".chris-cache", "chat.json"))).toBe(true);
     page.once("dialog", (d) => void d.accept());
     await page.click("text=Nova conversa");

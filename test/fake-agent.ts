@@ -1,0 +1,93 @@
+/**
+ * A scripted stand-in for Claude Code in tests (never the real CLI or API):
+ * it streams thinking/text like the SDK does, calls the editor's tools
+ * through the session's helpers, and asks for permission through
+ * options.canUseTool for built-in tools (Bash, Write…), as the CLI would.
+ */
+import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentQuery, ToolResult } from "../src/server/chat.js";
+
+export interface Turn {
+  thinking?: string;
+  text?: string;
+  /** Editor tools by their short name (screenshot, patch_project…) or built-in tools (Bash, Write…). */
+  tools?: { name: string; input: Record<string, unknown> }[];
+}
+
+export interface FakeAgent {
+  query: AgentQuery;
+  /** Each request: the prompt and the options the editor passed. */
+  calls: { prompt: string; options: Options }[];
+  /** Replies of the tools, per request. */
+  results: { name: string; result: ToolResult | { denied: string } | { allowed: true } }[][];
+  script: Turn[][];
+}
+
+const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "render_video", "list_recursos", "search_music", "use_music", "use_recurso"]);
+const msg = (m: unknown) => m as SDKMessage;
+
+/** `script`: one entry per user message; each a list of model turns. */
+export function fakeAgent(): FakeAgent {
+  const fa: FakeAgent = { calls: [], results: [], script: [], query: null as never };
+  fa.query = (params, helpers) => {
+    const options = params.options as Options;
+    fa.calls.push({ prompt: String(params.prompt), options });
+    const turns = fa.script.shift() ?? [{ text: "(fim do roteiro)" }];
+    const results: FakeAgent["results"][number] = [];
+    fa.results.push(results);
+    const sid = options.resume ?? `sess-${fa.calls.length}`;
+    return (async function* () {
+      yield msg({ type: "system", subtype: "init", session_id: sid });
+      for (const [ti, turn] of turns.entries()) {
+        const id = `msg_${fa.calls.length}_${ti}`;
+        yield msg({ type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { id } } });
+        for (const [kind, text] of [["thinking", turn.thinking], ["text", turn.text]] as const) {
+          if (!text) continue;
+          yield msg({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 0, content_block: { type: kind } } });
+          const mid = Math.floor(text.length / 2);
+          for (const piece of [text.slice(0, mid), text.slice(mid)])
+            yield msg({
+              type: "stream_event",
+              parent_tool_use_id: null,
+              event: { type: "content_block_delta", index: 0, delta: kind === "text" ? { type: "text_delta", text: piece } : { type: "thinking_delta", thinking: piece } },
+            });
+          yield msg({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_stop", index: 0 } });
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        const tools = (turn.tools ?? []).map((t, i) => ({ ...t, id: `tu_${fa.calls.length}_${ti}_${i}`, full: EDITOR_TOOLS.has(t.name) ? `mcp__editor__${t.name}` : t.name }));
+        const content: unknown[] = [];
+        if (turn.thinking) content.push({ type: "thinking", thinking: turn.thinking, signature: "x" });
+        if (turn.text) content.push({ type: "text", text: turn.text });
+        for (const t of tools) content.push({ type: "tool_use", id: t.id, name: t.full, input: t.input });
+        yield msg({ type: "assistant", parent_tool_use_id: null, message: { id, role: "assistant", content } });
+        for (const t of tools) {
+          let block: Record<string, unknown>;
+          if (EDITOR_TOOLS.has(t.name)) {
+            const r = await helpers.callTool(t.name, t.input);
+            results.push({ name: t.name, result: r });
+            block = {
+              type: "tool_result",
+              tool_use_id: t.id,
+              is_error: !!r.isError,
+              content: r.content.map((c) => (c.type === "image" ? { type: "image", source: { type: "base64", media_type: c.mimeType, data: c.data } } : c)),
+            };
+          } else {
+            const perm = (await options.canUseTool!(t.name, t.input, { signal: new AbortController().signal, toolUseID: t.id } as never)) as
+              | { behavior: "allow" }
+              | { behavior: "deny"; message: string };
+            if (perm.behavior === "allow") {
+              results.push({ name: t.name, result: { allowed: true } });
+              block = { type: "tool_result", tool_use_id: t.id, content: "ok" };
+            } else {
+              results.push({ name: t.name, result: { denied: perm.message } });
+              block = { type: "tool_result", tool_use_id: t.id, is_error: true, content: perm.message };
+            }
+          }
+          yield msg({ type: "user", parent_tool_use_id: null, message: { role: "user", content: [block] } });
+        }
+      }
+      yield msg({ type: "result", subtype: "success", is_error: false, result: "", session_id: sid });
+    })();
+  };
+  return fa;
+}

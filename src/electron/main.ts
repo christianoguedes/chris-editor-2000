@@ -166,7 +166,21 @@ async function openProject(file: string): Promise<void> {
   file = path.resolve(file);
   try {
     if (!server) {
-      server = await startServer({ projectFile: file, port: 0, host: "127.0.0.1", log: false, settings, desktop: true });
+      server = await startServer({
+        projectFile: file,
+        port: 0,
+        host: "127.0.0.1",
+        log: false,
+        settings,
+        desktop: true,
+        // Claude Code's sign-in page opens in the user's browser.
+        openExternal: (url) => void shell.openExternal(url),
+        // The agent's "screenshot of the interface".
+        captureWindow: async () => {
+          if (!win) throw new Error("janela fechada");
+          return (await win.webContents.capturePage()).toPNG();
+        },
+      });
     } else if (file !== currentProject) {
       const r = await fetch(`${server.url}/api/project/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
       if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);

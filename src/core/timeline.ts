@@ -17,6 +17,8 @@ export interface SourceInfo {
   hdr?: boolean;
   /** Transfer characteristic (render: picks the tone mapping). */
   transfer?: string;
+  /** Rendered with transparency (HyperFrames animation): decoded with libvpx-vp9. */
+  alpha?: boolean;
   /** YUV matrix of a video source (render: untagged video is treated as BT.709, like the browser). */
   colorSpace?: string;
 }

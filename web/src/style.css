@@ -222,6 +222,9 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 .tl-edge.r { right: 0; }
 .tl-clip.sel .tl-edge { background: #ffffff40; }
 .tl-image { background: var(--image); }
+.tl-hyperframes { background: linear-gradient(135deg, #7a4bd6, #c0478f); }
+.tl-clip.tl-hf-rendering { background: repeating-linear-gradient(135deg, #7a4bd6 0 8px, #5a3aa0 8px 16px); }
+.tl-clip.tl-hf-error { background: #6b2a2a; }
 .tl-audio { background: var(--audio); }
 .tl-sub { background: var(--sub); color: #1b1405; }
 .tl-chroma { background: repeating-linear-gradient(45deg, var(--chroma) 0 6px, #279149 6px 12px); }
@@ -418,7 +421,26 @@ dialog.settings .hint { margin: 0; }
 .set-field input[type=text], .set-field input[type=password], .set-field select { flex: 1; min-width: 0; }
 .set-key-state { font-size: 12px; margin-left: 160px; color: var(--muted); }
 .set-key-state.settings, .set-key-state.env { color: #7fd38a; }
+.set-acct { font-size: 12px; margin-left: 160px; color: var(--muted); }
+.set-acct.ok { color: #7fd38a; }
+.set-acct.none { color: #e0b060; }
 .set-status { min-height: 18px; font-size: 12px; color: var(--muted); }
 .set-status.ok { color: #7fd38a; }
 .set-status.error { color: #ff8a80; white-space: pre-wrap; }
 .set-foot { font-size: 11px; color: var(--muted); margin: 6px 0 0; word-break: break-all; }
+
+/* Claude Code: permission requests, sign-in notice, memories */
+.msg.permission { border: 1px solid #c98a2b; background: #3a2c14; border-radius: 8px; padding: 8px 10px; }
+.msg.permission.allowed { border-color: var(--line); background: var(--panel-2, transparent); opacity: 0.8; }
+.msg.permission.denied { border-color: var(--line); opacity: 0.6; }
+.msg.permission .perm-q { font-weight: 600; margin-bottom: 4px; }
+.msg.permission pre { margin: 0 0 6px; white-space: pre-wrap; font-size: 12px; max-height: 160px; overflow: auto; }
+.msg.permission .perm-actions { display: flex; gap: 6px; }
+.chat-login { display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: #3a2c14; border-bottom: 1px solid var(--line); font-size: 12px; }
+.chat-login[hidden] { display: none; }
+.chat-login span { flex: 1; }
+.set-login { margin: 6px 0 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.set-login .set-field { width: 100%; }
+.set-login input { flex: 1; }
+.set-mem { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.set-mem textarea { width: 100%; font: 12px/1.4 ui-monospace, monospace; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 6px; resize: vertical; box-sizing: border-box; }

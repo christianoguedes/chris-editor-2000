@@ -1,10 +1,12 @@
 /**
- * Chat panel: talk to Claude inside the editor. The conversation runs on the
- * local server (it holds the credentials and the tools); this panel shows it,
- * live, from the WebSocket events, and sends messages with the editor context
- * (playhead, selection, in/out marks).
+ * Chat panel: a front end for Claude Code running on the user's machine (the
+ * local server drives the CLI). This panel shows the conversation live from
+ * the WebSocket events, sends messages with the editor context (exact time,
+ * selection, in/out marks; the server adds what is on screen) and answers
+ * the agent's permission requests (deleting files, changing things outside
+ * the project).
  */
-import type { ChatContext, ChatEvent, ChatItem, ChatState } from "../../../src/server/types.js";
+import type { AgentStatus, ChatContext, ChatEvent, ChatItem, ChatState } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { h } from "./dom.js";
 
@@ -22,12 +24,14 @@ export class ChatPanel {
   private effort = h("select", { class: "chat-effort", title: "Esforço: quanto o modelo pensa antes de agir (mais esforço = mais lento e mais caro)" });
   private state: ChatState | null = null;
   private els: HTMLElement[] = [];
+  /** "Sign in" notice when Claude Code is not connected to an account. */
+  private loginNote = h("div", { class: "chat-login", hidden: true });
 
   constructor(host: HTMLElement, private readonly env: ChatEnv) {
     const head = h(
       "div",
       { class: "chat-head" },
-      h("b", {}, "Claude"),
+      h("b", {}, "Claude Code"),
       h("div", { class: "spacer" }),
       h("button", { class: "btn sm", title: "Começar uma conversa nova (apaga esta)", onclick: () => void this.reset() }, "Nova conversa"),
     );
@@ -47,7 +51,7 @@ export class ChatPanel {
     });
     this.send.onclick = () => void (this.state?.busy ? api.chatStop() : this.submit());
     const foot = h("div", { class: "chat-foot" }, this.input, this.send);
-    this.root.append(head, opts, this.list, foot);
+    this.root.append(head, opts, this.loginNote, this.list, foot);
     host.appendChild(this.root);
     void this.load();
   }
@@ -62,6 +66,18 @@ export class ChatPanel {
     } catch (e) {
       this.env.message(`Chat: ${(e as Error).message}`, "error");
     }
+    void api.agent().then((s) => this.onAgent(s), () => {});
+  }
+
+  /** Sign-in state of Claude Code (from the server). */
+  onAgent(s: AgentStatus): void {
+    const out = s.agentAuth === "subscription" && !s.loggedIn;
+    this.loginNote.hidden = !out;
+    if (out)
+      this.loginNote.replaceChildren(
+        h("span", {}, s.error ? `Claude Code: ${s.error}` : "O Claude Code ainda não está conectado à sua conta Claude."),
+        h("button", { class: "btn sm primary", onclick: () => document.getElementById("settings")?.click() }, "Entrar"),
+      );
   }
 
   /** A chat event from the server (WebSocket). */
@@ -97,13 +113,17 @@ export class ChatPanel {
     return h(
       "div",
       { class: "chat-empty" },
-      h("p", {}, "Converse com o Claude sobre a edição. Ele lê e altera o projeto, olha os quadros e começa renders: tudo aparece na hora na timeline e dá para desfazer com Ctrl+Z."),
+      h(
+        "p",
+        {},
+        "Converse com o Claude Code sobre a edição. Ele roda no seu computador: altera o projeto, cria animações HyperFrames, baixa arquivos, olha os quadros e começa renders. Tudo aparece na hora na timeline e dá para desfazer com Ctrl+Z. Apagar arquivos ou mexer fora da pasta do projeto pede a sua permissão aqui.",
+      ),
       h("p", {}, "Exemplos:"),
       ...[
+        "Cria uma tarja com meu nome, Christiano Guedes, Editor, aparecendo aqui por 4 segundos",
+        "Deixa as legendas animadas palavra por palavra no estilo UFCAT",
         "Coloca um cross dissolve de 0,5 s entre todos os cortes da trilha de baixo",
-        "Faz o logo entrar com zoom de 0 a 100% no primeiro segundo",
-        "Corrige o chroma do clipe selecionado, está sobrando verde nas bordas",
-        "Aumenta as legendas e coloca uma caixa preta atrás",
+        "Confere se o logo está cobrindo alguma legenda",
       ].map((t) => h("button", { class: "chat-example", onclick: () => ((this.input.value = t), this.input.focus()) }, t)),
     );
   }
@@ -179,6 +199,21 @@ function itemEl(item: ChatItem): HTMLElement {
         h("span", {}, item.summary),
         item.detail ? h("div", { class: "detail" }, item.detail) : null,
         item.image ? h("img", { src: item.image, alt: item.summary }) : null,
+      );
+    case "permission":
+      return h(
+        "div",
+        { class: `msg permission ${item.status}` },
+        h("div", { class: "perm-q" }, item.status === "pending" ? "O Claude quer:" : item.status === "allowed" ? "Permitido:" : "Não permitido:"),
+        h("pre", {}, item.summary),
+        item.status === "pending"
+          ? h(
+              "div",
+              { class: "perm-actions" },
+              h("button", { class: "btn sm primary", onclick: () => void api.chatPermission(item.id, true) }, "Permitir"),
+              h("button", { class: "btn sm", onclick: () => void api.chatPermission(item.id, false) }, "Negar"),
+            )
+          : null,
       );
     case "error":
       return h(
