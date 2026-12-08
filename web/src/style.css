@@ -559,7 +559,7 @@ dialog.exportar footer { display: flex; gap: 8px; padding: 10px 16px; border-top
 .ex-group, .ex-render { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .ex-group:hover, .ex-render:hover { background: var(--panel-2); }
 .ex-group.empty { opacity: .45; cursor: default; }
-.ex-group .hint { font-size: 11px; }
+.ex-group .hint { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ex-group .sz, .ex-render .sz { color: #c9ced6; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ex-renders { display: flex; flex-direction: column; margin-left: 24px; }
 .ex-render { font-size: 12px; }
@@ -567,7 +567,15 @@ dialog.exportar footer { display: flex; gap: 8px; padding: 10px 16px; border-top
 .ex-check { color: var(--text); font-size: 13px; display: flex; align-items: center; gap: 6px; }
 .ex-margin { width: 56px; }
 .ex-sub { margin-left: 24px !important; font-size: 11px; }
-.ex-total { margin-top: 8px; font-size: 13px; }
+.ex-total { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ex-head { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 0 6px 4px; border-bottom: 1px solid var(--line); }
+.ex-all { display: flex; align-items: center; gap: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); cursor: pointer; }
+.ex-empty { padding: 2px 6px; font-size: 11px !important; }
+.ex-more { margin-top: 6px; font-size: 13px; }
+.ex-more summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 4px 0; }
+.ex-more[open] { display: flex; flex-direction: column; gap: 6px; }
+.ex-more[open] summary { margin-bottom: 2px; }
+dialog.exportar footer .ex-check { font-size: 12px; }
 .ex-warnings p { margin: 2px 0; font-size: 12px; }
 .ex-progress { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .ex-progress .bar-bg { height: 6px; }

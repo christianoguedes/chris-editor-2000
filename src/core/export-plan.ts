@@ -1,5 +1,5 @@
 /**
- * Project export ("Project Manager" like Premiere's): the pure part. Works out
+ * Project export: the pure part. Works out
  * which source ranges of each video/audio file the edit uses, merges them with
  * a margin, and rewrites the project so its clips point at the exported (whole
  * or trimmed) files with relative paths.
@@ -38,7 +38,7 @@ export interface ExportOptions {
   renders?: string[];
   /** Also take the library's assets that no clip uses. */
   includeUnused: boolean;
-  /** "copy": whole files; "trim": only the used parts of videos/audio (re-encoded), like Premiere. */
+  /** "copy": whole files; "trim": only the used parts of videos/audio (re-encoded). */
   mode: "copy" | "trim";
   /** Trim mode: seconds kept before and after each used range (0–10). */
   margin: number;

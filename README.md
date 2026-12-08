@@ -50,7 +50,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Legendas animadas palavra por palavra (padrão UFCAT e outros estilos), feitas com HyperFrames na exportação | ✅ |
 | Transcrição com a ElevenLabs (lista de chaves com troca automática) e cortes automáticos sugeridos pelo Claude, com aprovação numa tela de diff | ✅ |
 | App para Mac Apple Silicon (`.dmg`) | ✅ |
-| Exportar projeto como o Gerenciador de Projetos do Premiere: escolher o que levar, copiar ou cortar no trecho usado, `.zip` | ✅ |
+| Exportar projeto: escolher o que levar (com selecionar tudo), copiar inteiro ou só o trecho usado, `.zip` | ✅ |
 
 ## Instalação (Windows): o app
 
@@ -286,12 +286,11 @@ O Claude do chat também sabe usar isso ("transcreve o bruto e me sugere os cort
 
 ### Exportar projeto
 
-Como o **Gerenciador de Projetos** do Premiere: o botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…** no app) cria uma pasta, por padrão `<nome do projeto> - exportado` ao lado da pasta do projeto, com um `project.json` novo (caminhos relativos, abre no Windows e no Mac) e tudo o que a edição usa. O projeto aberto não é alterado.
+O botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…** no app) cria uma pasta, por padrão `<nome do projeto> - exportado` ao lado da pasta do projeto, com um `project.json` novo (caminhos relativos, abre no Windows e no Mac) e tudo o que a edição usa. O projeto aberto não é alterado.
 
-- **O que levar** (cada grupo mostra quantos arquivos e o tamanho): vídeos, áudios/músicas, imagens, animações HyperFrames (a pasta inteira de cada uma), legendas (um `.srt` gerado das legendas do projeto, em `legendas/`), fontes do projeto, vídeos exportados (cada arquivo de `out/`, com tamanho e data; o mais recente vem marcado, e eles vão para `renders/`), transcrições e a memória do projeto (`memoria.md`). Um grupo usado na timeline que fica de fora continua apontando para o arquivo original neste computador (a tela avisa).
-- Só vão as mídias **usadas** por clipes; marque **Incluir também mídias não usadas da biblioteca** para levar todas.
-- **Copiar arquivos inteiros** ou **Cortar no trecho usado (como o Premiere)**: cada vídeo/áudio vira um arquivo por trecho usado (somando as sobras dos dissolves e a **margem**, 1 s por padrão), recodificado em alta qualidade (H.264 CRF 16, AAC 256k, mesma resolução, quadros e cores); os clipes passam a apontar para os trechos, com a edição idêntica.
-- **Gerar também um .zip** da pasta, ao lado dela. No fim, **Mostrar na pasta** (no app) ou o caminho para copiar.
+- **O que levar**: cada grupo mostra quantos arquivos e o tamanho; a caixa **O que levar** marca ou desmarca todos de uma vez. Grupos: vídeos, áudios/músicas, imagens, animações HyperFrames (a pasta inteira de cada uma), legendas (um `.srt` gerado das legendas do projeto, em `legendas/`), fontes do projeto, vídeos exportados (de `out/` para `renders/`; com mais de um, dá para escolher cada arquivo, e o mais recente vem marcado), transcrições e a memória do projeto (`memoria.md`). Os grupos vazios aparecem numa linha só. Um grupo usado na timeline que fica de fora continua apontando para o arquivo original neste computador (a tela avisa).
+- **Gerar também um .zip** da pasta, ao lado dela (embaixo, ao lado do botão Exportar). No fim, **Mostrar na pasta** (no app) ou o caminho para copiar.
+- **Mais opções**: por padrão os vídeos e áudios vão **inteiros**. Dá para levar **só o trecho usado** de cada um (somando as sobras dos dissolves e uma margem, 1 s por padrão), recodificado em alta qualidade (H.264 CRF 16, AAC 256k, mesma resolução, quadros e cores); os clipes passam a apontar para os trechos, com a edição idêntica. E dá para incluir as mídias da biblioteca que não estão na timeline.
 
 ### Configurações (⚙)
 

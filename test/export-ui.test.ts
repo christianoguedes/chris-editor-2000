@@ -48,9 +48,23 @@ describe("export dialog", () => {
     await dlg.locator('input[data-group="video"]').waitFor();
     await expect.poll(() => dlg.locator(".ex-dest").inputValue()).toBe(dir);
     expect(await dlg.locator(".ex-folder").inputValue()).toBe("Exemplo - exportado");
-    // Empty groups are disabled; the most recent render is checked.
-    expect(await dlg.locator('input[data-group="hyperframes"]').isDisabled()).toBe(true);
-    expect(await dlg.locator('input[data-render="render.mp4"]').isChecked()).toBe(true);
+    // Empty groups are only listed in one line; the single render is a plain row, checked.
+    expect(await dlg.locator('input[data-group="hyperframes"]').count()).toBe(0);
+    expect(await dlg.locator(".ex-empty").textContent()).toContain("Animações HyperFrames");
+    expect(await dlg.locator('input[data-group="renders"]').isChecked()).toBe(true);
+    // Whole files is the default; the other modes sit under "Mais opções", closed.
+    expect(await dlg.locator('input[value="copy"]').isChecked()).toBe(true);
+    expect(await dlg.locator(".ex-more").getAttribute("open")).toBeNull();
+
+    if (process.env.EXPORT_SHOT) await dlg.screenshot({ path: process.env.EXPORT_SHOT });
+
+    // "Select all" clears and selects every group.
+    const all = dlg.locator(".ex-all-box");
+    expect(await all.isChecked()).toBe(true);
+    await all.uncheck();
+    await expect.poll(() => dlg.locator(".ex-group input:checked").count()).toBe(0);
+    await all.check();
+    await expect.poll(() => dlg.locator(".ex-group input:not(:checked)").count()).toBe(0);
 
     // Leaving the images out warns that the logo keeps its original path.
     await dlg.locator('input[data-group="image"]').uncheck();
@@ -59,10 +73,11 @@ describe("export dialog", () => {
     await expect.poll(() => dlg.locator(".ex-warnings").textContent()).toBe("");
 
     // Trimmed media (estimated sizes) with a 0.5 s margin, plus a .zip.
+    await dlg.locator(".ex-more summary").click();
     await dlg.locator('input[value="trim"]').check();
     await dlg.locator(".ex-margin").fill("0.5");
     await dlg.locator(".ex-check", { hasText: ".zip" }).locator("input").check();
-    await expect.poll(() => dlg.locator(".ex-total").textContent()).toMatch(/Total estimado: ~/);
+    await expect.poll(() => dlg.locator(".ex-total").textContent()).toMatch(/^~/);
     await page.waitForTimeout(400); // the margin is debounced
     await dlg.screenshot({ path: path.join(dir, "dialog.png") });
     await page.screenshot({ path: path.join(dir, "page.png") });

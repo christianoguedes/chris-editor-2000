@@ -1,5 +1,5 @@
 /**
- * Project export (Premiere's Project Manager): the plan (used ranges, margin,
+ * Project export: the plan (used ranges, margin,
  * merging, clip offsets, relative paths, unused media) and real exports
  * through the server, in both media modes, reopened and rendered.
  */

@@ -1,7 +1,8 @@
 /**
- * "Exportar projeto" dialog (like Premiere's Project Manager): pick a
- * destination, what to take along (media groups, rendered videos,
- * transcripts, memory), whole files or only the used parts, and a .zip.
+ * "Exportar projeto" dialog: pick a destination, what to take along (media
+ * groups, rendered videos, transcripts, memory) with a "select all" box, and,
+ * under "Mais opções", whole files (default) or only the used parts, and
+ * unused media. A .zip is a checkbox in the footer.
  * The server works out the plan (POST /api/export/plan) on every change and
  * runs the export as a job (POST /api/export).
  */
@@ -19,6 +20,7 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   return data as T;
 }
 
+/** Shown as the row's tooltip. */
 const GROUP_HINT: Partial<Record<string, string>> = {
   hyperframes: "a pasta inteira de cada animação",
   subtitles: "gerada das legendas do projeto",
@@ -43,6 +45,8 @@ export class ExportDialog {
   private dest = h("input", { type: "text", class: "ex-dest", spellcheck: false });
   private folder = h("input", { type: "text", class: "ex-folder", spellcheck: false });
   private groupsEl = h("div", { class: "ex-groups" });
+  private all = h("input", { type: "checkbox", class: "ex-all-box" });
+  private more = h("details", { class: "ex-more" });
   private unused = h("input", { type: "checkbox" });
   private modeCopy = h("input", { type: "radio", name: "ex-mode", value: "copy" });
   private modeTrim = h("input", { type: "radio", name: "ex-mode", value: "trim" });
@@ -59,6 +63,10 @@ export class ExportDialog {
     private readonly store: EditorStore,
     private readonly env: { message(text: string, kind?: "error" | "warn" | "info"): void },
   ) {
+    this.all.onchange = () =>
+      this.change((o) => {
+        for (const g of this.plan?.groups ?? []) if (!g.empty) o.groups[g.key] = this.all.checked;
+      });
     this.unused.onchange = () => this.change((o) => (o.includeUnused = this.unused.checked));
     this.modeCopy.onchange = this.modeTrim.onchange = () => this.change((o) => (o.mode = this.modeTrim.checked ? "trim" : "copy"));
     this.margin.oninput = () =>
@@ -89,37 +97,31 @@ export class ExportDialog {
     this.closeBtn.textContent = "Cancelar";
     this.groupsEl.replaceChildren(h("p", { class: "hint" }, "Calculando…"));
     const choose = h("button", { class: "btn sm", onclick: () => void this.chooseDest() }, "Escolher…");
+    this.more.open = false;
+    this.more.replaceChildren(
+      h("summary", {}, "Mais opções"),
+      h("label", { class: "ex-check" }, this.modeCopy, " Copiar os vídeos e áudios inteiros"),
+      h("label", { class: "ex-check" }, this.modeTrim, " Levar só o trecho usado de cada um, com margem de ", this.margin, " s"),
+      h("p", { class: "hint ex-sub" }, "Recodifica os trechos em alta qualidade; o project.json novo já aponta para eles."),
+      h("label", { class: "ex-check" }, this.unused, " Incluir também mídias da biblioteca que não estão na timeline"),
+    );
     const dlg = h(
       "dialog",
       { class: "exportar" },
-      h("header", {}, h("h2", {}, "📦 Exportar projeto"), h("button", { class: "icon", title: "Fechar (Esc)", onclick: () => this.close() }, "✕")),
+      h("header", {}, h("h2", {}, "Exportar projeto"), h("button", { class: "icon", title: "Fechar (Esc)", onclick: () => this.close() }, "✕")),
       h(
         "div",
         { class: "body" },
-        h("p", { class: "hint" }, "Cria uma pasta com um project.json novo e tudo o que a edição usa, pronta para abrir em outro computador. O projeto aberto não é alterado."),
         h("div", { class: "set-row" }, h("span", {}, "Salvar em"), h("div", { class: "set-field" }, this.dest, choose)),
         h("div", { class: "set-row" }, h("span", {}, "Nome da pasta"), h("div", { class: "set-field" }, this.folder)),
-        h("h3", {}, "O que levar"),
+        h("div", { class: "ex-head" }, h("label", { class: "ex-all" }, this.all, h("span", {}, "O que levar")), h("span", { class: "spacer" }), this.total),
         this.groupsEl,
-        h("label", { class: "toggle ex-check" }, this.unused, " Incluir também mídias não usadas da biblioteca"),
-        h("h3", {}, "Vídeos e áudios"),
-        h("label", { class: "toggle ex-check" }, this.modeCopy, " Copiar arquivos inteiros"),
-        h(
-          "label",
-          { class: "toggle ex-check" },
-          this.modeTrim,
-          " Cortar no trecho usado (como o Premiere), com margem de ",
-          this.margin,
-          " s",
-        ),
-        h("p", { class: "hint ex-sub" }, "Os trechos são recodificados em alta qualidade (H.264 CRF 16, AAC 256k); imagens, animações e legendas vão como estão."),
-        h("label", { class: "toggle ex-check" }, this.zip, " Gerar também um .zip"),
-        this.total,
         this.warnings,
+        this.more,
         this.progress,
         this.result,
       ),
-      h("footer", {}, h("span", { class: "spacer" }), this.closeBtn, this.go),
+      h("footer", {}, h("label", { class: "ex-check" }, this.zip, " Gerar também um .zip"), h("span", { class: "spacer" }), this.closeBtn, this.go),
     );
     dlg.addEventListener("cancel", (e) => {
       e.preventDefault();
@@ -248,25 +250,31 @@ export class ExportDialog {
     if (document.activeElement !== this.margin) this.margin.value = String(o.margin);
     this.margin.disabled = o.mode !== "trim";
     this.zip.checked = o.zip;
+    const full = plan.groups.filter((g) => !g.empty);
+    const empty = plan.groups.filter((g) => g.empty);
+    const on = full.filter((g) => o.groups[g.key] ?? g.selected).length;
+    this.all.checked = full.length > 0 && on === full.length;
+    this.all.indeterminate = on > 0 && on < full.length;
+    this.all.disabled = !full.length;
+    const files = (n: number) => `${n} ${n === 1 ? "arquivo" : "arquivos"}`;
     this.groupsEl.replaceChildren(
-      ...plan.groups.map((g) => {
-        const box = h("input", { type: "checkbox", checked: g.selected && !g.empty, disabled: g.empty });
+      ...full.map((g) => {
+        const box = h("input", { type: "checkbox", checked: g.selected });
         box.dataset.group = g.key;
         box.onchange = () => this.change((x) => (x.groups[g.key] = box.checked));
-        const size = g.empty
-          ? "nada para levar"
-          : `${g.count} ${g.count === 1 ? "arquivo" : "arquivos"} · ${g.estimated ? "~" : ""}${fmtBytes(g.bytes)}`;
+        const many = g.key === "renders" && plan.renders.length > 1;
+        const only = g.key === "renders" && plan.renders.length === 1 ? plan.renders[0] : null;
         const row = h(
           "label",
-          { class: `ex-group${g.empty ? " empty" : ""}` },
+          { class: "ex-group", title: GROUP_HINT[g.key] ?? "" },
           box,
           h("span", { class: "n" }, g.label),
-          GROUP_HINT[g.key] ? h("span", { class: "hint" }, GROUP_HINT[g.key]!) : null,
+          only ? h("span", { class: "hint" }, only.path) : null,
           h("span", { class: "spacer" }),
-          h("span", { class: "sz" }, g.key === "renders" && !g.empty ? `${g.count} ${g.count === 1 ? "arquivo" : "arquivos"}` : size),
+          h("span", { class: "sz" }, many ? files(g.count) : `${files(g.count)} · ${g.estimated ? "~" : ""}${fmtBytes(g.bytes)}`),
         );
-        if (g.key !== "renders" || g.empty) return row;
-        // One checkbox per rendered video (out/).
+        if (!many) return row;
+        // Several rendered videos (out/): one checkbox each.
         const list = h(
           "div",
           { class: "ex-renders" },
@@ -292,11 +300,10 @@ export class ExportDialog {
         );
         return h("div", {}, row, list);
       }),
+      ...(empty.length ? [h("p", { class: "hint ex-empty" }, `Nada para levar: ${empty.map((g) => g.label).join(", ")}.`)] : []),
     );
-    this.total.replaceChildren(
-      h("b", {}, plan.estimated ? `Total estimado: ~${fmtBytes(plan.totalBytes)}` : `Total: ${fmtBytes(plan.totalBytes)}`),
-      h("span", { class: "hint" }, ` em ${plan.files.length + 1} arquivo(s)${o.zip ? ", mais o .zip" : ""}`),
-    );
+    this.total.textContent = `${plan.estimated ? "~" : ""}${fmtBytes(plan.totalBytes)} · ${files(plan.files.length + 1)}`;
+    this.total.title = plan.estimated ? "Tamanho estimado (os trechos ainda vão ser recodificados)" : "";
     this.warnings.replaceChildren(...plan.warnings.map((w) => h("p", { class: "tr-warn" }, `⚠ ${w}`)));
     this.go.disabled = this.running;
   }

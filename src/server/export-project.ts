@@ -1,5 +1,5 @@
 /**
- * Project export, like Premiere's Project Manager: writes a self-contained
+ * Project export: writes a self-contained
  * folder with a new project.json (relative paths) and every file the edit
  * uses — whole, or cut to the used parts plus a margin — and, optionally, the
  * rendered videos, transcripts, the project memory and a .zip of it all.
