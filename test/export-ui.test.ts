@@ -99,7 +99,8 @@ describe("export dialog", () => {
     expect(await dlg.locator(".ex-path").first().inputValue()).toBe(zipFile);
     expect(await readdir(path.join(dir, "destino"))).toEqual(["Minha exportação.zip"]);
     const unzipped = path.join(dir, "unzipped");
-    execFileSync("unzip", ["-q", zipFile, "-d", unzipped]);
+    // Python's zipfile honors the UTF-8 name flag; Debian's unzip ignores it under C.UTF-8 (the CI locale).
+    execFileSync("python3", ["-I", "-c", "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])", zipFile, unzipped]);
     const out = path.join(unzipped, "Minha exportação");
     expect(existsSync(path.join(out, "renders", "render.mp4"))).toBe(true);
     const lp = await loadProject(path.join(out, "Exemplo.chris"));
