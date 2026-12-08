@@ -24,8 +24,9 @@ New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $zip = Join-Path $tmp "ffmpeg.zip"
 Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $zip
 # tar (bsdtar, built into Windows 10+) instead of Expand-Archive, which fails on some PowerShell 5.1 setups.
-& tar.exe -xf $zip -C $tmp
-if ($LASTEXITCODE -ne 0) {
+$tar = Join-Path $env:SystemRoot "System32\tar.exe"  # not Git's GNU tar, which reads "C:" as a remote host
+if (Test-Path $tar) { & $tar -xf $zip -C $tmp }
+if (-not (Test-Path $tar) -or $LASTEXITCODE -ne 0) {
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
 }
