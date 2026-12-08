@@ -53,10 +53,12 @@ describe("phone video", () => {
       clips: [{ id: "c", asset: "h", track: "v1", start: 0 }],
     });
     const r = await render(await loadProject(file));
+    // An unconverted HDR frame is off by far more; ffmpeg's arm64 (Mac) conversions
+    // round a bit differently from x86 (seen: 25 on one channel of a dark blue).
     for (const [x, y] of [[100, 100], [400, 250], [600, 30]]) {
       const a = await pixelAt(r.output, 1, x, y);
       const b = await pixelAt(out, 1, x, y);
-      for (let i = 0; i < 3; i++) expect(Math.abs(a[i] - b[i]), `(${x},${y})`).toBeLessThan(24);
+      for (let i = 0; i < 3; i++) expect(Math.abs(a[i] - b[i]), `(${x},${y}) render ${a} proxy ${b}`).toBeLessThan(32);
     }
   });
 
