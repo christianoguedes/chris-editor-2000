@@ -46,7 +46,7 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 }
 .brand { font-weight: 700; letter-spacing: .2px; display: flex; align-items: center; }
 .brand-mark { width: 18px; height: 18px; margin-right: 7px; opacity: .9; }
-.brand span { color: var(--accent); margin-left: 2px; }
+.brand span { color: var(--accent); margin-left: 0; }
 .project-name { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
 .undo { display: flex; gap: 2px; }
 .undo .icon { font-size: 16px; }

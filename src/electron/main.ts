@@ -1,5 +1,5 @@
 /**
- * Desktop app (Electron). Runs the same local server as `chris-editor serve`
+ * Desktop app (Electron). Runs the same local server as `chriscut serve`
  * inside the app and shows the editor in a window, so nothing else has to be
  * installed: ffmpeg comes with the installer (resources/ffmpeg).
  *
@@ -135,7 +135,7 @@ function createWindow(): BrowserWindow {
     minWidth: 1000,
     minHeight: 640,
     backgroundColor: "#16181c",
-    title: "chris-editor-2000",
+    title: "ChrisCut",
     icon: existsSync(ICON) ? ICON : undefined,
     show: false,
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
@@ -235,7 +235,7 @@ async function chooseProject(): Promise<void> {
     title: "Abrir projeto",
     properties: ["openFile"],
     filters: [
-      { name: "Projeto do chris-editor (*.chris)", extensions: ["chris"] },
+      { name: "Projeto do ChrisCut (*.chris)", extensions: ["chris"] },
       { name: "Projeto antigo (project.json)", extensions: ["json"] },
     ],
   });
@@ -325,7 +325,7 @@ function buildMenu(): void {
       label: "Ajuda",
       submenu: [
         { label: "Atalhos de teclado", enabled: inProject, click: () => send("shortcuts") },
-        { label: "Documentação", click: () => void shell.openExternal("https://github.com/christianoguedes/chris-editor-2000#readme") },
+        { label: "Documentação", click: () => void shell.openExternal("https://github.com/christianoguedes/chriscut#readme") },
         { type: "separator" },
         { label: `Versão ${app.getVersion()}`, enabled: false },
       ],
@@ -341,7 +341,7 @@ function buildMenu(): void {
     template.unshift({
       label: app.name,
       submenu: [
-        { role: "about", label: "Sobre o chris-editor-2000" },
+        { role: "about", label: "Sobre o ChrisCut" },
         { type: "separator" },
         { label: "Configurações…", accelerator: "Cmd+,", enabled: inProject, click: () => send("settings") },
         { type: "separator" },

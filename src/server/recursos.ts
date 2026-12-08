@@ -3,15 +3,15 @@
  * logos, vinhetas, downloaded music). Files live in category subfolders; extra
  * info (credits and licenses of downloaded music) in `.recursos.json`.
  *
- * Default folder: <Documents>/chris-editor/Recursos (override with
- * CHRIS_EDITOR_RECURSOS or `serve --recursos <pasta>`).
+ * Default folder: <Documents>/ChrisCut/Recursos (override with
+ * CHRISCUT_RECURSOS or `serve --recursos <pasta>`).
  */
 import { createWriteStream, existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { appDocumentsDir } from "./app-dirs.js";
 import type { ProbeCache } from "../core/probe.js";
 import type { MusicCatalog } from "./catalog.js";
 import type { RecursoCategory, RecursoItem, RecursosState } from "./types.js";
@@ -26,7 +26,7 @@ export const CATEGORIES: { id: RecursoCategory; label: string; folder: string; h
 ];
 
 export function defaultRecursosDir(): string {
-  return process.env.CHRIS_EDITOR_RECURSOS || path.join(os.homedir(), "Documents", "chris-editor", "Recursos");
+  return process.env.CHRISCUT_RECURSOS || process.env.CHRIS_EDITOR_RECURSOS || path.join(appDocumentsDir(), "Recursos");
 }
 
 interface Meta {

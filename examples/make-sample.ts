@@ -6,7 +6,7 @@
  * dissolve and fades.
  *
  *   npm run example
- *   npx chris-editor render examples/sample/Exemplo.chris
+ *   npx chriscut render examples/sample/Exemplo.chris
  *
  * `legacy` writes the old `project.json` instead (tests of older projects).
  */
@@ -58,7 +58,7 @@ export async function makeSample(dir: string, opts: { long?: boolean; animated?:
     const p = (n: number, w = 2) => String(n).padStart(w, "0");
     return `00:${p(Math.floor(ms / 60000))}:${p(Math.floor((ms % 60000) / 1000))},${p(ms % 1000, 3)}`;
   };
-  const lines = ["Olá! Este é o chris-editor-2000.", "Camadas, chroma key e zoom\nvindos de um arquivo .chris.", "Render final em qualidade máxima."];
+  const lines = ["Olá! Este é o ChrisCut.", "Camadas, chroma key e zoom\nvindos de um arquivo .chris.", "Render final em qualidade máxima."];
   await writeFile(
     path.join(media, "legenda.srt"),
     lines.map((l, i) => `${i + 1}\n${ts((d / 3) * i + 0.3)} --> ${ts((d / 3) * (i + 1) - 0.2)}\n${l}\n`).join("\n"),

@@ -1,12 +1,12 @@
 {
-  "name": "chris-editor-2000",
+  "name": "chriscut",
   "version": "0.1.0",
   "description": "Motor de edição de vídeo não linear com preview leve (proxies) e render em qualidade máxima via ffmpeg. Projetos 100% parametrizáveis em JSON para agentes de IA.",
   "type": "module",
   "license": "UNLICENSED",
   "private": true,
   "bin": {
-    "chris-editor": "dist/cli/index.js"
+    "chriscut": "dist/cli/index.js"
   },
   "engines": {
     "node": ">=20"
@@ -48,11 +48,11 @@
     "vitest": "^5.1.2"
   },
   "main": "dist/electron/main.js",
-  "productName": "chris-editor-2000",
+  "productName": "ChrisCut",
   "author": "Christiano Guedes",
   "build": {
     "appId": "com.christianoguedes.chris-editor-2000",
-    "productName": "chris-editor-2000",
+    "productName": "ChrisCut",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -93,7 +93,7 @@
         }
       ],
       "icon": "build/icon.png",
-      "artifactName": "chris-editor-2000-${version}-setup.${ext}"
+      "artifactName": "ChrisCut-${version}-setup.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -107,7 +107,7 @@
       "include": "build/installer.nsh",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "chris-editor-2000",
+      "shortcutName": "ChrisCut",
       "deleteAppDataOnUninstall": false
     },
     "mac": {
@@ -122,7 +122,7 @@
       "icon": "build/icon.png",
       "category": "public.app-category.video",
       "identity": null,
-      "artifactName": "chris-editor-2000-${version}-mac-arm64.${ext}",
+      "artifactName": "ChrisCut-${version}-mac-arm64.${ext}",
       "extraResources": [
         {
           "from": "vendor/ffmpeg",
@@ -137,20 +137,20 @@
       "fileAssociations": [
         {
           "ext": "chris",
-          "name": "Projeto do chris-editor",
-          "description": "Projeto do chris-editor-2000 (JSON)",
+          "name": "Projeto do ChrisCut",
+          "description": "Projeto do ChrisCut (JSON)",
           "role": "Editor",
           "rank": "Owner",
           "isPackage": false,
-          "mimeType": "application/x-chris-editor-project",
+          "mimeType": "application/x-chriscut-project",
           "icon": "file-icon.icns"
         }
       ],
       "extendInfo": {
         "UTExportedTypeDeclarations": [
           {
-            "UTTypeIdentifier": "com.christianoguedes.chris-editor-2000.project",
-            "UTTypeDescription": "Projeto do chris-editor",
+            "UTTypeIdentifier": "com.christianoguedes.chriscut.project",
+            "UTTypeDescription": "Projeto do ChrisCut",
             "UTTypeConformsTo": [
               "public.json"
             ],
@@ -160,7 +160,7 @@
                 "chris"
               ],
               "public.mime-type": [
-                "application/x-chris-editor-project"
+                "application/x-chriscut-project"
               ]
             }
           }

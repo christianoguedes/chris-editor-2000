@@ -34,7 +34,7 @@ beforeAll(async () => {
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
 });
 
 afterAll(async () => {

@@ -244,7 +244,7 @@ describe("export (files)", () => {
     expect(p.assets.find((a) => a.id === "sobra")!.path).toBe("media/sobra.png");
     expect(p.clips).toEqual((await loadProject(file)).project.clips);
     expect(p.subtitles.source).toBe("legendas/Exemplo.srt");
-    expect(await readFile(path.join(res.dir, "legendas", "Exemplo.srt"), "utf8")).toMatch(/Olá! Este é o chris-editor-2000/);
+    expect(await readFile(path.join(res.dir, "legendas", "Exemplo.srt"), "utf8")).toMatch(/Olá! Este é o ChrisCut/);
     expect(await readFile(path.join(res.dir, "memoria.md"), "utf8")).toMatch(/cortes secos/);
     expect((await readdir(path.join(res.dir, "renders"))).sort()).toEqual(["antigo.mp4", "render.mp4"]);
     expect(existsSync(path.join(res.dir, ".chris-cache", "transcricoes", "bruto.json"))).toBe(true);

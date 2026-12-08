@@ -84,7 +84,7 @@ let keys: ElevenLabsKeySummary[] = [];
 let keySeq = 0;
 const started: { assetId: string; body: unknown }[] = [];
 
-const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisEditor.store.project)) as Promise<Project>;
+const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 async function mockRoutes(p: Page): Promise<void> {
@@ -151,7 +151,7 @@ beforeAll(async () => {
   page.on("dialog", (d) => void d.accept());
   await mockRoutes(page);
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
 });
 
 afterAll(async () => {
@@ -212,12 +212,12 @@ describe("ElevenLabs keys and starting a transcription", () => {
 
     // Progress arrives through the job events.
     await page.evaluate(() =>
-      window.chrisEditor.transcription.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "running", progress: 0.42, stage: "Transcrevendo (ElevenLabs)", createdAt: 0 }),
+      window.chrisCut.transcription.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "running", progress: 0.42, stage: "Transcrevendo (ElevenLabs)", createdAt: 0 }),
     );
     expect(await dlg.locator(".tr-stage").textContent()).toBe("Transcrevendo (ElevenLabs)");
     expect(await dlg.textContent()).toContain("42%");
     await page.evaluate(() =>
-      window.chrisEditor.transcription.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "error", progress: 0.42, error: "Todas as chaves estão sem crédito.", createdAt: 0 }),
+      window.chrisCut.transcription.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "error", progress: 0.42, error: "Todas as chaves estão sem crédito.", createdAt: 0 }),
     );
     expect(await dlg.locator(".tr-error").textContent()).toBe("Todas as chaves estão sem crédito.");
     await dlg.locator("header .icon").click();
@@ -303,7 +303,7 @@ describe.skipIf(!implemented)("transcription screen", () => {
 
   it("approves: inserts the video already cut (with captions) at the playhead, undoable", async () => {
     const before = await project();
-    await page.evaluate(() => window.chrisEditor.engine.seek(1));
+    await page.evaluate(() => window.chrisCut.engine.seek(1));
     if (!(await dlg().isVisible())) {
       await libItem("bruto").hover();
       await libItem("bruto").locator('[data-act="transcribe"]').click();

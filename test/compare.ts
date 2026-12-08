@@ -20,7 +20,7 @@ function rawRgb(args: string[], w: number, h: number): Promise<Buffer> {
  * share of pixels that differ by more than 48.
  */
 export async function comparePreview(page: Page, renderFile: string, t: number, shot: string): Promise<{ mean: number; bad: number }> {
-  await page.evaluate((t) => window.chrisEditor.seek(t), t);
+  await page.evaluate((t) => window.chrisCut.seek(t), t);
   // Wait for a settled frame (on a slow machine the seek or the switch from the
   // proxy to the original can land after the first screenshot): two equal shots in a row.
   let prev = await page.locator("#preview").screenshot();

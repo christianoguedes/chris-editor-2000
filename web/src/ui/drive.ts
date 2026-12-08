@@ -3,7 +3,7 @@
  * disconnect), the Drive folder browser, the export destination switch and
  * the "Abrir projeto do Google Drive" dialog. Talks to /api/drive/* (see
  * src/server/google-drive.ts). With the drive.file scope the app only sees
- * what it created (the "chris-editor" folder) and what the user picks in the
+ * what it created (the "ChrisCut" folder) and what the user picks in the
  * Google Picker, which opens in its own window (/drive-picker).
  */
 import type {
@@ -217,7 +217,7 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
     h(
       "p",
       { class: "hint" },
-      "Exporte projetos para o seu Google Drive e abra projetos de lá. O app só enxerga o que ele mesmo criou (a pasta chris-editor) e o que você escolher na janela do Google. Crie o cliente OAuth (tipo \"App para computador\") em ",
+      "Exporte projetos para o seu Google Drive e abra projetos de lá. O app só enxerga o que ele mesmo criou (a pasta ChrisCut) e o que você escolher na janela do Google. Crie o cliente OAuth (tipo \"App para computador\") em ",
       h("a", { href: CONSOLE_HELP, target: "_blank", rel: "noreferrer" }, "console.cloud.google.com"),
       " — o passo a passo está no README. Os segredos ficam guardados só neste computador.",
     ),
@@ -238,7 +238,7 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
 
 export interface DriveFolder {
   id: string;
-  /** "chris-editor › Clientes". */
+  /** "ChrisCut › Clientes". */
   label: string;
 }
 
@@ -300,7 +300,7 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
       listing.replaceChildren(h("p", { class: "tr-error" }, (e as Error).message));
     }
   };
-  places.append(h("button", { class: "place", onclick: () => void go("app") }, "📁 chris-editor"), other);
+  places.append(h("button", { class: "place", onclick: () => void go("app") }, "📁 ChrisCut"), other);
   ok.onclick = () => current && close({ id: current.folder, label: crumbLabel(current.path) });
   const newFolder = h("button", { class: "btn drive-new" }, "Nova pasta");
   newFolder.onclick = async () => {
@@ -338,7 +338,7 @@ export class DriveExportTarget {
   private local = h("button", { class: "on" }, "Este computador");
   private drive = h("button", { class: "drive-tab" }, "Google Drive");
   private row = h("div", { class: "set-row drive-row", hidden: true });
-  private folder: DriveFolder = { id: "app", label: "chris-editor" };
+  private folder: DriveFolder = { id: "app", label: "ChrisCut" };
   private status: DriveStatus | null = null;
   private listener: (drive: boolean) => void = () => {};
   isDrive = false;
@@ -518,7 +518,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
       }
     };
     body.replaceChildren(
-      h("p", { class: "hint" }, "Projetos que o chris-editor enviou para o Drive:"),
+      h("p", { class: "hint" }, "Projetos que o ChrisCut enviou para o Drive:"),
       list,
       h(
         "p",
@@ -566,7 +566,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
   };
 
   const confirmImport = (c: Choice, ins?: DriveInspect) => {
-    const dest = h("input", { type: "text", class: "drive-dest", spellcheck: false, value: ins?.defaultDest ?? "", placeholder: `Documentos/chris-editor/Google Drive/${c.name} (padrão)` });
+    const dest = h("input", { type: "text", class: "drive-dest", spellcheck: false, value: ins?.defaultDest ?? "", placeholder: `Documentos/ChrisCut/Google Drive/${c.name} (padrão)` });
     const choose = h("button", { class: "btn sm", onclick: async () => {
       const p = await pickFolder({ title: "Onde salvar o projeto baixado", ok: "Salvar aqui" });
       if (p) dest.value = `${p}${p.endsWith("/") || p.endsWith("\\") ? "" : p.includes("\\") ? "\\" : "/"}${c.name}`;

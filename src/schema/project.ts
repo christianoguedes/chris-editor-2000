@@ -244,7 +244,7 @@ export const SubtitleItemSchema = z.object({
 
 export const SubtitlesSchema = z
   .object({
-    /** SRT file the items came from (informational; use `chris-editor srt` to (re)import). */
+    /** SRT file the items came from (informational; use `chriscut srt` to (re)import). */
     source: z.string().optional(),
     hidden: z.boolean().default(false),
     style: SubtitleStyleSchema.prefault({}),

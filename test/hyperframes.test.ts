@@ -155,9 +155,9 @@ describe("HyperFrames in the editor (real renders)", () => {
     browser = await chromium.launch();
     page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.addInitScript(() => localStorage.setItem("chrisEditor.chatOpen", "0"));
+    await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
   });
 
   afterAll(async () => {
@@ -209,14 +209,14 @@ describe("HyperFrames in the editor (real renders)", () => {
 
   it("animated subtitles: animated only in the final render (UFCAT look, raised during the tarja)", async () => {
     await page.evaluate(async (ufcat) => {
-      const p = structuredClone(window.chrisEditor.store.project);
+      const p = structuredClone(window.chrisCut.store.project);
       p.subtitles.style = { ...p.subtitles.style, ...ufcat };
       p.subtitles.items = [
         { start: 0.3, end: 1.2, text: "Bom dia" },
         { start: 2.6, end: 4, text: "Universidade Federal" },
       ];
-      window.chrisEditor.store.apply(p);
-      await window.chrisEditor.store.flush();
+      window.chrisCut.store.apply(p);
+      await window.chrisCut.store.flush();
     }, ufcatCaptionStyle(1080, 1920));
     const lp = await loadProject(path.join(dir, "Exemplo.chris"));
     expect(lp.project.subtitles.style).toMatchObject({ animation: "palavra", fontFamily: "Work Sans" });
@@ -246,7 +246,7 @@ describe("HyperFrames in the editor (real renders)", () => {
   });
 
   it("the editor shows the phrase standing still, with the export's font, size and position", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(3.75));
+    await page.evaluate(() => window.chrisCut.seek(3.75));
     await page.waitForFunction(() => document.querySelector(".subtitle-layer .subtitle")?.textContent === "Universidade Federal");
     await page.waitForFunction(() => document.fonts.check('800 76px "Work Sans"'));
     expect(await page.locator(".subtitle-layer .subtitle").count()).toBe(1);
@@ -272,12 +272,12 @@ describe("HyperFrames in the editor (real renders)", () => {
   it("the phrase is easy to edit in the preview: drag to move, double click to change the text", async () => {
     const node = page.locator(".subtitle-layer .subtitle");
     const r = (await node.boundingBox())!;
-    const yBefore = (await page.evaluate(() => window.chrisEditor.store.project.subtitles.style.y))!;
+    const yBefore = (await page.evaluate(() => window.chrisCut.store.project.subtitles.style.y))!;
     await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
     await page.mouse.down();
     await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2 - 60, { steps: 6 });
     await page.mouse.up();
-    const yAfter = (await page.evaluate(() => window.chrisEditor.store.project.subtitles.style.y))!;
+    const yAfter = (await page.evaluate(() => window.chrisCut.store.project.subtitles.style.y))!;
     expect(yAfter).toBeLessThan(yBefore - 100);
     await expect.poll(async () => (await node.boundingBox())!.y).toBeLessThan(r.y - 40);
 
@@ -287,7 +287,7 @@ describe("HyperFrames in the editor (real renders)", () => {
     expect(await page.inputValue("textarea.inline-edit")).toBe("Universidade Federal");
     await page.fill("textarea.inline-edit", "Universidade Federal de Catalão");
     await page.press("textarea.inline-edit", "Enter");
-    await expect.poll(() => page.evaluate(() => window.chrisEditor.store.project.subtitles.items[1].text)).toBe("Universidade Federal de Catalão");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.subtitles.items[1].text)).toBe("Universidade Federal de Catalão");
   });
 
   it("no errors in the page", () => {

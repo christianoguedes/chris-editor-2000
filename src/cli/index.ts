@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * chris-editor — command line for people and AI agents.
- * Run `chris-editor help` for the list of commands.
+ * chriscut — command line for people and AI agents.
+ * Run `chriscut help` for the list of commands.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
@@ -16,9 +16,9 @@ import { ProjectValidationError, projectJsonSchema, type ProjectInput } from "..
 import { commandLine, prepareRender, render } from "../render/render.js";
 import { resolveTimeline } from "../core/timeline.js";
 
-const HELP = `chris-editor — motor de edição (fase 2: preview no navegador)
+const HELP = `chriscut — motor de edição (fase 2: preview no navegador)
 
-Uso: chris-editor <comando> [opções]
+Uso: chriscut <comando> [opções]
 
   init <projeto.chris | pasta> [--aspect 9:16|16:9] [--fps 30] [--name "..."]
         Cria um projeto vazio com 3 trilhas (v1 base, v2 meio, v3 topo).
@@ -44,7 +44,7 @@ Uso: chris-editor <comando> [opções]
         Abre o editor: servidor local + interface no navegador (http://127.0.0.1:4800).
         --open abre o navegador automaticamente.
         --recursos escolhe a pasta de recursos (transições, logos, vinhetas, músicas);
-        padrão: Documentos/chris-editor/Recursos.
+        padrão: Documentos/ChrisCut/Recursos.
   schema [--out arquivo.json]
         Imprime o JSON Schema do arquivo do projeto (.chris).
 
@@ -52,7 +52,7 @@ O arquivo do projeto é um JSON com a extensão .chris. Nos comandos, dá para p
 também a pasta do projeto ou um project.json antigo (continua abrindo, com o mesmo nome).
 
 Variáveis: CHRIS_FFMPEG / CHRIS_FFPROBE = caminho do ffmpeg/ffprobe.
-           CHRIS_EDITOR_RECURSOS = pasta de recursos. HTTPS_PROXY = proxy para os catálogos de música.
+           CHRISCUT_RECURSOS = pasta de recursos. HTTPS_PROXY = proxy para os catálogos de música.
 `;
 
 function openBrowser(url: string): void {
@@ -95,7 +95,7 @@ async function main(argv: string[]): Promise<void> {
     },
   });
 
-  const need = (i: number, what: string) => pos[i] ?? fail(`faltou ${what}. Veja: chris-editor help`);
+  const need = (i: number, what: string) => pos[i] ?? fail(`faltou ${what}. Veja: chriscut help`);
 
   switch (cmd) {
     case undefined:
@@ -235,7 +235,7 @@ async function main(argv: string[]): Promise<void> {
     }
 
     default:
-      fail(`comando desconhecido "${cmd}". Veja: chris-editor help`);
+      fail(`comando desconhecido "${cmd}". Veja: chriscut help`);
   }
 }
 

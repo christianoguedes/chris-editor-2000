@@ -23,7 +23,7 @@ export interface DriveStatus {
 }
 
 /**
- * A folder of the folder browser: "app" (the "chris-editor" folder the app
+ * A folder of the folder browser: "app" (the "ChrisCut" folder the app
  * creates in Meu Drive) or a folder id. With the drive.file scope the app only
  * sees what it created or what the user picked with the Google Picker.
  */

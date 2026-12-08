@@ -182,7 +182,7 @@ jobs:
         run: npx electron-builder --mac --arm64 --publish never
       - name: Conferir o app (assinatura ad-hoc, ffmpeg, Claude Code)
         run: |
-          app=release/mac-arm64/chris-editor-2000.app
+          app=release/mac-arm64/ChrisCut.app
           res="$app/Contents/Resources"
           fail() { echo "::error::$1"; exit 1; }
           codesign --verify --deep --strict --verbose=2 "$app"
@@ -203,7 +203,7 @@ jobs:
           done < <(find "$app" -type f -print0)
           echo "$n binários Mach-O com assinatura válida"
           # The app's own Electron runs as Node (as it does for HyperFrames).
-          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/chris-editor-2000" -e "console.log('electron', process.versions.electron, process.arch)"
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/ChrisCut" -e "console.log('electron', process.versions.electron, process.arch)"
           ls -lh release/*.dmg
           du -sh "$app"
           hdiutil verify release/*.dmg
@@ -255,6 +255,6 @@ jobs:
             echo
             echo '**Windows:** baixe o arquivo .exe abaixo e execute. O Windows pode avisar que o app não é reconhecido (ele não é assinado digitalmente): clique em "Mais informações" e depois em "Executar assim mesmo". Os projetos e as configurações continuam.'
             echo
-            echo '**Mac (Apple Silicon, M1 ou mais novo):** baixe o arquivo .dmg abaixo, abra e arraste o chris-editor-2000 para Aplicativos. Ele não é assinado pela Apple: na primeira vez, clique com o botão direito no app → **Abrir** (no macOS 15 ou mais novo, se não aparecer a opção, vá em Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**). Se o macOS disser que o app "está danificado", rode no Terminal: `xattr -dr com.apple.quarantine /Applications/chris-editor-2000.app`.'
+            echo '**Mac (Apple Silicon, M1 ou mais novo):** baixe o arquivo .dmg abaixo, abra e arraste o ChrisCut para Aplicativos. Ele não é assinado pela Apple: na primeira vez, clique com o botão direito no app → **Abrir** (no macOS 15 ou mais novo, se não aparecer a opção, vá em Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**). Se o macOS disser que o app "está danificado", rode no Terminal: `xattr -dr com.apple.quarantine /Applications/ChrisCut.app`.'
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" dist-release/*.exe dist-release/*.dmg --verify-tag --title "chris-editor-2000 $v" --notes-file notes.md --latest
+          gh release create "$GITHUB_REF_NAME" dist-release/*.exe dist-release/*.dmg --verify-tag --title "ChrisCut $v" --notes-file notes.md --latest

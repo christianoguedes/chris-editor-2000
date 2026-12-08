@@ -29,7 +29,7 @@ describe.skipIf(!canRun)("desktop app", () => {
     await rm(dir, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
     const file = await makeSample(path.join(dir, "proj"), { long: false });
-    const env = { ...process.env, CHRIS_EDITOR_SETTINGS: path.join(dir, "settings", "settings.json"), CHRIS_EDITOR_RECURSOS: path.join(dir, "rec") };
+    const env = { ...process.env, CHRISCUT_SETTINGS: path.join(dir, "settings", "settings.json"), CHRISCUT_RECURSOS: path.join(dir, "rec") };
     const launch = (...args: string[]) => electron.launch({ args: [ROOT, "--no-sandbox", ...args], env });
 
     // First run: start screen, no recent projects.
@@ -43,7 +43,7 @@ describe.skipIf(!canRun)("desktop app", () => {
     expect(path.basename(file)).toBe("Exemplo.chris");
     app = await launch(file);
     w = await app.firstWindow();
-    await w.waitForFunction(() => window.chrisEditor?.state().clips > 0, null, { timeout: 30000 });
+    await w.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 30000 });
     expect(await w.evaluate(() => typeof window.chrisDesktop?.pickFolder)).toBe("function");
     // Arquivo › Configurações… opens the settings dialog.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "settings"));
@@ -61,6 +61,6 @@ describe.skipIf(!canRun)("desktop app", () => {
     expect(await w.textContent("#recent")).toContain(file);
     expect(await w.textContent("#recent li .name")).toBe("Exemplo");
     await w.click("#recent li button");
-    await w.waitForFunction(() => window.chrisEditor?.state().clips > 0, null, { timeout: 30000 });
+    await w.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 30000 });
   });
 });

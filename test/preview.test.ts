@@ -43,7 +43,7 @@ beforeAll(async () => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
 });
 
 afterAll(async () => {
@@ -68,20 +68,20 @@ describe("preview matches the render", () => {
   }
 
   it("subtitle text is on screen at the right time", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(0.5));
-    expect(await page.locator(".subtitle").allTextContents()).toEqual(["Olá! Este é o chris-editor-2000."]);
-    await page.evaluate(() => window.chrisEditor.seek(1.3));
+    await page.evaluate(() => window.chrisCut.seek(0.5));
+    expect(await page.locator(".subtitle").allTextContents()).toEqual(["Olá! Este é o ChrisCut."]);
+    await page.evaluate(() => window.chrisCut.seek(1.3));
     expect(await page.locator(".subtitle").count()).toBe(0);
   });
 
   it("plays in real time", async () => {
-    await page.evaluate(() => (window.chrisEditor.engine.seek(0), window.chrisEditor.engine.play()));
+    await page.evaluate(() => (window.chrisCut.engine.seek(0), window.chrisCut.engine.play()));
     await page.waitForTimeout(1500);
-    const st = await page.evaluate(() => window.chrisEditor.state());
+    const st = await page.evaluate(() => window.chrisCut.state());
     expect(st.playing).toBe(true);
     expect(st.time).toBeGreaterThan(1.2);
     expect(st.time).toBeLessThan(1.8);
-    await page.evaluate(() => window.chrisEditor.engine.pause());
+    await page.evaluate(() => window.chrisCut.engine.pause());
   });
 
   it("switching to 16:9 updates the project and the preview", async () => {
@@ -91,14 +91,14 @@ describe("preview matches the render", () => {
       return c.width > c.height;
     });
     // The UI saves shortly after an edit (debounced).
-    await page.waitForFunction(() => window.chrisEditor.state().saveState === "saved");
+    await page.waitForFunction(() => window.chrisCut.state().saveState === "saved");
     const s = await (await fetch(srv.url + "/api/project")).json();
     expect(s.project.format.aspect).toBe("16:9");
     await page.click('#aspect button[data-aspect="9:16"]');
   });
 
   it("timeline playhead and click-to-seek line up with the ruler", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(2));
+    await page.evaluate(() => window.chrisCut.seek(2));
     const geo = await page.evaluate(() => {
       const ruler = document.querySelector(".tl-ruler")!.getBoundingClientRect();
       const head = document.querySelector(".tl-playhead")!.getBoundingClientRect();
@@ -106,16 +106,16 @@ describe("preview matches the render", () => {
       const end = document.querySelector(".tl-end")!.getBoundingClientRect();
       return { ruler: { left: ruler.left, width: end.left - ruler.left, top: ruler.top }, head: head.left + head.width / 2 };
     });
-    const d = (await page.evaluate(() => window.chrisEditor.state())).duration;
+    const d = (await page.evaluate(() => window.chrisCut.state())).duration;
     expect(Math.abs(geo.head - (geo.ruler.left + (2 / d) * geo.ruler.width))).toBeLessThan(2);
     // Click at 75% of the lanes → 75% of the duration.
     await page.mouse.click(geo.ruler.left + geo.ruler.width * 0.75, geo.ruler.top + 10);
-    const t = (await page.evaluate(() => window.chrisEditor.state())).time;
+    const t = (await page.evaluate(() => window.chrisCut.state())).time;
     expect(t).toBeCloseTo(d * 0.75, 1);
   });
 
   it("shows the original file when paused", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(0.8));
+    await page.evaluate(() => window.chrisCut.seek(0.8));
     await page.waitForFunction(
       () => [...document.querySelectorAll<HTMLVideoElement>("#media video")].some((v) => v.src.includes("variant=original") && v.readyState >= 2),
       null,
@@ -128,7 +128,7 @@ describe("preview matches the render", () => {
     const p = JSON.parse(await readFile(file, "utf8"));
     p.subtitles.items[0].text = "Editado pelo agente";
     await writeFile(file, JSON.stringify(p, null, 2));
-    await page.evaluate(() => window.chrisEditor.seek(0.5));
+    await page.evaluate(() => window.chrisCut.seek(0.5));
     await page.waitForFunction(() => document.querySelector(".subtitle")?.textContent === "Editado pelo agente", null, { timeout: 5000 });
   });
 

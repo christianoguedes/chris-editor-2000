@@ -1,4 +1,4 @@
-# chris-editor-2000
+# ChrisCut
 
 Motor de edição de vídeo não linear pensado para dois tipos de usuário: **você**, editando numa timeline com preview leve, e **agentes de IA**, que montam a edição inteira escrevendo o arquivo do projeto, `<nome>.chris` (um JSON).
 
@@ -55,9 +55,9 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 
 ## Instalação (Windows): o app
 
-1. No GitHub, abra a aba **Releases** do repositório e baixe o `chris-editor-2000-<versão>-setup.exe` mais recente (como o repositório é privado, precisa estar logado no GitHub).
+1. No GitHub, abra a aba **Releases** do repositório e baixe o `ChrisCut-<versão>-setup.exe` mais recente (como o repositório é privado, precisa estar logado no GitHub).
 2. Execute. O Windows pode mostrar "O Windows protegeu o computador" (o instalador ainda não é assinado): clique em **Mais informações** e depois em **Executar assim mesmo**.
-3. O instalador tem uma tela de opções com a caixa **Associar arquivos .chris ao chris-editor-2000** (marcada por padrão): com ela, os projetos abrem no editor com um clique duplo e ganham o ícone de projeto. O app instala só para o seu usuário (sem pedir administrador), cria atalho na área de trabalho e no menu Iniciar, e já vem com o ffmpeg. Não precisa de Node nem de nada mais. Desinstalar remove a associação.
+3. O instalador tem uma tela de opções com a caixa **Associar arquivos .chris ao ChrisCut** (marcada por padrão): com ela, os projetos abrem no editor com um clique duplo e ganham o ícone de projeto. O app instala só para o seu usuário (sem pedir administrador), cria atalho na área de trabalho e no menu Iniciar, e já vem com o ffmpeg. Não precisa de Node nem de nada mais. Desinstalar remove a associação.
 4. Na tela inicial: **Novo projeto** (escolha uma pasta e o formato 9:16 ou 16:9; o projeto é criado como `<nome da pasta>.chris`) ou **Abrir projeto…** (um arquivo `.chris`, ou um `project.json` de projetos antigos). Os projetos recentes ficam listados.
 5. Para usar o chat, abra **⚙ Configurações → Claude Code → Entrar com a conta Claude** (assinatura Pro/Max) e termine o login no navegador. Quem preferir pode usar uma chave da API.
 
@@ -74,27 +74,27 @@ Cada versão nova (veja [Versões](#versões)) aparece em Releases com a lista d
    Se preferir não mexer no PATH, coloque `ffmpeg.exe` e `ffprobe.exe` na pasta `bin\` do repositório, ou defina as variáveis `CHRIS_FFMPEG` e `CHRIS_FFPROBE` com o caminho completo de cada um.
 3. **O projeto:**
    ```powershell
-   git clone https://github.com/christianoguedes/chris-editor-2000
-   cd chris-editor-2000
+   git clone https://github.com/christianoguedes/chriscut
+   cd ChrisCut
    npm install
-   npm link   # opcional: deixa o comando `chris-editor` disponível em qualquer pasta
+   npm link   # opcional: deixa o comando `chriscut` disponível em qualquer pasta
    ```
 
-Sem o `npm link`, use `npx chris-editor ...` dentro da pasta do repositório.
+Sem o `npm link`, use `npx chriscut ...` dentro da pasta do repositório.
 
 ## Instalação no Mac (Apple Silicon): o app
 
 Para Macs com chip Apple (M1 ou mais novo). Macs com processador Intel não são suportados.
 
-1. No GitHub, abra a aba **Releases** do repositório e baixe o `chris-editor-2000-<versão>-mac-arm64.dmg` mais recente (precisa estar logado no GitHub).
-2. Abra o `.dmg` e arraste o **chris-editor-2000** para a pasta **Aplicativos**.
+1. No GitHub, abra a aba **Releases** do repositório e baixe o `ChrisCut-<versão>-mac-arm64.dmg` mais recente (precisa estar logado no GitHub).
+2. Abra o `.dmg` e arraste o **ChrisCut** para a pasta **Aplicativos**.
 3. **Primeira vez:** o app não é assinado pela Apple, então o macOS não o abre com duplo clique. Clique com o botão direito no app (em Aplicativos) → **Abrir** → **Abrir**. No macOS 15 (Sequoia) ou mais novo, se não aparecer o botão **Abrir**: tente abrir uma vez, depois vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**. Se o macOS disser que o app "está danificado", rode no Terminal:
    ```sh
-   xattr -dr com.apple.quarantine /Applications/chris-editor-2000.app
+   xattr -dr com.apple.quarantine /Applications/ChrisCut.app
    ```
    Depois disso ele abre normalmente.
 4. O app já vem com o ffmpeg (com legendas, HDR→SDR e VP9 para as animações) e com o Claude Code. Não precisa de Homebrew, Node nem de nada mais.
-5. Para usar o chat, abra **chris-editor-2000 → Configurações…** (Cmd+,) **→ Claude Code → Entrar com a conta Claude**. Os arquivos `.chris` abrem no app com um clique duplo (o app se registra para eles ao ser copiado para Aplicativos). Um `project.json` antigo: botão direito no arquivo → **Abrir com** → chris-editor-2000.
+5. Para usar o chat, abra **ChrisCut → Configurações…** (Cmd+,) **→ Claude Code → Entrar com a conta Claude**. Os arquivos `.chris` abrem no app com um clique duplo (o app se registra para eles ao ser copiado para Aplicativos). Um `project.json` antigo: botão direito no arquivo → **Abrir com** → ChrisCut.
 
 Para atualizar, baixe o `.dmg` novo e arraste o app de novo para Aplicativos (substituir): os projetos e as configurações continuam. Veja também [o que muda em relação ao Windows](#o-que-muda-no-mac).
 
@@ -117,8 +117,8 @@ Para rodar a partir do código (desenvolvimento, ou para testar algo antes de um
    - Para conferir: `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg -hide_banner -filters | grep -E " (zscale|ass|chromakey|perspective) "` deve listar os quatro filtros.
 4. **O projeto:**
    ```sh
-   git clone https://github.com/christianoguedes/chris-editor-2000
-   cd chris-editor-2000
+   git clone https://github.com/christianoguedes/chriscut
+   cd ChrisCut
    npm ci
    npm run app        # compila e abre o app
    ```
@@ -126,18 +126,18 @@ Para rodar a partir do código (desenvolvimento, ou para testar algo antes de um
 5. **Opcional: gerar o app na própria máquina.**
    ```sh
    npm run ffmpeg:mac   # baixa o ffmpeg que vai dentro do app (vendor/ffmpeg)
-   npm run dist:mac     # gera release/chris-editor-2000-<versão>-mac-arm64.dmg e release/mac-arm64/chris-editor-2000.app
-   cp -R release/mac-arm64/chris-editor-2000.app /Applications/
+   npm run dist:mac     # gera release/ChrisCut-<versão>-mac-arm64.dmg e release/mac-arm64/ChrisCut.app
+   cp -R release/mac-arm64/ChrisCut.app /Applications/
    ```
    O app recebe uma assinatura ad-hoc (sem conta de desenvolvedor da Apple). Gerado na própria máquina, abre normalmente.
 
 <a id="o-que-muda-no-mac"></a>
 O que muda em relação ao Windows (vale para o app e para a instalação manual):
 
-- **Atalhos:** onde o README diz Ctrl, use **⌘ Cmd** (Cmd+K corta, Cmd+Z desfaz, Cmd+. abre o chat…). Configurações ficam em **chris-editor-2000 → Configurações…** (Cmd+,).
+- **Atalhos:** onde o README diz Ctrl, use **⌘ Cmd** (Cmd+K corta, Cmd+Z desfaz, Cmd+. abre o chat…). Configurações ficam em **ChrisCut → Configurações…** (Cmd+,).
 - **Claude Code** vem junto (no app, e na instalação manual pelo `npm ci`); o login da conta Claude é igual. Os comandos que ele roda usam o seu shell (normalmente o `zsh`) e enxergam o que está no Homebrew mesmo quando o app é aberto pelo Finder ou pelo Dock.
 - **HyperFrames:** na primeira animação ou legenda animada ele baixa o Chrome que usa para renderizar (uns 150 MB, uma vez só).
-- **Configurações** em `~/Library/Application Support/chris-editor/` (`settings.json`, `memoria.md`); a chave da API, se usar, fica criptografada com o **Chaves (Keychain)** do macOS. Na primeira vez o macOS pode perguntar se o app pode usar o Chaves: clique em **Sempre Permitir**.
+- **Configurações** em `~/Library/Application Support/ChrisCut/` (`settings.json`, `memoria.md`); a chave da API, se usar, fica criptografada com o **Chaves (Keychain)** do macOS. Na primeira vez o macOS pode perguntar se o app pode usar o Chaves: clique em **Sempre Permitir**.
 - **Pendrives e cartões de memória** aparecem em **Volumes** no diálogo "Importar…".
 - **Fechar a janela encerra o app** (como no Windows), porque o servidor do projeto vive junto com ela.
 - O preview usa a GPU (WebGL2) e os Macs com Apple Silicon dão conta; o render final usa o ffmpeg na CPU.
@@ -146,10 +146,10 @@ O que muda em relação ao Windows (vale para o app e para a instalação manual
 
 ```powershell
 npm run example                                        # gera vídeos sintéticos + examples\sample\Exemplo.chris
-npx chris-editor serve examples\sample\Exemplo.chris --open   # abre o editor no navegador
-npx chris-editor validate examples\sample\Exemplo.chris
-npx chris-editor render examples\sample\Exemplo.chris --draft   # rascunho ~480p (a partir dos proxies), segundos
-npx chris-editor render examples\sample\Exemplo.chris           # final 1080x1920
+npx chriscut serve examples\sample\Exemplo.chris --open   # abre o editor no navegador
+npx chriscut validate examples\sample\Exemplo.chris
+npx chriscut render examples\sample\Exemplo.chris --draft   # rascunho ~480p (a partir dos proxies), segundos
+npx chriscut render examples\sample\Exemplo.chris           # final 1080x1920
 ```
 
 O resultado fica em `examples\sample\out\`.
@@ -158,19 +158,19 @@ O resultado fica em `examples\sample\out\`.
 
 ```powershell
 mkdir C:\edicoes\video1; cd C:\edicoes\video1
-chris-editor init video1.chris --aspect 9:16
-chris-editor import video1.chris D:\brutos\entrevista.mp4 D:\brutos\broll.mp4 .\logo.png .\transicao.mp4
-chris-editor srt video1.chris .\legenda.srt
+chriscut init video1.chris --aspect 9:16
+chriscut import video1.chris D:\brutos\entrevista.mp4 D:\brutos\broll.mp4 .\logo.png .\transicao.mp4
+chriscut srt video1.chris .\legenda.srt
 # edite video1.chris (é um JSON; ou deixe um agente editar) adicionando os clipes
-chris-editor serve video1.chris --open   # editor no navegador (os proxies são gerados em segundo plano)
-chris-editor render video1.chris --draft
-chris-editor render video1.chris
+chriscut serve video1.chris --open   # editor no navegador (os proxies são gerados em segundo plano)
+chriscut render video1.chris --draft
+chriscut render video1.chris
 ```
 
 Nos comandos, `<projeto.chris>` também pode ser a pasta do projeto ou um `project.json` antigo. `init` com uma pasta (ou um nome sem extensão) cria `<nome>.chris` dentro dela.
 
 ```powershell
-chris-editor init C:\edicoes\video2   # cria C:\edicoes\video2\video2.chris
+chriscut init C:\edicoes\video2   # cria C:\edicoes\video2\video2.chris
 ```
 
 ## Comandos
@@ -234,7 +234,7 @@ A coluna da esquerda tem três abas: **Mídia** (os arquivos do projeto), **Recu
 
 ![Aba Recursos](docs/recursos.png)
 
-**Recursos** é uma pasta sua, a mesma para todos os projetos: por padrão `Documentos\chris-editor\Recursos` (mude com `serve --recursos D:\minha-pasta` ou com a variável `CHRIS_EDITOR_RECURSOS`). Ela tem quatro subpastas, e você pode pôr arquivos nelas pelo Explorer, pelo "+ Adicionar…" de cada categoria, arrastando arquivos para a categoria, ou pela ☆ de um item da aba Mídia. O botão **Usar** já coloca cada tipo no lugar certo (também dá para arrastar para a timeline):
+**Recursos** é uma pasta sua, a mesma para todos os projetos: por padrão `Documentos\ChrisCut\Recursos` (mude com `serve --recursos D:\minha-pasta` ou com a variável `CHRISCUT_RECURSOS`). Ela tem quatro subpastas, e você pode pôr arquivos nelas pelo Explorer, pelo "+ Adicionar…" de cada categoria, arrastando arquivos para a categoria, ou pela ☆ de um item da aba Mídia. O botão **Usar** já coloca cada tipo no lugar certo (também dá para arrastar para a timeline):
 
 | Categoria | O que o "Usar" faz |
 |---|---|
@@ -309,14 +309,14 @@ O botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…
 O app conversa direto com o Google Drive (sua conta Google, sem precisar do app do Drive instalado):
 
 - **Conectar**: em **⚙ Configurações → Google Drive**, clique em **Conectar com o Google**. A página de login do Google abre no navegador; depois de autorizar, volte ao app: aparece "Conectado como <seu e-mail>". **Desconectar** revoga o acesso no Google e apaga o token deste computador. O token fica só no seu computador (criptografado no app) e nunca volta para a tela.
-- **Exportar para o Drive**: na tela **📦 Exportar projeto**, troque o **Destino** de "Este computador" para **Google Drive**. Por padrão vai para a pasta **chris-editor** que o app cria no seu Meu Drive; **Escolher…** navega pelas subpastas dela (com **Nova pasta**) ou abre **Outra pasta do Google Drive…** (a janela de escolha do próprio Google, o *Google Picker*). O projeto é exportado numa pasta temporária e enviado (a pasta inteira, ou só o `.zip` se a caixa do .zip estiver marcada) para uma pasta nova dentro da escolhida; a cópia local é apagada no fim. O envio é retomável: se a conexão cair, continua de onde parou.
-- **Abrir do Drive**: botão **☁** no topo, **Arquivo → Importar projeto do Google Drive…** ou **Abrir do Google Drive…** na tela inicial do app. A lista mostra os projetos que o app enviou (pastas com `.chris` ou `project.json`, e `.zip`). Para outro projeto, **Escolher no Google Drive…** abre o Picker: escolha o **.zip** do projeto (o jeito mais fácil) ou a pasta. O projeto é baixado inteiro (mídias, animações, legendas, renders…) para `Documentos/chris-editor/Google Drive/<nome>` (dá para mudar; se já existir, vira "<nome> (2)") e abre. Arquivos do Google Docs/Planilhas/Apresentações dentro da pasta são pulados com um aviso.
+- **Exportar para o Drive**: na tela **📦 Exportar projeto**, troque o **Destino** de "Este computador" para **Google Drive**. Por padrão vai para a pasta **ChrisCut** que o app cria no seu Meu Drive; **Escolher…** navega pelas subpastas dela (com **Nova pasta**) ou abre **Outra pasta do Google Drive…** (a janela de escolha do próprio Google, o *Google Picker*). O projeto é exportado numa pasta temporária e enviado (a pasta inteira, ou só o `.zip` se a caixa do .zip estiver marcada) para uma pasta nova dentro da escolhida; a cópia local é apagada no fim. O envio é retomável: se a conexão cair, continua de onde parou.
+- **Abrir do Drive**: botão **☁** no topo, **Arquivo → Importar projeto do Google Drive…** ou **Abrir do Google Drive…** na tela inicial do app. A lista mostra os projetos que o app enviou (pastas com `.chris` ou `project.json`, e `.zip`). Para outro projeto, **Escolher no Google Drive…** abre o Picker: escolha o **.zip** do projeto (o jeito mais fácil) ou a pasta. O projeto é baixado inteiro (mídias, animações, legendas, renders…) para `Documentos/ChrisCut/Google Drive/<nome>` (dá para mudar; se já existir, vira "<nome> (2)") e abre. Arquivos do Google Docs/Planilhas/Apresentações dentro da pasta são pulados com um aviso.
 
 **Por que o app só vê alguns arquivos:** ele usa a permissão mais restrita do Drive (`drive.file`): enxerga apenas o que ele mesmo criou e o que você escolher no Picker. Isso dispensa a auditoria de segurança do Google e qualquer conta pode conectar. Uma pasta enviada à mão pelo site do Drive pode aparecer vazia para o app mesmo escolhida no Picker: nesse caso envie o projeto como `.zip` e escolha o `.zip`.
 
 #### Criar o cliente OAuth no Google Cloud (uma vez)
 
-1. Em [console.cloud.google.com](https://console.cloud.google.com/), crie um projeto (ex.: "chris-editor").
+1. Em [console.cloud.google.com](https://console.cloud.google.com/), crie um projeto (ex.: "ChrisCut").
 2. **APIs e serviços → Biblioteca**: ative a **Google Drive API** e a **Google Picker API**.
 3. **Tela de permissão OAuth** (Google Auth Platform → Branding/Público): tipo **Externo**, nome do app, e-mail de suporte; em **Acesso a dados**, adicione os escopos `.../auth/drive.file`, `openid` e `.../auth/userinfo.email` (todos não sensíveis). Em **Público**, clique em **Publicar app** (status **Em produção**). Sem publicar, o app fica em modo "Teste": só os usuários de teste cadastrados (até 100) conseguem entrar e o login expira a cada 7 dias (o app avisa e pede para conectar de novo).
 4. **Credenciais → Criar credenciais → ID do cliente OAuth → App para computador**: guarde o **ID do cliente** e o **segredo do cliente**. (Para apps de computador o Google não considera o segredo confidencial, mas não o coloque no código.)
@@ -340,16 +340,16 @@ O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferê
 - **Pasta de recursos** (transições, logos, vinhetas, músicas).
 - **Qualidade do preview**: 480p, 720p ou 1080p. Os proxies são refeitos no novo tamanho.
 
-Ficam em `%APPDATA%\chris-editor\settings.json` (no Mac, `~/Library/Application Support/chris-editor/`); a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows ou pelo Chaves do macOS), e a memória permanente em `memoria.md`, na mesma pasta.
+Ficam em `%APPDATA%\ChrisCut\settings.json` (no Mac, `~/Library/Application Support/ChrisCut/`); a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows ou pelo Chaves do macOS), e a memória permanente em `memoria.md`, na mesma pasta.
 
 ### App para desenvolvimento
 
 ```powershell
 npm run app          # compila e abre o app Electron a partir do código
 npm run ffmpeg:win   # baixa o ffmpeg para vendor\ffmpeg (usado pelo instalador)
-npm run dist:win     # gera release\chris-editor-2000-<versão>-setup.exe
+npm run dist:win     # gera release\ChrisCut-<versão>-setup.exe
 npm run ffmpeg:mac   # (no Mac) baixa o ffmpeg estático arm64 para vendor/ffmpeg (usado pelo app)
-npm run dist:mac     # (no Mac) gera release/chris-editor-2000-<versão>-mac-arm64.dmg (assinatura ad-hoc, sem notarização)
+npm run dist:mac     # (no Mac) gera release/ChrisCut-<versão>-mac-arm64.dmg (assinatura ad-hoc, sem notarização)
 ```
 
 Ícones: `build/icon.png` é o do app e `build/file-icon.png` é o **ícone de documento** dos arquivos `.chris` (quadrado, 512 ou 1024 px). Os formatos que o Windows e o Mac pedem (`build/file-icon.ico` e `build/file-icon.icns`) são gerados dele a cada build, por `scripts/file-icons.cjs` (hook `beforePack`); para trocar o ícone de documento, troque só o PNG. A associação da extensão no Windows fica em `build/installer.nsh`; no Mac, em `mac.fileAssociations` e `mac.extendInfo` do `package.json`.

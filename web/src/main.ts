@@ -93,12 +93,12 @@ const chat = new ChatPanel($("chat"), {
 // The chat column: open by default on wide screens; the choice is remembered.
 function setChatOpen(open: boolean): void {
   document.body.classList.toggle("chat-open", open);
-  localStorage.setItem("chrisEditor.chatOpen", open ? "1" : "0");
+  localStorage.setItem("chrisCut.chatOpen", open ? "1" : "0");
   if (store.project) store.setView({ chatOpen: open });
   fit();
 }
 {
-  const saved = localStorage.getItem("chrisEditor.chatOpen");
+  const saved = localStorage.getItem("chrisCut.chatOpen");
   document.body.classList.toggle("chat-open", saved ? saved === "1" : window.innerWidth >= 1500);
 }
 $("chatToggle").onclick = () => setChatOpen(!document.body.classList.contains("chat-open"));
@@ -107,7 +107,7 @@ $("chatToggle").onclick = () => setChatOpen(!document.body.classList.contains("c
 // at the window edge. A screen layout choice, remembered in this browser (not in the project).
 function setPanelCollapsed(side: "left" | "right", collapsed: boolean): void {
   document.body.classList.toggle(`${side}-collapsed`, collapsed);
-  localStorage.setItem(`chrisEditor.${side}Collapsed`, collapsed ? "1" : "0");
+  localStorage.setItem(`chrisCut.${side}Collapsed`, collapsed ? "1" : "0");
   const b = $(`${side}Collapse`);
   const open = side === "left" ? "»" : "«";
   const close = side === "left" ? "«" : "»";
@@ -117,7 +117,7 @@ function setPanelCollapsed(side: "left" | "right", collapsed: boolean): void {
   fit();
 }
 for (const side of ["left", "right"] as const) {
-  setPanelCollapsed(side, localStorage.getItem(`chrisEditor.${side}Collapsed`) === "1");
+  setPanelCollapsed(side, localStorage.getItem(`chrisCut.${side}Collapsed`) === "1");
   $(`${side}Collapse`).onclick = () => setPanelCollapsed(side, !document.body.classList.contains(`${side}-collapsed`));
 }
 
@@ -188,7 +188,7 @@ let fileError = "";
 function updateHeader(): void {
   const p = store.project;
   $("projectName").textContent = p.name ?? store.snapshot.file;
-  document.title = `${p.name ?? "projeto"} — chris-editor-2000`;
+  document.title = `${p.name ?? "projeto"} — ChrisCut`;
   for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.aspect === p.format.aspect);
   $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
@@ -562,10 +562,10 @@ window.addEventListener("beforeunload", (e) => {
   }
 });
 
-// Automation hook for agents and tests (Playwright): window.chrisEditor.
+// Automation hook for agents and tests (Playwright): window.chrisCut.
 declare global {
   interface Window {
-    chrisEditor: {
+    chrisCut: {
       engine: PreviewEngine;
       store: EditorStore;
       booted: Promise<void>;
@@ -575,7 +575,7 @@ declare global {
     };
   }
 }
-window.chrisEditor = {
+window.chrisCut = {
   engine,
   store,
   booted,

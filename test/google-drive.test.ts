@@ -114,8 +114,8 @@ describe("Google Drive", () => {
   it("lists the app folder, creates subfolders and shows the breadcrumb; refreshes an expired token", async () => {
     const a = await api<DriveListing>("GET", "/api/drive/list?folder=app");
     expect(a.status).toBe(200);
-    expect(a.data.path).toEqual([{ id: "app", name: "chris-editor" }]);
-    const appFolders = [...fake.files.values()].filter((f) => f.name === "chris-editor");
+    expect(a.data.path).toEqual([{ id: "app", name: "ChrisCut" }]);
+    const appFolders = [...fake.files.values()].filter((f) => f.name === "ChrisCut");
     expect(appFolders).toHaveLength(1);
     const sub = await api<{ id: string; name: string }>("POST", "/api/drive/folder", { parent: "app", name: "Clientes" });
     expect(sub.status).toBe(201);
@@ -123,8 +123,8 @@ describe("Google Drive", () => {
     const b = await api<DriveListing>("GET", "/api/drive/list?folder=app");
     expect(b.data.items.map((i) => [i.name, i.kind])).toEqual([["Clientes", "folder"]]);
     const c = await api<DriveListing>(`GET`, `/api/drive/list?folder=${sub.data.id}`);
-    expect(c.data.path.map((p) => p.name)).toEqual(["chris-editor", "Clientes"]);
-    expect([...fake.files.values()].filter((f) => f.name === "chris-editor")).toHaveLength(1);
+    expect(c.data.path.map((p) => p.name)).toEqual(["ChrisCut", "Clientes"]);
+    expect([...fake.files.values()].filter((f) => f.name === "ChrisCut")).toHaveLength(1);
   });
 
   it("uploads in chunks and retries a 503 from where Google stopped", async () => {
@@ -162,7 +162,7 @@ describe("Google Drive", () => {
     expect(r.drive).toMatchObject({ kind: "folder", name: "Exemplo no Drive" });
     expect(existsSync(r.dir)).toBe(false);
     const top = fake.files.get(r.drive.id)!;
-    expect(fake.files.get(top.parents[0])!.name).toBe("chris-editor");
+    expect(fake.files.get(top.parents[0])!.name).toBe("ChrisCut");
     const names = fake.childrenOf(top.id).map((f) => f.name).sort();
     expect(names).toContain("Exemplo.chris");
     expect(names).toContain("media");

@@ -234,7 +234,7 @@ export async function openSettings(
         if (d) await applyDir(d);
       } }, "Escolher…")
     : null;
-  const resetDir = h("button", { class: "btn sm", title: "Voltar para Documentos\\chris-editor\\Recursos", onclick: () => void applyDir("") }, "Padrão");
+  const resetDir = h("button", { class: "btn sm", title: "Voltar para Documentos\\ChrisCut\\Recursos", onclick: () => void applyDir("") }, "Padrão");
   const proxy = h(
     "select",
     {},
@@ -374,7 +374,7 @@ export async function openSettings(
       h("h3", { id: "set-drive" }, "Google Drive"),
       driveSettingsSection(showStatus),
       status,
-      h("p", { class: "set-foot" }, `chris-editor-2000 ${s.version} · configurações em ${s.settingsFile}`),
+      h("p", { class: "set-foot" }, `ChrisCut ${s.version} · configurações em ${s.settingsFile}`),
     ),
   );
   keyRows.append(

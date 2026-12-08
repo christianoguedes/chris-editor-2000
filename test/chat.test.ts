@@ -41,9 +41,9 @@ beforeAll(async () => {
   page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await page.addInitScript(() => localStorage.setItem("chrisEditor.chatOpen", "1"));
+  await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "1"));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
 });
 
 afterAll(async () => {
@@ -107,7 +107,7 @@ describe("chat in the editor", () => {
       { tools: [{ name: "screenshot", input: { at: "cursor" } }] },
       { text: "Pronto: **cross dissolve** de 0,5 s entre `c1` e `c2`." },
     ]);
-    await page.evaluate(() => window.chrisEditor.seek(2));
+    await page.evaluate(() => window.chrisCut.seek(2));
     await page.fill(".chat textarea", "põe um dissolve aqui");
     await page.press(".chat textarea", "Enter");
     await page.waitForSelector(".msg.assistant b", { timeout: 20000 });
@@ -158,10 +158,10 @@ describe("chat in the editor", () => {
   it("screenshot by phrase finds the moment in the subtitles", async () => {
     // Edited in the editor, like the user would (an outside PUT would race with the page's own saves).
     await page.evaluate(async () => {
-      const p = structuredClone(window.chrisEditor.store.project);
+      const p = structuredClone(window.chrisCut.store.project);
       p.subtitles.items = [{ start: 1, end: 3, text: "A universidade transforma a nossa região" }];
-      window.chrisEditor.store.apply(p);
-      await window.chrisEditor.store.flush();
+      window.chrisCut.store.apply(p);
+      await window.chrisCut.store.flush();
     });
     agent.script.push([{ tools: [{ name: "screenshot", input: { phrase: "nossa regiao" } }, { name: "screenshot", input: { phrase: "não existe" } }] }, { text: "visto" }]);
     await post("/api/chat", { text: "confere a legenda" });
@@ -179,7 +179,7 @@ describe("chat in the editor", () => {
     await post("/api/chat", { text: "mostra o quadro 45" });
     await idle();
     const r = agent.results.at(-1)![0].result as { content: { type: string; text?: string }[] };
-    const fps = await page.evaluate(() => window.chrisEditor.store.project.format.fps);
+    const fps = await page.evaluate(() => window.chrisCut.store.project.format.fps);
     expect(Number(r.content.at(-1)!.text!.match(/Quadro em ([\d.]+) s/)![1])).toBeCloseTo(45 / fps, 3);
   });
 

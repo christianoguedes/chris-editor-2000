@@ -36,8 +36,8 @@ export default defineConfig({
     exclude: ["**/node_modules/**", "**/dist/**", ".claude/**"],
     // Never read or write the developer's own settings, key or recursos folder.
     env: {
-      CHRIS_EDITOR_SETTINGS: path.join(tmp, "user-settings", "settings.json"),
-      CHRIS_EDITOR_RECURSOS: path.join(tmp, "user-recursos"),
+      CHRISCUT_SETTINGS: path.join(tmp, "user-settings", "settings.json"),
+      CHRISCUT_RECURSOS: path.join(tmp, "user-recursos"),
       ANTHROPIC_API_KEY: "",
       HYPERFRAMES_NO_TELEMETRY: "1",
       ...(shell ? { HYPERFRAMES_BROWSER_PATH: shell } : {}),

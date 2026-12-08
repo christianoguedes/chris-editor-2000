@@ -22,7 +22,7 @@ let page: Page;
 let original: Project;
 const errors: string[] = [];
 
-const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisEditor.store.project)) as Promise<Project>;
+const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 const clip = async (id: string) => (await project()).clips.find((c) => c.id === id)!;
 async function box(selector: string) {
   for (let i = 0; i < 50; i++) {
@@ -47,8 +47,8 @@ async function shot(name: string, clip?: { x: number; y: number; width: number; 
 }
 async function reset(): Promise<void> {
   await page.evaluate((p) => {
-    window.chrisEditor.store.apply(p);
-    window.chrisEditor.store.select(null);
+    window.chrisCut.store.apply(p);
+    window.chrisCut.store.select(null);
   }, original);
 }
 const thumbRange = () =>
@@ -72,7 +72,7 @@ beforeAll(async () => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
   original = await project();
   await page.waitForTimeout(500);
 });
@@ -106,7 +106,7 @@ describe("dragging a dissolve onto the timeline", () => {
     await drag(chip, at);
     expect((await clip("c1")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
     expect((await clip("c1")).transitionOut).toBeUndefined();
-    expect(await page.evaluate(() => window.chrisEditor.state().selection)).toEqual({ kind: "transition", clipId: "c1", side: "in" });
+    expect(await page.evaluate(() => window.chrisCut.state().selection)).toEqual({ kind: "transition", clipId: "c1", side: "in" });
     await page.keyboard.press("Control+z");
     expect((await clip("c1")).transitionIn).toBeUndefined();
   });
@@ -159,7 +159,7 @@ describe("Ctrl+D on the selected clip", () => {
   });
 
   it("with nothing selected keeps the old behaviour (nearest edit point)", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(2));
+    await page.evaluate(() => window.chrisCut.seek(2));
     await page.keyboard.press("Control+d");
     expect((await clip("c2")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
     expect((await clip("c1")).transitionIn).toBeUndefined();
@@ -178,7 +178,7 @@ describe("zoom bar", () => {
     expect(zoomed.start).toBeCloseTo(0, 1);
     expect(zoomed.end).toBeLessThan(fit.end * 0.65);
     expect(zoomed.end).toBeGreaterThan(fit.end * 0.35);
-    expect(await page.evaluate(() => window.chrisEditor.store.project.editor?.zoom)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.chrisCut.store.project.editor?.zoom)).toBeGreaterThan(0);
     await shot("ui-zoom.png", await box(".timeline"));
 
     // Middle: scroll right, same length.
@@ -204,7 +204,7 @@ describe("zoom bar", () => {
     const back = await thumbRange();
     expect(back.start).toBeCloseTo(0, 2);
     expect(back.end).toBeCloseTo(fit.end, 1);
-    expect(await page.evaluate(() => window.chrisEditor.store.project.editor?.zoom)).toBeUndefined();
+    expect(await page.evaluate(() => window.chrisCut.store.project.editor?.zoom)).toBeUndefined();
   });
 });
 
@@ -231,7 +231,7 @@ describe("side panels", () => {
 
     // Remembered after a reload.
     await page.reload();
-    await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
     expect(await page.evaluate(() => [document.body.classList.contains("left-collapsed"), document.body.classList.contains("right-collapsed")])).toEqual([true, true]);
 
     await page.click("#leftCollapse");
@@ -245,10 +245,10 @@ describe("side panels", () => {
 
 describe("preview handles outside the frame", () => {
   it("show and work where the clip goes past the frame edge", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(1.2));
+    await page.evaluate(() => window.chrisCut.seek(1.2));
     await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
     await page.evaluate(() => {
-      const s = window.chrisEditor.store;
+      const s = window.chrisCut.store;
       const p = structuredClone(s.project);
       const c = p.clips.find((c) => c.id === "c3")!;
       c.transform.scale = 2;

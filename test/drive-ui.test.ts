@@ -47,7 +47,7 @@ beforeAll(async () => {
   await context.route("https://apis.google.com/**", (r) => r.fulfill({ contentType: "text/javascript", body: "" }));
   page = await context.newPage();
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
 });
 
 afterAll(async () => {
@@ -79,16 +79,16 @@ describe("Google Drive UI", () => {
     const dlg = page.locator("dialog.exportar");
     await dlg.locator('input[data-group="video"]').waitFor();
     await dlg.locator(".drive-tab").click();
-    await expect.poll(() => dlg.locator(".drive-folder-label").inputValue()).toBe("chris-editor");
+    await expect.poll(() => dlg.locator(".drive-folder-label").inputValue()).toBe("ChrisCut");
     expect(await dlg.locator(".ex-dest").isVisible()).toBe(false);
     await dlg.locator(".drive-choose").click();
     const browserDlg = page.locator("dialog.drive-browser");
-    await browserDlg.locator(".drive-crumbs").getByText("chris-editor").waitFor();
+    await browserDlg.locator(".drive-crumbs").getByText("ChrisCut").waitFor();
     page.once("dialog", (d) => void d.accept("Entregas"));
     await browserDlg.locator(".drive-new").click();
-    await expect.poll(() => browserDlg.locator(".drive-crumbs").textContent()).toBe("chris-editor›Entregas");
+    await expect.poll(() => browserDlg.locator(".drive-crumbs").textContent()).toBe("ChrisCut›Entregas");
     await browserDlg.locator(".fs-foot .btn.primary").click();
-    await expect.poll(() => dlg.locator(".drive-folder-label").inputValue()).toBe("chris-editor › Entregas");
+    await expect.poll(() => dlg.locator(".drive-folder-label").inputValue()).toBe("ChrisCut › Entregas");
     await dlg.locator(".ex-folder").fill("Para o cliente");
     await dlg.locator("footer .btn.primary").click();
     await dlg.locator(".drive-result").waitFor({ timeout: 60_000 });
@@ -133,7 +133,7 @@ describe("Google Drive UI", () => {
     const dest = dlg.locator(".drive-dest");
     await expect.poll(() => dest.inputValue()).toBe(path.join(dir, "importados", "Para o cliente"));
     await Promise.all([page.waitForEvent("load", { timeout: 60_000 }), dlg.locator(".drive-go").click()]);
-    await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
     const snap = (await (await fetch(`${srv.url}/api/project`)).json()) as { file: string };
     expect(snap.file).toBe(path.join(dir, "importados", "Para o cliente", "Exemplo.chris"));
   });

@@ -21,9 +21,9 @@ mkdir -p "$out"
 
 for name in ffmpeg ffprobe; do
   echo "Baixando $name ($base/$name.zip)"
-  curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -A "chris-editor-2000-build" -o "$tmp/$name.zip" "$base/$name.zip"
+  curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -A "chriscut-build" -o "$tmp/$name.zip" "$base/$name.zip"
   # Checksum published next to each download.
-  if curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -A "chris-editor-2000-build" -o "$tmp/$name.zip.sha256" "$base/$name.zip.sha256"; then
+  if curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -A "chriscut-build" -o "$tmp/$name.zip.sha256" "$base/$name.zip.sha256"; then
     want="$(grep -o -E '[0-9a-fA-F]{64}' "$tmp/$name.zip.sha256" | head -n 1 | tr 'A-F' 'a-f')"
     got="$(shasum -a 256 "$tmp/$name.zip" 2>/dev/null || sha256sum "$tmp/$name.zip")"
     got="${got%% *}"

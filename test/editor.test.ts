@@ -23,11 +23,11 @@ let file: string;
 const errors: string[] = [];
 
 /** Project as the UI currently holds it. */
-const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisEditor.store.project)) as Promise<Project>;
+const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 const clip = async (id: string) => (await project()).clips.find((c) => c.id === id)!;
 /** Waits for the autosave and returns the project file from disk. */
 async function saved(): Promise<Project> {
-  await page.waitForFunction(() => window.chrisEditor.state().saveState === "saved", null, { timeout: 5000 });
+  await page.waitForFunction(() => window.chrisCut.state().saveState === "saved", null, { timeout: 5000 });
   return JSON.parse(await readFile(file, "utf8"));
 }
 /** Bounding box of the first match; retries because the timeline may re-render (save echo) between frames. */
@@ -45,8 +45,8 @@ let original: Project;
 /** Puts the project back as the sample made it, so each test starts from the same state. */
 async function reset(): Promise<void> {
   await page.evaluate((p) => {
-    window.chrisEditor.store.apply(p);
-    window.chrisEditor.store.select(null);
+    window.chrisCut.store.apply(p);
+    window.chrisCut.store.select(null);
   }, original);
 }
 async function drag(from: { x: number; y: number }, to: { x: number; y: number }, opts: { alt?: boolean } = {}) {
@@ -77,7 +77,7 @@ beforeAll(async () => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("dialog", (d) => void d.accept());
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
   original = await project();
   await page.waitForTimeout(500); // let panels settle (fonts, library) before measuring boxes
 });
@@ -149,10 +149,10 @@ describe("timeline editing", () => {
   });
 
   it("splits at the playhead with Ctrl+K and deletes with Delete", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(1));
+    await page.evaluate(() => window.chrisCut.seek(1));
     await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
-    await page.waitForFunction(() => (window.chrisEditor.state().selection as { id?: string })?.id === "c1");
-    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(1, 3);
+    await page.waitForFunction(() => (window.chrisCut.state().selection as { id?: string })?.id === "c1");
+    expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(1, 3);
     await page.keyboard.press("Control+k");
     const p = await project();
     const pieces = p.clips.filter((c) => c.asset === "bruto" && c.track === "v1");
@@ -189,7 +189,7 @@ describe("preview handles and inspector", () => {
     // b-roll centered at (540, 500) in frame px.
     const at = { x: v.x + 540 * k, y: v.y + 500 * k };
     await drag(at, { x: at.x + 50, y: at.y + 80 }, { alt: true });
-    const sel = await page.evaluate(() => window.chrisEditor.state().selection);
+    const sel = await page.evaluate(() => window.chrisCut.state().selection);
     expect(sel).toEqual({ kind: "clip", id: "c3" });
     const t = (await clip("c3")).transform;
     expect(t.x).toBeCloseTo(540 + 50 / k, -1);
@@ -223,7 +223,7 @@ describe("preview handles and inspector", () => {
   });
 
   it("chroma key presets, RGB color and eyedropper", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(1.6));
+    await page.evaluate(() => window.chrisCut.seek(1.6));
     await page.click('[data-clip="t1"]');
     await page.locator(".swatch", { hasText: "Azul" }).click();
     expect((await clip("t1")).chromaKey).toMatchObject({ enabled: true, color: "blue" });
@@ -255,7 +255,7 @@ describe("preview handles and inspector", () => {
 
 describe("subtitles", () => {
   it("edits the text in place with a double click on the preview", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(0.5));
+    await page.evaluate(() => window.chrisCut.seek(0.5));
     const s = await box(".subtitle");
     await page.mouse.dblclick(s.x + s.width / 2, s.y + s.height / 2);
     const ta = page.locator(".inline-edit");
@@ -266,7 +266,7 @@ describe("subtitles", () => {
   });
 
   it("drags subtitles on the preview to move them all", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(0.5));
+    await page.evaluate(() => window.chrisCut.seek(0.5));
     const before = (await project()).subtitles.style.y;
     const s = await box(".subtitle");
     await drag({ x: s.x + s.width / 2, y: s.y + s.height / 2 }, { x: s.x + s.width / 2, y: s.y + s.height / 2 - 100 }, { alt: true });
@@ -306,7 +306,7 @@ describe("media library", () => {
       lib.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
       lib.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
     }, [...png]);
-    await page.waitForFunction(() => window.chrisEditor.store.project.assets.some((a) => a.id === "selo"), null, { timeout: 10000 });
+    await page.waitForFunction(() => window.chrisCut.store.project.assets.some((a) => a.id === "selo"), null, { timeout: 10000 });
     expect(existsSync(path.join(dir, "media", "selo.png"))).toBe(true);
 
     // Drag it from the library to the empty "new track" row at ~1 s.
@@ -326,7 +326,7 @@ describe("media library", () => {
 
 describe("phase 4: transitions, keyframes, shortcuts", () => {
   it("Ctrl+D puts a cross dissolve on the cut; its edge drags the duration; Delete removes it", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(2));
+    await page.evaluate(() => window.chrisCut.seek(2));
     await page.keyboard.press("Control+d");
     let c2 = await clip("c2");
     expect(c2.transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
@@ -338,17 +338,17 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     c2 = await clip("c2");
     expect(c2.transitionIn!.duration).toBeCloseTo(1.5, 1);
     await page.click('[data-trans="c2:in"]', { position: { x: 20, y: 5 } });
-    expect((await page.evaluate(() => window.chrisEditor.state())).selection).toMatchObject({ kind: "transition", clipId: "c2", side: "in" });
+    expect((await page.evaluate(() => window.chrisCut.state())).selection).toMatchObject({ kind: "transition", clipId: "c2", side: "in" });
     await page.keyboard.press("Delete");
     expect((await clip("c2")).transitionIn).toBeUndefined();
   });
 
   it("keyframes: ⏱ then a change at another time makes an animation; ◆ shows on the timeline; ] jumps", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(1));
+    await page.evaluate(() => window.chrisCut.seek(1));
     await page.click('[data-clip="c3"]', { position: { x: 30, y: 10 } });
     await page.locator('.insp [data-prop="x"] .kf.watch').click();
     expect((await clip("c3")).keyframes?.x).toHaveLength(1);
-    await page.evaluate(() => window.chrisEditor.seek(2));
+    await page.evaluate(() => window.chrisCut.seek(2));
     const x = page.locator('.insp [data-prop="x"] input');
     await x.fill("700");
     await x.press("Enter");
@@ -359,21 +359,21 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     ]);
     await expect.poll(() => page.locator(".tl-kf").count()).toBe(2);
     // Halfway between the keyframes the inspector shows the interpolated value.
-    await page.evaluate(() => window.chrisEditor.seek(1.5));
+    await page.evaluate(() => window.chrisCut.seek(1.5));
     await expect.poll(() => page.locator('.insp [data-prop="x"] input').inputValue()).toBe("620");
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
     await page.keyboard.press("BracketRight");
-    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(2, 3);
+    expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(2, 3);
     await page.keyboard.press("BracketLeft");
-    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(1, 3);
+    expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(1, 3);
   });
 
   it("shortcuts: ↓ next edit point, I/O marks, razor tool, Alt+drag duplicates, ? opens the list", async () => {
-    await page.evaluate(() => window.chrisEditor.seek(0.2));
+    await page.evaluate(() => window.chrisCut.seek(0.2));
     await page.keyboard.press("ArrowDown");
-    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(1, 3);
+    expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(1, 3);
     await page.keyboard.press("i");
-    await page.evaluate(() => window.chrisEditor.seek(3));
+    await page.evaluate(() => window.chrisCut.seek(3));
     await page.keyboard.press("o");
     await expect.poll(() => page.locator(".tl-marks").count()).toBe(1);
     await page.keyboard.press("Control+Shift+x");

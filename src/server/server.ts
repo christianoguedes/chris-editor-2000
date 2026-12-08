@@ -98,7 +98,7 @@ export interface ServerOptions {
   captureWindow?: () => Promise<Buffer>;
   /** Chrome used by HyperFrames renders (default: HYPERFRAMES_BROWSER_PATH, else HyperFrames downloads one). */
   hyperframesBrowser?: string;
-  /** Folder of reusable media (default: Documents/chris-editor/Recursos). */
+  /** Folder of reusable media (default: Documents/ChrisCut/Recursos). */
   recursosDir?: string;
   /** Replaces fetch for the music catalogs (tests). */
   catalogFetch?: typeof netFetch;
@@ -376,7 +376,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     app.get("/", (_req, res) => {
       res
         .type("text/plain")
-        .send(`chris-editor-2000 — servidor local\nprojeto: ${lp.file}\n\nA interface não foi compilada: rode "npm run build".\n`);
+        .send(`ChrisCut — servidor local\nprojeto: ${lp.file}\n\nA interface não foi compilada: rode "npm run build".\n`);
     });
   }
   // Fonts that come with the editor (Work Sans of the UFCAT subtitles), for the preview.
@@ -1233,7 +1233,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
   const url = `http://${host}:${actualPort}`;
-  if (opts.log !== false) console.log(`chris-editor servindo ${lp.file}\n→ ${url}`);
+  if (opts.log !== false) console.log(`ChrisCut servindo ${lp.file}\n→ ${url}`);
 
   return {
     url,

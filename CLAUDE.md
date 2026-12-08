@@ -1,4 +1,4 @@
-# chris-editor-2000 — notas para agentes
+# ChrisCut — notas para agentes
 
 - Motor de edição: o arquivo do projeto, `<nome>.chris` (JSON, mesmo schema; `project.json` antigo continua abrindo e mantém o nome), é a fonte da verdade. Nunca assuma o nome do arquivo: use `lp.file`/`lp.dir` e os helpers de `src/core/project-io.ts` (`isProjectFile`, `findProjectFile`, `projectFileName`). Manual do formato: `docs/FORMATO-DO-PROJETO.md`. Arquitetura e fases: `docs/ARQUITETURA.md`.
 - Usuário final no **Windows** e no **Mac Apple Silicon** (app `.dmg` com ffmpeg embutido; no desenvolvimento, ffmpeg do Homebrew `ffmpeg-full` ou `npm run ffmpeg:mac`): sempre usar `path` do Node, nunca concatenar caminhos com `/`. Caminhos não vão dentro do grafo de filtros: o ffmpeg roda com `cwd` na pasta temporária do render.

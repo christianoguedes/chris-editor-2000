@@ -224,7 +224,7 @@ export class TranscriptionScreen {
   // ------------------------------------------------------------ data
 
   private storageKey(): string {
-    return `chrisEditor.transcricao:${this.store.snapshot?.file ?? ""}:${this.assetId}`;
+    return `chrisCut.transcricao:${this.store.snapshot?.file ?? ""}:${this.assetId}`;
   }
 
   private loadChoices(): Choices {

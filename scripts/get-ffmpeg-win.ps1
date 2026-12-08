@@ -9,7 +9,7 @@ if ((Test-Path (Join-Path $out "ffmpeg.exe")) -and (Test-Path (Join-Path $out "f
   Write-Host "ffmpeg já está em $out"
   exit 0
 }
-$headers = @{ "User-Agent" = "chris-editor-2000-build" }
+$headers = @{ "User-Agent" = "chriscut-build" }
 if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
 $rel = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"
 # Release branch builds (e.g. ffmpeg-n7.1-latest-win64-gpl-7.1.zip), newest first.

@@ -16,7 +16,7 @@
  *   GET  /api/drive/picker/:session/config | POST /api/drive/picker/:session {docs}   (used by the picker page)
  *
  * Scope drive.file: the app sees only files it created and files the user
- * picked in the Google Picker. Exports go by default to a "chris-editor"
+ * picked in the Google Picker. Exports go by default to a "ChrisCut"
  * folder it creates in Meu Drive; another folder is chosen with the Picker
  * (the app may create files inside a picked folder). A folder uploaded by
  * hand through the Drive website may not show its files to the app even when
@@ -31,6 +31,7 @@
  * refreshes the access token once. Google Docs/Sheets/Slides files cannot be
  * downloaded as they are: imports skip them with a warning.
  */
+import { appDocumentsDir } from "./app-dirs.js";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
@@ -62,7 +63,7 @@ export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 export const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 /** The app's own folder in Meu Drive (default destination of exports). */
-export const APP_FOLDER = "chris-editor";
+export const APP_FOLDER = "ChrisCut";
 const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
 const ITEM_FIELDS = "id,name,mimeType,size,modifiedTime,shortcutDetails(targetId,targetMimeType)";
 
@@ -133,9 +134,9 @@ export function uniqueLocalDir(parent: string, name: string): string {
   }
 }
 
-/** Default parent of imported projects: Documents/chris-editor/Google Drive. */
+/** Default parent of imported projects: Documents/ChrisCut/Google Drive. */
 export function defaultImportDir(): string {
-  return path.join(os.homedir(), "Documents", "chris-editor", "Google Drive");
+  return path.join(appDocumentsDir(), "Google Drive");
 }
 
 const q = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
@@ -265,7 +266,7 @@ export class DriveClient {
   }
 
   /**
-   * The "chris-editor" folder in Meu Drive, where exports go by default
+   * The "ChrisCut" folder in Meu Drive, where exports go by default
    * (created the first time). With drive.file only folders the app created
    * are found, so a folder of the same name made by hand is not reused.
    */
@@ -279,7 +280,7 @@ export class DriveClient {
     return this.appRootId;
   }
 
-  /** The Drive folder id a reference stands for ("app" = the chris-editor folder). */
+  /** The Drive folder id a reference stands for ("app" = the ChrisCut folder). */
   async resolveFolder(ref: string, signal?: AbortSignal): Promise<string> {
     const r = ref.trim();
     if (!r || r === "app") return this.appRoot(signal);
@@ -305,7 +306,7 @@ export class DriveClient {
     return { folder: folder || "app", path: crumbs, items, nextPageToken: r.nextPageToken, writable: true };
   }
 
-  /** Path down to `id`, from the chris-editor folder, Meu Drive, or the highest folder the app can see. */
+  /** Path down to `id`, from the ChrisCut folder, Meu Drive, or the highest folder the app can see. */
   async breadcrumb(id: string): Promise<DriveListing["path"]> {
     const appRoot = this.appRootId;
     const root = await this.myDriveRoot().catch(() => "");
@@ -650,7 +651,7 @@ async function findProjectFile(dir: string): Promise<string | null> {
 export interface ImportRequest {
   /** Drive folder holding the project (the whole tree is downloaded). */
   folderId?: string;
-  /** Local folder to create (must not exist or be empty); default Documents/chris-editor/Google Drive/<name>. */
+  /** Local folder to create (must not exist or be empty); default Documents/ChrisCut/Google Drive/<name>. */
   dest?: string;
   /** Relative path of the project file to open (when the folder has several). */
   project?: string;
@@ -725,12 +726,12 @@ export async function importFromDrive(
 
 /** Where an export to Drive is written before the upload. */
 export function driveStagingDir(): string {
-  return path.join(os.tmpdir(), "chris-editor-drive", randomUUID());
+  return path.join(os.tmpdir(), "chriscut-drive", randomUUID());
 }
 
 /**
  * Uploads a finished export (the .zip when there is one, otherwise the folder)
- * into the Drive folder `folderRef` ("app" = the chris-editor folder), then
+ * into the Drive folder `folderRef` ("app" = the ChrisCut folder), then
  * deletes the local staging folder.
  */
 export async function exportToDrive(
@@ -867,7 +868,7 @@ export interface DriveTuning {
   chunkSize?: number;
   retries?: number;
   backoffMs?: number;
-  /** Parent folder of imported projects (default Documents/chris-editor/Google Drive). */
+  /** Parent folder of imported projects (default Documents/ChrisCut/Google Drive). */
   importDir?: string;
   /** Build-time OAuth client files (tests: []). */
   buildConfigFiles?: string[];

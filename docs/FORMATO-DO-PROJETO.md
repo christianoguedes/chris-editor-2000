@@ -2,7 +2,7 @@
 
 Este é o manual do arquivo que descreve uma edição: `<nome>.chris`, por exemplo `Meu vídeo.chris`. O conteúdo é **JSON** (UTF-8) e o `.chris` é só a extensão: qualquer editor de texto ou biblioteca de JSON lê e grava o arquivo. Projetos antigos usam um `project.json` com exatamente o mesmo formato; eles continuam abrindo (no app, na CLI e no servidor) e são salvos com o mesmo nome. Tudo o que é derivado do projeto (`media/`, `.chris-cache/`, `memoria.md`, `fonts/`, `out/`) fica na pasta do arquivo, seja qual for o nome dele.
 
-Para validar no editor de código, associe `*.chris` a JSON e ao schema (no VS Code: `"files.associations": {"*.chris": "json"}` e `"json.schemas": [{"fileMatch": ["*.chris"], "url": "<repositório>/schema/project.schema.json"}]`). Ele foi escrito para ser seguido tanto por pessoas quanto por **agentes de IA**. O esquema formal está em [`schema/project.schema.json`](../schema/project.schema.json) (gerado com `chris-editor schema`).
+Para validar no editor de código, associe `*.chris` a JSON e ao schema (no VS Code: `"files.associations": {"*.chris": "json"}` e `"json.schemas": [{"fileMatch": ["*.chris"], "url": "<repositório>/schema/project.schema.json"}]`). Ele foi escrito para ser seguido tanto por pessoas quanto por **agentes de IA**. O esquema formal está em [`schema/project.schema.json`](../schema/project.schema.json) (gerado com `chriscut schema`).
 
 ## Regras gerais
 
@@ -10,7 +10,7 @@ Para validar no editor de código, associe `*.chris` a JSON e ao schema (no VS C
 - **Posições em pixels do quadro final**: 1080×1920 no 9:16, 1920×1080 no 16:9. Vale para qualquer resolução de origem ou de proxy.
 - **Caminhos** de arquivos são relativos à pasta do arquivo do projeto, ou absolutos. Use `/` mesmo no Windows; `\` também funciona.
 - **Ids** usam letras, números, `_`, `-` e `.`, e precisam ser únicos dentro da sua lista.
-- Os campos omitidos recebem valores padrão. Rode `chris-editor validate` para conferir: os erros vêm com o caminho exato, por exemplo `clips.2.out: "out" must be greater than "in"`.
+- Os campos omitidos recebem valores padrão. Rode `chriscut validate` para conferir: os erros vêm com o caminho exato, por exemplo `clips.2.out: "out" must be greater than "in"`.
 
 ## Estrutura
 
@@ -170,7 +170,7 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
 
 ```jsonc
 {
-  "source": "media/legenda.srt",   // informativo; importe com `chris-editor srt`
+  "source": "media/legenda.srt",   // informativo; importe com `chriscut srt`
   "hidden": false,
   "style": {
     "fontFamily": "Inter", "fontSize": 64, "bold": true, "italic": false,
@@ -250,10 +250,10 @@ Gere com `npm run example` e veja `examples/sample/Exemplo.chris`. Ele usa dois 
 
 ## Para agentes de IA
 
-1. Crie o projeto com `chris-editor init`, depois `import` os arquivos e `srt` a legenda. Ou escreva o JSON direto, seguindo este manual.
-2. Rode `chris-editor validate projeto.chris --json` e corrija os erros pelos caminhos indicados.
-3. Para conferir visualmente: `chris-editor snapshot projeto.chris 2.5 -o quadro.png --draft` gera a imagem do quadro em 2,5 s (rápido, a partir dos proxies). `chris-editor render projeto.chris --draft --from 10 --to 15` renderiza só um trecho.
-4. Com o servidor rodando (`chris-editor serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
+1. Crie o projeto com `chriscut init`, depois `import` os arquivos e `srt` a legenda. Ou escreva o JSON direto, seguindo este manual.
+2. Rode `chriscut validate projeto.chris --json` e corrija os erros pelos caminhos indicados.
+3. Para conferir visualmente: `chriscut snapshot projeto.chris 2.5 -o quadro.png --draft` gera a imagem do quadro em 2,5 s (rápido, a partir dos proxies). `chriscut render projeto.chris --draft --from 10 --to 15` renderiza só um trecho.
+4. Com o servidor rodando (`chriscut serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
 5. Para adicionar mídia com o servidor rodando: `POST /api/assets` com `{"paths": ["D:\\brutos\\a.mp4", ...]}` registra os arquivos (o id vem do nome do arquivo; um arquivo já importado não é duplicado) e já começa a gerar os proxies.
 6. Dentro do editor há um **chat com o Claude Code** rodando no computador da pessoa, com este manual e as ferramentas do editor (ler e alterar o projeto com JSON Patch, screenshot por tempo/frase/cursor, importar mídia, colocar animações HyperFrames na timeline, renderizar, buscar e colocar música de fundo, usar transições/logos/vinhetas da pasta de Recursos), além das ferramentas normais do Claude Code (terminal, arquivos, internet). Cada mensagem leva o tempo exato do cursor e o que está na tela.
 7. **Editar o arquivo basta.** Com o editor aberto, qualquer mudança gravada no arquivo do projeto (inclusive assets novos, que o servidor lê e para os quais gera proxies) aparece na hora na tela, e pode ser desfeita com Ctrl+Z. Para mostrar algo à pessoa, mude `editor.playhead` e `editor.selection`. Um asset com caminho errado deixa só os clipes dele de fora (com aviso); um arquivo inválido mantém a última versão válida na tela, com a mensagem de erro, até ser corrigido. Prefira gravar o arquivo de uma vez (ou temporário + renomear).

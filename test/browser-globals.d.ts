@@ -1,6 +1,6 @@
 // Shape of the automation hook exposed by the UI (web/src/main.ts), for page.evaluate() in tests.
 interface Window {
-  chrisEditor: {
+  chrisCut: {
     engine: {
       seek(t: number): void;
       play(): void;

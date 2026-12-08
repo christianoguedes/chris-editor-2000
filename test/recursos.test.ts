@@ -188,7 +188,7 @@ describe("recursos and músicas in the editor", () => {
   let rec: string;
   let pdir: string;
   const errors: string[] = [];
-  const project = () => page.evaluate(() => structuredClone(window.chrisEditor.store.project)) as Promise<Project>;
+  const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 
   beforeAll(async () => {
     if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
@@ -202,9 +202,9 @@ describe("recursos and músicas in the editor", () => {
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("dialog", (d) => void d.accept());
-    await page.addInitScript(() => localStorage.setItem("chrisEditor.chatOpen", "0"));
+    await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
   });
 
   afterAll(async () => {
@@ -232,7 +232,7 @@ describe("recursos and músicas in the editor", () => {
     await page.click(".mus-player .hb");
 
     await page.locator(".mus-row", { hasText: "Corporate Rise" }).locator("text=Baixar e usar").click();
-    await page.waitForFunction(() => window.chrisEditor.store.project.tracks.some((t) => t.name === "Música"), null, { timeout: 20000 });
+    await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((t) => t.name === "Música"), null, { timeout: 20000 });
     expect(existsSync(path.join(rec, "Músicas", "Corporate Rise - Kevin MacLeod.mp3"))).toBe(true);
     const p = await project();
     const asset = p.assets.find((a) => a.name?.startsWith("Corporate Rise"))!;
@@ -255,18 +255,18 @@ describe("recursos and músicas in the editor", () => {
     await (await fetch(srv.url + "/api/recursos/add", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ category: "transicoes", paths: [path.join(pdir, "media", "transicao_verde.mp4")] }) })).json();
     await page.click('#leftTabs button[data-tab="recursos"]');
     await page.waitForSelector('.rec-item:has-text("transicao_verde")');
-    await page.evaluate(() => window.chrisEditor.seek(1.9));
+    await page.evaluate(() => window.chrisCut.seek(1.9));
     await page.locator(".rec-item", { hasText: "transicao_verde" }).locator("text=Usar").click();
-    await page.waitForFunction(() => window.chrisEditor.store.project.tracks.some((t) => t.name === "Transições"), null, { timeout: 20000 });
+    await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((t) => t.name === "Transições"), null, { timeout: 20000 });
     await page.locator(".rec-item", { hasText: "logo-ufcat" }).locator("text=Usar").click();
-    await page.waitForFunction(() => window.chrisEditor.store.project.tracks.some((t) => t.name === "Logos"), null, { timeout: 20000 });
+    await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((t) => t.name === "Logos"), null, { timeout: 20000 });
     const p = await project();
     const trans = p.clips.find((c) => c.track === p.tracks.find((t) => t.name === "Transições")!.id)!;
     expect(trans.start).toBeCloseTo(1.5, 2); // 1 s clip centered on the cut at 2 s
     expect(trans.chromaKey?.color).toBe("green");
     const logo = p.clips.find((c) => c.track === p.tracks.find((t) => t.name === "Logos")!.id)!;
     expect(logo).toMatchObject({ start: 0, transform: { fit: "none" } });
-    expect((await page.evaluate(() => window.chrisEditor.state())).time).toBeCloseTo(1.9, 3);
+    expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(1.9, 3);
   });
 
   it("the chat can search and use music", async () => {

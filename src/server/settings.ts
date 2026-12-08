@@ -2,8 +2,8 @@
  * User settings (not part of any project): the Claude API key, the default
  * model and effort of the chat, the recursos folder and the preview quality.
  *
- * Stored in a JSON file per user (Windows: %APPDATA%\chris-editor\settings.json;
- * elsewhere ~/.config/chris-editor/settings.json; or CHRIS_EDITOR_SETTINGS).
+ * Stored in a JSON file per user (Windows: %APPDATA%\ChrisCut\settings.json;
+ * elsewhere ~/.config/ChrisCut/settings.json; or CHRISCUT_SETTINGS).
  * The API key goes through a SecretStore: the desktop app encrypts it with the
  * operating system (Electron safeStorage / Windows DPAPI); without one it is
  * kept in a separate file readable only by the user.
@@ -18,8 +18,8 @@
  * in a third SecretStore ("google-drive").
  */
 import { existsSync } from "node:fs";
+import { appConfigDir } from "./app-dirs.js";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -35,7 +35,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const satisfies rea
 export const SettingsSchema = z.object({
   model: z.string().min(1).default("claude-opus-5-5"),
   effort: z.enum(EFFORTS).default("medium"),
-  /** Folder of reusable media; unset = Documents/chris-editor/Recursos. */
+  /** Folder of reusable media; unset = Documents/ChrisCut/Recursos. */
   recursosDir: z.string().optional(),
   /** Short side of new preview proxies. */
   proxySize: z.union([z.literal(480), z.literal(720), z.literal(1080)]).default(720),
@@ -76,15 +76,17 @@ export function keySummary(k: ElevenLabsKey): ElevenLabsKeySummary {
   return { id: k.id, hint: `…${k.key.slice(-4)}`, label: k.label, lastError: k.lastError, lastUsedAt: k.lastUsedAt };
 }
 
+/** Settings file chosen by the environment (CHRISCUT_SETTINGS; CHRIS_EDITOR_SETTINGS from before the rename). */
+const envSettings = (): string | undefined => process.env.CHRISCUT_SETTINGS || process.env.CHRIS_EDITOR_SETTINGS || undefined;
+
 export function defaultSettingsDir(): string {
-  if (process.env.CHRIS_EDITOR_SETTINGS) return path.dirname(path.resolve(process.env.CHRIS_EDITOR_SETTINGS));
-  if (process.platform === "win32") return path.join(process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"), "chris-editor");
-  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Application Support", "chris-editor");
-  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"), "chris-editor");
+  const env = envSettings();
+  return env ? path.dirname(path.resolve(env)) : appConfigDir();
 }
 
 export function defaultSettingsFile(): string {
-  return process.env.CHRIS_EDITOR_SETTINGS ? path.resolve(process.env.CHRIS_EDITOR_SETTINGS) : path.join(defaultSettingsDir(), "settings.json");
+  const env = envSettings();
+  return env ? path.resolve(env) : path.join(defaultSettingsDir(), "settings.json");
 }
 
 /** Plain file next to the settings, readable only by the user (no OS keychain). */

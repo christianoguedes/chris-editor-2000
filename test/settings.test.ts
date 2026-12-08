@@ -50,9 +50,9 @@ beforeAll(async () => {
   page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => void d.accept());
-  await page.addInitScript(() => localStorage.setItem("chrisEditor.chatOpen", "0"));
+  await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
 });
 
 afterAll(async () => {

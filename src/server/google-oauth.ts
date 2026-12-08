@@ -267,12 +267,12 @@ export class GoogleAuth extends EventEmitter {
     };
     const u = new URL(url, "http://127.0.0.1");
     const p = this.pending;
-    if (u.pathname !== "/callback" || !p) return send(404, "Página não encontrada", "Volte ao chris-editor-2000.");
-    if (u.searchParams.get("state") !== p.state) return send(400, "Pedido inválido", "Este link de login não é o que o chris-editor-2000 abriu. Tente conectar de novo.");
+    if (u.pathname !== "/callback" || !p) return send(404, "Página não encontrada", "Volte ao ChrisCut.");
+    if (u.searchParams.get("state") !== p.state) return send(400, "Pedido inválido", "Este link de login não é o que o ChrisCut abriu. Tente conectar de novo.");
     const err = u.searchParams.get("error");
     if (err) {
       this.lastError = err === "access_denied" ? "Você não autorizou o acesso ao Google Drive." : `O Google recusou o login (${err}).`;
-      send(200, "Login cancelado", "O chris-editor-2000 não recebeu acesso ao Google Drive. Pode fechar esta aba.");
+      send(200, "Login cancelado", "O ChrisCut não recebeu acesso ao Google Drive. Pode fechar esta aba.");
       this.cancel();
       return;
     }
@@ -281,7 +281,7 @@ export class GoogleAuth extends EventEmitter {
     try {
       await this.exchange(p, code);
       this.lastError = undefined;
-      send(200, "Pronto!", "O chris-editor-2000 está conectado ao seu Google Drive. Pode fechar esta aba e voltar ao app.");
+      send(200, "Pronto!", "O ChrisCut está conectado ao seu Google Drive. Pode fechar esta aba e voltar ao app.");
     } catch (e) {
       this.lastError = (e as Error).message;
       send(500, "Não deu certo", `${(e as Error).message} Volte ao app e tente de novo.`);
