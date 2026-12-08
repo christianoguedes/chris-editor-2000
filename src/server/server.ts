@@ -572,7 +572,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const root = `${letter}:\\`;
         if (existsSync(root)) out.push({ label: `${letter}:`, path: root });
       }
-    } else out.push({ label: "/", path: "/" });
+    } else {
+      // macOS: external drives and memory cards are mounted under /Volumes.
+      if (process.platform === "darwin" && existsSync("/Volumes")) out.push({ label: "Volumes", path: "/Volumes" });
+      out.push({ label: "/", path: "/" });
+    }
     return out;
   }
 

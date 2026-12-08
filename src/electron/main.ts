@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { HOMEBREW_BIN } from "../core/ffmpeg.js";
 import { newProject, saveProject } from "../core/project-io.js";
 import { startServer, type RunningServer } from "../server/server.js";
 import { defaultSettingsDir, fileSecretStore, UserSettings, type SecretStore } from "../server/settings.js";
@@ -33,6 +34,14 @@ const MAX_RECENT = 10;
     process.env.CHRIS_FFMPEG = path.join(dir, `ffmpeg${exe}`);
     process.env.CHRIS_FFPROBE = path.join(dir, `ffprobe${exe}`);
   }
+}
+
+// macOS: an app opened from the Finder or the Dock gets a minimal PATH
+// (/usr/bin:/bin…), without Homebrew. Claude Code and HyperFrames need git,
+// node and ffmpeg from there, as in a terminal.
+if (process.platform === "darwin") {
+  const parts = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  process.env.PATH = [...HOMEBREW_BIN.filter((d) => !parts.includes(d)), ...parts].join(path.delimiter);
 }
 
 // The preview needs WebGL2. Without a usable GPU (virtual machines, old
@@ -292,9 +301,30 @@ function buildMenu(): void {
       ],
     },
   ];
-  // Copy/paste in text fields on macOS needs an Edit menu; on Windows it would
-  // steal Ctrl+Z/Ctrl+C/Ctrl+V from the timeline, so it is left out.
-  if (process.platform === "darwin") template.splice(1, 0, { role: "editMenu", label: "Editar" });
+  if (process.platform === "darwin") {
+    // Copy/paste in text fields on macOS needs an Edit menu; on Windows it would
+    // steal Ctrl+Z/Ctrl+C/Ctrl+V from the timeline, so it is left out.
+    template.splice(1, 0, { role: "editMenu", label: "Editar" });
+    // The first menu on macOS is the app's: Configurações and Sair live there.
+    const file = template[0].submenu as MenuItemConstructorOptions[];
+    file.splice(file.length - 4, 4);
+    template.unshift({
+      label: app.name,
+      submenu: [
+        { role: "about", label: "Sobre o chris-editor-2000" },
+        { type: "separator" },
+        { label: "Configurações…", accelerator: "Cmd+,", enabled: inProject, click: () => send("settings") },
+        { type: "separator" },
+        { role: "services", label: "Serviços" },
+        { type: "separator" },
+        { role: "hide", label: "Ocultar" },
+        { role: "hideOthers", label: "Ocultar os outros" },
+        { role: "unhide", label: "Mostrar todos" },
+        { type: "separator" },
+        { role: "quit", label: "Sair" },
+      ],
+    });
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
@@ -323,6 +353,15 @@ function registerIpc(): void {
 
 // ------------------------------------------------------------------ start
 
+/** macOS: project.json opened from the Finder or dropped on the Dock icon. */
+let pendingOpen: string | null = null;
+app.on("open-file", (e, file) => {
+  e.preventDefault();
+  if (!file.toLowerCase().endsWith(".json")) return;
+  if (app.isReady() && win) void openProject(file);
+  else pendingOpen = file;
+});
+
 const projectArg = (argv: string[]) => argv.slice(app.isPackaged ? 1 : 2).find((a) => a.toLowerCase().endsWith(".json") && existsSync(a));
 
 if (!app.requestSingleInstanceLock()) {
@@ -343,11 +382,14 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     win = createWindow();
     win.on("closed", () => (win = null));
-    const f = projectArg(process.argv);
+    const f = pendingOpen ?? projectArg(process.argv);
+    pendingOpen = null;
     if (f) await openProject(f);
     else await showStart();
   });
 
+
+  // Closing the window quits, on macOS too: the project's server lives with it.
   app.on("window-all-closed", () => {
     void server?.close();
     app.quit();

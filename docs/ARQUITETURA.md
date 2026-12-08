@@ -171,8 +171,8 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - **Forma de onda:** `GET /api/waveform/:assetId` devolve picos (0–255, raiz quadrada, 50 por segundo, base64), calculados uma vez por arquivo e guardados em `.chris-cache/waveforms`. A timeline desenha um `<canvas>` por clipe, escalado pelo volume.
 
 ### Configurações do usuário
-- `src/server/settings.ts`: `settings.json` em `%APPDATA%\chris-editor` (Linux/mac: `~/.config/chris-editor`; `CHRIS_EDITOR_SETTINGS` muda o caminho; os testes usam `test/.tmp`). Modelo, esforço, pasta de recursos e tamanho do proxy.
-- A chave da API fica num `SecretStore` separado: no app, `safeStorage` do Electron (DPAPI no Windows) em `anthropic-key.enc`; fora dele, um arquivo `anthropic-key` com permissão 0600. `GET /api/settings` nunca devolve a chave, só os 4 últimos caracteres.
+- `src/server/settings.ts`: `settings.json` em `%APPDATA%\chris-editor` (mac: `~/Library/Application Support/chris-editor`; Linux: `~/.config/chris-editor`; `CHRIS_EDITOR_SETTINGS` muda o caminho; os testes usam `test/.tmp`). Modelo, esforço, pasta de recursos e tamanho do proxy.
+- A chave da API fica num `SecretStore` separado: no app, `safeStorage` do Electron (DPAPI no Windows, Keychain no macOS) em `anthropic-key.enc`; fora dele, um arquivo `anthropic-key` com permissão 0600. `GET /api/settings` nunca devolve a chave, só os 4 últimos caracteres.
 - Rotas: `GET/PUT /api/settings`, `POST /api/settings/check-key` (chama `models.retrieve`; os testes trocam por `keyCheck`).
 
 ### App desktop (Electron)
@@ -181,9 +181,10 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - `enable-unsafe-swiftshader`: garante WebGL2 mesmo sem GPU (máquinas virtuais, CI).
 - Links externos abrem no navegador; fechar a janela com edição não salva pergunta antes.
 - Instalador: electron-builder, NSIS de um clique por usuário (`npm run dist:win`).
+- macOS (Apple Silicon, instalação manual pelo README; `npm run dist:mac` gera um `.app` sem assinatura): o ffmpeg vem do Homebrew (`ffmpeg-full`, procurado em `/opt/homebrew/opt/ffmpeg-full/bin` por `core/ffmpeg.ts`); o main põe `/opt/homebrew/bin` e `/usr/local/bin` no PATH (app aberto pelo Finder recebe um PATH mínimo), cria o menu do app (Configurações, Sair) e o Editar, e trata `open-file` (project.json aberto pelo Finder ou solto no Dock). Fechar a janela encerra o app, como no Windows.
 
 ### CI (GitHub Actions)
-- `.github/workflows/build.yml`, a cada push na `main`: job `test` no Ubuntu (ffmpeg, xvfb, Chromium do Playwright, typecheck e todos os testes, incluindo o app Electron) e, se passar, job `windows`: versão `0.1.<run_number>`, baixa o ffmpeg, confere os filtros necessários, roda os testes de render no Windows, gera o `.exe` e publica um Release `v0.1.<run_number>`.
+- `.github/workflows/build.yml`: job `test` no Ubuntu (ffmpeg, xvfb, Chromium do Playwright, typecheck e todos os testes, incluindo o app Electron) a cada push e pull request; só numa tag `vX.Y.Z` (igual à versão do `package.json`) roda também o job `windows`: baixa o ffmpeg, confere os filtros necessários, roda os testes de render no Windows, gera o `.exe` e publica o Release com as notas tiradas dos commits desde a tag anterior. O Mac ainda não tem build no CI.
 
 ## Fases
 

@@ -6,7 +6,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
 - **Uma fonte da verdade:** o `project.json`. A UI, o render e os agentes leem e escrevem o mesmo arquivo.
 
-> **Status: app para Windows.** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e um instalador `.exe` publicado em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+> **Status: app para Windows (instalador) e Mac Apple Silicon (instalação manual, [veja abaixo](#instalação-no-mac-apple-silicon-manual)).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e um instalador `.exe` publicado em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
 ![Editor com keyframes, cross dissolve e o chat com o Claude](docs/fase4.png)
 
@@ -77,6 +77,47 @@ Cada versão nova (veja [Versões](#versões)) aparece em Releases com a lista d
    ```
 
 Sem o `npm link`, use `npx chris-editor ...` dentro da pasta do repositório.
+
+## Instalação no Mac (Apple Silicon), manual
+
+Ainda não há instalador para Mac: o app roda a partir do código. Testado só no Windows e no Linux; no Mac (M1 ou mais novo) a ideia é funcionar igual, e o código já cuida das diferenças (veja abaixo).
+
+1. **Ferramentas de linha de comando da Apple** (traz o `git`, que o Claude Code usa). No Terminal:
+   ```sh
+   xcode-select --install
+   ```
+2. **Homebrew**, se ainda não tiver: siga https://brew.sh (o comando de uma linha da página).
+3. **Dependências:**
+   ```sh
+   brew install node ffmpeg-full
+   ```
+   - `node`: Node.js 20 ou mais novo (o `brew install node` traz o atual). Só serve para instalar e compilar; o app em si roda no Node que vem com o Electron.
+   - `ffmpeg-full`: **não use o `ffmpeg` simples do Homebrew**: ele vem sem `libass` (legendas no render) e sem `zimg` (o filtro `zscale`, que converte vídeo HDR de iPhone para SDR). O `ffmpeg-full` tem tudo, mas o Homebrew não o coloca no PATH; o editor o encontra sozinho em `/opt/homebrew/opt/ffmpeg-full/bin`.
+   - Para conferir: `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg -hide_banner -filters | grep -E " (zscale|ass|chromakey|perspective) "` deve listar os quatro filtros.
+4. **O projeto:**
+   ```sh
+   git clone https://github.com/christianoguedes/chris-editor-2000
+   cd chris-editor-2000
+   npm ci
+   npm run app        # compila e abre o app
+   ```
+   Para atualizar depois: `git pull && npm ci && npm run app`.
+5. **Opcional: um app de verdade na pasta Aplicativos.**
+   ```sh
+   npm run dist:mac
+   cp -R release/mac-arm64/chris-editor-2000.app /Applications/
+   ```
+   Ele não é assinado pela Apple. Gerado na própria máquina, abre normalmente; se você copiar o `.app` de outro computador (AirDrop, pendrive, download), o macOS diz que ele "está danificado" ou "não pode ser verificado": rode `xattr -dr com.apple.quarantine /Applications/chris-editor-2000.app` ou clique com o botão direito → **Abrir**. Para abrir um `project.json` com duplo clique: botão direito no arquivo → **Abrir com** → chris-editor-2000.
+
+O que muda em relação ao Windows:
+
+- **Atalhos:** onde o README diz Ctrl, use **⌘ Cmd** (Cmd+K corta, Cmd+Z desfaz, Cmd+. abre o chat…). Configurações ficam em **chris-editor-2000 → Configurações…** (Cmd+,).
+- **Claude Code** vem junto (a versão para Mac ARM é instalada pelo `npm ci`); o login da conta Claude é igual. Os comandos que ele roda usam o seu shell (normalmente o `zsh`) e enxergam o que está no Homebrew mesmo quando o app é aberto pelo Finder ou pelo Dock.
+- **HyperFrames:** na primeira animação ou legenda animada ele baixa o Chrome que usa para renderizar (uns 150 MB, uma vez só).
+- **Configurações** em `~/Library/Application Support/chris-editor/` (`settings.json`, `memoria.md`); a chave da API, se usar, fica criptografada com o **Chaves (Keychain)** do macOS. Na primeira vez o macOS pode perguntar se o app pode usar o Chaves: clique em **Sempre Permitir**.
+- **Pendrives e cartões de memória** aparecem em **Volumes** no diálogo "Importar…".
+- **Fechar a janela encerra o app** (como no Windows), porque o servidor do projeto vive junto com ela.
+- O preview usa a GPU (WebGL2) e os Macs com Apple Silicon dão conta; o render final usa o ffmpeg na CPU.
 
 ## Teste rápido
 
@@ -188,7 +229,7 @@ O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele ro
 - **Autonomia com freio:** ele trabalha sozinho dentro da pasta do projeto, da pasta de recursos e das memórias. Antes de **apagar arquivos** ou **mexer fora dessas pastas**, aparece um pedido no chat com **Permitir** e **Negar**.
 - **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. O editor renderiza a animação em segundo plano ("renderizando…" no bloco) e refaz quando os arquivos mudam. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
 - **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do `project.json`). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
-- **Conta:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Claude Code → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): escolha "Chave da API" em **Entrar com** e cole a chave. A chave fica só no seu computador (no app, criptografada pelo Windows); nunca a cole no chat.
+- **Conta:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Claude Code → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): escolha "Chave da API" em **Entrar com** e cole a chave. A chave fica só no seu computador (no app, criptografada pelo Windows ou pelo Chaves do macOS); nunca a cole no chat.
 - **Modelo:** Opus 5.5 (padrão), Sonnet 5.5 (mais rápido), Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz). **Esforço:** de Baixo a Máximo: quanto ele pensa antes de agir. O padrão de cada um fica nas Configurações; o seletor do chat muda só a conversa atual.
 - Os seus ajustes e skills do Claude Code (pasta `~/.claude`) também valem aqui.
 - A conversa fica salva em `.chris-cache/chat.json` na pasta do projeto e continua a mesma sessão do Claude Code; "Nova conversa" começa outra.
@@ -216,7 +257,7 @@ O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferê
 - **Pasta de recursos** (transições, logos, vinhetas, músicas).
 - **Qualidade do preview**: 480p, 720p ou 1080p. Os proxies são refeitos no novo tamanho.
 
-Ficam em `%APPDATA%\chris-editor\settings.json`; a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows), e a memória permanente em `%APPDATA%\chris-editor\memoria.md`.
+Ficam em `%APPDATA%\chris-editor\settings.json` (no Mac, `~/Library/Application Support/chris-editor/`); a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows ou pelo Chaves do macOS), e a memória permanente em `memoria.md`, na mesma pasta.
 
 ### App para desenvolvimento
 
@@ -224,6 +265,7 @@ Ficam em `%APPDATA%\chris-editor\settings.json`; a chave fica num arquivo separa
 npm run app          # compila e abre o app Electron a partir do código
 npm run ffmpeg:win   # baixa o ffmpeg para vendor\ffmpeg (usado pelo instalador)
 npm run dist:win     # gera release\chris-editor-2000-<versão>-setup.exe
+npm run dist:mac     # (no Mac) gera release/mac-arm64/chris-editor-2000.app, sem assinatura
 ```
 
 O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions para cada versão.

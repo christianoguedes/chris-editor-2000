@@ -4,7 +4,10 @@
  * Lookup order:
  *   1. CHRIS_FFMPEG / CHRIS_FFPROBE environment variables (full path to the exe)
  *   2. <repo>/bin/ffmpeg(.exe) and <repo>/bin/ffprobe(.exe)
- *   3. ffmpeg / ffprobe on the PATH
+ *   3. macOS: Homebrew's `ffmpeg-full` (keg-only, never on the PATH; the plain
+ *      `ffmpeg` formula lacks libass and zimg), then /opt/homebrew/bin and
+ *      /usr/local/bin — an app opened from the Finder does not get the shell's PATH
+ *   4. ffmpeg / ffprobe on the PATH
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -12,6 +15,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const exe = process.platform === "win32" ? ".exe" : "";
+/** Homebrew's bin folders: Apple Silicon first, then Intel. */
+export const HOMEBREW_BIN = ["/opt/homebrew/bin", "/usr/local/bin"];
+const HOMEBREW_FFMPEG = ["/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin", ...HOMEBREW_BIN];
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 function locate(name: "ffmpeg" | "ffprobe"): string {
@@ -19,6 +25,9 @@ function locate(name: "ffmpeg" | "ffprobe"): string {
   if (env) return env;
   const local = path.join(repoRoot, "bin", name + exe);
   if (existsSync(local)) return local;
+  if (process.platform === "darwin") {
+    for (const dir of HOMEBREW_FFMPEG) if (existsSync(path.join(dir, name))) return path.join(dir, name);
+  }
   return name;
 }
 
