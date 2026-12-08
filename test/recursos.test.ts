@@ -293,10 +293,13 @@ describe("recursos and músicas in the editor", () => {
       { tools: [{ name: "use_music", input: { id: "incompetech:Sunny Walk.mp3" } }] },
       { text: "Coloquei Sunny Walk." },
     ];
+    const before = chatCalls.length;
     await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "põe uma música alegre", context: { time: 1 } }) });
     const snap = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
-    await expect.poll(async () => (await snap()).project.assets.some((a) => a.name === "Sunny Walk - Kevin MacLeod.mp3"), { timeout: 20000 }).toBe(true);
-    const searchResult = JSON.parse(String((chatCalls[1].messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0].content));
+    // An earlier test already imported this song: wait for the chat to finish (3rd model call), not just for the asset.
+    await expect.poll(() => chatCalls.length, { timeout: 20000 }).toBeGreaterThanOrEqual(before + 3);
+    await expect.poll(async () => (await snap()).project.assets.some((a) => a.name === "Sunny Walk - Kevin MacLeod.mp3" && a.credit?.includes("Sunny Walk")), { timeout: 20000 }).toBe(true);
+    const searchResult = JSON.parse(String((chatCalls[before + 1].messages.at(-1)!.content as Anthropic.ToolResultBlockParam[])[0].content));
     expect(searchResult.tracks.map((t: { title: string }) => t.title)).toEqual(["Sunny Walk"]);
     const s = await snap();
     expect(s.project.assets.some((a) => a.name === "Sunny Walk - Kevin MacLeod.mp3" && a.credit?.includes("Sunny Walk"))).toBe(true);

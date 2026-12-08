@@ -9,7 +9,7 @@
  * - Menu: Arquivo (novo, abrir, recentes, pasta do projeto), Exibir, Ajuda.
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,9 +60,16 @@ async function loadState(): Promise<void> {
   state.recent = state.recent.filter((f) => existsSync(f));
 }
 
+/** Synchronous and atomic: it also runs while the window closes and the app quits. */
 async function saveState(): Promise<void> {
-  await mkdir(path.dirname(STATE_FILE), { recursive: true });
-  await writeFile(STATE_FILE, JSON.stringify(state, null, 2));
+  try {
+    mkdirSync(path.dirname(STATE_FILE), { recursive: true });
+    const tmp = `${STATE_FILE}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2));
+    renameSync(tmp, STATE_FILE);
+  } catch (e) {
+    console.error("desktop.json:", e);
+  }
 }
 
 /** The API key, encrypted by the OS when it can (Windows: DPAPI). */

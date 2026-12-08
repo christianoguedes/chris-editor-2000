@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { build } from "vite";
@@ -51,6 +51,7 @@ describe.skipIf(!canRun)("desktop app", () => {
     const menu = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => i.label));
     expect(menu).toEqual(expect.arrayContaining(["Arquivo", "Exibir", "Ajuda"]));
     await app.close();
+    expect(JSON.parse(await readFile(path.join(dir, "settings", "desktop.json"), "utf8")).recent).toEqual([file]);
 
     // Next run: it is in the recent list and opens from there.
     app = await launch();
