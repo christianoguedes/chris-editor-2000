@@ -29,6 +29,11 @@
  *   GET  /api/chat                        chat state (items, model, effort, options)
  *   POST /api/chat           {text, context?}   send a message to Claude (answer arrives over WS)
  *   POST /api/chat/stop | /api/chat/config {model?, effort?} | DELETE /api/chat
+ *   GET/PUT /api/settings · POST /api/settings/check-key
+ *   POST /api/settings/elevenlabs-keys {key, label?} | DELETE /api/settings/elevenlabs-keys/:id
+ *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
+ *   GET  /api/transcripts | /api/transcripts/:assetId · POST /api/transcripts/:assetId {force?, language?}
+ *   POST /api/transcripts/:assetId/analyze {instructions?}   (see transcribe.ts)
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
 import { bundledAssetsDir } from "../render/captions.js";
@@ -58,7 +63,9 @@ import { agentEnv, authStatus, bundledClaudeExecutable, hyperframesCli, LoginFlo
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
 import { isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
-import type { netFetch } from "./net.js";
+import { netFetch } from "./net.js";
+import { checkElevenLabsKey, ElevenLabsError, type ElevenFetch } from "./elevenlabs.js";
+import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { checkApiKey, defaultSettingsDir, UserSettings, type SettingsPatch } from "./settings.js";
 import { APP_VERSION } from "./version.js";
@@ -92,6 +99,8 @@ export interface ServerOptions {
   catalogFetch?: typeof netFetch;
   /** User settings (default: loaded from the user's settings file). */
   settings?: UserSettings;
+  /** Replaces fetch for ElevenLabs (tests: a fake API; never the real one). */
+  elevenLabsFetch?: ElevenFetch;
   /** Replaces the API key check (tests). */
   keyCheck?: (key: string, model: string) => Promise<void>;
   /** Running inside the desktop app. */
@@ -803,7 +812,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       agentAuth: v.agentAuth,
       models: CHAT_MODELS,
       efforts: CHAT_EFFORTS,
-      elevenLabsKeys: [], // TODO(transcription): settings.elevenLabsKeys()
+      elevenLabsKeys: settings.elevenLabsSummary(),
       settingsFile: settings.file,
       version: APP_VERSION,
       desktop: !!opts.desktop,
@@ -856,6 +865,78 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.json({ ok: true });
     }),
   );
+
+  // ---------- ElevenLabs keys (transcription) ----------
+
+  const elevenFetch = opts.elevenLabsFetch ?? netFetch;
+  app.post(
+    "/api/settings/elevenlabs-keys",
+    wrap(async (req, res) => {
+      try {
+        await settings.addElevenLabsKey(String(req.body?.key ?? ""), typeof req.body?.label === "string" ? req.body.label : undefined);
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+      res.json(settingsView());
+    }),
+  );
+  app.put(
+    "/api/settings/elevenlabs-keys/order",
+    wrap(async (req, res) => {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : null;
+      if (!ids) throw new HttpError(400, "missing `ids`");
+      try {
+        await settings.orderElevenLabsKeys(ids);
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+      res.json(settingsView());
+    }),
+  );
+  app.delete(
+    "/api/settings/elevenlabs-keys/:id",
+    wrap(async (req, res) => {
+      try {
+        await settings.removeElevenLabsKey(String(req.params.id));
+      } catch (e) {
+        throw new HttpError(404, (e as Error).message);
+      }
+      res.json(settingsView());
+    }),
+  );
+  app.post(
+    "/api/settings/elevenlabs-keys/:id/test",
+    wrap(async (req, res) => {
+      const k = settings.elevenLabsKeys.find((x) => x.id === req.params.id);
+      if (!k) throw new HttpError(404, "essa chave não existe");
+      try {
+        const r = await checkElevenLabsKey(elevenFetch, k.key);
+        await settings.markElevenLabsKey(k.id, { ok: true });
+        res.json({ ok: true, detail: r.detail });
+      } catch (e) {
+        if (e instanceof ElevenLabsError) {
+          // Only problems of the key itself are recorded on it (not an outage of the service).
+          if (e.nextKey) await settings.markElevenLabsKey(k.id, { error: e.message });
+          throw new HttpError(400, e.nextKey ? `Chave com problema: ${e.message}.` : `Não deu para testar: ${e.message}.`);
+        }
+        throw new HttpError(502, `Não consegui falar com a ElevenLabs: ${(e as Error).message}`);
+      }
+    }),
+  );
+
+  // ---------- transcription and automatic cuts ----------
+
+  const transcripts = new Transcripts({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: (id) => media.get(id),
+    settings,
+    jobs,
+    fetch: elevenFetch,
+    agent: { query: opts.agentQuery, executable: () => bundledClaudeExecutable(), env: envFor },
+    emit: (ev) => broadcast(ev),
+  });
+  registerTranscriptRoutes(app, transcripts);
 
   // ---------- chat with Claude ----------
 
@@ -926,6 +1007,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return lp.project.assets
           .filter((a) => a.type === "hyperframes")
           .map((a) => ({ asset: a.id, path: a.path, clips: lp.project.clips.filter((c) => c.asset === a.id).map((c) => c.id), ...(snap.media[a.id]?.hyperframes ?? { status: "error", error: "arquivo não encontrado" }) }));
+      },
+      startTranscription: (assetId, o) => transcripts.start(assetId, o),
+      transcript: async (assetId) => {
+        if (!lp.project.assets.some((a) => a.id === assetId)) throw new TranscriptError(404, `asset "${assetId}" não existe no projeto`);
+        return { bundle: await transcripts.read(assetId), job: transcripts.job(assetId) };
       },
       memoryFiles: () => memoryFiles(path.dirname(settings.file), lp.dir),
       readMemory: async () => {

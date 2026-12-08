@@ -81,10 +81,14 @@ async function saveState(): Promise<void> {
   }
 }
 
-/** The API key, encrypted by the OS when it can (Windows: DPAPI). */
-function osSecretStore(): SecretStore {
-  const file = path.join(defaultSettingsDir(), "anthropic-key.enc");
-  const plain = fileSecretStore(path.join(defaultSettingsDir(), "anthropic-key"));
+/**
+ * A secret next to the settings (`<name>.enc`), encrypted by the OS when it can
+ * (Windows: DPAPI); otherwise a plain file `<name>` readable only by the user.
+ * Used for the Claude API key ("anthropic-key") and the ElevenLabs key list ("elevenlabs-keys").
+ */
+function osSecretStore(name: string): SecretStore {
+  const file = path.join(defaultSettingsDir(), `${name}.enc`);
+  const plain = fileSecretStore(path.join(defaultSettingsDir(), name));
   return {
     async get() {
       if (safeStorage.isEncryptionAvailable() && existsSync(file)) {
@@ -378,7 +382,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     await loadState();
-    settings = await new UserSettings(undefined, osSecretStore()).load();
+    settings = await new UserSettings(undefined, osSecretStore("anthropic-key"), osSecretStore("elevenlabs-keys")).load();
     registerIpc();
     win = createWindow();
     win.on("closed", () => (win = null));
