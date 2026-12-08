@@ -1,0 +1,140 @@
+/**
+ * Google Drive in the UI (headless Chrome, browser mode) against the fake
+ * Google: connect from Configurações (the consent page is simulated), export
+ * to a new folder in Drive, open a project from Drive, and a Google Picker
+ * choice that the app cannot read (simulated "picked" callback).
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { build } from "vite";
+import { makeSample } from "../examples/make-sample.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import { UserSettings } from "../src/server/settings.js";
+import { FakeGoogle } from "./fake-google.js";
+import { freshDir } from "./helpers.js";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+let srv: RunningServer;
+let browser: Browser;
+let page: Page;
+let dir: string;
+let fake: FakeGoogle;
+
+beforeAll(async () => {
+  await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
+  dir = await freshDir("drive-ui");
+  const projDir = path.join(dir, "projeto");
+  await mkdir(projDir, { recursive: true });
+  const file = await makeSample(projDir, { long: false });
+  fake = new FakeGoogle();
+  const settings = await new UserSettings(path.join(dir, "config", "settings.json")).load();
+  await settings.update({ googleClientId: fake.clientId, googleAppId: "123456789" });
+  await settings.setGoogleSecrets({ clientSecret: fake.clientSecret, pickerApiKey: "chave-picker" });
+  srv = await startServer({
+    projectFile: file,
+    port: 0,
+    log: false,
+    settings,
+    googleFetch: fake.fetch as never,
+    drive: { chunkSize: 256 * 1024, backoffMs: 1, importDir: path.join(dir, "importados"), buildConfigFiles: [] },
+  });
+  browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // Nothing reaches Google: the consent page and the Picker script are stubbed.
+  await context.route("https://accounts.google.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<p>consentimento (falso)</p>" }));
+  await context.route("https://apis.google.com/**", (r) => r.fulfill({ contentType: "text/javascript", body: "" }));
+  page = await context.newPage();
+  await page.goto(srv.url);
+  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+});
+
+describe("Google Drive UI", () => {
+  it("connects from Configurações", async () => {
+    await page.click("#settings");
+    const dlg = page.locator("dialog.settings");
+    const connect = dlg.locator(".drive-connect");
+    await connect.waitFor();
+    expect(await dlg.locator(".drive-client-id").inputValue()).toBe(fake.clientId);
+    const popup = page.waitForEvent("popup");
+    await connect.click();
+    const consent = await popup;
+    await consent.waitForURL(/accounts\.google\.com/);
+    // What Google does after the user agrees: redirect to the app's loopback listener.
+    const r = await fetch(fake.authorize(consent.url()));
+    expect(r.status).toBe(200);
+    await consent.close();
+    await expect.poll(() => dlg.locator(".drive-acct").textContent(), { timeout: 10_000 }).toContain(`Conectado como ${fake.email}`);
+    await dlg.locator("header .icon").click();
+  });
+
+  it("exports to a new folder in Drive", async () => {
+    await page.click("#exportProject");
+    const dlg = page.locator("dialog.exportar");
+    await dlg.locator('input[data-group="video"]').waitFor();
+    await dlg.locator(".drive-tab").click();
+    await expect.poll(() => dlg.locator(".drive-folder-label").inputValue()).toBe("chris-editor");
+    expect(await dlg.locator(".ex-dest").isVisible()).toBe(false);
+    await dlg.locator(".drive-choose").click();
+    const browserDlg = page.locator("dialog.drive-browser");
+    await browserDlg.locator(".drive-crumbs").getByText("chris-editor").waitFor();
+    page.once("dialog", (d) => void d.accept("Entregas"));
+    await browserDlg.locator(".drive-new").click();
+    await expect.poll(() => browserDlg.locator(".drive-crumbs").textContent()).toBe("chris-editor›Entregas");
+    await browserDlg.locator(".fs-foot .btn.primary").click();
+    await expect.poll(() => dlg.locator(".drive-folder-label").inputValue()).toBe("chris-editor › Entregas");
+    await dlg.locator(".ex-folder").fill("Para o cliente");
+    await dlg.locator("footer .btn.primary").click();
+    await dlg.locator(".drive-result").waitFor({ timeout: 60_000 });
+    expect(await dlg.locator(".drive-result").textContent()).toContain("Enviado para o Google Drive: Para o cliente");
+    const entregas = [...fake.files.values()].find((f) => f.name === "Entregas")!;
+    const sent = fake.childrenOf(entregas.id);
+    expect(sent.map((f) => f.name)).toEqual(["Para o cliente"]);
+    expect(fake.childrenOf(sent[0].id).map((f) => f.name)).toContain("project.json");
+    await dlg.locator("footer .btn", { hasText: "Fechar" }).click();
+  });
+
+  it("a Picker choice the app cannot read explains the .zip", async () => {
+    const hand = fake.add({ name: "Enviado à mão" });
+    fake.add({ name: "project.json", mimeType: "application/json", parents: [hand.id], data: Buffer.from("{}"), visible: false });
+    await page.click("#driveImport");
+    const dlg = page.locator("dialog.drive-import");
+    await dlg.locator(".drive-project").first().waitFor();
+    const popup = page.waitForEvent("popup");
+    await dlg.locator(".drive-pick").click();
+    const picker = await popup;
+    await picker.waitForURL(/\/drive-picker\?session=/);
+    const session = new URL(picker.url()).searchParams.get("session")!;
+    // What the Picker page posts when the user picks the folder.
+    await fetch(`${srv.url}/api/drive/picker/${session}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ docs: [{ id: hand.id, name: hand.name, mimeType: hand.mimeType }] }),
+    });
+    await dlg.locator(".tr-error").waitFor({ timeout: 10_000 });
+    expect(await dlg.locator(".tr-error").textContent()).toMatch(/\.zip/);
+    await picker.close();
+    await dlg.locator("footer .btn", { hasText: "Voltar" }).click();
+    await dlg.locator(".drive-project").first().waitFor();
+    await dlg.locator("header .icon").click();
+    await expect.poll(() => page.locator("dialog.drive-import").count()).toBe(0);
+  });
+
+  it("opens a project from Drive", async () => {
+    await page.click("#driveImport");
+    const dlg = page.locator("dialog.drive-import");
+    await dlg.locator(".drive-project", { hasText: "Para o cliente" }).click();
+    const dest = dlg.locator(".drive-dest");
+    await expect.poll(() => dest.inputValue()).toBe(path.join(dir, "importados", "Para o cliente"));
+    await Promise.all([page.waitForEvent("load", { timeout: 60_000 }), dlg.locator(".drive-go").click()]);
+    await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+    const snap = (await (await fetch(`${srv.url}/api/project`)).json()) as { file: string };
+    expect(snap.file).toBe(path.join(dir, "importados", "Para o cliente", "project.json"));
+  });
+});

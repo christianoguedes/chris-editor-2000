@@ -12,6 +12,8 @@ import { desktop } from "../desktop.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtBytes, h } from "./dom.js";
 import { pickFolder } from "./filebrowser.js";
+import { DriveExportTarget, driveResultView } from "./drive.js";
+import type { DriveUploadResult } from "../../../src/server/drive-types.js";
 
 async function post<T>(url: string, body: unknown): Promise<T> {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -58,6 +60,9 @@ export class ExportDialog {
   private result = h("div", { class: "ex-result", hidden: true });
   private go = h("button", { class: "btn primary" }, "Exportar");
   private closeBtn = h("button", { class: "btn" }, "Cancelar");
+  /** "Este computador | Google Drive". */
+  private target: DriveExportTarget;
+  private destRow = h("div", { class: "set-row" });
 
   constructor(
     private readonly store: EditorStore,
@@ -77,6 +82,8 @@ export class ExportDialog {
     this.zip.onchange = () => this.change((o) => (o.zip = this.zip.checked));
     this.go.onclick = () => void this.start();
     this.closeBtn.onclick = () => this.close();
+    this.target = new DriveExportTarget(env.message);
+    this.target.onChange((drive) => (this.destRow.hidden = drive));
   }
 
   get isOpen(): boolean {
@@ -97,6 +104,8 @@ export class ExportDialog {
     this.closeBtn.textContent = "Cancelar";
     this.groupsEl.replaceChildren(h("p", { class: "hint" }, "Calculando…"));
     const choose = h("button", { class: "btn sm", onclick: () => void this.chooseDest() }, "Escolher…");
+    this.destRow.replaceChildren(h("span", {}, "Salvar em"), h("div", { class: "set-field" }, this.dest, choose));
+    this.target.reset();
     this.more.open = false;
     this.more.replaceChildren(
       h("summary", {}, "Mais opções"),
@@ -112,7 +121,8 @@ export class ExportDialog {
       h(
         "div",
         { class: "body" },
-        h("div", { class: "set-row" }, h("span", {}, "Salvar em"), h("div", { class: "set-field" }, this.dest, choose)),
+        this.target.el,
+        this.destRow,
         h("div", { class: "set-row" }, h("span", {}, "Nome da pasta"), h("div", { class: "set-field" }, this.folder)),
         h("div", { class: "ex-head" }, h("label", { class: "ex-all" }, this.all, h("span", {}, "O que levar")), h("span", { class: "spacer" }), this.total),
         this.groupsEl,
@@ -182,9 +192,10 @@ export class ExportDialog {
     }
   }
 
-  private showResult(r: ExportResult): void {
+  private showResult(r: ExportResult & { drive?: DriveUploadResult }): void {
     this.result.hidden = false;
     this.result.className = "ex-result ok";
+    if (r.drive) return void this.result.replaceChildren(driveResultView(r.drive));
     const row = (label: string, p: string) => {
       const input = h("input", { type: "text", readOnly: true, value: p, class: "ex-path" });
       input.onfocus = () => input.select();
@@ -310,8 +321,13 @@ export class ExportDialog {
 
   private async start(): Promise<void> {
     if (!this.options) return;
-    const dest = this.dest.value.trim();
-    if (!dest) {
+    const drive = this.target.isDrive;
+    if (drive && !this.target.ready) {
+      this.env.message("Conecte sua conta do Google antes de exportar para o Drive.", "warn");
+      return;
+    }
+    const dest = drive ? "" : this.dest.value.trim();
+    if (!dest && !drive) {
       this.env.message("Escolha a pasta onde salvar.", "warn");
       return;
     }
@@ -319,7 +335,8 @@ export class ExportDialog {
     this.go.disabled = true;
     try {
       await this.store.flush().catch(() => {});
-      const job = await post<JobSummary>("/api/export", { dest, folderName: this.folder.value.trim() || undefined, options: this.options });
+      const options = drive ? { ...this.options, drive: { folderId: this.target.folderId } } : this.options;
+      const job = await post<JobSummary>("/api/export", { dest, folderName: this.folder.value.trim() || undefined, options });
       this.jobId = job.id;
       this.running = true;
       this.setBusy(true);

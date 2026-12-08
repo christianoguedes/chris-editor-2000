@@ -81,6 +81,7 @@ export const api = {
   },
   catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
   catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
+  openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
   settings: () => req<SettingsView>("GET", "/api/settings"),
   saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),

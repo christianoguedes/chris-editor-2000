@@ -585,3 +585,23 @@ dialog.exportar footer .ex-check { font-size: 12px; }
 .ex-result.error { color: #ff8a80; white-space: pre-wrap; }
 .ex-result .set-row { grid-template-columns: 60px 1fr; }
 .ex-result[hidden], .ex-progress[hidden] { display: none; }
+
+/* ---------- Google Drive ---------- */
+.set-row[hidden] { display: none; }
+.drive-settings { display: flex; flex-direction: column; gap: 6px; }
+.drive-actions { margin-left: 160px; }
+.drive-target .seg button { padding: 4px 12px; }
+.drive-crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-height: 26px; }
+.drive-crumbs .crumb { background: none; border: 0; color: var(--text); cursor: pointer; padding: 3px 6px; border-radius: 4px; }
+.drive-crumbs .crumb:hover:not(:disabled) { background: var(--panel-2); }
+.drive-crumbs .crumb:disabled { cursor: default; font-weight: 600; opacity: 1; }
+.drive-crumbs .sep { color: var(--muted); }
+.drive-browser .drive-file { opacity: .55; cursor: default; }
+.drive-more { padding: 6px 8px; }
+dialog.drive-import { width: min(640px, 94vw); }
+.drive-projects { max-height: 300px; min-height: 120px; border: 1px solid var(--line); border-radius: 6px; flex: none; }
+.drive-result a { color: var(--accent); }
+body.drive-page { display: grid; place-items: center; grid-template-rows: none; grid-template-columns: none; grid-template-areas: none; height: 100vh; }
+.drive-page-main h1 { font-size: 28px; margin: 0 0 4px; }
+.drive-page-main h1 span { color: var(--accent); }
+.drive-page-actions { display: flex; gap: 10px; margin-top: 18px; }

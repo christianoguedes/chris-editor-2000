@@ -9,6 +9,7 @@ import type { AgentStatus, SettingsView } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
+import { driveSettingsSection } from "./drive.js";
 
 const KEY_HELP = "https://console.anthropic.com/settings/keys";
 const ELEVEN_HELP = "https://elevenlabs.io/app/settings/api-keys";
@@ -370,6 +371,8 @@ export async function openSettings(
       ),
       elList,
       h("div", { class: "set-field set-eleven-add" }, elKey, elLabel, elAdd),
+      h("h3", { id: "set-drive" }, "Google Drive"),
+      driveSettingsSection(showStatus),
       status,
       h("p", { class: "set-foot" }, `chris-editor-2000 ${s.version} · configurações em ${s.settingsFile}`),
     ),

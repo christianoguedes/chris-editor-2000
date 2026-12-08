@@ -63,7 +63,14 @@ jobs:
             [ "$pkg" = "$v" ] || { echo "::error::a tag é $v mas o package.json diz $pkg (use: npm version $v)"; exit 1; }
           fi
           echo "version=$pkg" >> "$GITHUB_OUTPUT"
+      # "npm ci" builds (prepare): the Google Drive OAuth client goes into dist/google-oauth.json
+      # when these repository secrets exist (optional; otherwise the user sets it in Configurações).
       - run: npm ci
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_PICKER_API_KEY: ${{ secrets.GOOGLE_PICKER_API_KEY }}
+          GOOGLE_CLOUD_PROJECT_NUMBER: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
       - name: ffmpeg para Windows
         run: npm run ffmpeg:win
         env:
@@ -122,7 +129,14 @@ jobs:
             [ "$pkg" = "$v" ] || { echo "::error::a tag é $v mas o package.json diz $pkg (use: npm version $v)"; exit 1; }
           fi
           echo "version=$pkg" >> "$GITHUB_OUTPUT"
+      # "npm ci" builds (prepare): the Google Drive OAuth client goes into dist/google-oauth.json
+      # when these repository secrets exist (optional; otherwise the user sets it in Configurações).
       - run: npm ci
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_PICKER_API_KEY: ${{ secrets.GOOGLE_PICKER_API_KEY }}
+          GOOGLE_CLOUD_PROJECT_NUMBER: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
       - name: ffmpeg para Mac
         run: npm run ffmpeg:mac
       - name: Conferir o ffmpeg (HDR, legendas, H.264, VP9, estático)
