@@ -57,6 +57,9 @@ src/
   server/elevenlabs.ts  Speech-to-Text da ElevenLabs (Scribe) com troca automática de chave
   server/transcript-analysis.ts  leitura da transcrição pelo Claude (cortes sugeridos + texto "bonito")
   server/transcribe.ts  job de transcrição, cache em .chris-cache/transcricoes, rotas /api/transcripts
+  core/export-plan.ts exportar projeto: trechos usados, margem, junção, reescrita dos clipes  [funciona no navegador]
+  server/export-project.ts exportar projeto: plano, cópia/corte com ffmpeg, project.json novo, rotas
+  server/zip.ts       gravador de .zip em streaming (sem dependências, ZIP64)
   electron/main.ts    app desktop: roda o servidor no mesmo processo, tela inicial, menus, diálogos nativos
   electron/preload.cts ponte window.chrisDesktop (seletores de arquivo/pasta, menu)
   cli/index.ts        linha de comando
@@ -173,6 +176,15 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - **VFR:** o proxy sai com taxa constante (`fps=`, arredondada para a taxa comum mais próxima) e o áudio com `aresample=async=1`, para o `<video>` posicionar sem derivar.
 - **Tamanho do proxy:** lado menor 720 por padrão (480/1080 nas Configurações). O tamanho entra na chave do cache, então trocar não apaga os outros.
 - **Forma de onda:** `GET /api/waveform/:assetId` devolve picos (0–255, raiz quadrada, 50 por segundo, base64), calculados uma vez por arquivo e guardados em `.chris-cache/waveforms`. A timeline desenha um `<canvas>` por clipe, escalado pelo volume.
+
+### Exportar projeto (como o Gerenciador de Projetos do Premiere)
+- `POST /api/export/plan {options}` devolve o resumo sem gravar nada (grupos com quantidade e tamanho, arquivos, renders de `out/`, total estimado, avisos); a tela recalcula a cada mudança. `POST /api/export {dest, folderName?, options}` vira um job `export` (progresso por arquivo, cancelável); o resultado é `{dir, project, zip?}`.
+- A saída é uma pasta nova (nunca sobrescreve: `nome (2)`…) com `project.json` (caminhos relativos com `/`), `media/`, `animacoes/<pasta>/`, `legendas/<nome>.srt`, `fonts/`, `renders/`, `.chris-cache/transcricoes/` e `memoria.md`. O `project.json` aberto nunca é alterado; o novo é validado e relido antes de terminar, e uma falha ou cancelamento apaga a pasta parcial.
+- **Trechos usados** (`usedSourceRanges`): saem do mesmo `resolveTimeline` do render e do preview, então incluem as sobras usadas pelos dissolves. Com a margem, cada intervalo é limitado à duração da mídia, o início é alinhado ao quadro e intervalos que se tocam são unidos (`mergeRanges`). Cada intervalo vira um arquivo (`-ss` antes do `-i`, x264 CRF 16 `medium`, AAC 256k, `-fps_mode passthrough`, tags de cor da fonte no grafo com `setparams` e nas opções de saída) e um asset (`id`, ou `id_1`, `id_2`… quando há mais de um); os clipes recebem o novo asset e `in`/`out` deslocados (`rewriteProject`).
+- HyperFrames: a pasta da animação é copiada com as datas preservadas, então a impressão digital é a mesma e o WebM já renderizado (`.chris-cache/hyperframes`) é copiado junto: o projeto exportado não precisa renderizar a animação de novo.
+- Grupo desmarcado que a timeline usa: o asset fica com o caminho absoluto original, com aviso. Mídias não usadas ficam de fora, a menos que `includeUnused`.
+- O `.zip` (`server/zip.ts`) é escrito em streaming: textos com deflate, mídia armazenada, ZIP64 acima de 4 GB, nomes em UTF-8.
+- Testes: `test/export.test.ts` (plano puro e exportações reais pelo servidor nos dois modos, reabertas, validadas e renderizadas em rascunho) e `test/export-ui.test.ts` (o diálogo no Chrome headless).
 
 ### Configurações do usuário
 - `src/server/settings.ts`: `settings.json` em `%APPDATA%\chris-editor` (mac: `~/Library/Application Support/chris-editor`; Linux: `~/.config/chris-editor`; `CHRIS_EDITOR_SETTINGS` muda o caminho; os testes usam `test/.tmp`). Modelo, esforço, pasta de recursos e tamanho do proxy.

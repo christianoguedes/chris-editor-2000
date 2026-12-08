@@ -13,6 +13,7 @@ import type { RecursoCategory } from "../../src/server/types.js";
 import { toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { openSettings, settingsAgentStatus, settingsMemoryChanged } from "./ui/settings.js";
 import { TranscriptionScreen } from "./ui/transcription.js";
+import { ExportDialog } from "./ui/export.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
@@ -403,6 +404,7 @@ $("settings").onclick = () => void openSettings(showMessage, () => void chat.loa
 // Desktop app menu (Arquivo › Configurações, Ajuda › Atalhos).
 desktop?.onMenu((cmd) => {
   if (cmd === "settings") $("settings").click();
+  else if (cmd === "export-project") void exportDialog.open();
   else if (cmd === "shortcuts") toggleShortcutsHelp();
 });
 
@@ -410,6 +412,9 @@ function focusChat(): void {
   if (!document.body.classList.contains("chat-open")) setChatOpen(true);
   chat.focus();
 }
+
+const exportDialog = new ExportDialog(store, { message: showMessage });
+$("exportProject").onclick = () => void exportDialog.open();
 
 $("renderDraft").onclick = () => void startRender(true);
 $("renderFinal").onclick = () => void startRender(false);
@@ -436,10 +441,10 @@ function showJob(job: JobSummary): void {
   }
   const pct = Math.round(job.progress * 100);
   const stage =
-    job.type === "transcribe" ? (job.stage ?? "") : job.stage === "proxies" ? "preparando proxies" : job.type === "proxy" ? "proxy" : "render";
+    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? "preparando proxies" : job.type === "proxy" ? "proxy" : "render";
   el.className = `job ${job.status}`;
   const title =
-    job.type === "proxy" ? `Proxy: ${job.label}` : job.type === "transcribe" ? `Transcrição: ${job.label}` : job.label === "render (draft)" ? "Render rascunho" : "Render final";
+    job.type === "proxy" ? `Proxy: ${job.label}` : job.type === "transcribe" ? `Transcrição: ${job.label}` : job.type === "export" ? `Exportar projeto: ${job.label}` : job.label === "render (draft)" ? "Render rascunho" : "Render final";
   let body = "";
   if (job.status === "done" && job.type === "render") {
     const out = (job.result as { output?: string })?.output ?? "";
@@ -480,6 +485,7 @@ connectEvents(
     else if (ev.type === "job") {
       showJob(ev.job);
       transcription.onJob(ev.job);
+      exportDialog.onJob(ev.job);
     } else if (ev.type === "transcript") {
       loadTranscripts();
       transcription.onTranscript(ev.assetId);

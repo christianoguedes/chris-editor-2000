@@ -1,0 +1,328 @@
+/**
+ * "Exportar projeto" dialog (like Premiere's Project Manager): pick a
+ * destination, what to take along (media groups, rendered videos,
+ * transcripts, memory), whole files or only the used parts, and a .zip.
+ * The server works out the plan (POST /api/export/plan) on every change and
+ * runs the export as a job (POST /api/export).
+ */
+import type { ExportOptions, ExportPlanSummary, ExportResult } from "../../../src/core/export-plan.js";
+import type { JobSummary } from "../../../src/server/types.js";
+import { desktop } from "../desktop.js";
+import type { EditorStore } from "../state/store.js";
+import { fmtBytes, h } from "./dom.js";
+import { pickFolder } from "./filebrowser.js";
+
+async function post<T>(url: string, body: unknown): Promise<T> {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((data as { error?: string }).error || `HTTP ${r.status}`);
+  return data as T;
+}
+
+const GROUP_HINT: Partial<Record<string, string>> = {
+  hyperframes: "a pasta inteira de cada animação",
+  subtitles: "gerada das legendas do projeto",
+  fonts: "a pasta fonts/ do projeto",
+  transcripts: ".chris-cache/transcricoes",
+  memory: "memoria.md",
+};
+
+const fmtDate = (ms: number) =>
+  new Date(ms).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+export class ExportDialog {
+  private dlg: HTMLDialogElement | null = null;
+  private plan: ExportPlanSummary | null = null;
+  private options: ExportOptions | null = null;
+  private jobId = "";
+  /** An export job is running (the close button cancels it). */
+  private running = false;
+  private seq = 0;
+  private timer = 0;
+
+  private dest = h("input", { type: "text", class: "ex-dest", spellcheck: false });
+  private folder = h("input", { type: "text", class: "ex-folder", spellcheck: false });
+  private groupsEl = h("div", { class: "ex-groups" });
+  private unused = h("input", { type: "checkbox" });
+  private modeCopy = h("input", { type: "radio", name: "ex-mode", value: "copy" });
+  private modeTrim = h("input", { type: "radio", name: "ex-mode", value: "trim" });
+  private margin = h("input", { type: "number", min: "0", max: "10", step: "0.5", class: "ex-margin" });
+  private zip = h("input", { type: "checkbox" });
+  private total = h("div", { class: "ex-total" });
+  private warnings = h("div", { class: "ex-warnings" });
+  private progress = h("div", { class: "ex-progress", hidden: true });
+  private result = h("div", { class: "ex-result", hidden: true });
+  private go = h("button", { class: "btn primary" }, "Exportar");
+  private closeBtn = h("button", { class: "btn" }, "Cancelar");
+
+  constructor(
+    private readonly store: EditorStore,
+    private readonly env: { message(text: string, kind?: "error" | "warn" | "info"): void },
+  ) {
+    this.unused.onchange = () => this.change((o) => (o.includeUnused = this.unused.checked));
+    this.modeCopy.onchange = this.modeTrim.onchange = () => this.change((o) => (o.mode = this.modeTrim.checked ? "trim" : "copy"));
+    this.margin.oninput = () =>
+      this.change((o) => {
+        const v = Number(this.margin.value);
+        if (Number.isFinite(v)) o.margin = Math.min(10, Math.max(0, v));
+      }, 300);
+    this.zip.onchange = () => this.change((o) => (o.zip = this.zip.checked));
+    this.go.onclick = () => void this.start();
+    this.closeBtn.onclick = () => this.close();
+  }
+
+  get isOpen(): boolean {
+    return !!this.dlg;
+  }
+
+  async open(): Promise<void> {
+    if (this.dlg) return;
+    await this.store.flush().catch(() => {});
+    this.jobId = "";
+    this.running = false;
+    this.plan = null;
+    this.options = null;
+    this.progress.hidden = true;
+    this.result.hidden = true;
+    this.go.disabled = true;
+    this.go.hidden = false;
+    this.closeBtn.textContent = "Cancelar";
+    this.groupsEl.replaceChildren(h("p", { class: "hint" }, "Calculando…"));
+    const choose = h("button", { class: "btn sm", onclick: () => void this.chooseDest() }, "Escolher…");
+    const dlg = h(
+      "dialog",
+      { class: "exportar" },
+      h("header", {}, h("h2", {}, "📦 Exportar projeto"), h("button", { class: "icon", title: "Fechar (Esc)", onclick: () => this.close() }, "✕")),
+      h(
+        "div",
+        { class: "body" },
+        h("p", { class: "hint" }, "Cria uma pasta com um project.json novo e tudo o que a edição usa, pronta para abrir em outro computador. O projeto aberto não é alterado."),
+        h("div", { class: "set-row" }, h("span", {}, "Salvar em"), h("div", { class: "set-field" }, this.dest, choose)),
+        h("div", { class: "set-row" }, h("span", {}, "Nome da pasta"), h("div", { class: "set-field" }, this.folder)),
+        h("h3", {}, "O que levar"),
+        this.groupsEl,
+        h("label", { class: "toggle ex-check" }, this.unused, " Incluir também mídias não usadas da biblioteca"),
+        h("h3", {}, "Vídeos e áudios"),
+        h("label", { class: "toggle ex-check" }, this.modeCopy, " Copiar arquivos inteiros"),
+        h(
+          "label",
+          { class: "toggle ex-check" },
+          this.modeTrim,
+          " Cortar no trecho usado (como o Premiere), com margem de ",
+          this.margin,
+          " s",
+        ),
+        h("p", { class: "hint ex-sub" }, "Os trechos são recodificados em alta qualidade (H.264 CRF 16, AAC 256k); imagens, animações e legendas vão como estão."),
+        h("label", { class: "toggle ex-check" }, this.zip, " Gerar também um .zip"),
+        this.total,
+        this.warnings,
+        this.progress,
+        this.result,
+      ),
+      h("footer", {}, h("span", { class: "spacer" }), this.closeBtn, this.go),
+    );
+    dlg.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      this.close();
+    });
+    dlg.addEventListener("close", () => {
+      dlg.remove();
+      if (this.dlg === dlg) this.dlg = null;
+    });
+    this.dlg = dlg;
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    try {
+      const plan = await post<ExportPlanSummary>("/api/export/plan", {});
+      this.dest.value = plan.defaultDest;
+      this.folder.value = plan.defaultFolderName;
+      this.show(plan);
+    } catch (e) {
+      this.groupsEl.replaceChildren(h("p", { class: "tr-error" }, (e as Error).message));
+    }
+  }
+
+  close(): void {
+    if (this.running) {
+      // The button cancels the export.
+      void fetch(`/api/jobs/${this.jobId}/cancel`, { method: "POST" });
+      return;
+    }
+    this.dlg?.close();
+  }
+
+  /** Job events from the server (WebSocket). */
+  onJob(job: JobSummary): void {
+    if (!this.dlg || job.id !== this.jobId) return;
+    const pct = Math.round(job.progress * 100);
+    if (job.status === "running" || job.status === "queued") {
+      this.progress.hidden = false;
+      this.progress.replaceChildren(
+        h("div", { class: "ex-stage" }, job.status === "queued" ? "Na fila…" : `${pct}% — ${job.stage === "zip" ? "gerando o .zip" : (job.stage ?? "")}`),
+        h("div", { class: "bar-bg" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })),
+      );
+      return;
+    }
+    this.progress.hidden = true;
+    this.running = false;
+    this.closeBtn.textContent = "Fechar";
+    this.go.disabled = false;
+    this.setBusy(false);
+    if (job.status === "done") {
+      const r = job.result as ExportResult;
+      this.go.hidden = true;
+      this.showResult(r);
+    } else {
+      this.jobId = "";
+      this.result.hidden = false;
+      this.result.className = "ex-result error";
+      this.result.textContent = job.status === "canceled" ? "Exportação cancelada." : `Erro: ${job.error ?? "falhou"}`;
+    }
+  }
+
+  private showResult(r: ExportResult): void {
+    this.result.hidden = false;
+    this.result.className = "ex-result ok";
+    const row = (label: string, p: string) => {
+      const input = h("input", { type: "text", readOnly: true, value: p, class: "ex-path" });
+      input.onfocus = () => input.select();
+      return h(
+        "div",
+        { class: "set-row" },
+        h("span", {}, label),
+        h(
+          "div",
+          { class: "set-field" },
+          input,
+          desktop
+            ? h("button", { class: "btn sm", onclick: () => void desktop!.showInFolder(p) }, "Mostrar na pasta")
+            : h("button", { class: "btn sm", onclick: () => void navigator.clipboard?.writeText(p).then(() => this.env.message("Caminho copiado.", "info")) }, "Copiar caminho"),
+        ),
+      );
+    };
+    this.result.replaceChildren(
+      h("b", {}, `Pronto: ${r.files} arquivo(s), ${fmtBytes(r.bytes)}.`),
+      row("Pasta", desktop ? r.project : r.dir),
+      ...(r.zip ? [row(".zip", r.zip)] : []),
+    );
+  }
+
+  private setBusy(busy: boolean): void {
+    for (const el of this.dlg?.querySelectorAll<HTMLInputElement | HTMLButtonElement>(".body input, .body button") ?? []) {
+      if (el.classList.contains("ex-path")) continue;
+      el.disabled = busy;
+    }
+  }
+
+  private async chooseDest(): Promise<void> {
+    const p = await pickFolder({ title: "Onde salvar o projeto exportado", ok: "Escolher esta pasta", start: this.dest.value || this.plan?.defaultDest });
+    if (p) this.dest.value = p;
+  }
+
+  /** Changes the options and recomputes the plan (debounced for typing). */
+  private change(fn: (o: ExportOptions) => void, delay = 0): void {
+    if (!this.options) return;
+    fn(this.options);
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => void this.refresh(), delay);
+  }
+
+  private async refresh(): Promise<void> {
+    if (!this.options) return;
+    const seq = ++this.seq;
+    try {
+      const plan = await post<ExportPlanSummary>("/api/export/plan", { options: this.options });
+      if (seq === this.seq && this.dlg) this.show(plan);
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+    }
+  }
+
+  private show(plan: ExportPlanSummary): void {
+    this.plan = plan;
+    this.options = structuredClone(plan.options);
+    const o = this.options;
+    this.unused.checked = o.includeUnused;
+    this.modeCopy.checked = o.mode === "copy";
+    this.modeTrim.checked = o.mode === "trim";
+    if (document.activeElement !== this.margin) this.margin.value = String(o.margin);
+    this.margin.disabled = o.mode !== "trim";
+    this.zip.checked = o.zip;
+    this.groupsEl.replaceChildren(
+      ...plan.groups.map((g) => {
+        const box = h("input", { type: "checkbox", checked: g.selected && !g.empty, disabled: g.empty });
+        box.dataset.group = g.key;
+        box.onchange = () => this.change((x) => (x.groups[g.key] = box.checked));
+        const size = g.empty
+          ? "nada para levar"
+          : `${g.count} ${g.count === 1 ? "arquivo" : "arquivos"} · ${g.estimated ? "~" : ""}${fmtBytes(g.bytes)}`;
+        const row = h(
+          "label",
+          { class: `ex-group${g.empty ? " empty" : ""}` },
+          box,
+          h("span", { class: "n" }, g.label),
+          GROUP_HINT[g.key] ? h("span", { class: "hint" }, GROUP_HINT[g.key]!) : null,
+          h("span", { class: "spacer" }),
+          h("span", { class: "sz" }, g.key === "renders" && !g.empty ? `${g.count} ${g.count === 1 ? "arquivo" : "arquivos"}` : size),
+        );
+        if (g.key !== "renders" || g.empty) return row;
+        // One checkbox per rendered video (out/).
+        const list = h(
+          "div",
+          { class: "ex-renders" },
+          ...plan.renders.map((r) => {
+            const b = h("input", { type: "checkbox", checked: r.selected, disabled: !g.selected });
+            b.dataset.render = r.path;
+            b.onchange = () =>
+              this.change((x) => {
+                const set = new Set(x.renders ?? []);
+                if (b.checked) set.add(r.path);
+                else set.delete(r.path);
+                x.renders = plan.renders.map((y) => y.path).filter((p) => set.has(p));
+              });
+            return h(
+              "label",
+              { class: "ex-render" },
+              b,
+              h("span", { class: "n" }, r.path),
+              h("span", { class: "spacer" }),
+              h("span", { class: "sz" }, `${fmtBytes(r.bytes)} · ${fmtDate(r.mtimeMs)}`),
+            );
+          }),
+        );
+        return h("div", {}, row, list);
+      }),
+    );
+    this.total.replaceChildren(
+      h("b", {}, plan.estimated ? `Total estimado: ~${fmtBytes(plan.totalBytes)}` : `Total: ${fmtBytes(plan.totalBytes)}`),
+      h("span", { class: "hint" }, ` em ${plan.files.length + 1} arquivo(s)${o.zip ? ", mais o .zip" : ""}`),
+    );
+    this.warnings.replaceChildren(...plan.warnings.map((w) => h("p", { class: "tr-warn" }, `⚠ ${w}`)));
+    this.go.disabled = this.running;
+  }
+
+  private async start(): Promise<void> {
+    if (!this.options) return;
+    const dest = this.dest.value.trim();
+    if (!dest) {
+      this.env.message("Escolha a pasta onde salvar.", "warn");
+      return;
+    }
+    this.result.hidden = true;
+    this.go.disabled = true;
+    try {
+      await this.store.flush().catch(() => {});
+      const job = await post<JobSummary>("/api/export", { dest, folderName: this.folder.value.trim() || undefined, options: this.options });
+      this.jobId = job.id;
+      this.running = true;
+      this.setBusy(true);
+      this.closeBtn.textContent = "Cancelar exportação";
+      this.onJob(job);
+    } catch (e) {
+      this.go.disabled = false;
+      this.result.hidden = false;
+      this.result.className = "ex-result error";
+      this.result.textContent = (e as Error).message;
+    }
+  }
+}

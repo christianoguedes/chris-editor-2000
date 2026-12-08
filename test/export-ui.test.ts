@@ -1,0 +1,89 @@
+/**
+ * "Exportar projeto" dialog, driven in headless Chrome: opens it from the top
+ * bar, toggles what to take, switches to trimmed media with a .zip, runs the
+ * export into test/.tmp and checks the result opens as a valid project.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { build } from "vite";
+import { makeSample } from "../examples/make-sample.js";
+import { loadProject } from "../src/core/project-io.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import { freshDir } from "./helpers.js";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+let srv: RunningServer;
+let browser: Browser;
+let page: Page;
+let dir: string;
+
+beforeAll(async () => {
+  await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
+  dir = await freshDir("export-ui");
+  const projDir = path.join(dir, "projeto");
+  await mkdir(projDir, { recursive: true });
+  const file = await makeSample(projDir, { long: false });
+  await mkdir(path.join(projDir, "out"), { recursive: true });
+  await copyFile(path.join(projDir, "media", "broll.mp4"), path.join(projDir, "out", "render.mp4"));
+  await writeFile(path.join(projDir, "memoria.md"), "# Memória do projeto\n");
+  srv = await startServer({ projectFile: file, port: 0, log: false });
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  await page.goto(srv.url);
+  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+});
+
+describe("export dialog", () => {
+  it("chooses what to take, trims, zips and exports", async () => {
+    await page.click("#exportProject");
+    const dlg = page.locator("dialog.exportar");
+    await dlg.locator('input[data-group="video"]').waitFor();
+    await expect.poll(() => dlg.locator(".ex-dest").inputValue()).toBe(dir);
+    expect(await dlg.locator(".ex-folder").inputValue()).toBe("Exemplo - exportado");
+    // Empty groups are disabled; the most recent render is checked.
+    expect(await dlg.locator('input[data-group="hyperframes"]').isDisabled()).toBe(true);
+    expect(await dlg.locator('input[data-render="render.mp4"]').isChecked()).toBe(true);
+
+    // Leaving the images out warns that the logo keeps its original path.
+    await dlg.locator('input[data-group="image"]').uncheck();
+    await expect.poll(() => dlg.locator(".ex-warnings").textContent()).toMatch(/Imagens não serão levados/);
+    await dlg.locator('input[data-group="image"]').check();
+    await expect.poll(() => dlg.locator(".ex-warnings").textContent()).toBe("");
+
+    // Trimmed media (estimated sizes) with a 0.5 s margin, plus a .zip.
+    await dlg.locator('input[value="trim"]').check();
+    await dlg.locator(".ex-margin").fill("0.5");
+    await dlg.locator(".ex-check", { hasText: ".zip" }).locator("input").check();
+    await expect.poll(() => dlg.locator(".ex-total").textContent()).toMatch(/Total estimado: ~/);
+    await page.waitForTimeout(400); // the margin is debounced
+    await dlg.screenshot({ path: path.join(dir, "dialog.png") });
+    await page.screenshot({ path: path.join(dir, "page.png") });
+
+    await dlg.locator(".ex-dest").fill(path.join(dir, "destino"));
+    await dlg.locator(".ex-folder").fill("Minha exportação");
+    await dlg.locator("footer .btn.primary").click();
+    await dlg.locator(".ex-result.ok").waitFor({ timeout: 60_000 });
+    await dlg.screenshot({ path: path.join(dir, "dialog-pronto.png") });
+
+    const out = path.join(dir, "destino", "Minha exportação");
+    expect(await dlg.locator(".ex-path").first().inputValue()).toBe(out);
+    expect(existsSync(`${out}.zip`)).toBe(true);
+    expect(existsSync(path.join(out, "renders", "render.mp4"))).toBe(true);
+    const lp = await loadProject(path.join(out, "project.json"));
+    expect(lp.project.assets.find((a) => a.id === "bruto")!.path).toBe("media/bruto_trecho.mp4");
+    expect(lp.project.clips.find((c) => c.id === "c3")).toMatchObject({ in: 0.5, out: 2.5 });
+
+    // The job also shows in the jobs list; closing the dialog leaves the editor as it was.
+    await page.locator(".job", { hasText: "Exportar projeto" }).waitFor();
+    await dlg.locator("footer .btn", { hasText: "Fechar" }).click();
+    await expect.poll(() => page.locator("dialog.exportar").count()).toBe(0);
+  });
+});

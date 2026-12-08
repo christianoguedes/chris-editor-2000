@@ -544,3 +544,36 @@ dialog.transcricao h3 { font-size: 11px; text-transform: uppercase; letter-spaci
 .tr-foot { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); }
 .tr-foot .toggle { color: var(--text); }
 .tr-foot .hint { margin: 0; }
+
+/* ---------- export project dialog ---------- */
+dialog.exportar { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; width: min(720px, 94vw); max-height: 92vh; padding: 0; }
+dialog.exportar[open] { display: flex; flex-direction: column; }
+dialog.exportar::backdrop { background: #0008; }
+dialog.exportar header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+dialog.exportar h2 { margin: 0; font-size: 15px; }
+dialog.exportar h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 12px 0 2px; }
+dialog.exportar .body { padding: 8px 16px 12px; display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; }
+dialog.exportar .hint { margin: 0; }
+dialog.exportar footer { display: flex; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.ex-groups { display: flex; flex-direction: column; gap: 2px; }
+.ex-group, .ex-render { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.ex-group:hover, .ex-render:hover { background: var(--panel-2); }
+.ex-group.empty { opacity: .45; cursor: default; }
+.ex-group .hint { font-size: 11px; }
+.ex-group .sz, .ex-render .sz { color: #c9ced6; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ex-renders { display: flex; flex-direction: column; margin-left: 24px; }
+.ex-render { font-size: 12px; }
+.ex-render .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-check { color: var(--text); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.ex-margin { width: 56px; }
+.ex-sub { margin-left: 24px !important; font-size: 11px; }
+.ex-total { margin-top: 8px; font-size: 13px; }
+.ex-warnings p { margin: 2px 0; font-size: 12px; }
+.ex-progress { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.ex-progress .bar-bg { height: 6px; }
+.ex-stage { color: #c9ced6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-result { font-size: 13px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); }
+.ex-result.ok b { color: #7fd38a; }
+.ex-result.error { color: #ff8a80; white-space: pre-wrap; }
+.ex-result .set-row { grid-template-columns: 60px 1fr; }
+.ex-result[hidden], .ex-progress[hidden] { display: none; }
