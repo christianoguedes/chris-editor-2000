@@ -14,7 +14,7 @@
  * to its timeline start with setpts. Geometry comes from core/layout so the
  * preview places things identically.
  */
-import { isHdrTransfer, toneMapFilters } from "../core/color.js";
+import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { hasAnimatedGeometry, propExpr, valueRange } from "../core/animation.js";
 import { even, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
@@ -146,7 +146,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   const subs = shiftSubtitles(project, R0, D);
   const ass = subs.subtitles.hidden || subs.subtitles.items.length === 0 ? null : buildAss(subs, W, H, k);
   const fonts = opts.fontsDir ? `:fontsdir=${escapeFilterValue(opts.fontsDir)}` : "";
-  graph.push(`[${last}]${ass ? `ass=subs.ass${fonts},` : ""}format=yuv420p[vout]`);
+  graph.push(`[${last}]${ass ? `ass=subs.ass${fonts},` : ""}format=yuv420p,${BT709_TAGS}[vout]`);
 
   if (!opts.still) {
     // Audio: silence of the full duration mixed with every clip's audio.
@@ -225,7 +225,7 @@ function buildVideoChain(
   toneMap: boolean,
 ): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
-  const parts: string[] = [`[${n}:v]setpts=PTS-STARTPTS`];
+  const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=PTS-STARTPTS`];
   if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
 

@@ -71,7 +71,6 @@ jobs:
       # Confere o render e a mídia com o ffmpeg que vai no instalador. Uma falha
       # aqui aparece em vermelho no resumo, mas não impede o instalador.
       - name: Testes do motor no Windows (render e mídia)
-        continue-on-error: true
         run: npx vitest run test/render.test.ts test/media.test.ts test/schema.test.ts
         env:
           CHRIS_FFMPEG: ${{ github.workspace }}\vendor\ffmpeg\ffmpeg.exe

@@ -21,6 +21,8 @@ export interface MediaInfo {
   hdr: boolean;
   /** Video transfer characteristic (e.g. "smpte2084", "arib-std-b67", "bt709"). */
   transfer?: string;
+  /** YUV matrix ("bt709", "bt470bg", "bt2020nc"...); undefined when the file does not say. */
+  colorSpace?: string;
   /** Variable frame rate (phones): the proxy is made constant. */
   vfr: boolean;
   size: number;
@@ -39,6 +41,7 @@ interface FfStream {
   r_frame_rate?: string;
   duration?: string;
   color_transfer?: string;
+  color_space?: string;
   tags?: Record<string, string>;
   side_data_list?: { rotation?: number }[];
   disposition?: { attached_pic?: number };
@@ -92,6 +95,7 @@ export async function probe(file: string): Promise<MediaInfo> {
     rotation,
     hdr: v?.color_transfer === "smpte2084" || v?.color_transfer === "arib-std-b67",
     transfer: v?.color_transfer,
+    colorSpace: v?.color_space && v.color_space !== "unknown" ? v.color_space : undefined,
     vfr: isVfr(v),
     size: st.size,
     mtimeMs: st.mtimeMs,

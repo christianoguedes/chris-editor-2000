@@ -17,6 +17,8 @@ export interface SourceInfo {
   hdr?: boolean;
   /** Transfer characteristic (render: picks the tone mapping). */
   transfer?: string;
+  /** YUV matrix of a video source (render: untagged video is treated as BT.709, like the browser). */
+  colorSpace?: string;
 }
 
 /** A linear 0→1 (in) or 1→0 (out) ramp, in timeline seconds. */

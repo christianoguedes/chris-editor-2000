@@ -23,7 +23,7 @@ beforeAll(async () => {
   vfr = path.join(dir, "vfr.mp4");
   // 10-bit HEVC tagged BT.2020 / HLG, like an iPhone, with a tone for the waveform.
   await run(ffmpegPath(), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=2:r=30", "-f", "lavfi", "-i", "sine=frequency=300:duration=2",
-    "-vf", "format=yuv420p10le", "-c:v", "libx265", "-x265-params", "log-level=error", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc",
+    "-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc", "-c:v", "libx265", "-x265-params", "log-level=error", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc",
     "-c:a", "aac", "-shortest", hlg]);
   // Variable frame rate: a 0.4 s gap after frame 45.
   await run(ffmpegPath(), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:d=3:r=30", "-vf", "setpts='N/30/TB+if(gt(N,45),0.4,0)/TB'", "-fps_mode", "vfr", "-c:v", "libx264", vfr]);

@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import { isHdrTransfer, toneMapFilters } from "./color.js";
+import { BT709_TAGS, isHdrTransfer, toneMapFilters } from "./color.js";
 import { runFfmpeg } from "./ffmpeg.js";
 import type { MediaInfo } from "./probe.js";
 
@@ -60,7 +60,7 @@ export function proxyArgs(input: string, output: string, info: MediaInfo, shortS
     "-i", input,
     "-map", "0:v:0",
     ...(info.hasAudio ? ["-map", "0:a:0"] : []),
-    "-vf", `${tone}fps=${rate},${scale},format=yuv420p`,
+    "-vf", `${tone}fps=${rate},${scale},format=yuv420p${tone ? `,${BT709_TAGS}` : ""}`,
     ...(tone ? ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"] : []),
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
     "-g", "10", "-keyint_min", "10", "-sc_threshold", "0", "-bf", "0",
