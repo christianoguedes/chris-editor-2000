@@ -18,6 +18,8 @@ import { fmtDuration, h } from "./dom.js";
 export interface LibraryEnv {
   time(): number;
   message(text: string, kind?: "error" | "warn" | "info"): void;
+  /** Opens the transcription screen of an asset (starting the transcription when there is none). */
+  transcribe(assetId: string): void;
 }
 
 const ICON = { video: "🎬", image: "🖼", audio: "🎵" } as const;
@@ -26,6 +28,8 @@ export class Library {
   private root = h("div", { class: "lib" });
   private list = h("div", { class: "lib-list" });
   private uploads = h("div", { class: "lib-uploads" });
+  /** Assets that have a transcript (fed by main.ts from GET /api/transcripts). */
+  private transcribed = new Set<string>();
 
   constructor(
     host: HTMLElement,
@@ -78,6 +82,12 @@ export class Library {
     });
   }
 
+  /** Updates the "📝" badges. */
+  setTranscribed(ids: Iterable<string>): void {
+    this.transcribed = new Set(ids);
+    if (this.store.project) this.render();
+  }
+
   render(): void {
     const p = this.store.project;
     const used = new Set(p.clips.map((c) => c.asset));
@@ -100,6 +110,7 @@ export class Library {
               kind !== "audio" ? `${m.width}×${m.height}` : "",
               m.duration ? fmtDuration(m.duration) : "",
               kind === "video" ? (m.proxyReady ? "proxy ✓" : "proxy…") : "",
+              this.transcribed.has(a.id) ? "📝 transcrito" : "",
             ]
               .filter(Boolean)
               .join(" · ")
@@ -121,6 +132,18 @@ export class Library {
           h(
             "div",
             { class: "acts" },
+            m && kind !== "image"
+              ? h(
+                  "button",
+                  {
+                    class: "hb",
+                    "data-act": "transcribe",
+                    title: this.transcribed.has(a.id) ? "Abrir a transcrição (cortes de erros, pausas…)" : "Transcrever (e sugerir cortes de erros, pausas…)",
+                    onclick: () => this.env.transcribe(a.id),
+                  },
+                  "📝",
+                )
+              : null,
             h(
               "button",
               {

@@ -75,6 +75,15 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["Esc", "Cancelar / limpar seleção"],
     ],
   },
+  {
+    title: "Tela de transcrição",
+    items: [
+      ["Arrastar / Shift + clique", "Selecionar palavras"],
+      ["X / Delete", "Cortar as palavras selecionadas"],
+      ["Espaço", "Ouvir / pausar a prévia"],
+      ["Esc", "Limpar a seleção (de novo: fechar)"],
+    ],
+  },
 ];
 
 /** Opens (or closes) the shortcuts dialog. */

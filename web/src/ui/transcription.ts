@@ -1,0 +1,796 @@
+/**
+ * Transcription screen: a side-by-side "diff" of what was said (verbatim,
+ * with the cuts struck through) and the clean text that stays. The person
+ * toggles Claude's suggested cuts, the long-pause rule and their own cuts,
+ * listens to passages in a small preview and inserts the video on the
+ * timeline already cut (`insertTranscribed`, one undo step).
+ *
+ * The choices of each asset (toggled cuts, manual cuts, pause rule, captions)
+ * are kept in localStorage: `project.editor` has a fixed schema.
+ */
+import {
+  cleanText,
+  insertTranscribed,
+  keptRanges,
+  pauseCuts,
+  type CutReason,
+  type CutSuggestion,
+  type KeptRange,
+  type Transcript,
+  type TranscriptBundle,
+  type TranscriptWord,
+} from "../../../src/core/transcript.js";
+import type { JobSummary } from "../../../src/server/types.js";
+import { api } from "../api.js";
+import type { EditorStore } from "../state/store.js";
+import { fmtDuration, h } from "./dom.js";
+import { openSettings } from "./settings.js";
+
+export interface TranscriptionEnv {
+  /** Timeline playhead (where the video is inserted). */
+  time(): number;
+  /** Pauses the main preview while the screen plays audio. */
+  pauseMain(): void;
+  message(text: string, kind?: "error" | "warn" | "info"): void;
+}
+
+const REASON_LABEL: Record<CutReason, string> = {
+  erro: "erro",
+  repeticao: "repetição",
+  hesitacao: "hesitação",
+  som: "som",
+  pausa: "pausa",
+  fora: "fora de contexto",
+  outro: "outro",
+};
+
+const PAUSE_PRESETS = [1, 2, 3, 5, 10];
+const PAUSE_MIN = 0.3;
+/** Gaps at least this long get a "⏸" marker even when the pause rule does not cut them. */
+const PAUSE_MARK = 0.7;
+
+/** What the person chose for one asset (localStorage). */
+interface Choices {
+  /** Analysis these overrides refer to (cut ids change with each analysis). */
+  analysisAt?: string;
+  /** Cut id → enabled, for cuts the person toggled. */
+  overrides: Record<string, boolean>;
+  manual: CutSuggestion[];
+  pauseOn: boolean;
+  pauseMin: number;
+  captions: boolean;
+}
+
+const DEFAULT_CHOICES: Choices = { overrides: {}, manual: [], pauseOn: true, pauseMin: 1, captions: true };
+
+/** "3,2 s" */
+function fmtS(t: number): string {
+  return `${t.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
+}
+
+/** Lines of the diff: word id ranges split at sentence ends, long gaps and speaker changes. */
+function segmentLines(t: Transcript, display: Record<number, string>): { from: number; to: number }[] {
+  const lines: { from: number; to: number }[] = [];
+  const w = t.words;
+  let from = 0;
+  for (let i = 0; i < w.length; i++) {
+    const text = display[w[i].id] || w[i].text;
+    const next = w[i + 1];
+    const end =
+      !next ||
+      // Sentence end: punctuation followed by a capital ("é... é," is a hesitation, not an end).
+      (/[.!?…]["”»)]?$/.test(text) && /^["“«(]?\p{Lu}/u.test(display[next.id] || next.text)) ||
+      next.start - w[i].end >= 1.2 ||
+      (next.speaker !== undefined && next.speaker !== w[i].speaker) ||
+      i - from >= 40;
+    if (end) {
+      lines.push({ from, to: i });
+      from = i + 1;
+    }
+  }
+  return lines;
+}
+
+export class TranscriptionScreen {
+  private dlg: HTMLDialogElement | null = null;
+  private assetId = "";
+  private bundle: TranscriptBundle | null = null;
+  private choices: Choices = { ...DEFAULT_CHOICES };
+  /** Transcribe/analyze job running per asset (JobSummary has no asset id: we keep the ones we started). */
+  private jobs = new Map<string, JobSummary>();
+  private lines: { from: number; to: number }[] = [];
+  /** Selected word range for a manual cut. */
+  private sel: { anchor: number; focus: number } | null = null;
+  private dragging = false;
+  private dragMoved = false;
+  /** Playing only the kept ranges ("Ouvir resultado"). */
+  private resultPlay: KeptRange[] | null = null;
+
+  // Parts of the dialog.
+  private body = h("div", { class: "tr-main" });
+  private video = h("video", { class: "tr-video", preload: "auto", playsInline: true });
+  private grid = h("div", { class: "tr-grid", tabIndex: -1 });
+  private summary = h("div", { class: "tr-summary" });
+  private counters = h("div", { class: "tr-counters" });
+  private strip = h("div", { class: "tr-strip", hidden: true });
+  private cutSelBtn = h("button", { class: "btn sm", disabled: true, title: "Cortar as palavras selecionadas (X ou Delete)" }, "✂ Cortar seleção");
+  private pauseOn = h("input", { type: "checkbox" });
+  private pauseMin = h("input", { type: "number", min: String(PAUSE_MIN), step: "0.1", class: "tr-pause-n" });
+  private pausePresets = h("div", { class: "seg tr-presets" });
+  private captions = h("input", { type: "checkbox" });
+  private instructions = h("textarea", { rows: 2, placeholder: "Instruções (opcional), ex.: seja mais agressivo nas hesitações", spellcheck: true });
+  private approve = h("button", { class: "btn primary" }, "Aprovar e inserir na timeline");
+  private title = h("h2", {});
+
+  constructor(
+    private readonly store: EditorStore,
+    private readonly env: TranscriptionEnv,
+  ) {
+    this.video.addEventListener("timeupdate", () => this.onVideoTime());
+    this.video.addEventListener("pause", () => (this.resultPlay = null));
+    // timeupdate is ~4 Hz: follow playback per frame (jumps between kept ranges, word highlight).
+    this.video.addEventListener("play", () => {
+      const tick = () => {
+        if (this.video.paused) return;
+        this.onVideoTime();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    this.grid.addEventListener("mousedown", (e) => this.onMouseDown(e));
+    this.grid.addEventListener("mouseover", (e) => this.onMouseOver(e));
+    window.addEventListener("mouseup", () => this.onMouseUp());
+    this.cutSelBtn.onclick = () => this.cutSelection();
+    this.pauseOn.onchange = () => this.change({ pauseOn: this.pauseOn.checked });
+    this.pauseMin.onchange = () => {
+      const v = Number(this.pauseMin.value.replace(",", "."));
+      if (!Number.isFinite(v)) return this.syncControls();
+      this.change({ pauseMin: Math.max(PAUSE_MIN, Math.round(v * 10) / 10), pauseOn: true });
+    };
+    for (const p of PAUSE_PRESETS) {
+      this.pausePresets.append(h("button", { "data-pause": String(p), onclick: () => this.change({ pauseMin: p, pauseOn: true }) }, `${p} s`));
+    }
+    this.captions.onchange = () => this.change({ captions: this.captions.checked });
+    this.approve.onclick = () => this.insert();
+  }
+
+  get isOpen(): boolean {
+    return !!this.dlg?.open;
+  }
+
+  /** Opens the screen of an asset: shows its transcript, or starts transcribing it. */
+  async open(assetId: string): Promise<void> {
+    this.close();
+    this.assetId = assetId;
+    this.bundle = null;
+    this.sel = null;
+    this.choices = this.loadChoices();
+    this.env.pauseMain();
+    this.build();
+    const running = this.jobs.get(assetId);
+    if (running && (running.status === "running" || running.status === "queued")) return this.showJob(running);
+    this.showLoading();
+    try {
+      const b = await api.transcript(assetId);
+      if (this.assetId !== assetId || !this.isOpen) return;
+      if (b) this.setBundle(b);
+      else await this.start(false);
+    } catch (e) {
+      this.showError((e as Error).message);
+    }
+  }
+
+  close(): void {
+    this.dlg?.close();
+  }
+
+  /** Job events (fed by main.ts). */
+  onJob(job: JobSummary): void {
+    if (job.type !== "transcribe") return;
+    for (const [assetId, j] of this.jobs) {
+      if (j.id !== job.id) continue;
+      this.jobs.set(assetId, job);
+      if (assetId === this.assetId && this.isOpen) this.showJob(job);
+    }
+  }
+
+  /** A transcript changed on the server (ServerEvent "transcript"). */
+  onTranscript(assetId: string): void {
+    if (assetId !== this.assetId || !this.isOpen) return;
+    const job = this.jobs.get(assetId);
+    if (job && (job.status === "running" || job.status === "queued") && !this.bundle) return;
+    void this.reload();
+  }
+
+  /** Keyboard shortcuts of the screen (dispatched from main.ts). Returns true when handled. */
+  handleKey(e: KeyboardEvent): boolean {
+    if (!this.isOpen) return false;
+    const el = e.target as HTMLElement;
+    if (el.closest("input, textarea, select")) return false;
+    const k = e.key;
+    if ((k === "x" || k === "X" || k === "Delete" || k === "Backspace") && !e.ctrlKey && !e.metaKey && this.sel) {
+      this.cutSelection();
+    } else if (k === " " && !e.ctrlKey && !e.metaKey) {
+      if (this.video.paused) void this.video.play().catch(() => {});
+      else this.video.pause();
+    } else if (k === "Escape" && this.sel) {
+      this.sel = null;
+      this.renderDiff();
+    } else return false;
+    e.preventDefault();
+    return true;
+  }
+
+  // ------------------------------------------------------------ data
+
+  private storageKey(): string {
+    return `chrisEditor.transcricao:${this.store.snapshot?.file ?? ""}:${this.assetId}`;
+  }
+
+  private loadChoices(): Choices {
+    try {
+      const raw = localStorage.getItem(this.storageKey());
+      if (raw) return { ...DEFAULT_CHOICES, ...(JSON.parse(raw) as Partial<Choices>) };
+    } catch {
+      /* ignore broken entries */
+    }
+    return structuredClone(DEFAULT_CHOICES);
+  }
+
+  private saveChoices(): void {
+    localStorage.setItem(this.storageKey(), JSON.stringify(this.choices));
+  }
+
+  private change(patch: Partial<Choices>): void {
+    this.choices = { ...this.choices, ...patch };
+    this.saveChoices();
+    this.syncControls();
+    this.renderDiff();
+  }
+
+  private setBundle(b: TranscriptBundle): void {
+    this.bundle = b;
+    const at = b.analysis?.createdAt;
+    if (this.choices.analysisAt !== at) {
+      // New analysis: its cut ids mean other things; manual cuts and settings stay.
+      this.choices = { ...this.choices, analysisAt: at, overrides: {} };
+      this.saveChoices();
+    }
+    this.lines = segmentLines(b.transcript, b.analysis?.display ?? {});
+    const m = this.store.media[this.assetId];
+    if (m) {
+      const sep = m.url.includes("?") ? "&" : "?";
+      const src = `${m.url}${sep}variant=${m.kind === "video" && m.proxyReady ? "proxy" : "original"}`;
+      if (this.video.getAttribute("src") !== src) this.video.src = src;
+    }
+    this.showReady();
+  }
+
+  private async reload(): Promise<void> {
+    try {
+      const b = await api.transcript(this.assetId);
+      if (b && this.isOpen) this.setBundle(b);
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+    }
+  }
+
+  /** Every cut, with the person's toggles applied. */
+  private cuts(): CutSuggestion[] {
+    const b = this.bundle;
+    if (!b) return [];
+    const c = this.choices;
+    const out: CutSuggestion[] = [...(b.analysis?.cuts ?? [])];
+    if (c.pauseOn) out.push(...pauseCuts(b.transcript, Math.max(PAUSE_MIN, c.pauseMin)));
+    const overridden = out.map((x) => (x.id in c.overrides ? { ...x, enabled: c.overrides[x.id] } : x));
+    return [...overridden, ...c.manual];
+  }
+
+  /** Pause cuts are passed in `cuts` (with the person's toggles), so the rule itself is off here. */
+  private options() {
+    return { pauseMin: null };
+  }
+
+  private toggle(cut: CutSuggestion): void {
+    if (cut.id.startsWith("m")) {
+      this.change({ manual: this.choices.manual.filter((m) => m.id !== cut.id) });
+    } else {
+      this.change({ overrides: { ...this.choices.overrides, [cut.id]: !cut.enabled } });
+    }
+  }
+
+  private cutSelection(): void {
+    const b = this.bundle;
+    if (!b || !this.sel) return;
+    const from = Math.min(this.sel.anchor, this.sel.focus);
+    const to = Math.max(this.sel.anchor, this.sel.focus);
+    const w = b.transcript.words;
+    const taken = new Set(this.choices.manual.map((m) => m.id));
+    let n = 1;
+    while (taken.has(`m${n}`)) n++;
+    const cut: CutSuggestion = { id: `m${n}`, reason: "outro", from, to, start: w[from].start, end: w[to].end, note: "corte manual", enabled: true };
+    this.sel = null;
+    this.change({ manual: [...this.choices.manual, cut] });
+  }
+
+  private async start(force: boolean): Promise<void> {
+    try {
+      const s = await api.settings();
+      if (!s.elevenLabsKeys?.length) return this.showNoKeys();
+      this.showLoading("Iniciando a transcrição…");
+      const job = await api.transcribe(this.assetId, { force });
+      this.jobs.set(this.assetId, job);
+      if (this.isOpen) this.showJob(job);
+    } catch (e) {
+      this.showError((e as Error).message);
+    }
+  }
+
+  private async reanalyze(): Promise<void> {
+    try {
+      const job = await api.analyzeTranscript(this.assetId, this.instructions.value.trim());
+      this.jobs.set(this.assetId, job);
+      this.showJob(job);
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+    }
+  }
+
+  private insert(): void {
+    const b = this.bundle;
+    if (!b) return;
+    const cuts = this.cuts();
+    const kept = keptRanges(b.transcript, cuts, this.options());
+    let next;
+    try {
+      next = insertTranscribed(this.store.project, {
+        assetId: this.assetId,
+        transcript: b.transcript,
+        analysis: b.analysis,
+        cuts,
+        options: this.options(),
+        at: this.env.time(),
+        captions: this.choices.captions,
+      });
+    } catch (e) {
+      this.env.message(`Não foi possível inserir: ${(e as Error).message}`, "error");
+      return;
+    }
+    if (!this.store.apply(next)) {
+      this.env.message(`Não foi possível inserir: ${this.store.saveError}`, "error");
+      return;
+    }
+    const total = kept.reduce((s, r) => s + r.end - r.start, 0);
+    this.close();
+    this.env.message(
+      `Vídeo inserido na timeline já cortado: ${kept.length} ${kept.length === 1 ? "trecho" : "trechos"}, ${fmtDuration(total)}${this.choices.captions ? ", com legenda" : ""}. Ctrl+Z desfaz.`,
+      "info",
+    );
+  }
+
+  // ------------------------------------------------------------ views
+
+  private build(): void {
+    const name = this.store.project.assets.find((a) => a.id === this.assetId)?.name ?? this.assetId;
+    this.title.textContent = `Transcrição — ${name}`;
+    this.syncControls();
+    const dlg = h(
+      "dialog",
+      { class: "transcricao" },
+      h("header", {}, this.title, h("span", { class: "spacer" }), h("button", { class: "icon", title: "Fechar (Esc)", onclick: () => this.close() }, "✕")),
+      this.body,
+    );
+    dlg.addEventListener("close", () => {
+      this.video.pause();
+      this.resultPlay = null;
+      dlg.remove();
+      if (this.dlg === dlg) this.dlg = null;
+    });
+    this.dlg = dlg;
+    document.body.appendChild(dlg);
+    dlg.showModal();
+  }
+
+  private center(...children: (Node | string)[]): void {
+    this.body.replaceChildren(h("div", { class: "tr-center" }, ...children));
+  }
+
+  private showLoading(text = "Carregando…"): void {
+    this.center(h("p", { class: "hint" }, text));
+  }
+
+  private showError(text: string): void {
+    this.center(
+      h("p", { class: "tr-error" }, text),
+      h(
+        "div",
+        { class: "row" },
+        h("button", { class: "btn sm", onclick: () => void this.start(false) }, "Tentar de novo"),
+        h("button", { class: "btn sm", onclick: () => this.openKeys() }, "Chaves do ElevenLabs…"),
+      ),
+    );
+  }
+
+  private showNoKeys(): void {
+    this.center(
+      h("p", {}, "Para transcrever, adicione uma chave do ElevenLabs nas Configurações."),
+      h("p", { class: "hint" }, "Você pode cadastrar várias: se uma ficar sem crédito, o app passa para a próxima."),
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => this.openKeys() }, "Abrir Configurações › Transcrição")),
+    );
+  }
+
+  private openKeys(): void {
+    const assetId = this.assetId;
+    this.close();
+    void openSettings(this.env.message, undefined, { section: "transcricao" }).then(() => {
+      // Reopen the screen when settings close, so the person can try again.
+      const dlg = document.querySelector<HTMLDialogElement>("dialog.settings");
+      dlg?.addEventListener("close", () => void this.open(assetId), { once: true });
+    });
+  }
+
+  private showJob(job: JobSummary): void {
+    const pct = Math.round(job.progress * 100);
+    const running = job.status === "running" || job.status === "queued";
+    if (this.bundle) {
+      // Re-analysis (or re-transcription) over a screen that already has a transcript.
+      this.strip.hidden = !running && job.status !== "error";
+      this.strip.className = `tr-strip ${job.status}`;
+      this.strip.replaceChildren(
+        running
+          ? h("span", {}, `${job.stage ?? "Na fila"}… ${pct}%`)
+          : h("span", {}, job.status === "error" ? `Erro: ${job.error ?? "falhou"}` : ""),
+        running ? h("div", { class: "bar-bg" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })) : "",
+        running
+          ? h("button", { class: "btn sm", onclick: () => void api.cancel(job.id) }, "Cancelar")
+          : h("button", { class: "icon", onclick: () => (this.strip.hidden = true) }, "✕"),
+      );
+      if (job.status === "done") void this.reload();
+      return;
+    }
+    if (running) {
+      this.center(
+        h("p", { class: "tr-stage" }, job.stage ?? "Na fila"),
+        h("div", { class: "bar-bg tr-bar" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })),
+        h("p", { class: "hint" }, `${pct}% · a transcrição roda no servidor; pode fechar esta tela e voltar depois.`),
+        h("button", { class: "btn sm", onclick: () => void api.cancel(job.id) }, "Cancelar"),
+      );
+    } else if (job.status === "error") {
+      this.showError(job.error ?? "A transcrição falhou.");
+    } else if (job.status === "canceled") {
+      this.center(h("p", {}, "Transcrição cancelada."), h("button", { class: "btn sm", onclick: () => void this.start(false) }, "Transcrever"));
+    } else if (job.status === "done") {
+      void this.reload();
+    }
+  }
+
+  private syncControls(): void {
+    const c = this.choices;
+    this.pauseOn.checked = c.pauseOn;
+    this.pauseMin.value = String(c.pauseMin);
+    this.pauseMin.disabled = !c.pauseOn;
+    for (const b of this.pausePresets.querySelectorAll<HTMLButtonElement>("button")) {
+      b.classList.toggle("on", c.pauseOn && Number(b.dataset.pause) === c.pauseMin);
+      b.disabled = !c.pauseOn;
+    }
+    this.captions.checked = c.captions;
+  }
+
+  private showReady(): void {
+    const b = this.bundle!;
+    const a = b.analysis;
+    this.summary.replaceChildren();
+    if (b.analysisError) {
+      this.summary.append(
+        h("span", { class: "tr-warn" }, `A análise do Claude falhou: ${b.analysisError}`),
+        h("span", { class: "hint" }, " Você ainda pode cortar pausas e marcar cortes à mão."),
+      );
+    } else if (!a) {
+      this.summary.append(h("span", { class: "hint" }, "Sem análise do Claude ainda: corte pausas e marque cortes à mão, ou peça a análise ao lado."));
+    } else if (a.summary) {
+      this.summary.append(h("span", { title: a.summary }, a.summary));
+    }
+    const side = h(
+      "aside",
+      { class: "tr-side" },
+      this.video,
+      h(
+        "div",
+        { class: "row" },
+        h("button", { class: "btn sm", onclick: () => this.playResult(), title: "Toca só o que fica, na sequência" }, "▶ Ouvir resultado"),
+        h("button", { class: "btn sm", onclick: () => this.video.pause() }, "❚❚"),
+      ),
+      h("p", { class: "hint" }, "Clique numa palavra para ouvir dali. Clique num corte para ligar/desligar. Arraste sobre as palavras (ou Shift + clique) e aperte X para criar um corte seu."),
+      h("h3", {}, "Claude"),
+      this.instructions,
+      h("button", { class: "btn sm", onclick: () => void this.reanalyze() }, a ? "Reanalisar com o Claude" : "Analisar com o Claude"),
+      h("h3", {}, "Transcrição"),
+      h(
+        "button",
+        {
+          class: "btn sm",
+          onclick: () => {
+            if (confirm("Transcrever este vídeo de novo? Usa créditos do ElevenLabs e refaz a análise.")) {
+              this.bundle = null;
+              void this.start(true);
+            }
+          },
+        },
+        "Transcrever de novo",
+      ),
+      h(
+        "button",
+        {
+          class: "btn sm",
+          onclick: () => void navigator.clipboard.writeText(cleanText(b.transcript, b.analysis, this.cuts())).then(() => this.env.message("Texto final copiado.", "info")),
+        },
+        "Copiar texto final",
+      ),
+    );
+    const pauseCtl = h(
+      "div",
+      { class: "tr-pause" },
+      h("label", { class: "toggle" }, this.pauseOn, "Cortar pausas maiores que"),
+      this.pauseMin,
+      h("span", {}, "s"),
+      this.pausePresets,
+    );
+    const top = h(
+      "div",
+      { class: "tr-top" },
+      this.summary,
+      h("div", { class: "tr-controls" }, this.counters, pauseCtl, this.cutSelBtn),
+    );
+    const foot = h(
+      "footer",
+      { class: "tr-foot" },
+      h("label", { class: "toggle", title: "A legenda vai para a faixa de legendas (a linha de cima da timeline)" }, this.captions, "Gerar legenda com o texto final"),
+      h("span", { class: "spacer" }),
+      h("span", { class: "hint" }, "Entra no cursor da timeline; Ctrl+Z desfaz."),
+      h("button", { class: "btn", onclick: () => this.close() }, "Fechar"),
+      this.approve,
+    );
+    this.strip.hidden = true;
+    this.body.replaceChildren(top, this.strip, h("div", { class: "tr-work" }, this.grid, side), foot);
+    this.syncControls();
+    this.renderDiff();
+  }
+
+  /** Draws both panes (one grid: lines stay aligned and scroll together). */
+  private renderDiff(): void {
+    const b = this.bundle;
+    if (!b || !this.dlg) return;
+    const t = b.transcript;
+    const w = t.words;
+    const cuts = this.cuts();
+    const wordCuts = cuts.filter((c) => c.reason !== "pausa");
+    // Word id → the cut that owns it (enabled cuts win over disabled ones).
+    const owner = new Map<number, CutSuggestion>();
+    for (const c of [...wordCuts.filter((c) => !c.enabled), ...wordCuts.filter((c) => c.enabled)])
+      for (let i = c.from; i <= c.to; i++) owner.set(i, c);
+    const pauseAfter = new Map<number, CutSuggestion>();
+    let leading: CutSuggestion | undefined;
+    for (const c of cuts) {
+      if (c.reason !== "pausa") continue;
+      if (w.length && c.end <= w[0].start + 0.01) leading = c;
+      else pauseAfter.set(c.from, c);
+    }
+    const selFrom = this.sel ? Math.min(this.sel.anchor, this.sel.focus) : -1;
+    const selTo = this.sel ? Math.max(this.sel.anchor, this.sel.focus) : -2;
+
+    const pauseMark = (gap: number, cut: CutSuggestion | undefined) =>
+      h(
+        "span",
+        {
+          class: `tr-pause-mark${cut ? (cut.enabled ? " cut on" : " cut off") : ""}`,
+          "data-cut": cut?.id,
+          title: cut ? (cut.enabled ? "Pausa cortada (clique para manter)" : "Pausa mantida (clique para cortar)") : "Pausa",
+        },
+        `⏸ ${fmtS(gap)}`,
+      );
+
+    const rows: HTMLElement[] = [h("div", { class: "tr-h" }), h("div", { class: "tr-h" }, "O que foi dito"), h("div", { class: "tr-h" }, "Texto final")];
+    for (const [li, line] of this.lines.entries()) {
+      const left = h("div", { class: "tr-said" });
+      if (li === 0 && w.length && (leading || w[0].start >= PAUSE_MARK)) left.append(pauseMark(leading ? leading.end - leading.start : w[0].start, leading), " ");
+      let open: { cut: CutSuggestion; el: HTMLElement } | null = null;
+      for (let i = line.from; i <= line.to; i++) {
+        const word = w[i];
+        const cut = owner.get(word.id);
+        if (open && open.cut !== cut) open = null;
+        if (cut && !open) {
+          const manual = cut.id.startsWith("m");
+          const el: HTMLSpanElement = h(
+            "span",
+            {
+              class: `tr-cut ${cut.enabled ? "on" : "off"}${manual ? " manual" : ""}`,
+              "data-cut": cut.id,
+              title: `${REASON_LABEL[cut.reason]}${cut.note ? `: ${cut.note}` : ""}\n${manual ? "Clique para remover este corte" : cut.enabled ? "Clique para manter estas palavras" : "Clique para cortar"}`,
+            },
+            h("span", { class: `tr-chip r-${cut.reason}` }, manual ? `${REASON_LABEL[cut.reason]} ✕` : REASON_LABEL[cut.reason]),
+          );
+          left.append(el);
+          open = { cut, el };
+        }
+        const span = h(
+          "span",
+          {
+            class: `tr-w${word.type === "event" ? " ev" : ""}${i >= selFrom && i <= selTo ? " sel" : ""}`,
+            "data-w": String(word.id),
+          },
+          word.text,
+        );
+        (open ? open.el : left).append(span, " ");
+        const next = w[i + 1];
+        const gap = next ? next.start - word.end : t.duration - word.end;
+        const pc = pauseAfter.get(word.id);
+        if (pc || gap >= PAUSE_MARK) {
+          open = null;
+          left.append(pauseMark(pc ? Math.max(gap, pc.end - pc.start) : gap, pc), " ");
+        }
+      }
+      // Clean text of this line: cleanText with everything outside it cut away.
+      const outside: CutSuggestion[] = [];
+      if (line.from > 0) outside.push({ id: "_a", reason: "outro", from: 0, to: line.from - 1, start: 0, end: w[line.from - 1].end, enabled: true });
+      if (line.to < w.length - 1)
+        outside.push({ id: "_b", reason: "outro", from: line.to + 1, to: w.length - 1, start: w[line.to + 1].start, end: t.duration, enabled: true });
+      const text = cleanText(t, b.analysis, [...cuts, ...outside]).trim();
+      const start = w[line.from]?.start ?? 0;
+      rows.push(
+        h("button", { class: "tr-time", "data-t": String(start), title: "Ouvir desta linha" }, fmtDuration(start)),
+        left,
+        h("div", { class: `tr-final${text ? "" : " empty"}` }, text || "—"),
+      );
+    }
+    const scroll = this.grid.scrollTop;
+    this.grid.replaceChildren(...rows);
+    this.grid.scrollTop = scroll;
+
+    // Counters.
+    const kept = keptRanges(t, cuts, this.options());
+    const final = kept.reduce((s, r) => s + r.end - r.start, 0);
+    const on = cuts.filter((c) => c.enabled);
+    const pauses = on.filter((c) => c.reason === "pausa").length;
+    this.counters.replaceChildren(
+      h("b", {}, `${fmtDuration(t.duration)} → ${fmtDuration(final)}`),
+      h("span", { class: "hint" }, ` · ${on.length} ${on.length === 1 ? "corte" : "cortes"}${pauses ? ` (${pauses} de pausa)` : ""}`),
+    );
+    this.cutSelBtn.disabled = !this.sel;
+    this.onVideoTime();
+  }
+
+  // ------------------------------------------------------------ mouse
+
+  private wordAt(e: Event): number | null {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-w]");
+    return el ? Number(el.dataset.w) : null;
+  }
+
+  private cutById(id: string): CutSuggestion | undefined {
+    return this.cuts().find((c) => c.id === id);
+  }
+
+  private onMouseDown(e: MouseEvent): void {
+    if (e.button !== 0) return;
+    // Keys (X, Space) must reach the screen, not a control focused before.
+    this.grid.focus({ preventScroll: true });
+    const target = e.target as HTMLElement;
+    const time = target.closest<HTMLElement>("[data-t]");
+    if (time) return this.playFrom(Number(time.dataset.t));
+    const cutEl = target.closest<HTMLElement>("[data-cut]");
+    const id = this.wordAt(e);
+    // A click on a cut (its chip or its words, unless extending a selection) toggles it.
+    if (cutEl && !e.shiftKey) {
+      e.preventDefault();
+      const cut = this.cutById(cutEl.dataset.cut!);
+      if (cut) {
+        this.sel = null;
+        this.toggle(cut);
+        this.seekTo(cut.start - 0.5);
+      }
+      return;
+    }
+    if (id === null) {
+      if (this.sel) {
+        this.sel = null;
+        this.renderDiff();
+      }
+      return;
+    }
+    e.preventDefault();
+    if (e.shiftKey && this.sel) {
+      this.sel = { ...this.sel, focus: id };
+      this.renderDiff();
+      return;
+    }
+    this.sel = { anchor: id, focus: id };
+    this.dragging = true;
+    this.dragMoved = false;
+  }
+
+  private onMouseOver(e: MouseEvent): void {
+    if (!this.dragging || !this.sel) return;
+    const id = this.wordAt(e);
+    if (id === null || id === this.sel.focus) return;
+    this.sel = { ...this.sel, focus: id };
+    this.dragMoved = true;
+    this.renderDiff();
+  }
+
+  private onMouseUp(): void {
+    if (!this.dragging) return;
+    this.dragging = false;
+    const b = this.bundle;
+    if (!this.dragMoved && this.sel && b) {
+      // A plain click: listen from this word, and keep it as the anchor for Shift + click.
+      const w = b.transcript.words[this.sel.anchor];
+      this.renderDiff();
+      if (w) this.playFrom(w.start);
+      return;
+    }
+    this.renderDiff();
+  }
+
+  // ------------------------------------------------------------ preview
+
+  private seekTo(t: number): void {
+    this.resultPlay = null;
+    this.video.pause();
+    this.video.currentTime = Math.max(0, t);
+  }
+
+  private playFrom(t: number): void {
+    this.resultPlay = null;
+    this.env.pauseMain();
+    this.video.currentTime = Math.max(0, t - 0.05);
+    void this.video.play().catch(() => {});
+  }
+
+  private playResult(): void {
+    const b = this.bundle;
+    if (!b) return;
+    const ranges = keptRanges(b.transcript, this.cuts(), this.options());
+    if (!ranges.length) return;
+    this.env.pauseMain();
+    // Start from the range under the current time when the preview is inside one.
+    const now = this.video.currentTime;
+    const i = Math.max(0, ranges.findIndex((r) => r.end > now + 0.05));
+    const rest = ranges.slice(i);
+    this.video.currentTime = Math.max(rest[0].start, Math.min(now, rest[0].end - 0.05));
+    if (now < rest[0].start) this.video.currentTime = rest[0].start;
+    void this.video.play().then(() => (this.resultPlay = rest), () => {});
+  }
+
+  private onVideoTime(): void {
+    const t = this.video.currentTime;
+    if (this.resultPlay?.length) {
+      const r = this.resultPlay[0];
+      if (t >= r.end - 0.02) {
+        this.resultPlay.shift();
+        const next = this.resultPlay[0];
+        if (next) this.video.currentTime = next.start;
+        else this.video.pause();
+      }
+    }
+    // Highlight the word being heard.
+    const b = this.bundle;
+    if (!b || !this.dlg) return;
+    this.grid.querySelector(".tr-w.now")?.classList.remove("now");
+    if (this.video.paused && !this.video.currentTime) return;
+    const w = findWord(b.transcript.words, t);
+    if (w) this.grid.querySelector(`[data-w="${w.id}"]`)?.classList.add("now");
+  }
+}
+
+/** The word being spoken at t (binary search). */
+function findWord(words: TranscriptWord[], t: number): TranscriptWord | undefined {
+  let lo = 0;
+  let hi = words.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (words[mid].end < t) lo = mid + 1;
+    else if (words[mid].start > t) hi = mid - 1;
+    else return words[mid];
+  }
+  return undefined;
+}
