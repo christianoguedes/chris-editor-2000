@@ -67,6 +67,9 @@ jobs:
           }
           $e = & vendor\ffmpeg\ffmpeg.exe -hide_banner -encoders
           if (-not ($e | Select-String "libx264")) { throw "ffmpeg sem libx264" }
+          if (-not ($e | Select-String "libvpx-vp9")) { throw "ffmpeg sem libvpx-vp9 (animações HyperFrames)" }
+          $d = & vendor\ffmpeg\ffmpeg.exe -hide_banner -decoders
+          if (-not ($d | Select-String "libvpx-vp9")) { throw "ffmpeg sem o decodificador libvpx-vp9 (transparência das animações)" }
           & vendor\ffmpeg\ffprobe.exe -version | Select-Object -First 1
       # Confere o render e a mídia com o ffmpeg que vai no instalador. Uma falha
       # aqui aparece em vermelho no resumo, mas não impede o instalador.
@@ -75,6 +78,12 @@ jobs:
         env:
           CHRIS_FFMPEG: ${{ github.workspace }}\vendor\ffmpeg\ffmpeg.exe
           CHRIS_FFPROBE: ${{ github.workspace }}\vendor\ffmpeg\ffprobe.exe
+      - name: Conferir o Claude Code e o HyperFrames
+        shell: pwsh
+        run: |
+          if (-not (Test-Path node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe)) { throw "claude.exe não foi instalado" }
+          & node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe --version
+          node node_modules\hyperframes\bin\hyperframes.mjs --version
       - name: Gerar o instalador
         run: npx electron-builder --win --x64 --publish never
       - uses: actions/upload-artifact@v4
