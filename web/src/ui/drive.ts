@@ -147,10 +147,10 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
   const pickerKey = h("input", { type: "password", placeholder: "chave de API (Google Picker)", autocomplete: "off", spellcheck: false, class: "drive-picker-key" });
   const appId = h("input", { type: "text", placeholder: "número do projeto, ex.: 123456789012", autocomplete: "off", spellcheck: false, class: "drive-app-id" });
   const save = h("button", { class: "btn sm" }, "Salvar");
-  const acct = h("div", { class: "set-acct drive-acct" });
+  const acct = h("div", { class: "drive-acct" });
   const actions = h("div", { class: "set-field drive-actions" });
   const source = h("p", { class: "hint" });
-  const row = (label: string, ...field: HTMLElement[]) => h("label", { class: "set-row" }, h("span", {}, label), h("div", { class: "set-field" }, ...field));
+  const row = (label: string, ...field: HTMLElement[]) => h("label", { class: "drive-srow" }, h("span", {}, label), h("div", { class: "set-field" }, ...field));
 
   const show = (s: DriveStatus) => {
     if (document.activeElement !== clientId) clientId.value = s.clientId ?? "";
@@ -165,7 +165,7 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
           : "";
     actions.replaceChildren();
     if (s.connected) {
-      acct.className = "set-acct ok drive-acct";
+      acct.className = "drive-acct ok";
       acct.textContent = `Conectado${s.email ? ` como ${s.email}` : ""}.`;
       actions.append(
         h("button", { class: "btn sm drive-disconnect", onclick: async () => {
@@ -179,11 +179,11 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
         } }, "Desconectar"),
       );
     } else if (s.pending) {
-      acct.className = "set-acct drive-acct";
+      acct.className = "drive-acct";
       acct.textContent = "Termine o login na página do Google que abriu no navegador…";
       actions.append(h("button", { class: "btn sm", onclick: async () => show(await driveApi.cancel()) }, "Cancelar"));
     } else {
-      acct.className = "set-acct none drive-acct";
+      acct.className = "drive-acct none";
       acct.textContent = s.error ?? (s.configured ? "Não conectado." : "Informe o ID e o segredo do cliente OAuth para conectar.");
       const b = h("button", { class: "btn primary sm drive-connect", disabled: !s.configured }, "Conectar com o Google");
       b.onclick = async () => {
