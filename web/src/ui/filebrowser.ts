@@ -152,3 +152,62 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
   await go();
   return result;
 }
+
+/** Resolves with the chosen folder (null if canceled). Desktop app: the system's own dialog. */
+export async function pickFolder(o: PickOptions & { start?: string }): Promise<string | null> {
+  if (desktop) return desktop.pickFolder(o.start);
+  let done: (path: string | null) => void = () => {};
+  const result = new Promise<string | null>((r) => (done = r));
+  const dlg = h("dialog", { class: "fsdlg folder" });
+  const pathInput = h("input", { type: "text", class: "fs-path" });
+  const places = h("div", { class: "fs-places" });
+  const listing = h("div", { class: "fs-list" });
+  const ok = h("button", { class: "btn primary" }, o.ok);
+  let current = "";
+  const close = (value: string | null) => {
+    dlg.close();
+    dlg.remove();
+    done(value);
+  };
+  const go = async (path?: string) => {
+    let l: FsListing;
+    try {
+      l = await api.listDir(path);
+    } catch (e) {
+      listing.replaceChildren(h("p", { class: "hint" }, (e as Error).message));
+      return;
+    }
+    current = l.path;
+    pathInput.value = l.path;
+    places.replaceChildren(...l.places.map((pl) => h("button", { class: "place", onclick: () => void go(pl.path), title: pl.path }, pl.label)));
+    const join = (name: string) => (l.path.endsWith(l.sep) ? l.path + name : l.path + l.sep + name);
+    listing.replaceChildren(
+      ...(l.parent ? [h("div", { class: "fs-row dir", onclick: () => void go(l.parent!) }, "⬆ ..")] : []),
+      ...l.dirs.map((d) => h("div", { class: "fs-row dir", onclick: () => void go(join(d)) }, `📁 ${d}`)),
+      ...(!l.dirs.length ? [h("p", { class: "hint" }, "Nenhuma subpasta aqui.")] : []),
+    );
+  };
+  ok.onclick = () => current && close(current);
+  pathInput.addEventListener("keydown", (e) => e.key === "Enter" && void go(pathInput.value));
+  dlg.append(
+    h("div", { class: "fs-head" }, h("b", {}, o.title), h("button", { class: "hb", onclick: () => close(null) }, "✕")),
+    h("div", { class: "fs-bar" }, pathInput, h("button", { class: "btn sm", onclick: () => void go(pathInput.value) }, "Ir")),
+    h("div", { class: "fs-main" }, places, listing),
+    h(
+      "div",
+      { class: "fs-foot" },
+      h("span", { class: "fs-count" }, "Entre na pasta e clique no botão para escolhê-la"),
+      h("span", { class: "spacer" }),
+      h("button", { class: "btn", onclick: () => close(null) }, "Cancelar"),
+      ok,
+    ),
+  );
+  document.body.appendChild(dlg);
+  dlg.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    close(null);
+  });
+  dlg.showModal();
+  await go(o.start);
+  return result;
+}
