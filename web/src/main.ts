@@ -24,7 +24,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 const store = new EditorStore();
 store.onConflict = () =>
-  showMessage("O project.json foi alterado por outro programa (por exemplo, uma IA) enquanto você editava. A tela mostra a versão nova; Ctrl+Z traz a sua alteração de volta.", "warn");
+  showMessage("O arquivo do projeto foi alterado por outro programa (por exemplo, uma IA) enquanto você editava. A tela mostra a versão nova; Ctrl+Z traz a sua alteração de volta.", "warn");
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));
 
 const seek = (t: number) => {
@@ -138,7 +138,7 @@ store.on((reason) => {
   }
 });
 
-/** Follows project.editor: on load, and when an agent (or the chat) changes it in project.json. */
+/** Follows project.editor: on load, and when an agent (or the chat) changes it in the project file. */
 function applyView(): void {
   const v = store.view;
   timeline.applyView();
@@ -162,7 +162,7 @@ function savePlayhead(): void {
   store.setView({ playhead: t > 0 ? t : undefined });
 }
 
-/** project.json on disk is invalid: shown until it is fixed. */
+/** The project file on disk is invalid: shown until it is fixed. */
 let fileError = "";
 
 function updateHeader(): void {
@@ -184,7 +184,7 @@ function updateSaveState(): void {
   const s = store.saveState;
   el.className = `save ${s}`;
   el.textContent = { saved: "Salvo", pending: "Alterado…", saving: "Salvando…", error: "Erro ao salvar" }[s];
-  el.title = s === "error" ? store.saveError : "As alterações são salvas automaticamente no project.json";
+  el.title = s === "error" ? store.saveError : "As alterações são salvas automaticamente no arquivo do projeto";
   if (s === "error") showMessage(store.saveError, "error");
 }
 
@@ -498,7 +498,7 @@ connectEvents(
     } else if (ev.type === "memory") settingsMemoryChanged();
     else if (ev.type === "error") showMessage(ev.message, "error");
     else if (ev.type === "file-error") {
-      fileError = ev.message ? `O project.json no disco tem um erro; a tela continua na última versão válida.\n${ev.message}` : "";
+      fileError = ev.message ? `O arquivo do projeto no disco tem um erro; a tela continua na última versão válida.\n${ev.message}` : "";
       updateHeader();
     }
   },

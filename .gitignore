@@ -7,3 +7,5 @@ out/
 test/.tmp/
 release/
 vendor/
+build/file-icon.ico
+build/file-icon.icns

@@ -1,5 +1,6 @@
 /**
- * project.json — the single source of truth of an edit.
+ * The project file (`<name>.chris`, JSON; legacy: project.json) — the single
+ * source of truth of an edit.
  *
  * Everything the UI, the render engine and AI agents do goes through this
  * format. Times are in seconds (floats). Positions are in pixels of the final
@@ -64,7 +65,7 @@ export const AssetSchema = z
      * video with transparency and uses it like a video clip.
      */
     type: z.enum(["video", "image", "audio", "hyperframes"]),
-    /** Path to the media file: absolute, or relative to the project.json folder. */
+    /** Path to the media file: absolute, or relative to the project file's folder. */
     path: z.string().min(1),
     name: z.string().optional(),
     /** Credit line required by the file's license (e.g. CC BY music), for the video description. */
@@ -407,7 +408,7 @@ export function parseProject(data: unknown): Project {
   return r.data;
 }
 
-/** JSON Schema of project.json, for agents and editors. */
+/** JSON Schema of the project file (.chris), for agents and editors. */
 export function projectJsonSchema(): unknown {
   return z.toJSONSchema(ProjectObject, { io: "input", unrepresentable: "any" });
 }

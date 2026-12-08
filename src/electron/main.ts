@@ -4,6 +4,8 @@
  * installed: ffmpeg comes with the installer (resources/ffmpeg).
  *
  * - Start screen (electron/start.html): new project, open project, recent ones.
+ * - Project files are `<name>.chris` (JSON); legacy project.json files still open.
+ *   Double click / "Abrir com": the file comes in argv (Windows) or "open-file" (macOS).
  * - The API key saved in the settings is encrypted with the operating system
  *   (safeStorage: DPAPI on Windows).
  * - Menu: Arquivo (novo, abrir, recentes, pasta do projeto), Exibir, Ajuda.
@@ -14,7 +16,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOMEBREW_BIN } from "../core/ffmpeg.js";
-import { newProject, saveProject } from "../core/project-io.js";
+import { findProjectFile, isProjectFile, newProject, projectFileName, saveProject } from "../core/project-io.js";
 import { startServer, type RunningServer } from "../server/server.js";
 import { defaultSettingsDir, fileSecretStore, UserSettings, type SecretStore } from "../server/settings.js";
 
@@ -156,7 +158,7 @@ function createWindow(): BrowserWindow {
       buttons: ["Esperar salvar", "Sair mesmo assim"],
       defaultId: 0,
       cancelId: 0,
-      message: "Uma alteração ainda está sendo salva no project.json.",
+      message: "Uma alteração ainda está sendo salva no arquivo do projeto.",
     });
     if (r === 1) e.preventDefault();
   });
@@ -174,7 +176,7 @@ async function showStart(): Promise<void> {
   await win?.loadFile(START_PAGE).catch(ignoreAbort);
 }
 
-/** Opens a project.json: starts the server the first time, then switches. */
+/** Opens a project file (.chris or legacy project.json): starts the server the first time, then switches. */
 async function openProject(file: string): Promise<void> {
   file = path.resolve(file);
   try {
@@ -214,12 +216,15 @@ async function chooseProject(): Promise<void> {
   const r = await dialog.showOpenDialog(win!, {
     title: "Abrir projeto",
     properties: ["openFile"],
-    filters: [{ name: "Projeto do chris-editor (project.json)", extensions: ["json"] }],
+    filters: [
+      { name: "Projeto do chris-editor (*.chris)", extensions: ["chris"] },
+      { name: "Projeto antigo (project.json)", extensions: ["json"] },
+    ],
   });
   if (!r.canceled && r.filePaths[0]) await openProject(r.filePaths[0]);
 }
 
-/** New project: a folder (new or empty) gets a project.json. */
+/** New project: a folder (new or empty) gets "<folder name>.chris". */
 async function createProject(): Promise<void> {
   const r = await dialog.showOpenDialog(win!, {
     title: "Pasta do novo projeto (crie uma pasta nova)",
@@ -229,17 +234,18 @@ async function createProject(): Promise<void> {
   });
   if (r.canceled || !r.filePaths[0]) return;
   const dir = r.filePaths[0];
-  const file = path.join(dir, "project.json");
-  if (existsSync(file)) {
+  const existing = findProjectFile(dir);
+  if (existing) {
     const c = await dialog.showMessageBox(win!, {
       type: "question",
       buttons: ["Abrir o existente", "Cancelar"],
       message: "Essa pasta já tem um projeto.",
-      detail: file,
+      detail: existing,
     });
-    if (c.response === 0) await openProject(file);
+    if (c.response === 0) await openProject(existing);
     return;
   }
+  const file = path.join(dir, projectFileName(path.basename(dir)));
   const aspect = await dialog.showMessageBox(win!, {
     type: "question",
     buttons: ["Vertical 9:16 (Reels, Stories, TikTok)", "Horizontal 16:9 (YouTube)", "Cancelar"],
@@ -358,16 +364,17 @@ function registerIpc(): void {
 
 // ------------------------------------------------------------------ start
 
-/** macOS: project.json opened from the Finder or dropped on the Dock icon. */
+/** macOS: a project file (.chris, or a legacy project.json) opened from the Finder or dropped on the Dock icon. */
 let pendingOpen: string | null = null;
 app.on("open-file", (e, file) => {
   e.preventDefault();
-  if (!file.toLowerCase().endsWith(".json")) return;
+  if (!isProjectFile(file)) return;
   if (app.isReady() && win) void openProject(file);
   else pendingOpen = file;
 });
 
-const projectArg = (argv: string[]) => argv.slice(app.isPackaged ? 1 : 2).find((a) => a.toLowerCase().endsWith(".json") && existsSync(a));
+/** A project file given on the command line (double click on a .chris file, "Abrir com"). */
+const projectArg = (argv: string[]) => argv.slice(app.isPackaged ? 1 : 2).find((a) => isProjectFile(a) && existsSync(a));
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

@@ -1,14 +1,16 @@
 /**
  * Project export: writes a self-contained
- * folder with a new project.json (relative paths) and every file the edit
+ * folder with a new project file, `<project name>.chris` (relative paths), and every file the edit
  * uses — whole, or cut to the used parts plus a margin — and, optionally, the
- * rendered videos, transcripts, the project memory and a .zip of it all.
+ * rendered videos, transcripts and the project memory; or all of it as a
+ * single .zip.
  *
- * The opened project's project.json is never touched.
+ * The opened project's file is never touched.
  *
  *   POST /api/export/plan {options}                → ExportPlanSummary (writes nothing)
  *   POST /api/export      {dest, folderName?, options} → job "export" (result: ExportResult)
  */
+import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { cp, mkdir, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -35,7 +37,7 @@ import {
 } from "../core/export-plan.js";
 import { runFfmpeg, runFfprobe } from "../core/ffmpeg.js";
 import { compositionEntry, compositionFingerprint } from "../core/hyperframes.js";
-import { assetPath, loadProject, saveProject, type LoadedProject } from "../core/project-io.js";
+import { assetPath, loadProject, projectFileName, saveProject, type LoadedProject } from "../core/project-io.js";
 import type { MediaInfo, ProbeCache } from "../core/probe.js";
 import { CACHE_DIR, proxyPath } from "../core/proxy.js";
 import { toSrt } from "../core/srt.js";
@@ -61,7 +63,7 @@ export interface BuiltExport {
   summary: ExportPlanSummary;
   /** Checked groups only. */
   items: WorkItem[];
-  /** The project.json to write. */
+  /** The project to write. */
   project: ReturnType<typeof rewriteProject>;
 }
 
@@ -124,7 +126,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
   const options = normalizeExportOptions(rawOptions);
   const project = lp.project;
   const warnings: string[] = [];
-  const names = new Names(["project.json", PROJECT_MEMORY_FILE]);
+  const names = new Names([projectFileName(project.name ?? path.basename(lp.dir)), PROJECT_MEMORY_FILE]);
   const candidates: WorkItem[] = [];
   const used = usedAssetIds(project);
   const usedByGroup = new Map<ExportGroupKey, number>();
@@ -370,10 +372,10 @@ async function copyFile(src: string, dest: string, onBytes: (n: number) => void,
   await utimes(dest, st.atime, st.mtime).catch(() => {});
 }
 
-/** A folder that does not exist yet: "name", "name (2)", "name (3)"… */
-function uniqueDir(parent: string, name: string): string {
+/** A path that does not exist yet: "name<ext>", "name (2)<ext>", "name (3)<ext>"… */
+function uniquePath(parent: string, name: string, ext = ""): string {
   for (let i = 1; ; i++) {
-    const p = path.join(parent, i > 1 ? `${name} (${i})` : name);
+    const p = path.join(parent, `${i > 1 ? `${name} (${i})` : name}${ext}`);
     if (!existsSync(p)) return p;
   }
 }
@@ -384,7 +386,12 @@ export interface ExportRequest {
   options?: unknown;
 }
 
-/** Writes the exported folder (and the .zip). */
+/**
+ * Writes the exported folder, or, with `options.zip`, only `<dest>/<name>.zip`:
+ * the files are staged in a hidden folder next to it (same disk, so nothing
+ * crosses drives twice), zipped, and the staging folder is deleted, also when
+ * the export fails or is canceled.
+ */
 export async function runExport(
   lp: LoadedProject,
   probes: ProbeCache,
@@ -395,11 +402,17 @@ export async function runExport(
   const built = await buildExport(lp, probes, req.options);
   const { items, summary } = built;
   const options: ExportOptions = summary.options;
-  await mkdir(req.dest, { recursive: true });
-  const dir = uniqueDir(path.resolve(req.dest), safeFileName(req.folderName || summary.defaultFolderName));
-  const zipFile = options.zip ? `${dir}.zip` : undefined;
+  const dest = path.resolve(req.dest);
+  await mkdir(dest, { recursive: true });
+  const name = safeFileName(req.folderName || summary.defaultFolderName);
+  const zipFile = options.zip ? uniquePath(dest, name, ".zip") : undefined;
+  // With a .zip, the folder inside it is named like the .zip ("name (2).zip" → "name (2)/").
+  const dir = zipFile
+    ? path.join(dest, `.${path.basename(zipFile, ".zip")}.tmp-${randomBytes(4).toString("hex")}`)
+    : uniquePath(dest, name);
   const total = Math.max(1, items.reduce((n, c) => n + c.bytes, 0)) * (options.zip ? 1.25 : 1);
   let done = 0;
+  let finished = false;
   const report = (stage: string) => ctx.progress?.(Math.min(0.99, done / total), stage);
   await mkdir(dir, { recursive: true });
   try {
@@ -449,7 +462,7 @@ export async function runExport(
         done = before + it.bytes;
       }
     }
-    const projectFile = path.join(dir, "project.json");
+    const projectFile = path.join(dir, projectFileName(summary.projectName));
     await saveProject(projectFile, built.project);
     // The export must open in the editor.
     await loadProject(projectFile);
@@ -457,6 +470,7 @@ export async function runExport(
       const base = done;
       const zipTotal = total - base;
       await zipDirectory(dir, zipFile, {
+        root: path.basename(zipFile, ".zip"),
         signal: ctx.signal,
         onProgress: (b, t) => {
           done = base + (t ? (b / t) * zipTotal : 0);
@@ -464,20 +478,14 @@ export async function runExport(
         },
       });
     }
+    finished = true;
     ctx.progress?.(1, "pronto");
-    return {
-      dir,
-      project: projectFile,
-      zip: zipFile,
-      files: items.length + 1,
-      bytes: items.reduce((n, c) => n + c.bytes, 0),
-      warnings: summary.warnings,
-    };
-  } catch (e) {
-    // Nothing half-written stays behind.
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
-    if (zipFile) await rm(zipFile, { force: true }).catch(() => {});
-    throw e;
+    const counts = { files: items.length + 1, bytes: items.reduce((n, c) => n + c.bytes, 0), warnings: summary.warnings };
+    return zipFile ? { zip: zipFile, ...counts } : { dir, project: projectFile, ...counts };
+  } finally {
+    // Nothing half-written stays behind, and a .zip export leaves only the .zip.
+    if (zipFile || !finished) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (zipFile && !finished) await rm(zipFile, { force: true }).catch(() => {});
   }
 }
 

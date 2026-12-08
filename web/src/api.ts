@@ -23,7 +23,7 @@ export interface TranscriptListItem {
   createdAt: string;
 }
 
-/** Thrown by saveProject when project.json changed on disk since `base`: carries the current snapshot. */
+/** Thrown by saveProject when the project file changed on disk since `base`: carries the current snapshot. */
 export interface SaveConflict extends Error {
   conflict?: ProjectSnapshot & { fonts?: string[] };
 }

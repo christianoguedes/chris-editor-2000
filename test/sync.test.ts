@@ -1,5 +1,5 @@
 /**
- * project.json is the whole state: what the person does in the editor
+ * The project file is the whole state: what the person does in the editor
  * (edits, playhead, marks, selection, zoom, snapping, panel) is saved there as
  * it happens, and an agent that only rewrites the file moves the whole screen.
  */
@@ -29,7 +29,7 @@ const errors: string[] = [];
 
 const onDisk = async () => JSON.parse(await readFile(file, "utf8")) as Project;
 const inUi = () => page.evaluate(() => structuredClone(window.chrisEditor.store.project)) as Promise<Project>;
-/** What an agent does: rewrite project.json (no API, no UI). */
+/** What an agent does: rewrite the project file (no API, no UI). */
 const agentWrites = (p: unknown) => writeFile(file, JSON.stringify(p, null, 2));
 
 beforeAll(async () => {
@@ -50,7 +50,7 @@ afterAll(async () => {
   await srv?.close();
 });
 
-describe("editor → project.json", () => {
+describe("editor → project file", () => {
   it("saves the playhead, marks, selection, zoom, snapping and panel as they change", async () => {
     await page.evaluate(() => window.chrisEditor.seek(1));
     await page.keyboard.press("i");
@@ -86,7 +86,7 @@ describe("editor → project.json", () => {
   });
 });
 
-describe("project.json → editor (an agent edits the file)", () => {
+describe("project file → editor (an agent edits the file)", () => {
   it("new file, track, clip with keyframes, dissolve, chroma, subtitles, format and editor state all show up", async () => {
     await copyFile(path.join(dir, "media", "logo.png"), path.join(dir, "media", "selo.png"));
     const p = (await onDisk()) as ProjectInput;
@@ -181,7 +181,7 @@ describe("project.json → editor (an agent edits the file)", () => {
   it("a broken file keeps the last good state on screen and says what is wrong", async () => {
     const before = (await inUi()).clips.length;
     await writeFile(file, '{ "clips": [ ');
-    await expect.poll(() => page.locator("#message").textContent(), { timeout: 10000 }).toMatch(/project.json no disco tem um erro/);
+    await expect.poll(() => page.locator("#message").textContent(), { timeout: 10000 }).toMatch(/arquivo do projeto no disco tem um erro/);
     expect((await inUi()).clips.length).toBe(before);
     expect(await page.evaluate(() => window.chrisEditor.state().clips)).toBeGreaterThan(0);
   });

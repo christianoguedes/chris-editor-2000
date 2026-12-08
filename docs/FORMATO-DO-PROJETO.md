@@ -1,12 +1,14 @@
-# Formato do projeto (`project.json`)
+# Formato do projeto (arquivo `.chris`)
 
-Este é o manual do arquivo que descreve uma edição. Ele foi escrito para ser seguido tanto por pessoas quanto por **agentes de IA**. O esquema formal está em [`schema/project.schema.json`](../schema/project.schema.json) (gerado com `chris-editor schema`).
+Este é o manual do arquivo que descreve uma edição: `<nome>.chris`, por exemplo `Meu vídeo.chris`. O conteúdo é **JSON** (UTF-8) e o `.chris` é só a extensão: qualquer editor de texto ou biblioteca de JSON lê e grava o arquivo. Projetos antigos usam um `project.json` com exatamente o mesmo formato; eles continuam abrindo (no app, na CLI e no servidor) e são salvos com o mesmo nome. Tudo o que é derivado do projeto (`media/`, `.chris-cache/`, `memoria.md`, `fonts/`, `out/`) fica na pasta do arquivo, seja qual for o nome dele.
+
+Para validar no editor de código, associe `*.chris` a JSON e ao schema (no VS Code: `"files.associations": {"*.chris": "json"}` e `"json.schemas": [{"fileMatch": ["*.chris"], "url": "<repositório>/schema/project.schema.json"}]`). Ele foi escrito para ser seguido tanto por pessoas quanto por **agentes de IA**. O esquema formal está em [`schema/project.schema.json`](../schema/project.schema.json) (gerado com `chris-editor schema`).
 
 ## Regras gerais
 
 - **Tempos em segundos**, com casas decimais (`12.4`).
 - **Posições em pixels do quadro final**: 1080×1920 no 9:16, 1920×1080 no 16:9. Vale para qualquer resolução de origem ou de proxy.
-- **Caminhos** de arquivos são relativos à pasta do `project.json`, ou absolutos. Use `/` mesmo no Windows; `\` também funciona.
+- **Caminhos** de arquivos são relativos à pasta do arquivo do projeto, ou absolutos. Use `/` mesmo no Windows; `\` também funciona.
 - **Ids** usam letras, números, `_`, `-` e `.`, e precisam ser únicos dentro da sua lista.
 - Os campos omitidos recebem valores padrão. Rode `chris-editor validate` para conferir: os erros vêm com o caminho exato, por exemplo `clips.2.out: "out" must be greater than "in"`.
 
@@ -200,7 +202,7 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
 - Os tempos das legendas estão no **tempo da timeline**, ou seja, do vídeo editado.
 - Cada item pode sobrescrever `x`/`y`.
 - `x` é o centro do texto com `align: center`, a borda esquerda com `left` e a borda direita com `right`.
-- **Fontes:** coloque arquivos `.ttf`/`.otf` numa pasta `fonts/` ao lado do `project.json`, e o render passa a usá-los. Sem isso, o render usa as fontes instaladas no sistema.
+- **Fontes:** coloque arquivos `.ttf`/`.otf` numa pasta `fonts/` ao lado do arquivo do projeto, e o render passa a usá-los. Sem isso, o render usa as fontes instaladas no sistema.
 
 ### `render`
 
@@ -214,7 +216,7 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
 
 ### `editor`: o estado da tela
 
-O editor grava aqui, enquanto você trabalha, tudo o que não muda o vídeo mas faz parte da sessão. Assim o `project.json` sempre descreve exatamente o que está na tela, e um agente que só altera o arquivo também move a tela: o editor aberto acompanha na hora (cursor, marcas, seleção, zoom, aba). Não entra no desfazer/refazer e o render da linha de comando ignora esta seção.
+O editor grava aqui, enquanto você trabalha, tudo o que não muda o vídeo mas faz parte da sessão. Assim o arquivo do projeto sempre descreve exatamente o que está na tela, e um agente que só altera o arquivo também move a tela: o editor aberto acompanha na hora (cursor, marcas, seleção, zoom, aba). Não entra no desfazer/refazer e o render da linha de comando ignora esta seção.
 
 ```json
 "editor": {
@@ -240,19 +242,19 @@ O editor grava aqui, enquanto você trabalha, tudo o que não muda o vídeo mas 
 | `panel` | aba da esquerda: `"library"`, `"recursos"` ou `"musicas"` |
 | `chatOpen` | coluna do chat aberta |
 
-Todos os campos são opcionais. Fora isso, tudo o que a interface faz (clipes, trilhas, transform, keyframes, transições, chroma, legendas, formato) já está nas seções acima: não há configuração escondida fora do arquivo. As únicas exceções são o modelo e o esforço do chat, que ficam em `.chris-cache/chat.json` (são da pessoa, não da edição), e as transcrições com os cortes sugeridos, em `.chris-cache/transcricoes/<assetId>.json` (material de trabalho: só o que é inserido na timeline entra no `project.json`).
+Todos os campos são opcionais. Fora isso, tudo o que a interface faz (clipes, trilhas, transform, keyframes, transições, chroma, legendas, formato) já está nas seções acima: não há configuração escondida fora do arquivo. As únicas exceções são o modelo e o esforço do chat, que ficam em `.chris-cache/chat.json` (são da pessoa, não da edição), e as transcrições com os cortes sugeridos, em `.chris-cache/transcricoes/<assetId>.json` (material de trabalho: só o que é inserido na timeline entra no arquivo do projeto).
 
 ## Exemplo completo
 
-Gere com `npm run example` e veja `examples/sample/project.json`. Ele usa dois cortes do mesmo vídeo bruto (o segundo com zoom e um cross dissolve no corte), um b-roll horizontal animado com keyframes (zoom, rotação, posição e opacidade) sobre o vídeo vertical, uma transição em chroma key verde, uma logo PNG transparente que aparece e some em dissolve e legendas SRT.
+Gere com `npm run example` e veja `examples/sample/Exemplo.chris`. Ele usa dois cortes do mesmo vídeo bruto (o segundo com zoom e um cross dissolve no corte), um b-roll horizontal animado com keyframes (zoom, rotação, posição e opacidade) sobre o vídeo vertical, uma transição em chroma key verde, uma logo PNG transparente que aparece e some em dissolve e legendas SRT.
 
 ## Para agentes de IA
 
 1. Crie o projeto com `chris-editor init`, depois `import` os arquivos e `srt` a legenda. Ou escreva o JSON direto, seguindo este manual.
-2. Rode `chris-editor validate project.json --json` e corrija os erros pelos caminhos indicados.
-3. Para conferir visualmente: `chris-editor snapshot project.json 2.5 -o quadro.png --draft` gera a imagem do quadro em 2,5 s (rápido, a partir dos proxies). `chris-editor render project.json --draft --from 10 --to 15` renderiza só um trecho.
+2. Rode `chris-editor validate projeto.chris --json` e corrija os erros pelos caminhos indicados.
+3. Para conferir visualmente: `chris-editor snapshot projeto.chris 2.5 -o quadro.png --draft` gera a imagem do quadro em 2,5 s (rápido, a partir dos proxies). `chris-editor render projeto.chris --draft --from 10 --to 15` renderiza só um trecho.
 4. Com o servidor rodando (`chris-editor serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
 5. Para adicionar mídia com o servidor rodando: `POST /api/assets` com `{"paths": ["D:\\brutos\\a.mp4", ...]}` registra os arquivos (o id vem do nome do arquivo; um arquivo já importado não é duplicado) e já começa a gerar os proxies.
 6. Dentro do editor há um **chat com o Claude Code** rodando no computador da pessoa, com este manual e as ferramentas do editor (ler e alterar o projeto com JSON Patch, screenshot por tempo/frase/cursor, importar mídia, colocar animações HyperFrames na timeline, renderizar, buscar e colocar música de fundo, usar transições/logos/vinhetas da pasta de Recursos), além das ferramentas normais do Claude Code (terminal, arquivos, internet). Cada mensagem leva o tempo exato do cursor e o que está na tela.
-7. **Editar o arquivo basta.** Com o editor aberto, qualquer mudança gravada no `project.json` (inclusive assets novos, que o servidor lê e para os quais gera proxies) aparece na hora na tela, e pode ser desfeita com Ctrl+Z. Para mostrar algo à pessoa, mude `editor.playhead` e `editor.selection`. Um asset com caminho errado deixa só os clipes dele de fora (com aviso); um arquivo inválido mantém a última versão válida na tela, com a mensagem de erro, até ser corrigido. Prefira gravar o arquivo de uma vez (ou temporário + renomear).
-8. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo `project.json`, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).
+7. **Editar o arquivo basta.** Com o editor aberto, qualquer mudança gravada no arquivo do projeto (inclusive assets novos, que o servidor lê e para os quais gera proxies) aparece na hora na tela, e pode ser desfeita com Ctrl+Z. Para mostrar algo à pessoa, mude `editor.playhead` e `editor.selection`. Um asset com caminho errado deixa só os clipes dele de fora (com aviso); um arquivo inválido mantém a última versão válida na tela, com a mensagem de erro, até ser corrigido. Prefira gravar o arquivo de uma vez (ou temporário + renomear).
+8. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo arquivo do projeto, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).

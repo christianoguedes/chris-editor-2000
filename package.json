@@ -66,6 +66,7 @@
       "package.json"
     ],
     "asar": false,
+    "beforePack": "scripts/file-icons.cjs",
     "afterPack": "scripts/mac-adhoc-sign.cjs",
     "win": {
       "extraResources": [
@@ -77,6 +78,10 @@
             "ffprobe.exe",
             "LICENSE*"
           ]
+        },
+        {
+          "from": "build/file-icon.ico",
+          "to": "file-icon.ico"
         }
       ],
       "target": [
@@ -91,8 +96,15 @@
       "artifactName": "chris-editor-2000-${version}-setup.${ext}"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": false,
+      "installerLanguages": [
+        "pt_BR"
+      ],
+      "language": "1046",
+      "include": "build/installer.nsh",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "chris-editor-2000",
@@ -121,7 +133,39 @@
             "LICENSE*"
           ]
         }
-      ]
+      ],
+      "fileAssociations": [
+        {
+          "ext": "chris",
+          "name": "Projeto do chris-editor",
+          "description": "Projeto do chris-editor-2000 (JSON)",
+          "role": "Editor",
+          "rank": "Owner",
+          "isPackage": false,
+          "mimeType": "application/x-chris-editor-project",
+          "icon": "file-icon.icns"
+        }
+      ],
+      "extendInfo": {
+        "UTExportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "com.christianoguedes.chris-editor-2000.project",
+            "UTTypeDescription": "Projeto do chris-editor",
+            "UTTypeConformsTo": [
+              "public.json"
+            ],
+            "UTTypeIconFile": "file-icon.icns",
+            "UTTypeTagSpecification": {
+              "public.filename-extension": [
+                "chris"
+              ],
+              "public.mime-type": [
+                "application/x-chris-editor-project"
+              ]
+            }
+          }
+        ]
+      }
     },
     "linux": {
       "target": [

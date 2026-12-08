@@ -2,7 +2,7 @@
  * Comparing projects: a JSON with sorted keys, and a short key of a project's
  * content (everything but the `editor` state). The UI sends the key of the
  * version it edited from with each save, so the server can tell when
- * project.json was changed by someone else in the meantime.
+ * the project file was changed by someone else in the meantime.
  *
  * Browser-safe: no Node imports.
  */

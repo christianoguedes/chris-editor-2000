@@ -123,8 +123,8 @@ describe("preview matches the render", () => {
     );
   });
 
-  it("reloads when an agent edits project.json on disk", async () => {
-    const file = path.join(dir, "project.json");
+  it("reloads when an agent edits the project file on disk", async () => {
+    const file = path.join(dir, "Exemplo.chris");
     const p = JSON.parse(await readFile(file, "utf8"));
     p.subtitles.items[0].text = "Editado pelo agente";
     await writeFile(file, JSON.stringify(p, null, 2));

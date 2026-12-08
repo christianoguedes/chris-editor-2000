@@ -1,6 +1,6 @@
 /**
  * Phase 3: editing through the UI, driven like a person would (mouse and
- * keyboard in headless Chrome). Every edit must end up in project.json and
+ * keyboard in headless Chrome). Every edit must end up in the project file and
  * the edited project must still render.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -25,7 +25,7 @@ const errors: string[] = [];
 /** Project as the UI currently holds it. */
 const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisEditor.store.project)) as Promise<Project>;
 const clip = async (id: string) => (await project()).clips.find((c) => c.id === id)!;
-/** Waits for the autosave and returns project.json from disk. */
+/** Waits for the autosave and returns the project file from disk. */
 async function saved(): Promise<Project> {
   await page.waitForFunction(() => window.chrisEditor.state().saveState === "saved", null, { timeout: 5000 });
   return JSON.parse(await readFile(file, "utf8"));

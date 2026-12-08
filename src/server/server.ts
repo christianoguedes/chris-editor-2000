@@ -5,10 +5,10 @@
  *
  * HTTP API (JSON):
  *   GET  /api/health
- *   GET  /api/schema                      JSON Schema of project.json
+ *   GET  /api/schema                      JSON Schema of the project file
  *   GET  /api/project                     { file, project, timeline, media }
  *   PUT  /api/project                     replace the whole project (validated, saved)
- *   POST /api/project/open   {file}       open another project.json
+ *   POST /api/project/open   {file}       open another project (.chris, legacy project.json, or its folder)
  *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
  *   POST /api/upload?name=   raw bytes    copy an uploaded file to <project>/media and import it
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
@@ -278,10 +278,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return { file: lp.file, project: lp.project, media: mediaOut, missing, timeline, error, fonts: fontUrls() };
   }
 
-  /** project.json on disk failed to load (the UI keeps the last valid version). */
+  /** The project file on disk failed to load (the UI keeps the last valid version). */
   let fileError = false;
 
-  // Reading project.json from disk and writing it never overlap: a reload that
+  // Reading the project file from disk and writing it never overlap: a reload that
   // started before a save would otherwise bring the old version back.
   let lock: Promise<unknown> = Promise.resolve();
   function exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -317,7 +317,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   /**
-   * Loads project.json if it changed on disk (an agent wrote it). Called by the
+   * Loads the project file if it changed on disk (an agent wrote it). Called by the
    * file watcher, and before every save so a save never overwrites a change the
    * watcher has not picked up yet.
    */
@@ -347,7 +347,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   function watchFile(): void {
     watcher?.close();
-    // Agents may edit project.json directly: reload when it changes on disk.
+    // Agents may edit the project file directly: reload when it changes on disk.
     // Watch the FOLDER, not the file: atomic saves (temp file + rename, done by
     // us and by most editors) replace the file, which kills a file watcher.
     let timer: NodeJS.Timeout | undefined;
@@ -381,13 +381,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return;
     }
     res.setHeader("Cache-Control", "max-age=3600");
-    res.sendFile(file);
+    res.sendFile(file, { dotfiles: "allow" });
   });
   app.get("/fonts/:file", (req, res) => {
     const name = path.basename(req.params.file);
     const file = path.join(lp.dir, "fonts", name);
     if (!FONT_EXT.test(name) || !existsSync(file)) res.status(404).end();
-    else res.sendFile(file);
+    else res.sendFile(file, { dotfiles: "allow" });
   });
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
@@ -408,13 +408,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     {
       await syncFromDisk();
       // The editor sends the content key of the version it edited from. If
-      // project.json changed since (an agent), only its editor state (playhead,
+      // the project file changed since (an agent), only its editor state (playhead,
       // marks, selection…) is taken; a content edit is refused with the current
       // project, so the agent's work is never overwritten.
       const base = req.get("x-chris-base");
       if (base && base !== contentKey(lp.project)) {
         const incoming = parseProject(req.body);
-        if (contentKey(incoming) !== base) throw new HttpError(409, "project.json foi alterado por outro programa", snapshot());
+        if (contentKey(incoming) !== base) throw new HttpError(409, "o arquivo do projeto foi alterado por outro programa", snapshot());
         const merged = { ...lp.project, editor: incoming.editor };
         if (fileError) lp = { ...lp, project: merged };
         else await writeProject(merged, "put");
@@ -643,7 +643,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const job = jobs.get(req.params.id);
     const out = (job?.result as { output?: string } | undefined)?.output;
     if (!job || job.type !== "render" || job.status !== "done" || !out || !existsSync(out)) res.status(404).json({ error: "no output" });
-    else res.sendFile(out);
+    else res.sendFile(out, { dotfiles: "allow" });
   });
   app.post("/api/jobs/:id/cancel", (req, res) => {
     res.json({ canceled: jobs.cancel(req.params.id) });

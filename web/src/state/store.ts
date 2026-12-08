@@ -6,11 +6,11 @@
  *                      `commit()` turns it into one history step, `cancel()` reverts.
  * - Saves are debounced and sent as PUT /api/project. The server echoes every
  *   save to all open windows; an echo equal to what we have is ignored, a
- *   different project (an agent edited project.json) replaces ours and can
+ *   different project (an agent edited the project file) replaces ours and can
  *   be undone like any other step. Echoes of our own earlier saves can
  *   arrive after newer local edits, so the last saves sent are remembered.
  * - `project.editor` (playhead, marks, selection, zoom…) is saved too, so an
- *   agent reading project.json sees what the person sees, and an agent
+ *   agent reading the project file sees what the person sees, and an agent
  *   writing it moves the editor. It is not part of undo: `setView` changes it
  *   without a history step, and a change that only touches it emits "view".
  */
@@ -47,7 +47,7 @@ export class EditorStore {
   selection: Selection = null;
   saveState: SaveState = "saved";
   saveError = "";
-  /** Called when a save lost to a newer project.json written by someone else. */
+  /** Called when a save lost to a newer project file written by someone else. */
   onConflict?: () => void;
   /** An edit (not only the editor state) is waiting to be saved. */
   unsavedEdits = false;
@@ -84,7 +84,7 @@ export class EditorStore {
   get media(): ProjectSnapshot["media"] {
     return this.snapshot.media;
   }
-  /** Editor state saved in project.json (playhead, marks, selection, zoom…). */
+  /** Editor state saved in the project file (playhead, marks, selection, zoom…). */
   get view(): EditorState {
     return this.project?.editor ?? {};
   }
@@ -288,7 +288,7 @@ export class EditorStore {
       if (gen !== this.received) {
         // A newer project arrived over the WebSocket meanwhile: it already counts.
       } else if (content(snap.project) !== content(body)) {
-        // The server kept a newer project.json (an agent) and took only our editor state.
+        // The server kept a newer project file (an agent) and took only our editor state.
         this.receive({ ...snap, fonts: this.snapshot.fonts });
       } else {
         this.lastSaved = json;
@@ -303,7 +303,7 @@ export class EditorStore {
     } catch (e) {
       const conflict = (e as SaveConflict).conflict;
       if (conflict) {
-        // project.json changed on disk (an agent) while we were editing: theirs
+        // The project file changed on disk (an agent) while we were editing: theirs
         // wins, ours stays one Ctrl+Z away.
         this.saveState = "saved";
         this.receive(conflict);

@@ -2,7 +2,8 @@
  * "Exportar projeto" dialog: pick a destination, what to take along (media
  * groups, rendered videos, transcripts, memory) with a "select all" box, and,
  * under "Mais opções", whole files (default) or only the used parts, and
- * unused media. A .zip is a checkbox in the footer.
+ * unused media. "Exportar como .zip" (footer) writes a single .zip instead
+ * of a folder.
  * The server works out the plan (POST /api/export/plan) on every change and
  * runs the export as a job (POST /api/export).
  */
@@ -44,6 +45,7 @@ export class ExportDialog {
 
   private dest = h("input", { type: "text", class: "ex-dest", spellcheck: false });
   private folder = h("input", { type: "text", class: "ex-folder", spellcheck: false });
+  private folderLabel = h("span", { class: "ex-folder-label" }, "Nome da pasta");
   private groupsEl = h("div", { class: "ex-groups" });
   private all = h("input", { type: "checkbox", class: "ex-all-box" });
   private more = h("details", { class: "ex-more" });
@@ -74,7 +76,10 @@ export class ExportDialog {
         const v = Number(this.margin.value);
         if (Number.isFinite(v)) o.margin = Math.min(10, Math.max(0, v));
       }, 300);
-    this.zip.onchange = () => this.change((o) => (o.zip = this.zip.checked));
+    this.zip.onchange = () => {
+      this.folderLabel.textContent = this.zip.checked ? "Nome do arquivo" : "Nome da pasta";
+      this.change((o) => (o.zip = this.zip.checked));
+    };
     this.go.onclick = () => void this.start();
     this.closeBtn.onclick = () => this.close();
   }
@@ -102,7 +107,7 @@ export class ExportDialog {
       h("summary", {}, "Mais opções"),
       h("label", { class: "ex-check" }, this.modeCopy, " Copiar os vídeos e áudios inteiros"),
       h("label", { class: "ex-check" }, this.modeTrim, " Levar só o trecho usado de cada um, com margem de ", this.margin, " s"),
-      h("p", { class: "hint ex-sub" }, "Recodifica os trechos em alta qualidade; o project.json novo já aponta para eles."),
+      h("p", { class: "hint ex-sub" }, "Recodifica os trechos em alta qualidade; o projeto exportado já aponta para eles."),
       h("label", { class: "ex-check" }, this.unused, " Incluir também mídias da biblioteca que não estão na timeline"),
     );
     const dlg = h(
@@ -113,7 +118,7 @@ export class ExportDialog {
         "div",
         { class: "body" },
         h("div", { class: "set-row" }, h("span", {}, "Salvar em"), h("div", { class: "set-field" }, this.dest, choose)),
-        h("div", { class: "set-row" }, h("span", {}, "Nome da pasta"), h("div", { class: "set-field" }, this.folder)),
+        h("div", { class: "set-row" }, this.folderLabel, h("div", { class: "set-field" }, this.folder)),
         h("div", { class: "ex-head" }, h("label", { class: "ex-all" }, this.all, h("span", {}, "O que levar")), h("span", { class: "spacer" }), this.total),
         this.groupsEl,
         this.warnings,
@@ -121,7 +126,7 @@ export class ExportDialog {
         this.progress,
         this.result,
       ),
-      h("footer", {}, h("label", { class: "ex-check" }, this.zip, " Gerar também um .zip"), h("span", { class: "spacer" }), this.closeBtn, this.go),
+      h("footer", {}, h("label", { class: "ex-check ex-zip" }, this.zip, " Exportar como .zip"), h("span", { class: "spacer" }), this.closeBtn, this.go),
     );
     dlg.addEventListener("cancel", (e) => {
       e.preventDefault();
@@ -203,9 +208,8 @@ export class ExportDialog {
       );
     };
     this.result.replaceChildren(
-      h("b", {}, `Pronto: ${r.files} arquivo(s), ${fmtBytes(r.bytes)}.`),
-      row("Pasta", desktop ? r.project : r.dir),
-      ...(r.zip ? [row(".zip", r.zip)] : []),
+      h("b", {}, r.zip ? `Pronto: ${r.files} arquivo(s) num .zip.` : `Pronto: ${r.files} arquivo(s), ${fmtBytes(r.bytes)}.`),
+      r.zip ? row(".zip", r.zip) : row("Pasta", (desktop ? r.project : r.dir) ?? ""),
     );
   }
 
@@ -225,6 +229,8 @@ export class ExportDialog {
   private change(fn: (o: ExportOptions) => void, delay = 0): void {
     if (!this.options) return;
     fn(this.options);
+    // A plan already on its way was made with the old options: ignore it (it would undo this change on screen).
+    this.seq++;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.refresh(), delay);
   }
@@ -250,6 +256,7 @@ export class ExportDialog {
     if (document.activeElement !== this.margin) this.margin.value = String(o.margin);
     this.margin.disabled = o.mode !== "trim";
     this.zip.checked = o.zip;
+    this.folderLabel.textContent = o.zip ? "Nome do arquivo" : "Nome da pasta";
     const full = plan.groups.filter((g) => !g.empty);
     const empty = plan.groups.filter((g) => g.empty);
     const on = full.filter((g) => o.groups[g.key] ?? g.selected).length;
@@ -302,7 +309,7 @@ export class ExportDialog {
       }),
       ...(empty.length ? [h("p", { class: "hint ex-empty" }, `Nada para levar: ${empty.map((g) => g.label).join(", ")}.`)] : []),
     );
-    this.total.textContent = `${plan.estimated ? "~" : ""}${fmtBytes(plan.totalBytes)} · ${files(plan.files.length + 1)}`;
+    this.total.textContent = `${plan.estimated ? "~" : ""}${fmtBytes(plan.totalBytes)} · ${files(plan.files.length + 1)}${o.zip ? " em um .zip" : ""}`;
     this.total.title = plan.estimated ? "Tamanho estimado (os trechos ainda vão ser recodificados)" : "";
     this.warnings.replaceChildren(...plan.warnings.map((w) => h("p", { class: "tr-warn" }, `⚠ ${w}`)));
     this.go.disabled = this.running;

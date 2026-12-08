@@ -6,7 +6,7 @@
  * - HDR (phones) tone mapped to SDR BT.709, with the same filters as the render
  * - constant frame rate: phone video is often variable (VFR), which makes the
  *   browser's seeks and audio sync drift. The `fps` filter picks frames by
- *   timestamp, so every time in project.json still means the same frame in
+ *   timestamp, so every time in the project file still means the same frame in
  *   the proxy and in the original.
  * - cached in <project>/.chris-cache/proxies/<hash>.mp4, keyed by path+size+mtime
  */

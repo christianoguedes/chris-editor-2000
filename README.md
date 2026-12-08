@@ -1,10 +1,10 @@
 # chris-editor-2000
 
-Motor de edição de vídeo não linear pensado para dois tipos de usuário: **você**, editando numa timeline com preview leve, e **agentes de IA**, que montam a edição inteira escrevendo um `project.json`.
+Motor de edição de vídeo não linear pensado para dois tipos de usuário: **você**, editando numa timeline com preview leve, e **agentes de IA**, que montam a edição inteira escrevendo o arquivo do projeto, `<nome>.chris` (um JSON).
 
 - **Preview rápido:** usa *proxies* de 720p (ajustável) com keyframe a cada 10 quadros e taxa de quadros constante, gerados automaticamente. Vídeo HDR de celular vira SDR com cores corretas.
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
-- **Uma fonte da verdade:** o `project.json`. A UI, o render e os agentes leem e escrevem o mesmo arquivo.
+- **Uma fonte da verdade:** o arquivo do projeto, `<nome>.chris` (JSON em UTF-8). A UI, o render e os agentes leem e escrevem o mesmo arquivo. Projetos antigos, com um `project.json`, continuam abrindo normalmente (o arquivo não é renomeado).
 
 > **Status: app para Windows (instalador `.exe`) e Mac Apple Silicon (`.dmg`, [veja abaixo](#instalação-no-mac-apple-silicon-o-app)).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e instaladores (`.exe` e `.dmg`) publicados em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
@@ -30,14 +30,14 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Preview no navegador (WebGL): camadas, chroma key, zoom, legendas, play/pausa quadro a quadro | ✅ |
 | "Original ao pausar": mostra o quadro do arquivo original (4K) quando o vídeo está parado | ✅ |
 | Troca 9:16/16:9, botões de render | ✅ |
-| Atualização automática quando um agente edita o `project.json` | ✅ |
+| Atualização automática quando um agente edita o arquivo do projeto (`.chris`) | ✅ |
 | Timeline editável: arrastar no tempo e entre trilhas, aparar bordas, cortar, duplicar, excluir, ímã, zoom | ✅ |
 | Trilhas: criar, excluir, reordenar, ocultar, silenciar, travar | ✅ |
 | Alças no preview: mover, redimensionar (zoom) e girar o clipe, com guias de centro | ✅ |
 | Inspetor: posição, zoom, rotação, opacidade, encaixe, volume, chroma key (presets, RGB, conta-gotas, tolerância, suavidade) | ✅ |
 | Legendas: editar o texto com duplo clique no preview, arrastar a posição, estilo, adicionar/excluir, importar e exportar SRT | ✅ |
 | Biblioteca de mídia: importar arquivos do computador (sem copiar) ou arrastar do Explorer (copia para `media/`) | ✅ |
-| Desfazer/refazer e salvamento automático no `project.json` | ✅ |
+| Desfazer/refazer e salvamento automático no arquivo do projeto (`.chris`) | ✅ |
 | Keyframes de posição, zoom, rotação e opacidade, com suavização (linear, suave, acelerando, desacelerando, parado) | ✅ |
 | Cross dissolve no estilo do Premiere (no corte, usando as alças), aparecer/sumir, com duração ajustável arrastando | ✅ |
 | Atalhos de teclado no estilo do Premiere (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, lâmina, ripple delete…) | ✅ |
@@ -50,14 +50,14 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Legendas animadas palavra por palavra (padrão UFCAT e outros estilos), feitas com HyperFrames na exportação | ✅ |
 | Transcrição com a ElevenLabs (lista de chaves com troca automática) e cortes automáticos sugeridos pelo Claude, com aprovação numa tela de diff | ✅ |
 | App para Mac Apple Silicon (`.dmg`) | ✅ |
-| Exportar projeto: escolher o que levar (com selecionar tudo), copiar inteiro ou só o trecho usado, `.zip` | ✅ |
+| Exportar projeto: escolher o que levar (com selecionar tudo), copiar inteiro ou só o trecho usado, exportar como `.zip` | ✅ |
 
 ## Instalação (Windows): o app
 
 1. No GitHub, abra a aba **Releases** do repositório e baixe o `chris-editor-2000-<versão>-setup.exe` mais recente (como o repositório é privado, precisa estar logado no GitHub).
 2. Execute. O Windows pode mostrar "O Windows protegeu o computador" (o instalador ainda não é assinado): clique em **Mais informações** e depois em **Executar assim mesmo**.
-3. O app instala só para o seu usuário (sem pedir administrador), cria atalho na área de trabalho e no menu Iniciar, e já vem com o ffmpeg. Não precisa de Node nem de nada mais.
-4. Na tela inicial: **Novo projeto** (escolha uma pasta e o formato 9:16 ou 16:9) ou **Abrir projeto…** (um `project.json`). Os projetos recentes ficam listados.
+3. O instalador tem uma tela de opções com a caixa **Associar arquivos .chris ao chris-editor-2000** (marcada por padrão): com ela, os projetos abrem no editor com um clique duplo e ganham o ícone de projeto. O app instala só para o seu usuário (sem pedir administrador), cria atalho na área de trabalho e no menu Iniciar, e já vem com o ffmpeg. Não precisa de Node nem de nada mais. Desinstalar remove a associação.
+4. Na tela inicial: **Novo projeto** (escolha uma pasta e o formato 9:16 ou 16:9; o projeto é criado como `<nome da pasta>.chris`) ou **Abrir projeto…** (um arquivo `.chris`, ou um `project.json` de projetos antigos). Os projetos recentes ficam listados.
 5. Para usar o chat, abra **⚙ Configurações → Claude Code → Entrar com a conta Claude** (assinatura Pro/Max) e termine o login no navegador. Quem preferir pode usar uma chave da API.
 
 Cada versão nova (veja [Versões](#versões)) aparece em Releases com a lista do que mudou. Para atualizar, baixe e execute o instalador novo: os projetos e as configurações continuam.
@@ -93,7 +93,7 @@ Para Macs com chip Apple (M1 ou mais novo). Macs com processador Intel não são
    ```
    Depois disso ele abre normalmente.
 4. O app já vem com o ffmpeg (com legendas, HDR→SDR e VP9 para as animações) e com o Claude Code. Não precisa de Homebrew, Node nem de nada mais.
-5. Para usar o chat, abra **chris-editor-2000 → Configurações…** (Cmd+,) **→ Claude Code → Entrar com a conta Claude**. Para abrir um `project.json` com duplo clique: botão direito no arquivo → **Abrir com** → chris-editor-2000.
+5. Para usar o chat, abra **chris-editor-2000 → Configurações…** (Cmd+,) **→ Claude Code → Entrar com a conta Claude**. Os arquivos `.chris` abrem no app com um clique duplo (o app se registra para eles ao ser copiado para Aplicativos). Um `project.json` antigo: botão direito no arquivo → **Abrir com** → chris-editor-2000.
 
 Para atualizar, baixe o `.dmg` novo e arraste o app de novo para Aplicativos (substituir): os projetos e as configurações continuam. Veja também [o que muda em relação ao Windows](#o-que-muda-no-mac).
 
@@ -144,11 +144,11 @@ O que muda em relação ao Windows (vale para o app e para a instalação manual
 ## Teste rápido
 
 ```powershell
-npm run example                                        # gera vídeos sintéticos + examples\sample\project.json
-npx chris-editor serve examples\sample\project.json --open   # abre o editor no navegador
-npx chris-editor validate examples\sample\project.json
-npx chris-editor render examples\sample\project.json --draft   # rascunho ~480p (a partir dos proxies), segundos
-npx chris-editor render examples\sample\project.json           # final 1080x1920
+npm run example                                        # gera vídeos sintéticos + examples\sample\Exemplo.chris
+npx chris-editor serve examples\sample\Exemplo.chris --open   # abre o editor no navegador
+npx chris-editor validate examples\sample\Exemplo.chris
+npx chris-editor render examples\sample\Exemplo.chris --draft   # rascunho ~480p (a partir dos proxies), segundos
+npx chris-editor render examples\sample\Exemplo.chris           # final 1080x1920
 ```
 
 O resultado fica em `examples\sample\out\`.
@@ -157,30 +157,36 @@ O resultado fica em `examples\sample\out\`.
 
 ```powershell
 mkdir C:\edicoes\video1; cd C:\edicoes\video1
-chris-editor init project.json --aspect 9:16
-chris-editor import project.json D:\brutos\entrevista.mp4 D:\brutos\broll.mp4 .\logo.png .\transicao.mp4
-chris-editor srt project.json .\legenda.srt
-# edite project.json (ou deixe um agente editar) adicionando os clipes
-chris-editor serve project.json --open   # editor no navegador (os proxies são gerados em segundo plano)
-chris-editor render project.json --draft
-chris-editor render project.json
+chris-editor init video1.chris --aspect 9:16
+chris-editor import video1.chris D:\brutos\entrevista.mp4 D:\brutos\broll.mp4 .\logo.png .\transicao.mp4
+chris-editor srt video1.chris .\legenda.srt
+# edite video1.chris (é um JSON; ou deixe um agente editar) adicionando os clipes
+chris-editor serve video1.chris --open   # editor no navegador (os proxies são gerados em segundo plano)
+chris-editor render video1.chris --draft
+chris-editor render video1.chris
+```
+
+Nos comandos, `<projeto.chris>` também pode ser a pasta do projeto ou um `project.json` antigo. `init` com uma pasta (ou um nome sem extensão) cria `<nome>.chris` dentro dela.
+
+```powershell
+chris-editor init C:\edicoes\video2   # cria C:\edicoes\video2\video2.chris
 ```
 
 ## Comandos
 
 | Comando | O que faz |
 |---|---|
-| `init <project.json> [--aspect 9:16\|16:9] [--fps 30]` | Cria um projeto vazio com 3 trilhas |
-| `import <project.json> <arquivos...>` | Adiciona assets (o id vem do nome do arquivo) |
-| `srt <project.json> <arquivo.srt>` | Importa legendas |
-| `validate <project.json> [--json]` | Valida e mostra duração e avisos |
+| `init <projeto.chris \| pasta> [--aspect 9:16\|16:9] [--fps 30]` | Cria um projeto vazio com 3 trilhas |
+| `import <projeto.chris> <arquivos...>` | Adiciona assets (o id vem do nome do arquivo) |
+| `srt <projeto.chris> <arquivo.srt>` | Importa legendas |
+| `validate <projeto.chris> [--json]` | Valida e mostra duração e avisos |
 | `probe <arquivo>` | Informações de mídia (JSON) |
-| `proxy <project.json>` | Gera os proxies (720p por padrão) |
-| `render <project.json> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]` | Renderiza (o projeto inteiro ou um trecho) |
-| `snapshot <project.json> <segundos> [-o quadro.png] [--draft]` | Imagem de um quadro do vídeo final |
-| `plan <project.json> [--draft]` | Mostra o comando ffmpeg e o grafo de filtros, sem renderizar |
-| `serve <project.json> [--port 4800] [--open] [--recursos pasta]` | Abre o editor: servidor local + interface em http://127.0.0.1:4800 |
-| `schema [--out arquivo]` | JSON Schema do `project.json` |
+| `proxy <projeto.chris>` | Gera os proxies (720p por padrão) |
+| `render <projeto.chris> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]` | Renderiza (o projeto inteiro ou um trecho) |
+| `snapshot <projeto.chris> <segundos> [-o quadro.png] [--draft]` | Imagem de um quadro do vídeo final |
+| `plan <projeto.chris> [--draft]` | Mostra o comando ffmpeg e o grafo de filtros, sem renderizar |
+| `serve <projeto.chris> [--port 4800] [--open] [--recursos pasta]` | Abre o editor: servidor local + interface em http://127.0.0.1:4800 |
+| `schema [--out arquivo]` | JSON Schema do arquivo do projeto (`.chris`) |
 
 ## Usando o editor
 
@@ -215,7 +221,7 @@ Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo 
 - **Legendas:** duplo clique na legenda do preview para editar o texto (Enter confirma, Shift+Enter quebra linha). Arrastar a legenda muda a posição de todas; no inspetor dá para dar a uma legenda uma posição própria. Clique em "Legendas" na timeline para o estilo (fonte, tamanho, cores, contorno, fundo).
 - **Keyframes:** no inspetor, o ⏱ ao lado de Zoom, X, Y, Rotação ou Opacidade liga a animação daquela propriedade. A partir daí, mudar o valor (no inspetor ou arrastando no preview) grava um keyframe no cursor. ◆ adiciona/remove o keyframe no cursor, ◀ ▶ pulam entre eles, e "Até o próximo ◆" escolhe a suavização. Os keyframes do clipe selecionado aparecem como losangos amarelos na timeline (clique para ir até ele).
 - **Transições:** Ctrl+D no corte, ou "+ Dissolve" na seção Transições do inspetor. A transição aparece como uma caixa sobre o corte; arraste as bordas dela para mudar a duração, clique para selecionar e Delete para remover.
-- Tudo é salvo sozinho no `project.json` (o indicador ao lado de desfazer/refazer mostra "Salvo").
+- Tudo é salvo sozinho no arquivo do projeto (`.chris`) (o indicador ao lado de desfazer/refazer mostra "Salvo").
 
 ### Recursos e músicas
 
@@ -244,13 +250,13 @@ A coluna da esquerda tem três abas: **Mídia** (os arquivos do projeto), **Recu
 
 ### Chat com o Claude Code
 
-O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele roda o **Claude Code** no seu computador (vem junto com o app): ele não só responde, ele age. Peça em português: "põe um dissolve de meio segundo em todos os cortes", "cria uma tarja com meu nome aparecendo aqui por 4 segundos", "baixa uma animação de contagem regressiva e coloca no começo", "deixa as legendas animadas". Ele altera o `project.json`, cria e renderiza animações HyperFrames, baixa arquivos, roda comandos, tira screenshots para conferir o resultado e começa renders. Cada mudança no projeto aparece na hora na timeline e se desfaz com Ctrl+Z.
+O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele roda o **Claude Code** no seu computador (vem junto com o app): ele não só responde, ele age. Peça em português: "põe um dissolve de meio segundo em todos os cortes", "cria uma tarja com meu nome aparecendo aqui por 4 segundos", "baixa uma animação de contagem regressiva e coloca no começo", "deixa as legendas animadas". Ele altera o arquivo do projeto, cria e renderiza animações HyperFrames, baixa arquivos, roda comandos, tira screenshots para conferir o resultado e começa renders. Cada mudança no projeto aparece na hora na timeline e se desfaz com Ctrl+Z.
 
 - **Contexto em toda mensagem:** o tempo exato do cursor (ex.: `00:12.400`, quadro 372) e tudo o que está na tela nesse instante (clipes de cima para baixo, com posição, zoom, opacidade e chroma; a legenda; o áudio), mais a seleção e o trecho marcado (I/O). "Aqui", "agora" e "esse clipe" funcionam.
 - **Screenshot quando ele achar preciso:** por tempo ("em 12 s"), por número do quadro ("quadro 372"), por frase falada ("onde ela diz *nossa região*") ou na posição atual do cursor; no app, também da janela do editor.
 - **Autonomia com freio:** ele trabalha sozinho dentro da pasta do projeto, da pasta de recursos e das memórias. Antes de **apagar arquivos** ou **mexer fora dessas pastas**, aparece um pedido no chat com **Permitir** e **Negar**.
 - **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. O editor renderiza a animação em segundo plano ("renderizando…" no bloco) e refaz quando os arquivos mudam. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
-- **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do `project.json`). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
+- **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do arquivo do projeto). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
 - **Conta:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Claude Code → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): escolha "Chave da API" em **Entrar com** e cole a chave. A chave fica só no seu computador (no app, criptografada pelo Windows ou pelo Chaves do macOS); nunca a cole no chat.
 - **Modelo:** Opus 5.5 (padrão), Sonnet 5.5 (mais rápido), Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz). **Esforço:** de Baixo a Máximo: quanto ele pensa antes de agir. O padrão de cada um fica nas Configurações; o seletor do chat muda só a conversa atual.
 - Os seus ajustes e skills do Claude Code (pasta `~/.claude`) também valem aqui.
@@ -265,7 +271,7 @@ No editor a legenda aparece **parada**, já dividida nas frases que vão aparece
 - O preview usa os **proxies** (720p por padrão; **⚙ Configurações → Qualidade do preview** troca para 480p, mais leve, ou 1080p). Vídeo com taxa de quadros variável (comum em celular) vira taxa constante no proxy, e HDR vira SDR. Enquanto um proxy não fica pronto, o preview usa o arquivo original. O progresso aparece no canto superior direito.
 - **Original ao pausar:** com o vídeo parado, o editor carrega o quadro do arquivo original para você conferir foco e detalhes. Vídeos que o navegador não consegue tocar (por exemplo, HEVC sem suporte de hardware) continuam no proxy.
 - **Rascunho** e **Render** rodam no servidor. Ao terminar, aparece um link "abrir vídeo".
-- **O `project.json` é tudo.** Cada mudança é gravada nele na hora, inclusive o estado da tela (cursor, marcas I/O, seleção, zoom, ímã, aba aberta) na seção `editor`. Se você (ou uma IA) editar o `project.json` em outro programa, a interface atualiza sozinha: timeline, preview, inspetor, cursor e seleção. Um caminho de arquivo errado só tira aquele clipe do preview; um JSON inválido deixa a tela na última versão válida, com um aviso, até ser corrigido. Dá para combinar: o agente monta a edição e você ajusta na interface, ou o contrário.
+- **O arquivo do projeto (`.chris`) é tudo.** Cada mudança é gravada nele na hora, inclusive o estado da tela (cursor, marcas I/O, seleção, zoom, ímã, aba aberta) na seção `editor`. Se você (ou uma IA) editar o arquivo `.chris` em outro programa (é JSON puro, em UTF-8), a interface atualiza sozinha: timeline, preview, inspetor, cursor e seleção. Um caminho de arquivo errado só tira aquele clipe do preview; um JSON inválido deixa a tela na última versão válida, com um aviso, até ser corrigido. Dá para combinar: o agente monta a edição e você ajusta na interface, ou o contrário.
 - Use o **Chrome** ou o **Edge** (ou o app).
 - Os clipes com áudio mostram a **forma de onda** na timeline, já com o volume do clipe.
 
@@ -286,10 +292,11 @@ O Claude do chat também sabe usar isso ("transcreve o bruto e me sugere os cort
 
 ### Exportar projeto
 
-O botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…** no app) cria uma pasta, por padrão `<nome do projeto> - exportado` ao lado da pasta do projeto, com um `project.json` novo (caminhos relativos, abre no Windows e no Mac) e tudo o que a edição usa. O projeto aberto não é alterado.
+O botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…** no app) cria uma pasta (ou um `.zip`, veja abaixo), por padrão `<nome do projeto> - exportado` ao lado da pasta do projeto, com um arquivo de projeto novo, `<nome do projeto>.chris` (caminhos relativos, abre no Windows e no Mac) e tudo o que a edição usa. O projeto aberto não é alterado.
 
 - **O que levar**: cada grupo mostra quantos arquivos e o tamanho; a caixa **O que levar** marca ou desmarca todos de uma vez. Grupos: vídeos, áudios/músicas, imagens, animações HyperFrames (a pasta inteira de cada uma), legendas (um `.srt` gerado das legendas do projeto, em `legendas/`), fontes do projeto, vídeos exportados (de `out/` para `renders/`; com mais de um, dá para escolher cada arquivo, e o mais recente vem marcado), transcrições e a memória do projeto (`memoria.md`). Os grupos vazios aparecem numa linha só. Um grupo usado na timeline que fica de fora continua apontando para o arquivo original neste computador (a tela avisa).
-- **Gerar também um .zip** da pasta, ao lado dela (embaixo, ao lado do botão Exportar). No fim, **Mostrar na pasta** (no app) ou o caminho para copiar.
+- **Exportar como .zip** (embaixo, ao lado do botão Exportar; desmarcado por padrão): em vez da pasta, sai um único `<nome>.zip` no destino, com a pasta dentro. O campo vira **Nome do arquivo** e o total avisa que tudo vai em um .zip. Os arquivos são montados numa pasta temporária oculta ao lado (no mesmo disco), que é apagada no fim, também se der erro ou a exportação for cancelada: no destino fica só o `.zip`. Se já existir um com o mesmo nome, o novo vira `<nome> (2).zip`, como acontece com as pastas.
+- No fim, **Mostrar na pasta** (no app) mostra a pasta exportada ou o `.zip`; no navegador, aparece o caminho para copiar.
 - **Mais opções**: por padrão os vídeos e áudios vão **inteiros**. Dá para levar **só o trecho usado** de cada um (somando as sobras dos dissolves e uma margem, 1 s por padrão), recodificado em alta qualidade (H.264 CRF 16, AAC 256k, mesma resolução, quadros e cores); os clipes passam a apontar para os trechos, com a edição idêntica. E dá para incluir as mídias da biblioteca que não estão na timeline.
 
 ### Configurações (⚙)
@@ -315,6 +322,8 @@ npm run ffmpeg:mac   # (no Mac) baixa o ffmpeg estático arm64 para vendor/ffmpe
 npm run dist:mac     # (no Mac) gera release/chris-editor-2000-<versão>-mac-arm64.dmg (assinatura ad-hoc, sem notarização)
 ```
 
+Ícones: `build/icon.png` é o do app e `build/file-icon.png` é o **ícone de documento** dos arquivos `.chris` (quadrado, 512 ou 1024 px). Os formatos que o Windows e o Mac pedem (`build/file-icon.ico` e `build/file-icon.icns`) são gerados dele a cada build, por `scripts/file-icons.cjs` (hook `beforePack`); para trocar o ícone de documento, troque só o PNG. A associação da extensão no Windows fica em `build/installer.nsh`; no Mac, em `mac.fileAssociations` e `mac.extendInfo` do `package.json`.
+
 O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions para cada versão. Para testar o build sem criar versão, rode o workflow à mão (aba **Actions → Testes e instaladores → Run workflow**): ele gera o `.exe` e o `.dmg` como artefatos do run, sem publicar Release.
 
 ### Versões
@@ -331,9 +340,9 @@ O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions para cada
 
 ## Documentação
 
-- [Formato do projeto](docs/FORMATO-DO-PROJETO.md): manual do `project.json`, para pessoas e agentes.
+- [Formato do projeto](docs/FORMATO-DO-PROJETO.md): manual do arquivo do projeto (`.chris`, JSON), para pessoas e agentes.
 - [Arquitetura](docs/ARQUITETURA.md): módulos, decisões e roteiro das fases.
-- [JSON Schema](schema/project.schema.json): para validar em editores e agentes.
+- [JSON Schema](schema/project.schema.json): para validar em editores e agentes. No VS Code, associe os `.chris` a JSON e ao schema (`"files.associations": {"*.chris": "json"}` e `"json.schemas": [{"fileMatch": ["*.chris"], "url": "./schema/project.schema.json"}]`); o campo `$schema` dos projetos novos já aponta para ele.
 
 ## Desenvolvimento
 
@@ -342,5 +351,5 @@ npx playwright install chromium   # uma vez, para os testes do preview
 npm test          # testes: renders reais, preview no Chrome headless comparado com o render e edição pela interface
 npm run typecheck
 npm run build     # compila a CLI/servidor e a interface (dist/web)
-npm run web:dev   # interface com recarga automática (junto com: npm run dev -- serve <project.json>)
+npm run web:dev   # interface com recarga automática (junto com: npm run dev -- serve <projeto.chris>)
 ```

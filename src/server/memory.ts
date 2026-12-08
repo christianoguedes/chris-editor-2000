@@ -2,7 +2,7 @@
  * The agent's two memories, plain Markdown files the user can read, edit or
  * clear in the settings (⚙):
  * - global: preferences that hold for every project, next to settings.json;
- * - project: decisions about this edit, `memoria.md` next to project.json
+ * - project: decisions about this edit, `memoria.md` next to the project file
  *   (it travels with the project folder).
  * Their text goes into the agent's system prompt on every request, and the
  * agent updates them itself by editing the files.
