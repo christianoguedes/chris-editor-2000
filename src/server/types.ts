@@ -38,7 +38,7 @@ export interface ProjectSnapshot {
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;
@@ -196,6 +196,8 @@ export type ServerEvent =
   | { type: "recursos" }
   | { type: "agent"; status: AgentStatus }
   | { type: "memory" }
+  /** Google Drive connection changed (GET /api/drive/status to read it). */
+  | { type: "drive" }
   /** A transcript or its analysis was created/changed (GET /api/transcripts/:assetId to read it). */
   | { type: "transcript"; assetId: string }
   | { type: "error"; message: string }

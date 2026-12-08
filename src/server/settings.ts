@@ -11,6 +11,11 @@
  * The ElevenLabs keys (transcription) are a list, tried in order: the whole
  * list (key, label, last error, last use) is one JSON value in a second
  * SecretStore ("elevenlabs-keys"), never in settings.json.
+ *
+ * Google Drive: the OAuth client ID and the Cloud project number may sit in
+ * settings.json; the client secret, the Picker API key and the refresh token
+ * (with the account's email) are one JSON value
+ * in a third SecretStore ("google-drive").
  */
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -36,6 +41,10 @@ export const SettingsSchema = z.object({
   proxySize: z.union([z.literal(480), z.literal(720), z.literal(1080)]).default(720),
   /** How Claude Code signs in: the user's Claude subscription (claude auth login) or the saved API key. */
   agentAuth: z.enum(["subscription", "apiKey"]).default("subscription"),
+  /** Google Drive: OAuth client ID typed in Configurações (the secret goes to the SecretStore). */
+  googleClientId: z.string().optional(),
+  /** Google Picker: number of the Google Cloud project (app id). */
+  googleAppId: z.string().optional(),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };
@@ -52,6 +61,15 @@ export interface ElevenLabsKey {
 const ElevenLabsKeysSchema = z.array(
   z.object({ id: z.string().min(1), key: z.string().min(1), label: z.string().optional(), lastError: z.string().optional(), lastUsedAt: z.number().optional() }),
 );
+
+/** Google Drive secrets (only inside the server and its SecretStore). */
+export interface GoogleSecrets {
+  clientSecret?: string;
+  refreshToken?: string;
+  email?: string;
+  /** API key of the Google Picker. */
+  pickerApiKey?: string;
+}
 
 /** What the UI may see of a key: never the key itself. */
 export function keySummary(k: ElevenLabsKey): ElevenLabsKeySummary {
@@ -97,7 +115,31 @@ export class UserSettings {
     readonly file: string = defaultSettingsFile(),
     private readonly secrets: SecretStore = fileSecretStore(path.join(path.dirname(file), "anthropic-key")),
     private readonly elevenSecrets: SecretStore = fileSecretStore(path.join(path.dirname(file), "elevenlabs-keys")),
+    private readonly googleStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "google-drive")),
   ) {}
+
+  private google: GoogleSecrets = {};
+  private googleWrite: Promise<unknown> = Promise.resolve();
+
+  /** Google Drive secrets (a copy). */
+  get googleSecrets(): GoogleSecrets {
+    return { ...this.google };
+  }
+
+  /** Changes Google Drive secrets: `null` or "" removes a value. */
+  async setGoogleSecrets(patch: { [K in keyof GoogleSecrets]?: string | null }): Promise<void> {
+    const next: GoogleSecrets = { ...this.google };
+    for (const [k, v] of Object.entries(patch) as [keyof GoogleSecrets, string | null | undefined][]) {
+      if (v === undefined) continue;
+      if (v) next[k] = v;
+      else delete next[k];
+    }
+    this.google = next;
+    const value = Object.keys(next).length ? JSON.stringify(next) : null;
+    const run = this.googleWrite.then(() => this.googleStore.set(value));
+    this.googleWrite = run.catch(() => {});
+    await run;
+  }
 
   private eleven: ElevenLabsKey[] = [];
   /** Writes of the key list, one after the other. */
@@ -117,6 +159,14 @@ export class UserSettings {
       this.eleven = raw ? ElevenLabsKeysSchema.parse(JSON.parse(raw)) : [];
     } catch {
       this.eleven = [];
+    }
+    try {
+      const raw = await this.googleStore.get();
+      const g = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      this.google = {};
+      for (const k of ["clientSecret", "refreshToken", "email", "pickerApiKey"] as const) if (typeof g[k] === "string" && g[k]) this.google[k] = g[k] as string;
+    } catch {
+      this.google = {};
     }
     return this;
   }
@@ -200,6 +250,10 @@ export class UserSettings {
     const { apiKey, ...rest } = patch;
     const next = SettingsSchema.parse({ ...this.data, ...rest });
     if (next.recursosDir === "") delete next.recursosDir;
+    if (next.googleClientId !== undefined) next.googleClientId = next.googleClientId.trim();
+    if (next.googleClientId === "") delete next.googleClientId;
+    if (next.googleAppId !== undefined) next.googleAppId = next.googleAppId.trim();
+    if (next.googleAppId === "") delete next.googleAppId;
     await mkdir(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
