@@ -42,7 +42,7 @@ export interface ExportOptions {
   mode: "copy" | "trim";
   /** Trim mode: seconds kept before and after each used range (0–10). */
   margin: number;
-  /** Also write a .zip of the exported folder next to it. */
+  /** Export as a single .zip (`<dest>/<name>.zip`) instead of a folder: nothing else is left behind. */
   zip: boolean;
 }
 
@@ -128,10 +128,11 @@ export interface ExportPlanSummary {
 }
 
 export interface ExportResult {
-  /** The exported folder. */
-  dir: string;
-  /** Its project.json. */
-  project: string;
+  /** The exported folder (absent when exported as a .zip). */
+  dir?: string;
+  /** Its project file (absent when exported as a .zip). */
+  project?: string;
+  /** The .zip, when exported as one (holds the folder). */
   zip?: string;
   files: number;
   bytes: number;

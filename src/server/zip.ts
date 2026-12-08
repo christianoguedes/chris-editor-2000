@@ -64,18 +64,19 @@ async function listFiles(dir: string, rel = ""): Promise<string[]> {
 }
 
 /**
- * Writes `out` with every file of `dir`, inside a top folder named like `dir`
- * (unzipping gives back the folder). `onProgress` gets bytes read so far.
+ * Writes `out` with every file of `dir`, inside a top folder named `root`
+ * (default: like `dir`; unzipping gives back the folder). `onProgress` gets
+ * bytes read so far.
  */
 export async function zipDirectory(
   dir: string,
   out: string,
-  o: { signal?: AbortSignal; onProgress?: (bytes: number, total: number) => void } = {},
+  o: { root?: string; signal?: AbortSignal; onProgress?: (bytes: number, total: number) => void } = {},
 ): Promise<void> {
   const files = await listFiles(dir);
   const sizes = await Promise.all(files.map(async (f) => (await stat(path.join(dir, ...f.split("/")))).size));
   const total = sizes.reduce((a, b) => a + b, 0);
-  const root = path.basename(dir);
+  const root = o.root ?? path.basename(dir);
   const ws = createWriteStream(out);
   let offset = 0;
   let done = 0;

@@ -1,11 +1,12 @@
 /**
  * "Exportar projeto" dialog, driven in headless Chrome: opens it from the top
- * bar, toggles what to take, switches to trimmed media with a .zip, runs the
- * export into test/.tmp and checks the result opens as a valid project.
+ * bar, toggles what to take, switches to trimmed media exported as a .zip,
+ * runs the export into test/.tmp and checks the unzipped project opens.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { build } from "vite";
@@ -72,12 +73,17 @@ describe("export dialog", () => {
     await dlg.locator('input[data-group="image"]').check();
     await expect.poll(() => dlg.locator(".ex-warnings").textContent()).toBe("");
 
-    // Trimmed media (estimated sizes) with a 0.5 s margin, plus a .zip.
+    // Trimmed media (estimated sizes) with a 0.5 s margin, exported as a .zip.
     await dlg.locator(".ex-more summary").click();
     await dlg.locator('input[value="trim"]').check();
     await dlg.locator(".ex-margin").fill("0.5");
-    await dlg.locator(".ex-check", { hasText: ".zip" }).locator("input").check();
-    await expect.poll(() => dlg.locator(".ex-total").textContent()).toMatch(/^~/);
+    const zip = dlg.locator(".ex-zip input");
+    expect(await zip.isChecked()).toBe(false);
+    expect(await dlg.locator(".ex-zip").textContent()).toContain("Exportar como .zip");
+    expect(await dlg.locator(".ex-folder-label").textContent()).toBe("Nome da pasta");
+    await zip.check();
+    expect(await dlg.locator(".ex-folder-label").textContent()).toBe("Nome do arquivo");
+    await expect.poll(() => dlg.locator(".ex-total").textContent()).toMatch(/^~.*em um \.zip$/);
     await page.waitForTimeout(400); // the margin is debounced
     await dlg.screenshot({ path: path.join(dir, "dialog.png") });
     await page.screenshot({ path: path.join(dir, "page.png") });
@@ -88,9 +94,13 @@ describe("export dialog", () => {
     await dlg.locator(".ex-result.ok").waitFor({ timeout: 60_000 });
     await dlg.screenshot({ path: path.join(dir, "dialog-pronto.png") });
 
-    const out = path.join(dir, "destino", "Minha exportação");
-    expect(await dlg.locator(".ex-path").first().inputValue()).toBe(out);
-    expect(existsSync(`${out}.zip`)).toBe(true);
+    // Only the .zip is left in the destination; the result shows its path.
+    const zipFile = path.join(dir, "destino", "Minha exportação.zip");
+    expect(await dlg.locator(".ex-path").first().inputValue()).toBe(zipFile);
+    expect(await readdir(path.join(dir, "destino"))).toEqual(["Minha exportação.zip"]);
+    const unzipped = path.join(dir, "unzipped");
+    execFileSync("unzip", ["-q", zipFile, "-d", unzipped]);
+    const out = path.join(unzipped, "Minha exportação");
     expect(existsSync(path.join(out, "renders", "render.mp4"))).toBe(true);
     const lp = await loadProject(path.join(out, "project.json"));
     expect(lp.project.assets.find((a) => a.id === "bruto")!.path).toBe("media/bruto_trecho.mp4");

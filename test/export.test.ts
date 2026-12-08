@@ -217,8 +217,9 @@ describe("export (files)", () => {
     expect(job.type).toBe("export");
     const done = await waitJob(job.id);
     expect(done.status, done.error).toBe("done");
-    const res = done.result as ExportResult;
+    const res = done.result as Required<ExportResult>;
     expect(res.dir).toBe(path.join(dest, "Exemplo - exportado"));
+    expect(res.zip).toBeUndefined();
 
     // The opened project is untouched.
     expect(await readFile(file, "utf8")).toBe(original);
@@ -250,14 +251,14 @@ describe("export (files)", () => {
     expect((again.result as ExportResult).dir).toBe(path.join(dest, "Exemplo - exportado (2)"));
   });
 
-  it("trims media to the used parts plus the margin, keeps the edit identical, and zips", async () => {
+  it("trims media to the used parts plus the margin and keeps the edit identical", async () => {
     const dest = path.join(dir, "destino-corte");
     const job = await (
-      await api("/api/export", { dest, folderName: "Cortado", options: { mode: "trim", margin: 0.5, zip: true, groups: { renders: false, transcripts: false } } })
+      await api("/api/export", { dest, folderName: "Cortado", options: { mode: "trim", margin: 0.5, groups: { renders: false, transcripts: false } } })
     ).json();
     const done = await waitJob(job.id);
     expect(done.status, done.error).toBe("done");
-    const res = done.result as ExportResult;
+    const res = done.result as Required<ExportResult>;
     const lp = await loadProject(res.project);
     const p: Project = lp.project;
     const orig = (await loadProject(file)).project;
@@ -296,17 +297,54 @@ describe("export (files)", () => {
     const r = await render(lp, { draft: true });
     expect((await probe(r.output)).duration).toBeCloseTo(4, 1);
 
-    // The .zip next to the folder holds it all.
+    // The original project is untouched.
+    expect(await readFile(file, "utf8")).toBe(original);
+  });
+
+  it("exports as a single .zip, leaving no folder behind", async () => {
+    const dest = path.join(dir, "destino-zip");
+    const run = async () => {
+      const job = await (
+        await api("/api/export", { dest, folderName: "Cortado", options: { mode: "trim", margin: 0.5, zip: true, groups: { renders: false, transcripts: false } } })
+      ).json();
+      const done = await waitJob(job.id);
+      expect(done.status, done.error).toBe("done");
+      return done.result as ExportResult;
+    };
+    const res = await run();
     expect(res.zip).toBe(path.join(dest, "Cortado.zip"));
+    expect(res.dir).toBeUndefined();
+    expect(res.project).toBeUndefined();
+    // Only the .zip: the staging folder is gone.
+    expect(await readdir(dest)).toEqual(["Cortado.zip"]);
+    // A second export never overwrites the first one.
+    const again = await run();
+    expect(again.zip).toBe(path.join(dest, "Cortado (2).zip"));
+    expect((await readdir(dest)).sort()).toEqual(["Cortado (2).zip", "Cortado.zip"]);
+
     const unzip = ["/usr/bin/unzip", "/usr/local/bin/unzip"].find((u) => existsSync(u));
     if (unzip) {
       const list = execFileSync(unzip, ["-l", res.zip!], { encoding: "utf8" });
       expect(list).toContain("Cortado/project.json");
       expect(list).toContain("Cortado/media/bruto_trecho.mp4");
       execFileSync(unzip, ["-tq", res.zip!]); // throws on a bad CRC
+      expect(execFileSync(unzip, ["-l", again.zip!], { encoding: "utf8" })).toContain("Cortado (2)/project.json");
+      // Unzipped, it opens and keeps the trimmed edit.
+      const out = path.join(dir, "unzipped");
+      execFileSync(unzip, ["-q", res.zip!, "-d", out]);
+      const lp = await loadProject(path.join(out, "Cortado", "project.json"));
+      expect(lp.project.clips.find((c) => c.id === "c3")).toMatchObject({ asset: "broll", in: 0.5, out: 2.5 });
     }
-    // The original project is untouched.
     expect(await readFile(file, "utf8")).toBe(original);
+  });
+
+  it("removes the staging folder when a .zip export is canceled", async () => {
+    const dest = path.join(dir, "destino-cancelado");
+    const job = await (await api("/api/export", { dest, options: { mode: "trim", zip: true } })).json();
+    await api(`/api/jobs/${job.id}/cancel`, {});
+    const done = await waitJob(job.id);
+    expect(done.status).toBe("canceled");
+    await expect.poll(async () => (await readdir(dest).catch(() => [])).length).toBe(0);
   });
 
   it("keeps the original paths of groups left out", async () => {

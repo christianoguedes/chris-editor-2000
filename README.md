@@ -50,7 +50,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Legendas animadas palavra por palavra (padrão UFCAT e outros estilos), feitas com HyperFrames na exportação | ✅ |
 | Transcrição com a ElevenLabs (lista de chaves com troca automática) e cortes automáticos sugeridos pelo Claude, com aprovação numa tela de diff | ✅ |
 | App para Mac Apple Silicon (`.dmg`) | ✅ |
-| Exportar projeto: escolher o que levar (com selecionar tudo), copiar inteiro ou só o trecho usado, `.zip` | ✅ |
+| Exportar projeto: escolher o que levar (com selecionar tudo), copiar inteiro ou só o trecho usado, exportar como `.zip` | ✅ |
 
 ## Instalação (Windows): o app
 
@@ -286,10 +286,11 @@ O Claude do chat também sabe usar isso ("transcreve o bruto e me sugere os cort
 
 ### Exportar projeto
 
-O botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…** no app) cria uma pasta, por padrão `<nome do projeto> - exportado` ao lado da pasta do projeto, com um `project.json` novo (caminhos relativos, abre no Windows e no Mac) e tudo o que a edição usa. O projeto aberto não é alterado.
+O botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…** no app) cria uma pasta (ou um `.zip`, veja abaixo), por padrão `<nome do projeto> - exportado` ao lado da pasta do projeto, com um `project.json` novo (caminhos relativos, abre no Windows e no Mac) e tudo o que a edição usa. O projeto aberto não é alterado.
 
 - **O que levar**: cada grupo mostra quantos arquivos e o tamanho; a caixa **O que levar** marca ou desmarca todos de uma vez. Grupos: vídeos, áudios/músicas, imagens, animações HyperFrames (a pasta inteira de cada uma), legendas (um `.srt` gerado das legendas do projeto, em `legendas/`), fontes do projeto, vídeos exportados (de `out/` para `renders/`; com mais de um, dá para escolher cada arquivo, e o mais recente vem marcado), transcrições e a memória do projeto (`memoria.md`). Os grupos vazios aparecem numa linha só. Um grupo usado na timeline que fica de fora continua apontando para o arquivo original neste computador (a tela avisa).
-- **Gerar também um .zip** da pasta, ao lado dela (embaixo, ao lado do botão Exportar). No fim, **Mostrar na pasta** (no app) ou o caminho para copiar.
+- **Exportar como .zip** (embaixo, ao lado do botão Exportar; desmarcado por padrão): em vez da pasta, sai um único `<nome>.zip` no destino, com a pasta dentro. O campo vira **Nome do arquivo** e o total avisa que tudo vai em um .zip. Os arquivos são montados numa pasta temporária oculta ao lado (no mesmo disco), que é apagada no fim, também se der erro ou a exportação for cancelada: no destino fica só o `.zip`. Se já existir um com o mesmo nome, o novo vira `<nome> (2).zip`, como acontece com as pastas.
+- No fim, **Mostrar na pasta** (no app) mostra a pasta exportada ou o `.zip`; no navegador, aparece o caminho para copiar.
 - **Mais opções**: por padrão os vídeos e áudios vão **inteiros**. Dá para levar **só o trecho usado** de cada um (somando as sobras dos dissolves e uma margem, 1 s por padrão), recodificado em alta qualidade (H.264 CRF 16, AAC 256k, mesma resolução, quadros e cores); os clipes passam a apontar para os trechos, com a edição idêntica. E dá para incluir as mídias da biblioteca que não estão na timeline.
 
 ### Configurações (⚙)
