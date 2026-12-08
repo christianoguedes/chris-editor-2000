@@ -33,8 +33,10 @@ src/
   core/chroma.ts      fórmula do chroma key do ffmpeg (JS + GLSL)                        [funciona no navegador]
   core/place-recurso.ts onde e como entra cada tipo de recurso (transição, logo, vinheta, música) [funciona no navegador]
   core/ffmpeg.ts      localizar e executar ffmpeg/ffprobe (Windows/Linux/macOS)
-  core/probe.ts       ffprobe → MediaInfo (tamanho já com rotação aplicada, áudio, HDR)
-  core/proxy.ts       proxies 480p em cache
+  core/probe.ts       ffprobe → MediaInfo (tamanho já com rotação aplicada, áudio, HDR, VFR)
+  core/proxy.ts       proxies em cache (720p padrão, fps constante, HDR→SDR)
+  core/color.ts       filtros de tone mapping HDR→SDR (zscale + tonemap hable)
+  core/waveform.ts    picos de áudio (50/s) para a forma de onda da timeline, em cache
   core/project-io.ts  ler e gravar project.json (gravação atômica), caminhos
   render/plan.ts      project → comando ffmpeg + grafo de filtros
   render/ass.ts       legendas estáticas (ASS/libass)
@@ -44,6 +46,9 @@ src/
   server/recursos.ts  pasta de recursos (categorias, metadados de crédito em .recursos.json)
   server/catalog.ts   catálogos de música (Incompetech, Openverse): busca, preview, download
   server/net.ts       fetch que respeita HTTPS_PROXY
+  server/settings.ts  configurações do usuário (settings.json) e a chave da API, guardada à parte
+  electron/main.ts    app desktop: roda o servidor no mesmo processo, tela inicial, menus, diálogos nativos
+  electron/preload.cts ponte window.chrisDesktop (seletores de arquivo/pasta, menu)
   cli/index.ts        linha de comando
 web/
   index.html, src/main.ts   interface (TypeScript puro + Vite)
@@ -113,7 +118,8 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - As edições passam pelo mesmo `setProject` do `PUT /api/project`, então a interface recebe o novo projeto pelo WebSocket como qualquer edição externa (e pode desfazer).
 - Cada mensagem leva o contexto do editor: cursor, seleção e marcas I/O.
 - A interface recebe a conversa pelo WebSocket (`{type: "chat"}`: itens novos e pedaços de texto em streaming). A conversa (incluindo o histórico exato enviado à API) fica em `.chris-cache/chat.json`.
-- Credencial: o cliente sem argumentos do SDK, isto é, `ant auth login` ou `ANTHROPIC_API_KEY`. Sem credencial, o chat mostra como configurar.
+- Credencial: a chave das Configurações (⚙) quando existe; senão o cliente sem argumentos do SDK (`ant auth login` ou `ANTHROPIC_API_KEY`). O cliente é recriado quando a chave muda. Sem credencial, o chat mostra um botão para abrir as Configurações.
+- Modelo e esforço padrão vêm das Configurações; o seletor do chat muda só a conversa.
 - Os testes (`test/chat.test.ts`) trocam a API por um modelo roteirizado (`chatStream`), sem rede.
 
 ### Recursos e catálogos de música
@@ -145,18 +151,40 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - Serve a mídia com suporte a *range*, necessário para o `<video>` posicionar em qualquer ponto. Por padrão entrega o proxy quando ele existe; `?variant=original` força o original.
 - A fila de jobs (proxies e renders) roda 2 jobs ao mesmo tempo, com progresso e cancelamento, e manda os eventos pelo WebSocket `/api/events`.
 
+### Mídia: HDR, VFR, proxies e forma de onda
+- **HDR → SDR:** `core/color.ts` gera a cadeia `zscale` (linear) → `tonemap=hable` → `zscale` bt709. O proxy e o render usam a mesma cadeia, então o preview já mostra o resultado final. O rascunho usa os proxies (já convertidos) e não converte de novo. Para fontes HDR, o "original ao pausar" fica desligado (o navegador mostraria as cores erradas).
+- **VFR:** o proxy sai com taxa constante (`fps=`, arredondada para a taxa comum mais próxima) e o áudio com `aresample=async=1`, para o `<video>` posicionar sem derivar.
+- **Tamanho do proxy:** lado menor 720 por padrão (480/1080 nas Configurações). O tamanho entra na chave do cache, então trocar não apaga os outros.
+- **Forma de onda:** `GET /api/waveform/:assetId` devolve picos (0–255, raiz quadrada, 50 por segundo, base64), calculados uma vez por arquivo e guardados em `.chris-cache/waveforms`. A timeline desenha um `<canvas>` por clipe, escalado pelo volume.
+
+### Configurações do usuário
+- `src/server/settings.ts`: `settings.json` em `%APPDATA%\chris-editor` (Linux/mac: `~/.config/chris-editor`; `CHRIS_EDITOR_SETTINGS` muda o caminho; os testes usam `test/.tmp`). Modelo, esforço, pasta de recursos e tamanho do proxy.
+- A chave da API fica num `SecretStore` separado: no app, `safeStorage` do Electron (DPAPI no Windows) em `anthropic-key.enc`; fora dele, um arquivo `anthropic-key` com permissão 0600. `GET /api/settings` nunca devolve a chave, só os 4 últimos caracteres.
+- Rotas: `GET/PUT /api/settings`, `POST /api/settings/check-key` (chama `models.retrieve`; os testes trocam por `keyCheck`).
+
+### App desktop (Electron)
+- `src/electron/main.ts` (ESM) roda o mesmo `startServer` no processo principal e abre a janela em `http://127.0.0.1:<porta>`. A tela inicial (`electron/start.html`) lista projetos recentes (guardados em `desktop.json`, junto com o tamanho da janela).
+- O ffmpeg vem em `resources/ffmpeg` (builds win64 GPL do BtbN, baixados por `scripts/get-ffmpeg-win.ps1`); o main define `CHRIS_FFMPEG`/`CHRIS_FFPROBE`.
+- `enable-unsafe-swiftshader`: garante WebGL2 mesmo sem GPU (máquinas virtuais, CI).
+- Links externos abrem no navegador; fechar a janela com edição não salva pergunta antes.
+- Instalador: electron-builder, NSIS de um clique por usuário (`npm run dist:win`).
+
+### CI (GitHub Actions)
+- `.github/workflows/build.yml`, a cada push na `main`: job `test` no Ubuntu (ffmpeg, xvfb, Chromium do Playwright, typecheck e todos os testes, incluindo o app Electron) e, se passar, job `windows`: versão `0.1.<run_number>`, baixa o ffmpeg, confere os filtros necessários, roda os testes de render no Windows, gera o `.exe` e publica um Release `v0.1.<run_number>`.
+
 ## Fases
 
 1. **Núcleo** ✅: schema, servidor, import com proxies, render via ffmpeg pela CLI e pela API, testes de ponta a ponta.
 2. **Preview** ✅: compositor WebGL2 no navegador, pool de `<video>` com preparação antecipada dos próximos clipes, relógio mestre, chroma key em shader (mesma fórmula do ffmpeg), PNG, transform, legendas em HTML por cima, troca 16:9/9:16, quadro do original 4K quando pausado.
 3. **Timeline e inspetor** ✅: trilhas, arrastar, aparar, cortar, encaixe magnético e zoom; alças de transform no preview; chroma key com presets, seletor RGB e conta-gotas; editor de legendas; biblioteca de mídia com importação; desfazer/refazer e salvamento automático.
 4. **Animação e chat** ✅: keyframes (posição, zoom, rotação, opacidade) no preview e no render, cross dissolve no estilo do Premiere, atalhos do Premiere, chat com o Claude dentro do editor (modelo e esforço escolhíveis), `snapshot` e render de trecho.
-5. **Acabamento:** legendas animadas no render (Chrome headless com fundo transparente, depois HyperFrames), mais tipos de transição, empacotamento Electron para Windows.
-
-6. **Recursos e músicas** ✅: pasta de recursos compartilhada (transições, logos, vinhetas, músicas) e busca de música de fundo em catálogos públicos com pré-escuta e download sob demanda.
+5. **Recursos e músicas** ✅: pasta de recursos compartilhada (transições, logos, vinhetas, músicas) e busca de música de fundo em catálogos públicos com pré-escuta e download sob demanda.
+6. **App e mídia** ✅: app Electron com instalador para Windows gerado no CI, Configurações (chave, modelo, esforço), HDR→SDR, proxies 720p com fps constante, forma de onda.
+7. **Acabamento:** legendas animadas no render (Chrome headless com fundo transparente, depois HyperFrames), mais tipos de transição, atualização automática do app e instalador assinado.
 
 ## Limitações conhecidas
-- **HDR** (iPhone/Samsung) é detectado e gera aviso, mas ainda não é convertido para SDR.
+- O tone mapping HDR é fixo (hable, 100 nits); ainda não há ajuste por clipe.
+- O instalador não é assinado (aviso do SmartScreen) e não se atualiza sozinho.
 - Clipes de vídeo são normalizados para o `fps` do projeto (`fps=`). Ainda não há controle de velocidade nem de reverso.
 - Legendas sem animação.
 - Só existe um tipo de transição (dissolve). Keyframes não animam o chroma key, o volume nem o recorte.

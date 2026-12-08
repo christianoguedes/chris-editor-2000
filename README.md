@@ -2,11 +2,11 @@
 
 Motor de edição de vídeo não linear pensado para dois tipos de usuário: **você**, editando numa timeline com preview leve, e **agentes de IA**, que montam a edição inteira escrevendo um `project.json`.
 
-- **Preview rápido:** usa *proxies* de 480p com keyframe a cada 10 quadros, gerados automaticamente.
+- **Preview rápido:** usa *proxies* de 720p (ajustável) com keyframe a cada 10 quadros e taxa de quadros constante, gerados automaticamente. Vídeo HDR de celular vira SDR com cores corretas.
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
 - **Uma fonte da verdade:** o `project.json`. A UI, o render e os agentes leem e escrevem o mesmo arquivo.
 
-> **Status: fase 4 (animação, transições, atalhos e chat).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere e um chat com o Claude dentro do editor. Legendas animadas e o app Electron ficam para a próxima fase. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+> **Status: app para Windows.** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude, recursos e músicas, e um instalador `.exe` gerado a cada commit na `main`. Legendas animadas ficam para a próxima fase. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
 ![Editor com keyframes, cross dissolve e o chat com o Claude](docs/fase4.png)
 
@@ -20,7 +20,11 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Chroma key por clipe: presets verde, azul e magenta, ou qualquer `#RRGGBB` | ✅ |
 | Legendas SRT (importar, posição, estilo, texto editável no JSON) | ✅ estáticas |
 | 9:16 e 16:9 | ✅ |
-| Proxies 480p automáticos (em cache) | ✅ |
+| Proxies automáticos (em cache): 720p por padrão (480p ou 1080p nas Configurações), taxa de quadros constante | ✅ |
+| HDR (iPhone/Samsung) convertido para SDR no preview e no render | ✅ |
+| Forma de onda do áudio nos clipes da timeline | ✅ |
+| Configurações (⚙): chave da API, modelo e esforço padrão, pasta de recursos, qualidade do preview | ✅ |
+| App para Windows (instalador `.exe`) com tela inicial e projetos recentes | ✅ |
 | Render final (H.264 ou ProRes) e render de rascunho (`--draft`, a partir dos proxies) | ✅ |
 | Servidor local: API HTTP + WebSocket + mídia com suporte a *range* | ✅ |
 | Preview no navegador (WebGL): camadas, chroma key, zoom, legendas, play/pausa quadro a quadro | ✅ |
@@ -41,9 +45,19 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
-| Legendas animadas no render, Electron | ⏳ próxima fase |
+| Legendas animadas no render | ⏳ próxima fase |
 
-## Instalação (Windows)
+## Instalação (Windows): o app
+
+1. No GitHub, abra a aba **Releases** do repositório e baixe o `chris-editor-2000-<versão>-setup.exe` mais recente (como o repositório é privado, precisa estar logado no GitHub).
+2. Execute. O Windows pode mostrar "O Windows protegeu o computador" (o instalador ainda não é assinado): clique em **Mais informações** e depois em **Executar assim mesmo**.
+3. O app instala só para o seu usuário (sem pedir administrador), cria atalho na área de trabalho e no menu Iniciar, e já vem com o ffmpeg. Não precisa de Node nem de nada mais.
+4. Na tela inicial: **Novo projeto** (escolha uma pasta e o formato 9:16 ou 16:9) ou **Abrir projeto…** (um `project.json`). Os projetos recentes ficam listados.
+5. Para usar o chat, abra **⚙ Configurações** e cole a sua chave da API do Claude.
+
+Cada commit na `main` roda os testes e, se passarem, publica uma nova versão em Releases (`v0.1.N`). Para atualizar, baixe e execute o instalador novo: os projetos e as configurações continuam.
+
+## Instalação para desenvolvimento (Windows)
 
 1. **Node.js 20 ou mais novo:** https://nodejs.org (versão LTS).
 2. **ffmpeg** (no PowerShell):
@@ -68,7 +82,7 @@ Sem o `npm link`, use `npx chris-editor ...` dentro da pasta do repositório.
 npm run example                                        # gera vídeos sintéticos + examples\sample\project.json
 npx chris-editor serve examples\sample\project.json --open   # abre o editor no navegador
 npx chris-editor validate examples\sample\project.json
-npx chris-editor render examples\sample\project.json --draft   # rascunho ~480p, segundos
+npx chris-editor render examples\sample\project.json --draft   # rascunho ~480p (a partir dos proxies), segundos
 npx chris-editor render examples\sample\project.json           # final 1080x1920
 ```
 
@@ -96,7 +110,7 @@ chris-editor render project.json
 | `srt <project.json> <arquivo.srt>` | Importa legendas |
 | `validate <project.json> [--json]` | Valida e mostra duração e avisos |
 | `probe <arquivo>` | Informações de mídia (JSON) |
-| `proxy <project.json>` | Gera os proxies 480p |
+| `proxy <project.json>` | Gera os proxies (720p por padrão) |
 | `render <project.json> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]` | Renderiza (o projeto inteiro ou um trecho) |
 | `snapshot <project.json> <segundos> [-o quadro.png] [--draft]` | Imagem de um quadro do vídeo final |
 | `plan <project.json> [--draft]` | Mostra o comando ffmpeg e o grafo de filtros, sem renderizar |
@@ -169,15 +183,38 @@ O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Peça edições e
 
 - **Modelo:** Opus 5.5 (padrão), Sonnet 5.5 (mais rápido e barato), Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz e mais caro).
 - **Esforço:** de Baixo a Máximo: quanto o modelo pensa antes de agir. Mais esforço deixa a resposta mais lenta e mais cara; Médio é um bom padrão para edições.
-- **Acesso à API:** o chat usa a API do Claude, cobrada por uso numa conta do **Claude Console** (separada da assinatura do claude.ai). No computador onde o editor roda, uma vez: `ant auth login` (abre o navegador para entrar; precisa do CLI `ant`), **ou** defina a variável de ambiente `ANTHROPIC_API_KEY` com uma chave criada no Console. Depois reinicie o editor. A chave fica só no seu computador: nunca a cole no chat.
+- **Acesso à API:** o chat usa a API do Claude, cobrada por uso numa conta do **Claude Console** (separada da assinatura do claude.ai). Crie uma chave no Console e cole em **⚙ Configurações → Chave da API** (o botão **Testar** confere se ela funciona). A chave fica só no seu computador: no app, criptografada pelo Windows; nunca a cole no chat. Alternativas, sem o app: `ant auth login` (precisa do CLI `ant`) ou a variável de ambiente `ANTHROPIC_API_KEY`.
+- **Modelo e esforço padrão** também ficam nas Configurações; o seletor do chat muda só a conversa atual.
 - Se você usa o Claude Code no mesmo computador e ele avisar que o `/login` dele está expirando ou expirou, rode `/login` lá antes de continuar; senão ele pode passar a usar esta mesma conta do Console, cobrando a conversa dele nela.
 - A conversa fica salva em `.chris-cache/chat.json` na pasta do projeto; "Nova conversa" apaga.
 
-- O preview usa os **proxies 480p**. Enquanto um proxy não fica pronto, o preview usa o arquivo original. O progresso aparece no canto superior direito.
+- O preview usa os **proxies** (720p por padrão; **⚙ Configurações → Qualidade do preview** troca para 480p, mais leve, ou 1080p). Vídeo com taxa de quadros variável (comum em celular) vira taxa constante no proxy, e HDR vira SDR. Enquanto um proxy não fica pronto, o preview usa o arquivo original. O progresso aparece no canto superior direito.
 - **Original ao pausar:** com o vídeo parado, o editor carrega o quadro do arquivo original para você conferir foco e detalhes. Vídeos que o navegador não consegue tocar (por exemplo, HEVC sem suporte de hardware) continuam no proxy.
 - **Rascunho** e **Render** rodam no servidor. Ao terminar, aparece um link "abrir vídeo".
 - **O `project.json` é tudo.** Cada mudança é gravada nele na hora, inclusive o estado da tela (cursor, marcas I/O, seleção, zoom, ímã, aba aberta) na seção `editor`. Se você (ou uma IA) editar o `project.json` em outro programa, a interface atualiza sozinha: timeline, preview, inspetor, cursor e seleção. Um caminho de arquivo errado só tira aquele clipe do preview; um JSON inválido deixa a tela na última versão válida, com um aviso, até ser corrigido. Dá para combinar: o agente monta a edição e você ajusta na interface, ou o contrário.
-- Use o **Chrome** ou o **Edge**.
+- Use o **Chrome** ou o **Edge** (ou o app).
+- Os clipes com áudio mostram a **forma de onda** na timeline, já com o volume do clipe.
+
+### Configurações (⚙)
+
+O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferências que valem para todos os projetos:
+
+- **Chave da API do Claude**: salvar, testar e remover. Ela nunca volta para a tela: aparece só o final (`…wxyz`).
+- **Modelo padrão** e **esforço padrão** do chat.
+- **Pasta de recursos** (transições, logos, vinhetas, músicas).
+- **Qualidade do preview**: 480p, 720p ou 1080p. Os proxies são refeitos no novo tamanho.
+
+Ficam em `%APPDATA%\chris-editor\settings.json`; a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows).
+
+### App para desenvolvimento
+
+```powershell
+npm run app          # compila e abre o app Electron a partir do código
+npm run ffmpeg:win   # baixa o ffmpeg para vendor\ffmpeg (usado pelo instalador)
+npm run dist:win     # gera release\chris-editor-2000-<versão>-setup.exe
+```
+
+O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions a cada commit na `main`.
 
 ## Documentação
 

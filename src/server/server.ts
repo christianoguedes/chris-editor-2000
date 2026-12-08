@@ -43,18 +43,21 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { ProbeCache, type MediaInfo } from "../core/probe.js";
 import { contentKey } from "../core/content-key.js";
+import { ensureWaveform } from "../core/waveform.js";
 import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
-import { CACHE_DIR, ensureProxy, hasProxy, proxyPath } from "../core/proxy.js";
+import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, setProxyShortSide } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
 import { parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
-import { ChatSession, type StreamFactory } from "./chat.js";
+import { CHAT_EFFORTS, CHAT_MODELS, ChatSession, checkApiKey, defaultFactory, type StreamFactory } from "./chat.js";
 import type { netFetch } from "./net.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
+import { UserSettings, type SettingsPatch } from "./settings.js";
+import { APP_VERSION } from "./version.js";
 import { JobQueue, type Job } from "./jobs.js";
-import type { CatalogQuery, JobSummary, MediaSummary, ProjectSnapshot } from "./types.js";
+import type { CatalogQuery, JobSummary, MediaSummary, ProjectSnapshot, SettingsView } from "./types.js";
 
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
@@ -73,6 +76,12 @@ export interface ServerOptions {
   recursosDir?: string;
   /** Replaces fetch for the music catalogs (tests). */
   catalogFetch?: typeof netFetch;
+  /** User settings (default: loaded from the user's settings file). */
+  settings?: UserSettings;
+  /** Replaces the API key check (tests). */
+  keyCheck?: (key: string, model: string) => Promise<void>;
+  /** Running inside the desktop app. */
+  desktop?: boolean;
 }
 
 export interface RunningServer {
@@ -94,8 +103,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let media = new Map<string, MediaInfo>();
   const proxyJobs = new Map<string, Job>(); // asset path → running proxy job
   let watcher: FSWatcher | undefined;
-  const recursos = new Recursos(path.resolve(opts.recursosDir ?? defaultRecursosDir()), probes);
-  const catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
+  const settings = opts.settings ?? (await new UserSettings().load());
+  setProxyShortSide(settings.value.proxySize);
+  const recursosDirFor = () => path.resolve(opts.recursosDir ?? settings.value.recursosDir ?? defaultRecursosDir());
+  let recursos = new Recursos(recursosDirFor(), probes);
+  let catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
+  settings.on((s) => {
+    setProxyShortSide(s.proxySize);
+    if (recursosDirFor() !== recursos.dir) {
+      recursos = new Recursos(recursosDirFor(), probes);
+      catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
+      broadcast({ type: "recursos" });
+    }
+    // New proxies use the new size; the preview keeps the old ones until they exist.
+    for (const info of media.values()) queueProxy(info);
+  });
 
   const app = express();
   app.use(express.json({ limit: "20mb" }));
@@ -477,6 +499,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   app.get(
+    "/api/waveform/:assetId",
+    wrap(async (req, res) => {
+      const info = media.get(String(req.params.assetId));
+      if (!info) throw new HttpError(404, "asset sem mídia");
+      const w = await ensureWaveform(lp.dir, info);
+      res.set("cache-control", "no-cache").json(w);
+    }),
+  );
+
+  app.get(
     "/media/:assetId",
     wrap(async (req, res) => {
       const asset = lp.project.assets.find((a) => a.id === req.params.assetId);
@@ -664,6 +696,72 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
+  // ---------- user settings ----------
+
+  function settingsView(): SettingsView {
+    const v = settings.value;
+    const key = settings.apiKey;
+    return {
+      model: v.model,
+      effort: v.effort,
+      recursosDir: recursos.dir,
+      recursosDirIsDefault: !v.recursosDir && !opts.recursosDir,
+      proxySize: v.proxySize,
+      apiKey: key ? { source: "settings", hint: `…${key.slice(-4)}` } : { source: process.env.ANTHROPIC_API_KEY ? "env" : "none" },
+      models: CHAT_MODELS,
+      efforts: CHAT_EFFORTS,
+      settingsFile: settings.file,
+      version: APP_VERSION,
+      desktop: !!opts.desktop,
+    };
+  }
+
+  app.get("/api/settings", (_req, res) => {
+    res.json(settingsView());
+  });
+
+  app.put(
+    "/api/settings",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const patch: SettingsPatch = {};
+      if (typeof b.model === "string") {
+        if (!CHAT_MODELS.some((m) => m.id === b.model)) throw new HttpError(400, `modelo desconhecido: ${b.model}`);
+        patch.model = b.model;
+      }
+      if (typeof b.effort === "string") patch.effort = b.effort as SettingsPatch["effort"];
+      if (typeof b.proxySize === "number") patch.proxySize = b.proxySize as SettingsPatch["proxySize"];
+      if (typeof b.recursosDir === "string") {
+        const dir = b.recursosDir.trim();
+        if (dir && !path.isAbsolute(dir)) throw new HttpError(400, "use o caminho completo da pasta (por exemplo D:\\Recursos)");
+        patch.recursosDir = dir;
+      }
+      if (b.apiKey === null || typeof b.apiKey === "string") patch.apiKey = b.apiKey as string | null;
+      try {
+        await settings.update(patch);
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+      // The default model/effort also applies to the open conversation.
+      if (patch.model || patch.effort) await chat.configure({ model: patch.model, effort: patch.effort });
+      res.json(settingsView());
+    }),
+  );
+
+  app.post(
+    "/api/settings/check-key",
+    wrap(async (req, res) => {
+      const key = typeof req.body?.apiKey === "string" && req.body.apiKey.trim() ? req.body.apiKey.trim() : settings.apiKey;
+      if (!key) throw new HttpError(400, "Nenhuma chave salva para testar.");
+      try {
+        await (opts.keyCheck ?? checkApiKey)(key, settings.value.model);
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+      res.json({ ok: true });
+    }),
+  );
+
   // ---------- chat with Claude ----------
 
   const chat = new ChatSession(
@@ -707,7 +805,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       },
       emit: (event) => broadcast({ type: "chat", event }),
     },
-    opts.chatStream,
+    opts.chatStream ?? defaultFactory(() => settings.apiKey),
+    () => settings.value,
   );
 
   app.get(

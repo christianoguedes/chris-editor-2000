@@ -20,3 +20,7 @@ interface Window {
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
   };
 }
+
+interface Window {
+  chrisDesktop?: { pickFolder(start?: string): Promise<string | null> };
+}

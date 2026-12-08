@@ -10,6 +10,7 @@ import type {
   RecursoCategory,
   RecursosState,
   ServerEvent,
+  SettingsView,
 } from "../../src/server/types.js";
 
 /** Thrown by saveProject when project.json changed on disk since `base`: carries the current snapshot. */
@@ -70,6 +71,10 @@ export const api = {
   },
   catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
   catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
+  settings: () => req<SettingsView>("GET", "/api/settings"),
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize">> & { apiKey?: string | null }) =>
+    req<SettingsView>("PUT", "/api/settings", patch),
+  checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),
   chat: () => req<ChatState>("GET", "/api/chat"),
   chatSend: (text: string, context: ChatContext) => req<{ ok: true }>("POST", "/api/chat", { text, context }),
   chatStop: () => req<{ ok: true }>("POST", "/api/chat/stop", {}),

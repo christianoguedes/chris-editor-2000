@@ -5,7 +5,10 @@ import path from "node:path";
 import { filterScriptArgs, runFfmpeg, ffmpegPath, shellQuote } from "../core/ffmpeg.js";
 import { assetPath, resolveLoaded, type LoadedProject } from "../core/project-io.js";
 import type { ProbeCache } from "../core/probe.js";
-import { CACHE_DIR, ensureProxy, PROXY_SHORT_SIDE } from "../core/proxy.js";
+import { CACHE_DIR, ensureProxy } from "../core/proxy.js";
+
+/** Short side of draft renders (px). */
+const DRAFT_SHORT_SIDE = 480;
 import { buildRenderPlan, type RenderPlan } from "./plan.js";
 
 export interface RenderOptions {
@@ -69,7 +72,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   const plan = buildRenderPlan(lp.project, timeline, {
     inputFor: (id) => inputs.get(id) ?? assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
     output,
-    outputScale: opts.draft ? PROXY_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1,
+    outputScale: opts.draft ? DRAFT_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1,
+    proxyInputs: opts.draft,
     quality: opts.draft ? { videoCodec: "h264", crf: 28, preset: "veryfast", audioBitrate: "128k" } : undefined,
     fontsDir: existsSync(fontsDir) ? path.relative(workDir, fontsDir) : undefined,
     filterScriptArgs: await filterScriptArgs("graph.txt"),

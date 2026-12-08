@@ -17,8 +17,12 @@ export interface MediaInfo {
   audioCodec?: string;
   /** Rotation from container metadata (degrees). */
   rotation: number;
-  /** True for HDR (PQ / HLG) sources — they look washed out in the browser. */
+  /** True for HDR (PQ / HLG) sources: tone mapped to SDR in the proxy and the render. */
   hdr: boolean;
+  /** Video transfer characteristic (e.g. "smpte2084", "arib-std-b67", "bt709"). */
+  transfer?: string;
+  /** Variable frame rate (phones): the proxy is made constant. */
+  vfr: boolean;
   size: number;
   mtimeMs: number;
 }
@@ -44,6 +48,13 @@ function parseRate(r?: string): number {
   if (!r) return 0;
   const [n, d] = r.split("/").map(Number);
   return d ? n / d : n || 0;
+}
+
+/** avg_frame_rate far from r_frame_rate means the frame rate varies (typical of phones). */
+function isVfr(v: FfStream | undefined): boolean {
+  const avg = parseRate(v?.avg_frame_rate);
+  const r = parseRate(v?.r_frame_rate);
+  return avg > 0 && r > 0 && Math.abs(avg - r) / r > 0.01;
 }
 
 export async function probe(file: string): Promise<MediaInfo> {
@@ -80,6 +91,8 @@ export async function probe(file: string): Promise<MediaInfo> {
     audioCodec: a?.codec_name,
     rotation,
     hdr: v?.color_transfer === "smpte2084" || v?.color_transfer === "arib-std-b67",
+    transfer: v?.color_transfer,
+    vfr: isVfr(v),
     size: st.size,
     mtimeMs: st.mtimeMs,
   };

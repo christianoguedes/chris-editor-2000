@@ -163,7 +163,8 @@ export class VideoPool {
   }
 
   private ensureHq(s: Slot, c: ResolvedClip, target: number): void {
-    if (this.hqBroken.has(c.asset.id)) return;
+    // HDR originals look washed out in the browser: the proxy is tone mapped.
+    if (this.hqBroken.has(c.asset.id) || c.source.hdr) return;
     if (s.hq && Math.abs(s.hq.target - target) < 1e-4) return;
     if (!s.hq) {
       const el = this.makeVideo(this.opts.urlFor(c, "original"));

@@ -181,7 +181,12 @@ function itemEl(item: ChatItem): HTMLElement {
         item.image ? h("img", { src: item.image, alt: item.summary }) : null,
       );
     case "error":
-      return h("div", { class: "msg error" }, item.text);
+      return h(
+        "div",
+        { class: "msg error" },
+        item.text,
+        /Configurações/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => document.getElementById("settings")?.click() }, "Abrir Configurações")) : null,
+      );
   }
 }
 

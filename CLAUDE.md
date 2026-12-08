@@ -7,5 +7,8 @@
 - Ao mudar o schema, rode `npm run dev -- schema --out schema/project.schema.json` e atualize a documentação.
 - Atalhos: o despacho fica em `web/src/main.ts`, a lista do painel "?" em `web/src/ui/shortcuts.ts`; mantenha os dois iguais.
 - Chat (`src/server/chat.ts`): as ferramentas editam pelo mesmo caminho do `PUT /api/project`. Testes usam o `chatStream` falso; nunca chame a API de verdade nos testes.
-- Testes: `npm test` (renders reais + preview no Chrome headless via Playwright). `npm run typecheck` checa o Node e o `web/`. `npm run build` compila os dois.
+- `src/core/color.ts` e `src/core/waveform.ts` são só do Node. Mudança de cor/tone mapping vale no proxy **e** no render (`src/render/plan.ts`).
+- Configurações do usuário: `src/server/settings.ts`. A chave da API nunca volta por `GET /api/settings` nem vai para o `settings.json`. Testes nunca tocam as configurações reais (`vitest.config.ts` aponta para `test/.tmp`).
+- App Electron: `src/electron/` (main ESM, preload `.cts` compilado para CJS) e `electron/start.html`. A ponte para a interface é `window.chrisDesktop` (`web/src/desktop.ts`): tudo que a usa precisa funcionar também no navegador, sem ela. CI e instalador: `.github/workflows/build.yml`.
+- Testes: `npm test` (renders reais + preview no Chrome headless via Playwright; o teste do app Electron precisa de tela: no Linux, `xvfb-run -a npm test`). `npm run typecheck` checa o Node e o `web/`. `npm run build` compila os dois.
 - Documentação e mensagens da CLI em português; código e comentários em inglês.

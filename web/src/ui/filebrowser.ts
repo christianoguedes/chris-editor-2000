@@ -1,4 +1,5 @@
 /** File browser served by the local server: lists folders and media files on THIS computer. */
+import { desktop } from "../desktop.js";
 import { api, type FsListing } from "../api.js";
 import { fmtBytes, h } from "./dom.js";
 
@@ -9,6 +10,15 @@ export interface PickOptions {
 
 /** Resolves with the chosen absolute paths ([] if canceled). */
 export async function pickFiles(o: PickOptions): Promise<string[]> {
+  // Desktop app: the system's own file dialog.
+  if (desktop)
+    return desktop.pickFiles({
+      title: o.title,
+      filters: [
+        { name: "Vídeo, áudio e imagem", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mp3", "wav", "m4a", "aac", "ogg", "flac", "png", "jpg", "jpeg", "webp"] },
+        { name: "Todos os arquivos", extensions: ["*"] },
+      ],
+    });
   let done: (paths: string[]) => void = () => {};
   const result = new Promise<string[]>((r) => (done = r));
   const selected = new Set<string>();

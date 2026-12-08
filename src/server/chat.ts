@@ -6,7 +6,8 @@
  * change shows up live in the editor and can be undone with Ctrl+Z), looks at
  * rendered frames, imports media and starts renders.
  *
- * Credentials: the zero-argument Anthropic client, i.e. `ant auth login` or
+ * Credentials: the key saved in the user settings (⚙); without one, the
+ * zero-argument Anthropic client, i.e. `ant auth login` or
  * the ANTHROPIC_API_KEY environment variable on the machine running the server.
  * The conversation is saved in <project>/.chris-cache/chat.json.
  */
@@ -100,13 +101,32 @@ export type StreamFactory = (
   signal: AbortSignal,
 ) => StreamLike;
 
-const defaultFactory = (): StreamFactory => {
+/**
+ * The real API. `apiKey()`: the key saved in the settings, or null to use the
+ * SDK's own lookup (ANTHROPIC_API_KEY, `ant auth login`). A new key takes
+ * effect on the next message.
+ */
+export const defaultFactory = (apiKey: () => string | null = () => null): StreamFactory => {
   let client: Anthropic | undefined;
+  let usedKey: string | null = null;
   return (params, signal) => {
-    client ??= new Anthropic();
+    const key = apiKey();
+    if (!client || key !== usedKey) {
+      client = key ? new Anthropic({ apiKey: key }) : new Anthropic();
+      usedKey = key;
+    }
     return client.messages.stream(params, { signal });
   };
 };
+
+/** Checks a key with a free call (model info). Throws a friendly message. */
+export async function checkApiKey(key: string, model: string): Promise<void> {
+  try {
+    await new Anthropic({ apiKey: key }).models.retrieve(model);
+  } catch (e) {
+    throw new Error(friendlyError(e));
+  }
+}
 
 // ------------------------------------------------------------------ tools
 
@@ -413,6 +433,8 @@ export class ChatSession {
   constructor(
     private readonly host: ChatHost,
     private readonly stream: StreamFactory = defaultFactory(),
+    /** Model and effort for conversations without a saved choice (user settings). */
+    private readonly defaults: () => { model: string; effort: ChatEffort } = () => ({ model: CHAT_MODELS[0].id, effort: "medium" }),
   ) {}
 
   private get file(): string {
@@ -423,6 +445,9 @@ export class ChatSession {
     this.loaded = true;
     this.items = [];
     this.messages = [];
+    const d = this.defaults();
+    if (CHAT_MODELS.some((m) => m.id === d.model)) this.model = d.model;
+    if (CHAT_EFFORTS.some((e) => e.id === d.effort)) this.effort = d.effort;
     try {
       const s = JSON.parse(await readFile(this.file, "utf8")) as Saved;
       if (s.version === 1) {
@@ -848,7 +873,7 @@ function friendlyError(e: unknown): string {
     e instanceof Anthropic.AuthenticationError ||
     e instanceof Anthropic.PermissionDeniedError
   )
-    return "Sem acesso à API do Claude. No computador onde o editor roda, entre com `ant auth login` (conta do Claude Console) ou defina a variável ANTHROPIC_API_KEY, e reinicie o editor.";
+    return "Sem acesso à API do Claude. Abra as Configurações (⚙) e cole uma chave da API criada no Claude Console (console.anthropic.com). Também funciona `ant auth login` ou a variável ANTHROPIC_API_KEY no computador onde o editor roda.";
   if (e instanceof Anthropic.RateLimitError)
     return "Limite de uso da API atingido. Espere um pouco e tente de novo.";
   if (e instanceof Anthropic.NotFoundError)
@@ -861,6 +886,6 @@ function friendlyError(e: unknown): string {
     return `Erro da API do Claude (${e.status ?? "?"}): ${e.message}`;
   const m = (e as Error)?.message ?? String(e);
   if (/api.?key|auth/i.test(m))
-    return "Sem credencial para a API do Claude. No computador onde o editor roda, entre com `ant auth login` (conta do Claude Console) ou defina a variável ANTHROPIC_API_KEY, e reinicie o editor.";
+    return "Sem acesso à API do Claude. Abra as Configurações (⚙) e cole uma chave da API criada no Claude Console (console.anthropic.com). Também funciona `ant auth login` ou a variável ANTHROPIC_API_KEY no computador onde o editor roda.";
   return m;
 }

@@ -13,6 +13,10 @@ export interface SourceInfo {
   width: number;
   height: number;
   hasAudio: boolean;
+  /** HDR source: the browser cannot show the original; the proxy is tone mapped. */
+  hdr?: boolean;
+  /** Transfer characteristic (render: picks the tone mapping). */
+  transfer?: string;
 }
 
 /** A linear 0→1 (in) or 1→0 (out) ramp, in timeline seconds. */

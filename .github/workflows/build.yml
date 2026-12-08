@@ -1,0 +1,96 @@
+# A cada commit na main: roda os testes e, se passarem, gera o instalador do
+# Windows (.exe) e publica numa Release do GitHub (aba "Releases" do repositório).
+name: Testes e instalador do Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Testes (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: ffmpeg e tela virtual
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
+      - run: npm ci
+      - name: Chrome para os testes do preview
+        run: npx playwright install --with-deps chromium
+      - run: npm run typecheck
+      - name: Testes (renders reais, preview no Chrome e o app Electron)
+        run: xvfb-run -a npm test
+
+  windows:
+    name: Instalador do Windows
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Versão (0.1.<número da execução>)
+        id: version
+        shell: bash
+        run: |
+          base=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          v="$base.${{ github.run_number }}"
+          npm pkg set version="$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - name: ffmpeg para Windows
+        run: npm run ffmpeg:win
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Conferir o ffmpeg (HDR, legendas, H.264)
+        shell: pwsh
+        run: |
+          $f = & vendor\ffmpeg\ffmpeg.exe -hide_banner -filters
+          foreach ($n in "zscale", "tonemap", "ass", "chromakey") {
+            if (-not ($f | Select-String -Pattern " $n ")) { throw "ffmpeg sem o filtro $n" }
+          }
+          $e = & vendor\ffmpeg\ffmpeg.exe -hide_banner -encoders
+          if (-not ($e | Select-String "libx264")) { throw "ffmpeg sem libx264" }
+          & vendor\ffmpeg\ffprobe.exe -version | Select-Object -First 1
+      # Confere o render e a mídia com o ffmpeg que vai no instalador. Uma falha
+      # aqui aparece em vermelho no resumo, mas não impede o instalador.
+      - name: Testes do motor no Windows (render e mídia)
+        continue-on-error: true
+        run: npx vitest run test/render.test.ts test/media.test.ts test/schema.test.ts
+        env:
+          CHRIS_FFMPEG: ${{ github.workspace }}\vendor\ffmpeg\ffmpeg.exe
+          CHRIS_FFPROBE: ${{ github.workspace }}\vendor\ffmpeg\ffprobe.exe
+      - name: Gerar o instalador
+        run: npx electron-builder --win --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chris-editor-2000-${{ steps.version.outputs.version }}-setup
+          path: release/*.exe
+          if-no-files-found: error
+      - name: Publicar a Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          msg=$(git log -1 --pretty=%s)
+          notes="Instalador do commit ${GITHUB_SHA::7}: $msg
+
+          Baixe o arquivo .exe abaixo e execute. O Windows pode avisar que o app não é reconhecido (ele não é assinado digitalmente): clique em \"Mais informações\" e depois em \"Executar assim mesmo\"."
+          gh release create "v$v" release/*.exe --target "$GITHUB_SHA" --title "chris-editor-2000 $v" --notes "$notes" --latest

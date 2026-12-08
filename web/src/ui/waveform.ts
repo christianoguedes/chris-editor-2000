@@ -1,0 +1,65 @@
+/** Audio waveforms drawn inside the timeline clips (data from GET /api/waveform/:id). */
+
+interface Wave {
+  rate: number;
+  peaks: Uint8Array;
+}
+
+const cache = new Map<string, Wave | null | Promise<Wave | null>>();
+const MAX_CANVAS = 4000;
+
+function load(key: string, assetId: string, onReady: () => void): Wave | null | undefined {
+  const c = cache.get(key);
+  if (c instanceof Promise) return undefined;
+  if (c !== undefined) return c;
+  const p = fetch(`/api/waveform/${encodeURIComponent(assetId)}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((w: { rate: number; peaks: string } | null) => {
+      const wave = w ? { rate: w.rate, peaks: Uint8Array.from(atob(w.peaks), (ch) => ch.charCodeAt(0)) } : null;
+      cache.set(key, wave);
+      onReady();
+      return wave;
+    })
+    .catch(() => {
+      cache.set(key, null);
+      return null;
+    });
+  cache.set(key, p);
+  return undefined;
+}
+
+/**
+ * A canvas with the waveform of `assetId` from `from` to `from + len` seconds
+ * of the file, `width` px wide; null until the data arrives (then `onReady`).
+ */
+export function waveformCanvas(
+  assetId: string,
+  version: string,
+  from: number,
+  len: number,
+  width: number,
+  height: number,
+  volume: number,
+  onReady: () => void,
+): HTMLCanvasElement | null {
+  const w = load(`${assetId}|${version}`, assetId, onReady);
+  if (!w || width < 2 || height < 2) return null;
+  const cw = Math.min(MAX_CANVAS, Math.round(width));
+  const canvas = document.createElement("canvas");
+  canvas.className = "tl-wave";
+  canvas.width = cw;
+  canvas.height = Math.round(height);
+  const g = canvas.getContext("2d")!;
+  g.fillStyle = "rgba(255,255,255,0.45)";
+  const mid = canvas.height / 2;
+  const gain = Math.min(1.5, Math.max(0.15, Math.sqrt(volume)));
+  for (let x = 0; x < cw; x++) {
+    const a = Math.floor((from + (x / cw) * len) * w.rate);
+    const b = Math.max(a + 1, Math.floor((from + ((x + 1) / cw) * len) * w.rate));
+    let peak = 0;
+    for (let i = a; i < b && i < w.peaks.length; i++) peak = Math.max(peak, w.peaks[i]);
+    const hh = Math.min(1, (peak / 255) * gain) * mid;
+    if (hh > 0.3) g.fillRect(x, mid - hh, 1, hh * 2);
+  }
+  return canvas;
+}

@@ -11,6 +11,8 @@ import { MusicPanel } from "./ui/music.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { toggleShortcutsHelp } from "./ui/shortcuts.js";
+import { openSettings } from "./ui/settings.js";
+import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { ANIMATABLE } from "../../src/schema/project.js";
@@ -382,6 +384,12 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 $("help").onclick = () => toggleShortcutsHelp();
+$("settings").onclick = () => void openSettings(showMessage, () => void chat.load());
+// Desktop app menu (Arquivo › Configurações, Ajuda › Atalhos).
+desktop?.onMenu((cmd) => {
+  if (cmd === "settings") $("settings").click();
+  else if (cmd === "shortcuts") toggleShortcutsHelp();
+});
 
 function focusChat(): void {
   if (!document.body.classList.contains("chat-open")) setChatOpen(true);

@@ -9,7 +9,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { spawn } from "node:child_process";
 import { ProbeCache, probe } from "../core/probe.js";
-import { assetIdFor, loadProject, portablePath, probeAssets, saveProject } from "../core/project-io.js";
+import { assetIdFor, loadProject, portablePath, probeAssets, saveProject, newProject } from "../core/project-io.js";
 import { ensureProxy } from "../core/proxy.js";
 import { parseSrt } from "../core/srt.js";
 import { ProjectValidationError, projectJsonSchema, type ProjectInput } from "../schema/project.js";
@@ -113,17 +113,7 @@ async function main(argv: string[]): Promise<void> {
       if (existsSync(file)) fail(`${file} já existe`);
       const aspect = (o.aspect ?? "9:16") as "9:16" | "16:9";
       if (aspect !== "9:16" && aspect !== "16:9") fail("--aspect deve ser 9:16 ou 16:9");
-      const project: ProjectInput = {
-        $schema: "https://raw.githubusercontent.com/christianoguedes/chris-editor-2000/main/schema/project.schema.json",
-        name: o.name ?? path.basename(path.dirname(path.resolve(file))),
-        format: { aspect, fps: o.fps ? Number(o.fps) : 30 },
-        tracks: [
-          { id: "v1", name: "Base" },
-          { id: "v2", name: "Meio" },
-          { id: "v3", name: "Topo" },
-        ],
-      };
-      await saveProject(file, project);
+      await saveProject(file, newProject(o.name ?? path.basename(path.dirname(path.resolve(file))), aspect, o.fps ? Number(o.fps) : 30));
       console.log(`criado ${file}`);
       return;
     }
@@ -173,7 +163,7 @@ async function main(argv: string[]): Promise<void> {
         return;
       }
       console.log(`ok — ${tl.width}x${tl.height} @ ${tl.fps}fps, ${tl.duration.toFixed(2)}s, ${tl.clips.length} clipes, ${lp.project.subtitles.items.length} legendas`);
-      for (const [id, m] of media) if (m.hdr) console.log(`aviso: "${id}" é HDR — cores podem diferir no preview`);
+      for (const [id, m] of media) if (m.hdr) console.log(`"${id}" é HDR: convertido para SDR (BT.709) no preview e no render`);
       for (const w of tl.warnings) console.log(`aviso: ${w}`);
       return;
     }

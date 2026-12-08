@@ -79,3 +79,17 @@ export function assetIdFor(file: string, taken: Set<string>): string {
   for (let i = 2; taken.has(id); i++) id = `${base}_${i}`;
   return id;
 }
+
+/** A new empty project with three tracks (CLI `init` and the desktop app). */
+export function newProject(name: string, aspect: "9:16" | "16:9" = "9:16", fps = 30): ProjectInput {
+  return {
+    $schema: "https://raw.githubusercontent.com/christianoguedes/chris-editor-2000/main/schema/project.schema.json",
+    name,
+    format: { aspect, fps },
+    tracks: [
+      { id: "v1", name: "Base" },
+      { id: "v2", name: "Meio" },
+      { id: "v3", name: "Topo" },
+    ],
+  };
+}

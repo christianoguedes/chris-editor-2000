@@ -14,6 +14,7 @@
  * to its timeline start with setpts. Geometry comes from core/layout so the
  * preview places things identically.
  */
+import { isHdrTransfer, toneMapFilters } from "../core/color.js";
 import { hasAnimatedGeometry, propExpr, valueRange } from "../core/animation.js";
 import { even, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
@@ -25,6 +26,8 @@ export interface PlanOptions {
   inputFor: (assetId: string) => string;
   /** Multiplies the output size (draft renders use < 1). Default 1. */
   outputScale?: number;
+  /** The inputs are proxies (draft): already SDR, so HDR sources are not tone mapped again. */
+  proxyInputs?: boolean;
   output: string;
   /** Overrides project.render. */
   quality?: { videoCodec: "h264" | "prores"; crf: number; preset: string; audioBitrate: string };
@@ -108,7 +111,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     const n = addInput(c, sp);
 
     if (c.visible) {
-      const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files);
+      const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files, !opts.proxyInputs);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -219,9 +222,11 @@ function buildVideoChain(
   sp: Span,
   vi: number,
   files: Record<string, string>,
+  toneMap: boolean,
 ): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
   const parts: string[] = [`[${n}:v]setpts=PTS-STARTPTS`];
+  if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
 
   const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;

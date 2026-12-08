@@ -18,7 +18,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json",
     "test": "vitest run",
     "example": "tsx examples/make-sample.ts",
-    "web:dev": "vite"
+    "web:dev": "vite",
+    "app": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "ffmpeg:win": "powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg-win.ps1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
@@ -31,10 +34,67 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "playwright": "^1.63.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vitest": "^5.1.2"
+  },
+  "main": "dist/electron/main.js",
+  "productName": "chris-editor-2000",
+  "author": "Christiano Guedes",
+  "build": {
+    "appId": "com.christianoguedes.chris-editor-2000",
+    "productName": "chris-editor-2000",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/**/*.map",
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asarUnpack": [],
+    "extraResources": [
+      {
+        "from": "vendor/ffmpeg",
+        "to": "ffmpeg",
+        "filter": [
+          "*.exe",
+          "LICENSE*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "chris-editor-2000-${version}-setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "chris-editor-2000",
+      "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "icon": "build/icon.png"
+    }
   }
 }

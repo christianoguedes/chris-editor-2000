@@ -1,25 +1,38 @@
 /**
  * Preview proxies: light copies of the video sources used only by the preview.
  *
- * - shortest side 480 px (never upscaled)
+ * - shortest side 720 px by default (never upscaled; setting "proxyHeight")
  * - a keyframe every 10 frames, so seeking/jumping between clips is instant
- * - same timestamps as the original (`-fps_mode passthrough`), so every time in
- *   project.json is valid for both proxy and original
+ * - HDR (phones) tone mapped to SDR BT.709, with the same filters as the render
+ * - constant frame rate: phone video is often variable (VFR), which makes the
+ *   browser's seeks and audio sync drift. The `fps` filter picks frames by
+ *   timestamp, so every time in project.json still means the same frame in
+ *   the proxy and in the original.
  * - cached in <project>/.chris-cache/proxies/<hash>.mp4, keyed by path+size+mtime
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { isHdrTransfer, toneMapFilters } from "./color.js";
 import { runFfmpeg } from "./ffmpeg.js";
 import type { MediaInfo } from "./probe.js";
 
-export const PROXY_SHORT_SIDE = 480;
+export const PROXY_SHORT_SIDES = [480, 720, 1080] as const;
+export type ProxySize = (typeof PROXY_SHORT_SIDES)[number];
+let proxyShortSide: ProxySize = 720;
+/** Size of new proxies (user setting). Existing proxies of other sizes are kept and reused. */
+export function setProxyShortSide(s: ProxySize): void {
+  proxyShortSide = s;
+}
+export function getProxyShortSide(): ProxySize {
+  return proxyShortSide;
+}
 export const CACHE_DIR = ".chris-cache";
 
 export function proxyPath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs">): string {
   const hash = createHash("sha1")
-    .update(`${info.path}|${info.size}|${Math.round(info.mtimeMs)}|v1`)
+    .update(`${info.path}|${info.size}|${Math.round(info.mtimeMs)}|v2|${proxyShortSide}`)
     .digest("hex")
     .slice(0, 16);
   return path.join(projectDir, CACHE_DIR, "proxies", `${path.basename(info.path, path.extname(info.path)).slice(0, 40)}-${hash}.mp4`);
@@ -29,18 +42,29 @@ export function hasProxy(projectDir: string, info: MediaInfo): boolean {
   return info.kind !== "video" || existsSync(proxyPath(projectDir, info));
 }
 
-export function proxyArgs(input: string, output: string, info: MediaInfo): string[] {
-  const s = PROXY_SHORT_SIDE;
+/** Frame rate of the proxy: the source's average, snapped to the usual rates. */
+export function proxyFps(info: Pick<MediaInfo, "fps">): number {
+  const common = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
+  const fps = info.fps || 30;
+  const near = common.reduce((a, b) => (Math.abs(b - fps) < Math.abs(a - fps) ? b : a));
+  return Math.abs(near - fps) / near < 0.03 ? near : Math.min(120, Math.max(1, Math.round(fps)));
+}
+
+export function proxyArgs(input: string, output: string, info: MediaInfo, shortSide: number = proxyShortSide): string[] {
+  const s = shortSide;
   const scale = `scale=w='if(gte(iw,ih),-2,min(${s},iw))':h='if(gte(iw,ih),min(${s},ih),-2)':flags=bilinear`;
+  const fps = proxyFps(info);
+  const rate = Number.isInteger(fps) ? String(fps) : `${Math.round(fps * 1001)}/1001`;
+  const tone = isHdrTransfer(info.transfer) ? `${toneMapFilters(info.transfer)},` : "";
   return [
     "-i", input,
     "-map", "0:v:0",
     ...(info.hasAudio ? ["-map", "0:a:0"] : []),
-    "-vf", `${scale},format=yuv420p`,
-    "-fps_mode", "passthrough",
+    "-vf", `${tone}fps=${rate},${scale},format=yuv420p`,
+    ...(tone ? ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"] : []),
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
     "-g", "10", "-keyint_min", "10", "-sc_threshold", "0", "-bf", "0",
-    ...(info.hasAudio ? ["-c:a", "aac", "-b:a", "128k", "-ac", "2"] : []),
+    ...(info.hasAudio ? ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "128k", "-ac", "2"] : []),
     "-movflags", "+faststart",
     "-map_metadata", "-1",
     output,

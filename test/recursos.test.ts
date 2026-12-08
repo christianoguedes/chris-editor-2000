@@ -11,7 +11,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
-import { run } from "../src/core/ffmpeg.js";
+import { ffmpegPath, run } from "../src/core/ffmpeg.js";
 import { placeRecurso } from "../src/core/place-recurso.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { MusicCatalog } from "../src/server/catalog.js";
@@ -82,7 +82,7 @@ let dir: string;
 beforeAll(async () => {
   dir = await freshDir("recursos");
   const tone = path.join(dir, "tone.mp3");
-  await run("ffmpeg", ["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:a", "libmp3lame", "-b:a", "64k", tone]);
+  await run(ffmpegPath(), ["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:a", "libmp3lame", "-b:a", "64k", tone]);
   mp3 = await readFile(tone);
 });
 

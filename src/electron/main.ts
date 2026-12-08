@@ -1,0 +1,334 @@
+/**
+ * Desktop app (Electron). Runs the same local server as `chris-editor serve`
+ * inside the app and shows the editor in a window, so nothing else has to be
+ * installed: ffmpeg comes with the installer (resources/ffmpeg).
+ *
+ * - Start screen (electron/start.html): new project, open project, recent ones.
+ * - The API key saved in the settings is encrypted with the operating system
+ *   (safeStorage: DPAPI on Windows).
+ * - Menu: Arquivo (novo, abrir, recentes, pasta do projeto), Exibir, Ajuda.
+ */
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { newProject, saveProject } from "../core/project-io.js";
+import { startServer, type RunningServer } from "../server/server.js";
+import { defaultSettingsDir, fileSecretStore, UserSettings, type SecretStore } from "../server/settings.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP_ROOT = path.resolve(HERE, "..", "..");
+const PRELOAD = path.join(HERE, "preload.cjs");
+const START_PAGE = path.join(APP_ROOT, "electron", "start.html");
+const ICON = path.join(APP_ROOT, "build", "icon.png");
+const STATE_FILE = path.join(defaultSettingsDir(), "desktop.json");
+const MAX_RECENT = 10;
+
+// ffmpeg shipped with the installer.
+{
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const dir = path.join(process.resourcesPath ?? "", "ffmpeg");
+  if (!process.env.CHRIS_FFMPEG && existsSync(path.join(dir, `ffmpeg${exe}`))) {
+    process.env.CHRIS_FFMPEG = path.join(dir, `ffmpeg${exe}`);
+    process.env.CHRIS_FFPROBE = path.join(dir, `ffprobe${exe}`);
+  }
+}
+
+// The preview needs WebGL2. Without a usable GPU (virtual machines, old
+// drivers) Chromium no longer falls back to software rendering by itself.
+app.commandLine.appendSwitch("enable-unsafe-swiftshader");
+
+interface DesktopState {
+  recent: string[];
+  bounds?: { x: number; y: number; width: number; height: number; maximized?: boolean };
+}
+
+let state: DesktopState = { recent: [] };
+let win: BrowserWindow | null = null;
+let server: RunningServer | null = null;
+let currentProject: string | null = null;
+let settings: UserSettings;
+
+async function loadState(): Promise<void> {
+  try {
+    const saved = JSON.parse(await readFile(STATE_FILE, "utf8")) as Partial<DesktopState>;
+    state = { ...saved, recent: Array.isArray(saved.recent) ? saved.recent : [] };
+  } catch {
+    /* first run */
+  }
+  state.recent = state.recent.filter((f) => existsSync(f));
+}
+
+async function saveState(): Promise<void> {
+  await mkdir(path.dirname(STATE_FILE), { recursive: true });
+  await writeFile(STATE_FILE, JSON.stringify(state, null, 2));
+}
+
+/** The API key, encrypted by the OS when it can (Windows: DPAPI). */
+function osSecretStore(): SecretStore {
+  const file = path.join(defaultSettingsDir(), "anthropic-key.enc");
+  const plain = fileSecretStore(path.join(defaultSettingsDir(), "anthropic-key"));
+  return {
+    async get() {
+      if (safeStorage.isEncryptionAvailable() && existsSync(file)) {
+        try {
+          return safeStorage.decryptString(await readFile(file));
+        } catch {
+          return null;
+        }
+      }
+      return plain.get();
+    },
+    async set(value) {
+      if (!safeStorage.isEncryptionAvailable()) return plain.set(value);
+      await plain.set(null);
+      if (!value) return void (await rm(file, { force: true }));
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, safeStorage.encryptString(value));
+    },
+  };
+}
+
+// ------------------------------------------------------------------ window
+
+/** A navigation replaced by a newer one (e.g. reload while loading) is not an error. */
+function ignoreAbort(e: Error): void {
+  if (!/ERR_ABORTED/.test(e.message)) dialog.showErrorBox("Erro ao abrir a janela", e.message);
+}
+
+function createWindow(): BrowserWindow {
+  const b = state.bounds;
+  const w = new BrowserWindow({
+    width: b?.width ?? 1500,
+    height: b?.height ?? 920,
+    x: b?.x,
+    y: b?.y,
+    minWidth: 1000,
+    minHeight: 640,
+    backgroundColor: "#16181c",
+    title: "chris-editor-2000",
+    icon: existsSync(ICON) ? ICON : undefined,
+    show: false,
+    webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
+  });
+  if (b?.maximized) w.maximize();
+  w.once("ready-to-show", () => w.show());
+  const remember = () => {
+    if (w.isDestroyed()) return;
+    state.bounds = { ...w.getNormalBounds(), maximized: w.isMaximized() };
+  };
+  w.on("resize", remember);
+  w.on("move", remember);
+  w.on("close", () => void saveState());
+  // Links: pages of the editor's own server open in a window (rendered videos),
+  // everything else in the browser.
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (server && url.startsWith(server.url)) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true } };
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  // The editor asks before leaving while an edit is still being saved; in a
+  // browser that is the "leave page?" prompt, here a native question.
+  w.webContents.on("will-prevent-unload", (e) => {
+    const r = dialog.showMessageBoxSync(w, {
+      type: "question",
+      buttons: ["Esperar salvar", "Sair mesmo assim"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "Uma alteração ainda está sendo salva no project.json.",
+    });
+    if (r === 1) e.preventDefault();
+  });
+  w.webContents.on("will-navigate", (e, url) => {
+    if (url.startsWith("file:") || (server && url.startsWith(server.url))) return;
+    e.preventDefault();
+    void shell.openExternal(url);
+  });
+  return w;
+}
+
+async function showStart(): Promise<void> {
+  currentProject = null;
+  buildMenu();
+  await win?.loadFile(START_PAGE).catch(ignoreAbort);
+}
+
+/** Opens a project.json: starts the server the first time, then switches. */
+async function openProject(file: string): Promise<void> {
+  file = path.resolve(file);
+  try {
+    if (!server) {
+      server = await startServer({ projectFile: file, port: 0, host: "127.0.0.1", log: false, settings, desktop: true });
+    } else if (file !== currentProject) {
+      const r = await fetch(`${server.url}/api/project/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
+    }
+  } catch (e) {
+    dialog.showErrorBox("Não foi possível abrir o projeto", `${file}\n\n${(e as Error).message}`);
+    return;
+  }
+  currentProject = file;
+  state.recent = [file, ...state.recent.filter((f) => f !== file)].slice(0, MAX_RECENT);
+  await saveState();
+  app.addRecentDocument(file);
+  buildMenu();
+  await win?.loadURL(server.url).catch(ignoreAbort);
+}
+
+async function chooseProject(): Promise<void> {
+  const r = await dialog.showOpenDialog(win!, {
+    title: "Abrir projeto",
+    properties: ["openFile"],
+    filters: [{ name: "Projeto do chris-editor (project.json)", extensions: ["json"] }],
+  });
+  if (!r.canceled && r.filePaths[0]) await openProject(r.filePaths[0]);
+}
+
+/** New project: a folder (new or empty) gets a project.json. */
+async function createProject(): Promise<void> {
+  const r = await dialog.showOpenDialog(win!, {
+    title: "Pasta do novo projeto (crie uma pasta nova)",
+    buttonLabel: "Criar projeto aqui",
+    properties: ["openDirectory", "createDirectory", "promptToCreate"],
+    defaultPath: app.getPath("documents"),
+  });
+  if (r.canceled || !r.filePaths[0]) return;
+  const dir = r.filePaths[0];
+  const file = path.join(dir, "project.json");
+  if (existsSync(file)) {
+    const c = await dialog.showMessageBox(win!, {
+      type: "question",
+      buttons: ["Abrir o existente", "Cancelar"],
+      message: "Essa pasta já tem um projeto.",
+      detail: file,
+    });
+    if (c.response === 0) await openProject(file);
+    return;
+  }
+  const aspect = await dialog.showMessageBox(win!, {
+    type: "question",
+    buttons: ["Vertical 9:16 (Reels, Stories, TikTok)", "Horizontal 16:9 (YouTube)", "Cancelar"],
+    cancelId: 2,
+    message: "Formato do vídeo",
+    detail: "Dá para trocar depois no topo do editor.",
+  });
+  if (aspect.response === 2) return;
+  await mkdir(dir, { recursive: true });
+  await saveProject(file, newProject(path.basename(dir), aspect.response === 0 ? "9:16" : "16:9"));
+  await openProject(file);
+}
+
+// ------------------------------------------------------------------ menu
+
+function send(cmd: string): void {
+  win?.webContents.send("menu", cmd);
+}
+
+function buildMenu(): void {
+  const inProject = !!currentProject;
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: "Arquivo",
+      submenu: [
+        { label: "Novo projeto…", accelerator: "CmdOrCtrl+N", click: () => void createProject() },
+        { label: "Abrir projeto…", accelerator: "CmdOrCtrl+O", click: () => void chooseProject() },
+        {
+          label: "Recentes",
+          submenu: state.recent.length
+            ? state.recent.map((f) => ({ label: f, click: () => void openProject(f) }))
+            : [{ label: "Nenhum", enabled: false }],
+        },
+        { type: "separator" },
+        { label: "Mostrar a pasta do projeto", enabled: inProject, click: () => currentProject && shell.showItemInFolder(currentProject) },
+        { label: "Tela inicial", enabled: inProject, click: () => void showStart() },
+        { type: "separator" },
+        { label: "Configurações…", accelerator: "CmdOrCtrl+,", enabled: inProject, click: () => send("settings") },
+        { type: "separator" },
+        { role: "quit", label: "Sair" },
+      ],
+    },
+    {
+      label: "Exibir",
+      submenu: [
+        { role: "reload", label: "Recarregar" },
+        { role: "toggleDevTools", label: "Ferramentas de desenvolvedor" },
+        { type: "separator" },
+        { role: "resetZoom", label: "Tamanho normal" },
+        { role: "zoomIn", label: "Aumentar" },
+        { role: "zoomOut", label: "Diminuir" },
+        { type: "separator" },
+        { role: "togglefullscreen", label: "Tela cheia" },
+      ],
+    },
+    {
+      label: "Ajuda",
+      submenu: [
+        { label: "Atalhos de teclado", enabled: inProject, click: () => send("shortcuts") },
+        { label: "Documentação", click: () => void shell.openExternal("https://github.com/christianoguedes/chris-editor-2000#readme") },
+        { type: "separator" },
+        { label: `Versão ${app.getVersion()}`, enabled: false },
+      ],
+    },
+  ];
+  // Copy/paste in text fields on macOS needs an Edit menu; on Windows it would
+  // steal Ctrl+Z/Ctrl+C/Ctrl+V from the timeline, so it is left out.
+  if (process.platform === "darwin") template.splice(1, 0, { role: "editMenu", label: "Editar" });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ------------------------------------------------------------------ IPC (preload.cts)
+
+function registerIpc(): void {
+  ipcMain.handle("pick-folder", async (_e, start?: string) => {
+    const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"], defaultPath: start || undefined });
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle("pick-files", async (_e, o: { title?: string; filters?: { name: string; extensions: string[] }[]; multi?: boolean }) => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: o?.title,
+      filters: o?.filters,
+      properties: ["openFile", ...(o?.multi === false ? [] : (["multiSelections"] as const))],
+    });
+    return r.canceled ? [] : r.filePaths;
+  });
+  ipcMain.handle("open-project", () => chooseProject());
+  ipcMain.handle("new-project", () => createProject());
+  ipcMain.handle("open-recent", (_e, file: string) => openProject(file));
+  ipcMain.handle("recent", () => state.recent);
+  ipcMain.handle("show-in-folder", (_e, file: string) => shell.showItemInFolder(file));
+  ipcMain.handle("version", () => app.getVersion());
+}
+
+// ------------------------------------------------------------------ start
+
+const projectArg = (argv: string[]) => argv.slice(app.isPackaged ? 1 : 2).find((a) => a.toLowerCase().endsWith(".json") && existsSync(a));
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", (_e, argv) => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+    const f = projectArg(argv);
+    if (f) void openProject(f);
+  });
+
+  app.whenReady().then(async () => {
+    await loadState();
+    settings = await new UserSettings(undefined, osSecretStore()).load();
+    registerIpc();
+    win = createWindow();
+    win.on("closed", () => (win = null));
+    const f = projectArg(process.argv);
+    if (f) await openProject(f);
+    else await showStart();
+  });
+
+  app.on("window-all-closed", () => {
+    void server?.close();
+    app.quit();
+  });
+}

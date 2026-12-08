@@ -12,6 +12,7 @@
  *  - Ctrl+wheel: zoom around the pointer
  * Snapping (magnet) to 0, playhead, clip and subtitle edges; Alt disables it while dragging.
  */
+import { waveformCanvas } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
   moveSubtitle, moveTrack, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
@@ -427,6 +428,11 @@ export class TimelineView {
         b.dataset.clip = c.id;
         place(b, c.start, c.start + len, this.pps);
         b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
+        const m = this.store.media[c.asset];
+        if (m?.hasAudio && kind !== "image") {
+          const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}`, c.in, len, len * this.pps, 30, c.audio.volume, () => this.render());
+          if (wave) b.appendChild(wave);
+        }
         b.append(div("tl-edge l"), text(c.name ?? asset?.name ?? c.asset), div("tl-edge r"));
         if (sel?.kind === "clip" && sel.id === c.id) {
           for (const kt of keyframeTimes(c)) {

@@ -171,3 +171,24 @@ export type ServerEvent =
   | { type: "error"; message: string }
   /** project.json on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
   | { type: "file-error"; message: string | null };
+
+/** User settings as the UI sees them (GET /api/settings). The key itself is never sent. */
+export interface SettingsView {
+  model: string;
+  effort: ChatEffort;
+  recursosDir: string;
+  recursosDirIsDefault: boolean;
+  proxySize: 480 | 720 | 1080;
+  apiKey: {
+    /** Where the chat's credential comes from. */
+    source: "settings" | "env" | "none";
+    /** Last characters of the saved key, e.g. "…a1B2". */
+    hint?: string;
+  };
+  models: ChatModelOption[];
+  efforts: { id: ChatEffort; label: string }[];
+  settingsFile: string;
+  version: string;
+  /** Running inside the desktop app. */
+  desktop: boolean;
+}
