@@ -93,6 +93,8 @@ describe("settings", () => {
     await expect.poll(() => page.locator(".set-status").textContent()).toContain("Modelo padrão salvo");
     await page.selectOption("dialog.settings select >> nth=1", "high");
     await expect.poll(async () => JSON.parse(await readFile(settings.file, "utf8"))).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
+    // The file is written before the open conversation is reconfigured: wait for the chat itself.
+    await expect.poll(async () => (await (await fetch(srv.url + "/api/chat")).json()) as { model: string; effort: string }).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
     await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "oi", context: {} }) });
     await expect.poll(() => calls.length).toBeGreaterThan(0);
     expect(calls[0].model).toBe("claude-sonnet-5-5");
