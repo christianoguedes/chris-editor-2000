@@ -6,7 +6,6 @@
  * With UI_SHOTS_DIR set, it also saves screenshots of each feature there.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { build } from "vite";
@@ -59,9 +58,7 @@ const thumbRange = () =>
   });
 
 beforeAll(async () => {
-  if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) {
-    await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
-  }
+  await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   const dir = await freshDir("timeline-ui");
   const file = await makeSample(dir, { long: false }); // v1: c1 0–2, c2 2–4 · v2: c3 1–3, t1 1.5–2.5 · v3: logo1 0–4
   srv = await startServer({ projectFile: file, port: 0, log: false });
