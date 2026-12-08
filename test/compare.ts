@@ -1,5 +1,6 @@
 /** Preview (Chrome canvas) vs render (ffmpeg) pixel comparison, shared by the browser tests. */
 import { spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
 import type { Page } from "playwright";
 import { ffmpegPath } from "../src/core/ffmpeg.js";
 
@@ -20,7 +21,16 @@ function rawRgb(args: string[], w: number, h: number): Promise<Buffer> {
  */
 export async function comparePreview(page: Page, renderFile: string, t: number, shot: string): Promise<{ mean: number; bad: number }> {
   await page.evaluate((t) => window.chrisEditor.seek(t), t);
-  await page.locator("#preview").screenshot({ path: shot });
+  // Wait for a settled frame (on a slow machine the seek or the switch from the
+  // proxy to the original can land after the first screenshot): two equal shots in a row.
+  let prev = await page.locator("#preview").screenshot();
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(150);
+    const cur = await page.locator("#preview").screenshot();
+    if (cur.equals(prev)) break;
+    prev = cur;
+  }
+  await writeFile(shot, prev);
   const [w, h] = [90, 160];
   // The render is decoded the way the browser decodes video (BT.709).
   const a = await rawRgb(["-ss", String(t), "-i", renderFile], w, h);
