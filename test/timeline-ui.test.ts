@@ -1,0 +1,327 @@
+/**
+ * Timeline and panel UI: dragging a dissolve onto a clip edge, the zoom bar,
+ * collapsible side panels, preview handles outside the frame, renaming a
+ * track inline, the active track and Ctrl+D on the selected clip.
+ *
+ * With UI_SHOTS_DIR set, it also saves screenshots of each feature there.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { build } from "vite";
+import { makeSample } from "../examples/make-sample.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import type { Project } from "../src/schema/project.js";
+import { freshDir } from "./helpers.js";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const SHOTS = process.env.UI_SHOTS_DIR;
+let srv: RunningServer;
+let browser: Browser;
+let page: Page;
+let original: Project;
+const errors: string[] = [];
+
+const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisEditor.store.project)) as Promise<Project>;
+const clip = async (id: string) => (await project()).clips.find((c) => c.id === id)!;
+async function box(selector: string) {
+  for (let i = 0; i < 50; i++) {
+    const b = await page.locator(selector).first().boundingBox({ timeout: 1000 }).catch(() => null);
+    if (b && b.width > 0) return b;
+    await page.waitForTimeout(50);
+  }
+  throw new Error(`no box for ${selector}`);
+}
+const center = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+async function moveTo(from: { x: number; y: number }, to: { x: number; y: number }, steps = 10) {
+  for (let i = 1; i <= steps; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+}
+async function drag(from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await moveTo(from, to);
+  await page.mouse.up();
+}
+async function shot(name: string, clip?: { x: number; y: number; width: number; height: number }) {
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name), clip });
+}
+async function reset(): Promise<void> {
+  await page.evaluate((p) => {
+    window.chrisEditor.store.apply(p);
+    window.chrisEditor.store.select(null);
+  }, original);
+}
+const thumbRange = () =>
+  page.evaluate(() => {
+    const t = document.querySelector<HTMLElement>(".tl-zb-thumb")!;
+    return { start: Number(t.dataset.start), end: Number(t.dataset.end) };
+  });
+
+beforeAll(async () => {
+  if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) {
+    await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
+  }
+  const dir = await freshDir("timeline-ui");
+  const file = await makeSample(dir, { long: false }); // v1: c1 0–2, c2 2–4 · v2: c3 1–3, t1 1.5–2.5 · v3: logo1 0–4
+  srv = await startServer({ projectFile: file, port: 0, log: false });
+  for (;;) {
+    const jobs = (await (await fetch(srv.url + "/api/jobs")).json()) as { status: string }[];
+    if (jobs.every((j) => j.status === "done")) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.goto(srv.url);
+  await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+  original = await project();
+  await page.waitForTimeout(500);
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+});
+
+beforeEach(async () => {
+  await page.keyboard.press("Escape");
+  await reset();
+});
+
+describe("dragging a dissolve onto the timeline", () => {
+  it("drops on the start (left half) of a clip: fade in; Esc cancels a drag", async () => {
+    const chip = center(await box(".tl-toolbar .dz-chip"));
+    const c1 = await box('[data-clip="c1"]');
+    const at = { x: c1.x + c1.width * 0.2, y: c1.y + c1.height / 2 };
+    await page.mouse.move(chip.x, chip.y);
+    await page.mouse.down();
+    await moveTo(chip, at);
+    await expect.poll(() => page.locator(".dz-ghost").count()).toBe(1);
+    expect(await page.locator(".tl-dz-half").getAttribute("data-target")).toBe("c1:in");
+    // Esc cancels: nothing applied, the feedback goes away.
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    expect(await page.locator(".dz-ghost, .tl-dz-half").count()).toBe(0);
+    expect((await clip("c1")).transitionIn).toBeUndefined();
+
+    await drag(chip, at);
+    expect((await clip("c1")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c1")).transitionOut).toBeUndefined();
+    expect(await page.evaluate(() => window.chrisEditor.state().selection)).toEqual({ kind: "transition", clipId: "c1", side: "in" });
+    await page.keyboard.press("Control+z");
+    expect((await clip("c1")).transitionIn).toBeUndefined();
+  });
+
+  it("drops on the end (right half) of a clip touching another: cross dissolve on the cut", async () => {
+    const chip = center(await box(".tl-toolbar .dz-chip"));
+    const c1 = await box('[data-clip="c1"]');
+    const at = { x: c1.x + c1.width * 0.8, y: c1.y + c1.height / 2 };
+    await page.mouse.move(chip.x, chip.y);
+    await page.mouse.down();
+    await moveTo(chip, at);
+    expect(await page.locator(".tl-dz-half").getAttribute("data-target")).toBe("c1:out");
+    await expect.poll(() => page.locator(".tl-dz-box.cross").count()).toBe(1);
+    const tl = await box(".timeline");
+    await shot("ui-dissolve-drag.png", { x: 0, y: tl.y - 40, width: 1440, height: 900 - tl.y + 40 });
+    await page.mouse.up();
+    // Stored as the incoming transition of the clip on the right of the cut.
+    expect((await clip("c2")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c1")).transitionOut).toBeUndefined();
+    await expect.poll(() => page.locator('[data-trans="c2:in"].cross').count()).toBe(1);
+  });
+
+  it("the inspector's chip drags too", async () => {
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    await page.locator(".insp .dz-chip").scrollIntoViewIfNeeded();
+    const chip = center(await box(".insp .dz-chip"));
+    const c3 = await box('[data-clip="c3"]');
+    await drag(chip, { x: c3.x + c3.width * 0.9, y: c3.y + c3.height / 2 });
+    expect((await clip("c3")).transitionOut).toEqual({ type: "dissolve", duration: 1 });
+  });
+});
+
+describe("Ctrl+D on the selected clip", () => {
+  it("puts a 1 s dissolve on both edges", async () => {
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    await page.keyboard.press("Control+d");
+    const c3 = await clip("c3");
+    expect(c3.transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect(c3.transitionOut).toEqual({ type: "dissolve", duration: 1 });
+    // One undo step.
+    await page.keyboard.press("Control+z");
+    expect((await clip("c3")).transitionIn).toBeUndefined();
+    expect((await clip("c3")).transitionOut).toBeUndefined();
+
+    // c1 touches c2 on its right: the end becomes the cross dissolve on the cut.
+    await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
+    await page.keyboard.press("Control+d");
+    expect((await clip("c1")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c2")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+  });
+
+  it("with nothing selected keeps the old behaviour (nearest edit point)", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(2));
+    await page.keyboard.press("Control+d");
+    expect((await clip("c2")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c1")).transitionIn).toBeUndefined();
+  });
+});
+
+describe("zoom bar", () => {
+  it("dragging an end zooms keeping the other end; the middle scrolls; double click fits", async () => {
+    const fit = await thumbRange();
+    expect(fit.start).toBeCloseTo(0, 2);
+    const th = await box(".tl-zb-thumb");
+    // Right handle to the middle of the bar: about half the time range shows.
+    const r = await box(".tl-zb-h.r");
+    await drag(center(r), { x: th.x + th.width / 2, y: r.y + r.height / 2 });
+    const zoomed = await thumbRange();
+    expect(zoomed.start).toBeCloseTo(0, 1);
+    expect(zoomed.end).toBeLessThan(fit.end * 0.65);
+    expect(zoomed.end).toBeGreaterThan(fit.end * 0.35);
+    expect(await page.evaluate(() => window.chrisEditor.store.project.editor?.zoom)).toBeGreaterThan(0);
+    await shot("ui-zoom.png", await box(".timeline"));
+
+    // Middle: scroll right, same length.
+    const t2 = await box(".tl-zb-thumb");
+    await drag(center(t2), { x: center(t2).x + t2.width * 0.5, y: center(t2).y });
+    const scrolled = await thumbRange();
+    expect(scrolled.start).toBeGreaterThan(zoomed.start + 0.3);
+    expect(scrolled.end - scrolled.start).toBeCloseTo(zoomed.end - zoomed.start, 1);
+
+    // Left handle to the right: zoom in more, the right end stays.
+    const l = await box(".tl-zb-h.l");
+    await drag(center(l), { x: center(l).x + 40, y: center(l).y });
+    const more = await thumbRange();
+    expect(more.end).toBeCloseTo(scrolled.end, 1);
+    expect(more.start).toBeGreaterThan(scrolled.start);
+
+    // The = key zooms the same view: the bar follows.
+    await page.keyboard.press("Equal");
+    const key = await thumbRange();
+    expect(key.end - key.start).toBeLessThan(more.end - more.start);
+
+    await page.dblclick(".tl-zb-thumb");
+    const back = await thumbRange();
+    expect(back.start).toBeCloseTo(0, 2);
+    expect(back.end).toBeCloseTo(fit.end, 1);
+    expect(await page.evaluate(() => window.chrisEditor.store.project.editor?.zoom)).toBeUndefined();
+  });
+});
+
+describe("side panels", () => {
+  it("collapse to a strip at the window edge and come back; the preview takes the space", async () => {
+    // 16:9 so the canvas is limited by the width.
+    await page.click('#aspect button[data-aspect="16:9"]');
+    await page.waitForTimeout(300);
+    const stage0 = await box("#stage");
+    const canvas0 = await box("#preview");
+    await page.click("#leftCollapse");
+    await expect.poll(() => page.locator("#left").isVisible()).toBe(false);
+    const strip = await box("#leftCollapse");
+    expect(strip.x).toBe(0);
+    expect(strip.width).toBeLessThanOrEqual(28);
+    await expect.poll(async () => (await box("#preview")).width).toBeGreaterThan(canvas0.width + 50);
+    expect((await box("#stage")).width).toBeGreaterThan(stage0.width + 200);
+    await shot("ui-paineis.png");
+
+    await page.click("#rightCollapse");
+    await expect.poll(() => page.locator("#inspector").isVisible()).toBe(false);
+    const rstrip = await box("#rightCollapse");
+    expect(rstrip.x + rstrip.width).toBeCloseTo(1440, 0);
+
+    // Remembered after a reload.
+    await page.reload();
+    await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+    expect(await page.evaluate(() => [document.body.classList.contains("left-collapsed"), document.body.classList.contains("right-collapsed")])).toEqual([true, true]);
+
+    await page.click("#leftCollapse");
+    await page.click("#rightCollapse");
+    await expect.poll(() => page.locator("#left").isVisible()).toBe(true);
+    await expect.poll(() => page.locator("#inspector").isVisible()).toBe(true);
+    await expect.poll(async () => Math.round((await box("#stage")).width)).toBe(Math.round(stage0.width));
+    await page.click('#aspect button[data-aspect="9:16"]');
+  });
+});
+
+describe("preview handles outside the frame", () => {
+  it("show and work where the clip goes past the frame edge", async () => {
+    await page.evaluate(() => window.chrisEditor.seek(1.2));
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    await page.evaluate(() => {
+      const s = window.chrisEditor.store;
+      const p = structuredClone(s.project);
+      const c = p.clips.find((c) => c.id === "c3")!;
+      c.transform.scale = 2;
+      c.transform.rotation = 10;
+      c.transform.y = 960;
+      s.apply(p);
+    });
+    await page.waitForTimeout(200);
+    const canvas = await box("#preview");
+    const h = await box(".sel-box .tl");
+    expect(h.x + h.width).toBeLessThan(canvas.x); // left of the frame
+    const hit = await page.evaluate(({ x, y }) => {
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      return el?.matches(".sel-box .h") ? el.className : `${el?.tagName}.${el?.className}#${el?.id}`;
+    }, center(h));
+    expect(hit).toBe("h tl");
+    if (SHOTS) {
+      const stage = await box("#stage");
+      await shot("ui-alcas.png", stage);
+    }
+    // Dragging it (outside the frame) still scales.
+    const v = await box("#viewport");
+    const k = v.width / 1080;
+    const cx = { x: v.x + 540 * k, y: v.y + 960 * k };
+    const from = center(h);
+    await drag(from, { x: cx.x + (from.x - cx.x) * 0.5, y: cx.y + (from.y - cx.y) * 0.5 });
+    expect((await clip("c3")).transform.scale).toBeCloseTo(1, 1);
+  });
+});
+
+describe("tracks", () => {
+  it("double click on a track name renames it in place (Enter saves, Esc cancels, undo)", async () => {
+    await page.dblclick('.tl-head[data-track="v2"] .name');
+    const input = page.locator('.tl-head[data-track="v2"] input.rename');
+    await expect.poll(() => input.count()).toBe(1);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains("rename"))).toBe(true);
+    await input.fill("Camada B");
+    await input.press("Enter");
+    expect((await project()).tracks.find((t) => t.id === "v2")!.name).toBe("Camada B");
+    await expect.poll(() => page.locator('.tl-head[data-track="v2"] .name').textContent()).toBe("Camada B");
+
+    await page.dblclick('.tl-head[data-track="v2"] .name');
+    await input.fill("Outro nome");
+    await input.press("Escape");
+    expect((await project()).tracks.find((t) => t.id === "v2")!.name).toBe("Camada B");
+    expect(await input.count()).toBe(0);
+
+    // Blur saves.
+    await page.dblclick('.tl-head[data-track="v2"] .name');
+    await input.fill("Pelo blur");
+    await page.click("#stage", { position: { x: 5, y: 5 } });
+    expect((await project()).tracks.find((t) => t.id === "v2")!.name).toBe("Pelo blur");
+
+    await page.keyboard.press("Control+z");
+    expect((await project()).tracks.find((t) => t.id === "v2")!.name).toBe("Camada B");
+  });
+
+  it("the selected clip's track, or the clicked header, is the highlighted active track", async () => {
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    await expect.poll(() => page.locator(".tl-head.active").getAttribute("data-track")).toBe("v2");
+    expect(await page.locator(".tl-lane.active").getAttribute("data-lane")).toBe("v2");
+    await page.click('.tl-head[data-track="v3"] .name');
+    await expect.poll(() => page.locator(".tl-head.active").getAttribute("data-track")).toBe("v3");
+    expect(await page.locator(".tl-lane.active").getAttribute("data-lane")).toBe("v3");
+    expect(await page.locator(".tl-head.active").count()).toBe(1);
+    await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
+    await expect.poll(() => page.locator(".tl-head.active").getAttribute("data-track")).toBe("v1");
+  });
+});
+
+it("no errors in the page", () => {
+  expect(errors).toEqual([]);
+});

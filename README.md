@@ -193,7 +193,7 @@ Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo 
 | I / O · Ctrl + Shift + X | Marcar entrada/saída (os renders usam só o trecho marcado) · limpar |
 | V · C | Ferramenta de seleção · lâmina (clique no clipe para cortar ali) |
 | Ctrl + K (Ctrl + Shift + K) | Cortar no cursor o clipe selecionado (todas as trilhas) |
-| Ctrl + D | Cross dissolve de 1 s no ponto de edição mais perto do cursor |
+| Ctrl + D | Dissolve de 1 s na entrada e na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor |
 | Delete · Shift + Delete | Excluir · excluir fechando o buraco (ripple delete) |
 | Q / W | Aparar o início / o fim do clipe até o cursor, fechando o buraco |
 | Alt + ← / → | Mover o clipe 1 quadro (Alt + Shift: 5) |
@@ -201,7 +201,7 @@ Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo 
 | Ctrl + C / X / V · Ctrl + Shift + D | Copiar / recortar / colar no cursor · duplicar |
 | Alt + K · [ / ] | Keyframe em todas as propriedades animadas · keyframe anterior/seguinte |
 | S | Liga/desliga o ímã (segure Alt ao arrastar para soltar só naquele arraste) |
-| = / − · \\ · Ctrl + roda | Zoom da timeline · ajustar ao projeto · zoom com o mouse |
+| = / − · \\ · Ctrl + roda · Shift + roda | Zoom da timeline · ajustar ao projeto · zoom com o mouse · rolar para os lados |
 | Ctrl + Z / Ctrl + Shift + Z (Ctrl + Y) | Desfazer / refazer |
 | Ctrl + S · Ctrl + M (Ctrl + Shift + M) | Salvar agora · render final (rascunho) |
 | Ctrl + . | Ir para o chat com o Claude |
@@ -210,11 +210,15 @@ Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo 
 **Editando:**
 - **Adicionar mídia:** "+ Importar…" na biblioteca (à esquerda) abre um navegador de arquivos do seu computador; o projeto passa a apontar para o arquivo onde ele está, sem copiar. Arrastar arquivos do Explorer para a biblioteca envia uma cópia para a pasta `media/` do projeto. Depois arraste o item da biblioteca para a timeline (ou use o **＋**, que insere no cursor numa trilha nova).
 - **Timeline:** a trilha de cima fica por cima no vídeo. Arraste o meio do clipe para mover (inclusive para outra trilha) e as bordas para aparar. Passe o mouse no nome da trilha para ver os botões (ocultar, silenciar, travar, subir/descer, excluir).
-- **Preview:** clique num clipe para selecionar; arraste para mover, use os cantos para zoom e a alça redonda de cima para girar (Shift gira de 15 em 15°). Perto do centro, o clipe encaixa nas guias.
+- **Trilha ativa:** a trilha do clipe selecionado (ou a última em que você clicou no nome) fica destacada, com uma faixa azul à esquerda e o fundo um pouco mais claro: é a camada em que você está trabalhando.
+- **Renomear trilha:** duplo clique no nome da trilha abre a edição ali mesmo; Enter (ou clicar fora) salva, Esc cancela. O nome fica no `project.json` e Ctrl+Z desfaz.
+- **Barra de zoom (como no Premiere):** embaixo da timeline, a barra mostra o trecho visível. Arraste o meio para rolar; arraste as bolinhas das pontas para dar zoom (a outra ponta fica parada); duplo clique na barra ajusta ao projeto. =, −, \\ e Ctrl+roda mexem na mesma barra.
+- **Painéis laterais:** o **«** no canto do painel da esquerda (Mídia/Recursos/Músicas) e o **»** no do inspetor recolhem o painel numa faixa fina na borda da janela; clique na faixa para abrir de novo. O preview e a timeline ocupam o espaço livre, e a escolha fica guardada neste computador.
+- **Preview:** clique num clipe para selecionar; arraste para mover, use os cantos para zoom e a alça redonda de cima para girar (Shift gira de 15 em 15°). Perto do centro, o clipe encaixa nas guias. A moldura e as alças aparecem mesmo quando o clipe passa da borda do quadro (por cima da área cinza em volta), e continuam funcionando ali; a imagem em si continua cortada no quadro.
 - **Chroma key:** selecione o clipe e, no inspetor, escolha Verde, Azul ou Magenta, qualquer cor no seletor RGB (ou digite `#RRGGBB`), ou use o **Conta-gotas** e clique no fundo no preview.
 - **Legendas:** duplo clique na legenda do preview para editar o texto (Enter confirma, Shift+Enter quebra linha). Arrastar a legenda muda a posição de todas; no inspetor dá para dar a uma legenda uma posição própria. Clique em "Legendas" na timeline para o estilo (fonte, tamanho, cores, contorno, fundo).
 - **Keyframes:** no inspetor, o ⏱ ao lado de Zoom, X, Y, Rotação ou Opacidade liga a animação daquela propriedade. A partir daí, mudar o valor (no inspetor ou arrastando no preview) grava um keyframe no cursor. ◆ adiciona/remove o keyframe no cursor, ◀ ▶ pulam entre eles, e "Até o próximo ◆" escolhe a suavização. Os keyframes do clipe selecionado aparecem como losangos amarelos na timeline (clique para ir até ele).
-- **Transições:** Ctrl+D no corte, ou "+ Dissolve" na seção Transições do inspetor. A transição aparece como uma caixa sobre o corte; arraste as bordas dela para mudar a duração, clique para selecionar e Delete para remover.
+- **Transições:** arraste o **⧖ Dissolve** (na barra da timeline ou na seção Transições do inspetor) até um clipe: a metade esquerda acende para o **início**, a direita para o **fim**, com a prévia do dissolve de 1 s na borda; solte para aplicar (Esc cancela, Ctrl+Z desfaz). Encostado em outro clipe vira cross dissolve; sozinho, o clipe aparece/some do transparente. Ctrl+D (ou clicar no ⧖ Dissolve) põe o dissolve na entrada **e** na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor. Também dá para usar "+ Dissolve" na seção Transições do inspetor. A transição aparece como uma caixa sobre o corte; arraste as bordas dela para mudar a duração, clique para selecionar e Delete para remover.
 - Tudo é salvo sozinho no `project.json` (o indicador ao lado de desfazer/refazer mostra "Salvo").
 
 ### Recursos e músicas

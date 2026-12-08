@@ -23,6 +23,8 @@ export interface InspectorEnv {
   setAspect(aspect: "9:16" | "16:9"): void;
   /** Applies a dissolve to an edge of a clip (it may end up on the neighbor, as a cross dissolve). */
   addDissolve(clipId: string, side: "in" | "out"): void;
+  /** Starts dragging a dissolve to drop on a clip edge in the timeline. */
+  dragDissolve(e: PointerEvent): void;
 }
 
 const FONTS = ["Inter", "Arial", "Helvetica", "Roboto", "Montserrat", "Open Sans", "Poppins", "Segoe UI", "Verdana", "Impact"];
@@ -336,7 +338,13 @@ export class Inspector {
       "Transições",
       row("in"),
       row("out"),
-      h("p", { class: "hint" }, "Encostado em outro clipe da mesma trilha vira cross dissolve no corte; sozinho, aparece/some do transparente. Ctrl+D aplica no ponto de edição mais perto do cursor."),
+      h(
+        "div",
+        { class: "row" },
+        h("span", { class: "dz-chip", title: "Arraste até o início ou o fim de um clipe na timeline", onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, "⧖ Dissolve"),
+        h("span", { class: "hint" }, "arraste para o início ou o fim de um clipe"),
+      ),
+      h("p", { class: "hint" }, "Encostado em outro clipe da mesma trilha vira cross dissolve no corte; sozinho, aparece/some do transparente. Ctrl+D põe na entrada e na saída do clipe selecionado."),
     );
   }
 

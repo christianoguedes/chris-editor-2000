@@ -56,6 +56,7 @@ const inspector = new Inspector($("inspector"), store, {
     const r = applyDissolve(store.project, store.media, clipId, side);
     if (store.apply(r.project)) store.select({ kind: "transition", clipId: r.clipId, side: r.side });
   },
+  dragDissolve: (e) => timeline.beginDissolveDrag(e),
 });
 const transcription = new TranscriptionScreen(store, {
   time: () => engine.time,
@@ -100,6 +101,24 @@ function setChatOpen(open: boolean): void {
   document.body.classList.toggle("chat-open", saved ? saved === "1" : window.innerWidth >= 1500);
 }
 $("chatToggle").onclick = () => setChatOpen(!document.body.classList.contains("chat-open"));
+
+// Side panels (left: Mídia/Recursos/Músicas; right: inspector) collapse to a thin strip
+// at the window edge. A screen layout choice, remembered in this browser (not in the project).
+function setPanelCollapsed(side: "left" | "right", collapsed: boolean): void {
+  document.body.classList.toggle(`${side}-collapsed`, collapsed);
+  localStorage.setItem(`chrisEditor.${side}Collapsed`, collapsed ? "1" : "0");
+  const b = $(`${side}Collapse`);
+  const open = side === "left" ? "»" : "«";
+  const close = side === "left" ? "«" : "»";
+  b.textContent = collapsed ? open : close;
+  b.title = collapsed ? "Mostrar o painel" : "Recolher o painel";
+  b.setAttribute("aria-expanded", String(!collapsed));
+  fit();
+}
+for (const side of ["left", "right"] as const) {
+  setPanelCollapsed(side, localStorage.getItem(`chrisEditor.${side}Collapsed`) === "1");
+  $(`${side}Collapse`).onclick = () => setPanelCollapsed(side, !document.body.classList.contains(`${side}-collapsed`));
+}
 
 // ---------- store → views ----------
 

@@ -9,14 +9,20 @@
  *  - drag a clip edge: trim (left edge keeps the content under the right edge)
  *  - click/drag the ruler or an empty lane: seek (scrub)
  *  - drop an asset from the library: new clip at that time/track
- *  - Ctrl+wheel: zoom around the pointer
+ *  - Ctrl+wheel: zoom around the pointer; Shift+wheel / horizontal wheel: scroll
+ *  - zoom bar under the lanes (Premiere style): the thumb is the visible time
+ *    range; drag the middle to scroll, the round ends to zoom (the other end
+ *    stays put), double click to fit
+ *  - drag the "⧖ Dissolve" chip (toolbar or inspector) onto the start or the
+ *    end of a clip to put a 1 s dissolve there (Esc cancels)
+ *  - click a track header to make it the active track; double click its name to rename
  * Snapping (magnet) to 0, playhead, clip and subtitle edges; Alt disables it while dragging.
  */
 import { waveformCanvas } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
-  moveSubtitle, moveTrack, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
-  trimStart, updateSubtitle, updateTrack, type Side,
+  moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
+  trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side,
 } from "../../../src/core/edit.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
@@ -48,6 +54,12 @@ type Drag =
   | { kind: "trans"; clipId: string; side: Side; base: Project; anchor: number; dissolve: boolean }
   | { kind: "scrub" };
 
+/** Zoom bar drag: move the thumb, or one of its ends (zoom keeping the other end). */
+type BarDrag = { mode: "move" | "l" | "r"; x0: number; t0: number; t1: number; span: number };
+
+/** Where a dragged dissolve would land. */
+type DissolveTarget = { clipId: string; side: Side; track: string; start: number; end: number };
+
 export class TimelineView {
   private root = div("tl");
   private toolbar = div("tl-toolbar");
@@ -61,14 +73,32 @@ export class TimelineView {
   private drag: Drag | null = null;
   private tool: Tool = "select";
   private clipboard: Clip | null = null;
+  private zoombar = div("tl-zoom");
+  private zbTrack = div("tl-zb-track");
+  private zbThumb = div("tl-zb-thumb");
+  private barDrag: BarDrag | null = null;
+  /** Drop-zone feedback while a dissolve is dragged. */
+  private dzHalf = div("tl-dz-half");
+  private dzBox = div("tl-dz-box");
+  /** The "working" track: the selected clip's track, or the last track header clicked. */
+  private activeTrack: string | null = null;
+  private lastSelClip = "";
+  /** Track whose name is being edited inline (double click on the name). */
+  private renaming: { id: string; value: string; focus: boolean } | null = null;
 
   constructor(host: HTMLElement, private readonly store: EditorStore, private readonly env: TimelineEnv) {
     const body = div("tl-body");
     this.scroll.appendChild(this.content);
     body.append(this.heads, this.scroll);
-    this.root.append(this.toolbar, body);
+    this.root.append(this.toolbar, body, this.zoombar);
     host.appendChild(this.root);
     this.buildToolbar();
+    this.buildZoomBar();
+    this.heads.addEventListener("dblclick", (e) => {
+      const name = (e.target as HTMLElement).closest<HTMLElement>(".name");
+      const id = name?.closest<HTMLElement>("[data-track]")?.dataset.track;
+      if (id) this.startRename(id);
+    });
 
     this.content.addEventListener("pointerdown", (e) => this.onPointerDown(e));
     this.content.addEventListener("pointermove", (e) => this.onPointerMove(e));
@@ -79,7 +109,10 @@ export class TimelineView {
       if (sub) this.env.editSubtitle(Number(sub.dataset.sub));
     });
     this.scroll.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
-    this.scroll.addEventListener("scroll", () => (this.heads.scrollTop = this.scroll.scrollTop));
+    this.scroll.addEventListener("scroll", () => {
+      this.heads.scrollTop = this.scroll.scrollTop;
+      this.updateZoomBar();
+    });
     this.content.addEventListener("dragover", (e) => {
       if (e.dataTransfer?.types.includes("application/x-chris-asset") || e.dataTransfer?.types.includes("application/x-chris-recurso")) {
         e.preventDefault();
@@ -107,8 +140,15 @@ export class TimelineView {
     this.content.style.width = `${Math.max(width, this.scroll.clientWidth)}px`;
     this.content.replaceChildren(this.ruler(duration), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.playhead, this.guide);
     this.heads.replaceChildren(...this.headRows(p));
+    if (this.renaming?.focus) {
+      this.renaming.focus = false;
+      const input = this.heads.querySelector<HTMLInputElement>("input.rename");
+      input?.focus();
+      input?.select();
+    }
     this.setTime(this.env.time());
     this.updateToolbar();
+    this.updateZoomBar();
   }
 
   setTime(t: number, follow = false): void {
@@ -219,24 +259,24 @@ export class TimelineView {
 
   /**
    * Ctrl+D (Premiere's "apply default video transition"): a 1 s dissolve on
-   * the selected clip's edge nearest the playhead, or on the edit point under
-   * the playhead.
+   * both edges (start and end) of the selected clip; with nothing selected,
+   * on the edit point under the playhead.
    */
   applyDefaultDissolve(): void {
     const p = this.store.project;
     const t = this.env.time();
     const s = this.store.selection;
-    let target: { clipId: string; side: Side } | undefined;
     if (s?.kind === "clip") {
-      const c = p.clips.find((c) => c.id === s.id)!;
-      const end = c.start + lengthOf(c, this.store.media, p.assets);
-      target = { clipId: c.id, side: Math.abs(t - c.start) <= Math.abs(t - end) ? "in" : "out" };
-    } else {
-      const edges = edgesNear(p, this.store.media, t, Math.max(0.25, 12 / this.pps));
-      // Prefer the top track, and the incoming clip of a cut.
-      edges.sort((a, b) => a.distance - b.distance || trackOf(p, b.clipId) - trackOf(p, a.clipId) || (a.side === "in" ? -1 : 1));
-      target = edges[0];
+      if (!p.clips.some((c) => c.id === s.id)) return;
+      let next = applyDissolve(p, this.store.media, s.id, "in").project;
+      next = applyDissolve(next, this.store.media, s.id, "out").project;
+      this.store.apply(next);
+      return;
     }
+    const edges = edgesNear(p, this.store.media, t, Math.max(0.25, 12 / this.pps));
+    // Prefer the top track, and the incoming clip of a cut.
+    edges.sort((a, b) => a.distance - b.distance || trackOf(p, b.clipId) - trackOf(p, a.clipId) || (a.side === "in" ? -1 : 1));
+    const target = edges[0];
     if (!target) return;
     const r = applyDissolve(p, this.store.media, target.clipId, target.side);
     if (this.store.apply(r.project)) this.store.select({ kind: "transition", clipId: r.clipId, side: r.side });
@@ -282,6 +322,23 @@ export class TimelineView {
     this.pps = 0;
     this.store.setView({ zoom: undefined });
     this.render();
+    this.scroll.scrollLeft = 0;
+  }
+
+  /** Visible time range of the lanes (s), as the zoom bar shows it. */
+  visibleRange(): { start: number; end: number } {
+    const pps = this.pps || 1;
+    return { start: this.scroll.scrollLeft / pps, end: (this.scroll.scrollLeft + this.scroll.clientWidth) / pps };
+  }
+
+  /** Shows exactly [start, end] (s): zoom to fit that range, then scroll to it. */
+  showRange(start: number, end: number): void {
+    const cw = Math.max(1, this.scroll.clientWidth);
+    this.pps = Math.min(2000, Math.max(2, cw / Math.max(1e-3, end - start)));
+    this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
+    this.render();
+    this.scroll.scrollLeft = start * this.pps;
+    this.updateZoomBar();
   }
 
   duplicateSelected(): void {
@@ -336,7 +393,7 @@ export class TimelineView {
       sep(),
       btn("Cortar no cursor", "Cortar no cursor: o clipe selecionado, ou todos sob o cursor (Ctrl+K)", () => this.splitAtPlayhead()),
       btn("⧉ Duplicar", "Duplicar o clipe selecionado (Ctrl+Shift+D; ou Alt+arrastar)", () => this.duplicateSelected(), "needs-clip"),
-      btn("⧖ Dissolve", "Dissolve no ponto de edição mais perto do cursor (Ctrl+D)", () => this.applyDefaultDissolve()),
+      this.dissolveChip(),
       btn("🗑 Excluir", "Excluir a seleção (Delete; Shift+Delete fecha o buraco)", () => this.deleteSelected(), "needs-sel"),
       sep(),
       btn("🧲 Ímã", "Encaixe magnético nas bordas e no cursor (S). Segure Alt durante o arraste para soltar.", () => this.toggleMagnet(), "magnet"),
@@ -408,10 +465,11 @@ export class TimelineView {
 
   private trackLanes(p: Project): HTMLElement[] {
     const sel = this.store.selection;
+    this.updateActiveTrack(p);
     const out: HTMLElement[] = [];
     for (let i = p.tracks.length - 1; i >= 0; i--) {
       const track = p.tracks[i];
-      const lane = div(`tl-lane${track.locked ? " locked" : ""}${track.hidden ? " off" : ""}`);
+      const lane = div(`tl-lane${track.locked ? " locked" : ""}${track.hidden ? " off" : ""}${track.id === this.activeTrack ? " active" : ""}`);
       lane.dataset.lane = track.id;
       for (const c of p.clips.filter((c) => c.track === track.id)) {
         const asset = p.assets.find((a) => a.id === c.asset);
@@ -526,14 +584,20 @@ export class TimelineView {
 
     for (let i = p.tracks.length - 1; i >= 0; i--) {
       const t = p.tracks[i];
-      const h = div("tl-head");
-      const name = text(t.name ?? t.id);
-      name.className = "name";
-      name.title = "Duplo clique para renomear";
-      name.ondblclick = () => {
-        const v = prompt("Nome da trilha", t.name ?? t.id);
-        if (v !== null) this.store.apply(updateTrack(this.store.project, t.id, { name: v.trim() || undefined }));
+      const h = div(`tl-head${t.id === this.activeTrack ? " active" : ""}`);
+      h.dataset.track = t.id;
+      h.onclick = (e) => {
+        if ((e.target as HTMLElement).closest("button, input")) return;
+        this.setActiveTrack(t.id);
       };
+      let name: HTMLElement;
+      if (this.renaming?.id === t.id) {
+        name = this.renameInput(t.id);
+      } else {
+        name = text(t.name ?? t.id);
+        name.className = "name";
+        name.title = "Clique para ativar a trilha · duplo clique para renomear";
+      }
       const n = p.clips.filter((c) => c.track === t.id).length;
       h.append(
         name,
@@ -745,10 +809,284 @@ export class TimelineView {
   }
 
   private onWheel(e: WheelEvent): void {
-    if (!e.ctrlKey && !e.metaKey) return;
+    if (!e.ctrlKey && !e.metaKey) {
+      // The lanes have no native horizontal scrollbar (the zoom bar replaces it).
+      const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+      if (dx) {
+        e.preventDefault();
+        this.scroll.scrollLeft += dx;
+      }
+      return;
+    }
     e.preventDefault();
     const r = this.scroll.getBoundingClientRect();
     this.zoom(e.deltaY < 0 ? 1.25 : 1 / 1.25, e.clientX - r.left);
+  }
+
+
+  // ------------------------------------------------------------ active track & rename
+
+  /** The selected clip's track becomes the active one when the selection changes. */
+  private updateActiveTrack(p: Project): void {
+    const s = this.store.selection;
+    const c = s?.kind === "clip" ? p.clips.find((c) => c.id === s.id) : undefined;
+    const key = c ? `${c.id}@${c.track}` : "";
+    if (c && key !== this.lastSelClip) this.activeTrack = c.track;
+    this.lastSelClip = key;
+    if (this.activeTrack && !p.tracks.some((t) => t.id === this.activeTrack)) this.activeTrack = null;
+  }
+
+  /** Clicking a track header makes it the working track (highlighted). */
+  setActiveTrack(id: string | null): void {
+    if (this.activeTrack === id) return;
+    this.activeTrack = id;
+    this.render();
+  }
+
+  get currentTrack(): string | null {
+    return this.activeTrack;
+  }
+
+  /** Double click on a track name: edit it in place (Enter/blur saves, Esc cancels). */
+  startRename(id: string): void {
+    const t = this.store.project.tracks.find((t) => t.id === id);
+    if (!t) return;
+    this.activeTrack = id;
+    this.renaming = { id, value: t.name ?? t.id, focus: true };
+    this.render();
+  }
+
+  private renameInput(id: string): HTMLInputElement {
+    const input = document.createElement("input");
+    input.className = "rename";
+    input.value = this.renaming!.value;
+    input.title = "Enter salva · Esc cancela";
+    input.oninput = () => this.renaming && (this.renaming.value = input.value);
+    input.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        this.finishRename(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.finishRename(false);
+      }
+    };
+    input.onblur = () => {
+      if (input.isConnected && this.renaming?.id === id) this.finishRename(true);
+    };
+    input.onpointerdown = (e) => e.stopPropagation();
+    return input;
+  }
+
+  private finishRename(save: boolean): void {
+    const r = this.renaming;
+    if (!r) return;
+    this.renaming = null;
+    const t = this.store.project.tracks.find((t) => t.id === r.id);
+    const name = r.value.trim() || undefined;
+    const unchanged = name === t?.name || (!t?.name && name === t?.id);
+    if (save && t && !unchanged) {
+      if (this.store.apply(updateTrack(this.store.project, r.id, { name }))) return;
+    }
+    this.render();
+  }
+
+  // ------------------------------------------------------------ zoom bar
+
+  private buildZoomBar(): void {
+    const pad = div("tl-zb-pad");
+    pad.style.width = `${HEAD_W}px`;
+    this.zbThumb.innerHTML = `<i class="tl-zb-h l" data-zb="l"></i><i class="tl-zb-h r" data-zb="r"></i>`;
+    this.zbThumb.title = "Arraste para rolar · arraste as pontas para dar zoom · duplo clique ajusta ao projeto";
+    this.zbTrack.appendChild(this.zbThumb);
+    this.zoombar.append(pad, this.zbTrack);
+    this.zbTrack.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const { start, end } = this.visibleRange();
+      const span = this.barSpan();
+      const W = Math.max(1, this.zbTrack.clientWidth);
+      const handle = (e.target as HTMLElement).dataset.zb as "l" | "r" | undefined;
+      let t0 = start;
+      let t1 = Math.min(end, span);
+      if (!handle && !(e.target as HTMLElement).closest(".tl-zb-thumb")) {
+        // Click on the empty bar: center the view there, then keep dragging.
+        const len = t1 - t0;
+        const at = ((e.clientX - this.zbTrack.getBoundingClientRect().left) / W) * span;
+        t0 = Math.min(Math.max(0, at - len / 2), Math.max(0, span - len));
+        t1 = t0 + len;
+        this.scroll.scrollLeft = t0 * this.pps;
+      }
+      this.barDrag = { mode: handle ?? "move", x0: e.clientX, t0, t1, span };
+      this.zbTrack.setPointerCapture(e.pointerId);
+      this.zoombar.classList.add("dragging");
+    });
+    this.zbTrack.addEventListener("pointermove", (e) => {
+      const d = this.barDrag;
+      if (!d) return;
+      const W = Math.max(1, this.zbTrack.clientWidth);
+      const dt = ((e.clientX - d.x0) / W) * d.span;
+      const cw = Math.max(1, this.scroll.clientWidth);
+      const minLen = cw / 2000;
+      const maxLen = cw / 2;
+      if (d.mode === "move") {
+        const len = d.t1 - d.t0;
+        const t0 = Math.min(Math.max(0, d.t0 + dt), Math.max(0, d.span - len));
+        this.scroll.scrollLeft = t0 * this.pps;
+      } else if (d.mode === "l") {
+        const t0 = Math.min(Math.max(0, d.t0 + dt, d.t1 - maxLen), d.t1 - minLen);
+        this.showRange(t0, d.t1);
+      } else {
+        const t1 = Math.max(Math.min(d.span, d.t1 + dt, d.t0 + maxLen), d.t0 + minLen);
+        this.showRange(d.t0, t1);
+      }
+    });
+    const up = () => {
+      if (!this.barDrag) return;
+      this.barDrag = null;
+      this.zoombar.classList.remove("dragging");
+      this.updateZoomBar();
+    };
+    this.zbTrack.addEventListener("pointerup", up);
+    this.zbTrack.addEventListener("pointercancel", up);
+    this.zbTrack.addEventListener("dblclick", () => this.zoomFit());
+  }
+
+  /** Seconds the whole zoom bar stands for: the project fitted, or more when scrolled past it. */
+  private barSpan(): number {
+    if (this.barDrag) return this.barDrag.span;
+    const cw = Math.max(1, this.scroll.clientWidth);
+    const fitSpan = (this.duration() * cw) / Math.max(1, cw - 24);
+    return Math.max(fitSpan, this.visibleRange().end, 0.1);
+  }
+
+  private updateZoomBar(): void {
+    if (!this.pps) return;
+    const W = this.zbTrack.clientWidth;
+    const span = this.barSpan();
+    const { start, end } = this.visibleRange();
+    const e = Math.min(end, span);
+    const left = (start / span) * W;
+    const width = Math.max(28, ((e - start) / span) * W);
+    this.zbThumb.style.left = `${Math.min(left, Math.max(0, W - width))}px`;
+    this.zbThumb.style.width = `${width}px`;
+    this.zbThumb.dataset.start = start.toFixed(3);
+    this.zbThumb.dataset.end = e.toFixed(3);
+  }
+
+  // ------------------------------------------------------------ dissolve drag & drop
+
+  /** The "⧖ Dissolve" toolbar chip: click = Ctrl+D, drag = drop on a clip edge. */
+  private dissolveChip(): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.className = "tb dz-chip";
+    b.innerHTML = "⧖ Dissolve";
+    b.title =
+      "Arraste até o início ou o fim de um clipe para pôr um dissolve de 1 s ali.\nClique: dissolve na entrada e na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor (Ctrl+D)";
+    b.onclick = () => this.applyDefaultDissolve();
+    b.addEventListener("pointerdown", (e) => this.beginDissolveDrag(e));
+    return b;
+  }
+
+  /**
+   * Starts dragging a dissolve (from the toolbar chip or the inspector). A
+   * ghost follows the pointer; over a clip, its start or end half lights up
+   * with a preview of the 1 s transition; releasing there applies it (one
+   * undo step). Esc or releasing elsewhere cancels.
+   */
+  beginDissolveDrag(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let ghost: HTMLElement | null = null;
+    let target: DissolveTarget | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+        ghost = div("dz-ghost");
+        ghost.textContent = "⧖ Dissolve";
+        document.body.appendChild(ghost);
+        document.body.classList.add("dz-dragging");
+      }
+      ghost.style.left = `${ev.clientX + 12}px`;
+      ghost.style.top = `${ev.clientY + 10}px`;
+      target = this.dissolveTargetAt(ev.clientX, ev.clientY);
+      ghost.classList.toggle("ok", !!target);
+      ghost.textContent = target ? `⧖ Dissolve · ${target.side === "in" ? "início" : "fim"}` : "⧖ Dissolve";
+      this.showDropZone(target);
+    };
+    const end = (apply: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", key, true);
+      this.showDropZone(null);
+      if (!ghost) return;
+      ghost.remove();
+      document.body.classList.remove("dz-dragging");
+      if (apply && target) {
+        const r = applyDissolve(this.store.project, this.store.media, target.clipId, target.side);
+        if (this.store.apply(r.project)) this.store.select({ kind: "transition", clipId: r.clipId, side: r.side });
+      }
+    };
+    const up = () => end(true);
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      end(false);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("keydown", key, true);
+  }
+
+  /** Clip edge under the pointer for a dissolve drop: the left half is the start, the right half the end. */
+  private dissolveTargetAt(clientX: number, clientY: number): DissolveTarget | null {
+    const r = this.scroll.getBoundingClientRect();
+    if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null;
+    const p = this.store.project;
+    const lane = this.laneAt(clientY);
+    const track = p.tracks.find((t) => t.id === lane);
+    if (!track || track.locked) return null;
+    const t = this.timeAt(clientX);
+    for (const c of [...p.clips].reverse()) {
+      if (c.track !== track.id || this.store.media[c.asset]?.kind === "audio") continue;
+      let len: number;
+      try {
+        len = lengthOf(c, this.store.media, p.assets);
+      } catch {
+        continue;
+      }
+      if (t < c.start || t > c.start + len) continue;
+      return { clipId: c.id, side: t < c.start + len / 2 ? "in" : "out", track: track.id, start: c.start, end: c.start + len };
+    }
+    return null;
+  }
+
+  /** Lights the half of the clip that would get the dissolve, with the 1 s transition drawn on its edge. */
+  private showDropZone(t: DissolveTarget | null): void {
+    if (!t) {
+      this.dzHalf.remove();
+      this.dzBox.remove();
+      return;
+    }
+    const lane = this.content.querySelector<HTMLElement>(`[data-lane="${CSS.escape(t.track)}"]`);
+    if (!lane) return;
+    const mid = (t.start + t.end) / 2;
+    place(this.dzHalf, t.side === "in" ? t.start : mid, t.side === "in" ? mid : t.end, this.pps);
+    const p = this.store.project;
+    const nb = neighbors(p, this.store.media, t.clipId);
+    const cross = t.side === "in" ? !!nb.prev : !!nb.next;
+    const d = Math.min(DEFAULT_TRANSITION_SECONDS, t.end - t.start);
+    const cut = t.side === "in" ? t.start : t.end;
+    const [a, b] = cross ? [cut - d / 2, cut + d / 2] : t.side === "in" ? [t.start, t.start + d] : [t.end - d, t.end];
+    place(this.dzBox, a, b, this.pps);
+    this.dzBox.className = `tl-dz-box${cross ? " cross" : t.side === "in" ? " fade-in" : " fade-out"}`;
+    this.dzBox.textContent = cross ? "⧖ cross dissolve 1 s" : t.side === "in" ? "◢ aparecer 1 s" : "◣ sumir 1 s";
+    this.dzHalf.dataset.side = t.side;
+    this.dzHalf.dataset.target = `${t.clipId}:${t.side}`;
+    if (this.dzHalf.parentElement !== lane) lane.append(this.dzHalf, this.dzBox);
   }
 
   private onDrop(e: DragEvent): void {
