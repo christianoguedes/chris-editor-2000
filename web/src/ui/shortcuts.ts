@@ -45,7 +45,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     items: [
       ["Ctrl + K", "Cortar no cursor (clipe selecionado ou todos sob o cursor)"],
       ["Ctrl + Shift + K", "Cortar todas as trilhas no cursor"],
-      ["Ctrl + D", "Cross dissolve (1 s) no ponto de edição mais perto"],
+      ["Ctrl + D", "Dissolve (1 s) na entrada e na saída do clipe selecionado; sem seleção, no ponto de edição mais perto"],
       ["Delete", "Excluir a seleção (clipe, legenda ou transição)"],
       ["Shift + Delete", "Excluir e fechar o buraco (ripple delete)"],
       ["Q / W", "Aparar o início / o fim do clipe até o cursor, fechando o buraco"],
@@ -66,7 +66,8 @@ export const SHORTCUTS: ShortcutGroup[] = [
   {
     title: "Visualização e projeto",
     items: [
-      ["= / −", "Zoom da timeline"],
+      ["= / −", "Zoom da timeline (a barra embaixo da timeline acompanha)"],
+      ["Ctrl + roda / Shift + roda", "Zoom com o mouse / rolar a timeline para os lados"],
       ["\\", "Ajustar a timeline ao projeto"],
       ["Ctrl + S", "Salvar agora"],
       ["Ctrl + M", "Render final (Ctrl + Shift + M: rascunho)"],

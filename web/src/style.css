@@ -24,7 +24,7 @@ body {
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-columns: 290px minmax(0, 1fr) 300px var(--chat-w, 0px);
+  grid-template-columns: var(--left-w, 290px) minmax(0, 1fr) var(--right-w, 300px) var(--chat-w, 0px);
   grid-template-areas: "bar bar bar bar" "left center right chat" "tl tl tl chat";
   overflow: hidden;
 }
@@ -74,6 +74,26 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 .panel { background: var(--panel); overflow: auto; min-height: 0; }
 .panel.left { grid-area: left; border-right: 1px solid var(--line); }
 .panel.right { grid-area: right; border-left: 1px solid var(--line); }
+.panel.right > .insp > :first-child { padding-right: 34px; }
+
+/* collapse buttons: a small chevron in the panel's top corner; a thin strip at the window edge when collapsed */
+body.left-collapsed { --left-w: 24px; }
+body.right-collapsed { --right-w: 24px; }
+body.left-collapsed .panel.left, body.right-collapsed .panel.right { display: none; }
+.collapse {
+  z-index: 4; align-self: start; justify-self: end; margin: 6px 6px 0 0; width: 22px; height: 22px; padding: 0;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; color: var(--muted); cursor: pointer; font-size: 13px; line-height: 1;
+}
+.collapse:hover { color: var(--text); border-color: var(--accent); }
+.collapse.left { grid-area: left; }
+.collapse.right { grid-area: right; }
+body.left-collapsed .collapse.left, body.right-collapsed .collapse.right {
+  align-self: stretch; justify-self: stretch; width: auto; height: auto; margin: 0; border-radius: 0; border-width: 0;
+  background: var(--panel); display: flex; justify-content: center; padding-top: 10px;
+}
+body.left-collapsed .collapse.left { border-right: 1px solid var(--line); }
+body.right-collapsed .collapse.right { border-left: 1px solid var(--line); }
+body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:hover { background: var(--panel-2); }
 .hint { color: var(--muted); font-size: 12px; margin: 8px 0; }
 
 /* library */
@@ -131,10 +151,12 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 
 /* ---------- center ---------- */
 .center { grid-area: center; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
-.stage { position: relative; min-height: 0; display: grid; place-items: center; padding: 12px; }
+.stage { position: relative; min-height: 0; display: grid; place-items: center; padding: 12px; overflow: hidden; }
 .viewport { position: relative; line-height: 0; box-shadow: 0 0 0 1px var(--line), 0 10px 40px #0008; }
 .viewport canvas { display: block; background: #000; }
-.overlay { position: absolute; inset: 0; overflow: hidden; line-height: normal; }
+/* Not clipped: the selection box and its handles show outside the frame (over the stage); the subtitles stay clipped. */
+.overlay { position: absolute; inset: 0; overflow: visible; line-height: normal; }
+.overlay > .subtitle-layer { overflow: hidden; }
 .message {
   position: absolute; inset: auto 16px 16px 16px; padding: 10px 12px; border-radius: 6px; cursor: pointer;
   background: #3a1d1d; border: 1px solid #6b2a2a; white-space: pre-wrap; line-height: 1.4; z-index: 10;
@@ -189,7 +211,7 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 .tb-spacer { flex: 1; }
 .tl-body { flex: 1; display: flex; min-height: 0; }
 .tl-heads { width: 168px; flex: none; overflow: hidden; border-right: 1px solid var(--line); }
-.tl-scroll { flex: 1; overflow: auto; position: relative; }
+.tl-scroll { flex: 1; overflow-x: hidden; overflow-y: auto; position: relative; }
 .tl-content { position: relative; min-height: 100%; }
 .tl-head, .tl-lane { height: 34px; border-bottom: 1px solid #22262c; }
 .tl-head-ruler, .tl-ruler { height: 22px; }
@@ -230,10 +252,55 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 .tl-sub { background: var(--sub); color: #1b1405; }
 .tl-chroma { background: repeating-linear-gradient(45deg, var(--chroma) 0 6px, #279149 6px 12px); }
 .tl-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff4d4d; pointer-events: none; z-index: 2; }
+/* active (working) track */
+.tl-head.active { box-shadow: inset 3px 0 0 var(--accent); background: #ffffff0a; }
+.tl-head.active .name { color: var(--text); }
+.tl-lane.active { background-color: #ffffff07; box-shadow: inset 0 0 0 1px #3d8bfd30; }
+.tl-head input.rename { flex: 1; min-width: 0; height: 22px; font-size: 12px; padding: 1px 5px; }
+
+/* zoom bar (Premiere style) */
+.tl-zoom { display: flex; height: 16px; flex: none; border-top: 1px solid var(--line); background: var(--bg); }
+.tl-zb-pad { flex: none; border-right: 1px solid var(--line); }
+.tl-zb-track { position: relative; flex: 1; margin: 0 8px; cursor: pointer; touch-action: none; }
+.tl-zb-thumb {
+  position: absolute; top: 3px; bottom: 3px; min-width: 28px; border-radius: 5px; background: #4a5260; cursor: grab;
+}
+.tl-zb-thumb:hover, .tl-zoom.dragging .tl-zb-thumb { background: #5d6778; }
+.tl-zoom.dragging .tl-zb-thumb { cursor: grabbing; }
+.tl-zb-h {
+  position: absolute; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%;
+  background: var(--panel-2); border: 2px solid #aab2bf; cursor: ew-resize;
+}
+.tl-zb-h.l { left: -6px; }
+.tl-zb-h.r { right: -6px; }
+.tl-zb-h:hover { border-color: var(--accent); background: var(--accent); }
+
+/* dragging a dissolve */
+.dz-chip { cursor: grab; touch-action: none; }
+span.dz-chip {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 12px; font-size: 12px; user-select: none;
+  background: #2f3a4f; border: 1px solid #4a5b7c;
+}
+span.dz-chip:hover { border-color: var(--accent); }
+body.dz-dragging, body.dz-dragging * { cursor: grabbing !important; user-select: none; }
+.dz-ghost {
+  position: fixed; z-index: 50; pointer-events: none; padding: 3px 9px; border-radius: 12px; font-size: 12px; white-space: nowrap;
+  background: #2f3a4fdd; border: 1px dashed #8b929c; color: var(--text); box-shadow: 0 4px 14px #0008;
+}
+.dz-ghost.ok { border: 1px solid var(--accent); background: #2a3f5eee; }
+.tl-dz-half { position: absolute; top: 1px; bottom: 1px; border-radius: 4px; background: #3d8bfd38; box-shadow: inset 0 0 0 2px var(--accent); pointer-events: none; z-index: 1; }
+.tl-dz-box {
+  position: absolute; top: 5px; bottom: 5px; border-radius: 3px; pointer-events: none; z-index: 1; overflow: hidden;
+  font-size: 10px; color: #fff; padding: 0 4px; line-height: 22px; white-space: nowrap; border: 1px dashed #fff;
+  background: linear-gradient(to bottom right, #6f7fa8cc 50%, #4a5677cc 50%);
+}
+.tl-dz-box.fade-in { background: linear-gradient(to right, #00000099, #ffffff66); }
+.tl-dz-box.fade-out { background: linear-gradient(to right, #ffffff66, #00000099); }
+
 .tl-guide { position: absolute; top: 0; bottom: 0; width: 1px; background: #ff4dc4; pointer-events: none; display: none; z-index: 2; }
 
 /* ---------- jobs ---------- */
-.jobs { position: fixed; right: 312px; top: 52px; display: flex; flex-direction: column; gap: 6px; width: 280px; z-index: 5; }
+.jobs { position: fixed; right: calc(var(--right-w, 300px) + var(--chat-w, 0px) + 12px); top: 52px; display: flex; flex-direction: column; gap: 6px; width: 280px; z-index: 5; }
 .job { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 20px #0006; }
 .job .row { display: flex; justify-content: space-between; gap: 8px; margin: 0; }
 .bar-bg { height: 4px; background: var(--panel-2); border-radius: 2px; margin-top: 6px; overflow: hidden; }
@@ -341,6 +408,7 @@ body.chat-open #chatToggle { background: #2a3f5e; border-color: var(--accent); }
 /* ---------- left tabs, recursos, músicas ---------- */
 .panel.left { display: flex; flex-direction: column; overflow: hidden; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; }
+.panel.left .tabs { padding-right: 30px; }
 .tabs button { flex: 1; background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 9px 4px; cursor: pointer; color: var(--muted); font-weight: 600; }
 .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
 .tabpane { flex: 1; min-height: 0; overflow: auto; }

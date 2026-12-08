@@ -59,7 +59,7 @@ Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou d
 ]
 ```
 
-**A ordem define o empilhamento: a última trilha da lista fica por cima de todas.** Cada trilha aceita `hidden: true` (não desenha), `muted: true` (sem áudio) e `locked: true` (a interface não deixa mover nem aparar os clipes dela; o render ignora).
+**A ordem define o empilhamento: a última trilha da lista fica por cima de todas.** Cada trilha aceita `name` (o nome mostrado na timeline; duplo clique no nome renomeia ali mesmo; sem ele, aparece o `id`), `hidden: true` (não desenha), `muted: true` (sem áudio) e `locked: true` (a interface não deixa mover nem aparar os clipes dela; o render ignora).
 
 ### `clips`
 
@@ -242,7 +242,7 @@ O editor grava aqui, enquanto você trabalha, tudo o que não muda o vídeo mas 
 | `panel` | aba da esquerda: `"library"`, `"recursos"` ou `"musicas"` |
 | `chatOpen` | coluna do chat aberta |
 
-Todos os campos são opcionais. Fora isso, tudo o que a interface faz (clipes, trilhas, transform, keyframes, transições, chroma, legendas, formato) já está nas seções acima: não há configuração escondida fora do arquivo. As únicas exceções são o modelo e o esforço do chat, que ficam em `.chris-cache/chat.json` (são da pessoa, não da edição), e as transcrições com os cortes sugeridos, em `.chris-cache/transcricoes/<assetId>.json` (material de trabalho: só o que é inserido na timeline entra no arquivo do projeto).
+Todos os campos são opcionais. Fora isso, tudo o que a interface faz (clipes, trilhas, transform, keyframes, transições, chroma, legendas, formato) já está nas seções acima: não há configuração escondida fora do arquivo. As únicas exceções são os painéis laterais recolhidos (escolha da tela, guardada no navegador/app), o modelo e o esforço do chat, que ficam em `.chris-cache/chat.json` (são da pessoa, não da edição), e as transcrições com os cortes sugeridos, em `.chris-cache/transcricoes/<assetId>.json` (material de trabalho: só o que é inserido na timeline entra no arquivo do projeto).
 
 ## Exemplo completo
 
