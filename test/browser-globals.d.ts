@@ -15,6 +15,7 @@ interface Window {
       undo(): void;
       redo(): void;
       saveState: string;
+      flush(): Promise<void>;
     };
     seek(t: number): Promise<void>;
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };

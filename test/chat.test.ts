@@ -160,7 +160,7 @@ describe("chat in the editor", () => {
       const p = structuredClone(window.chrisEditor.store.project);
       p.subtitles.items = [{ start: 1, end: 3, text: "A universidade transforma a nossa região" }];
       window.chrisEditor.store.apply(p);
-      await (window.chrisEditor.store as unknown as { flush(): Promise<void> }).flush();
+      await window.chrisEditor.store.flush();
     });
     agent.script.push([{ tools: [{ name: "screenshot", input: { phrase: "nossa regiao" } }, { name: "screenshot", input: { phrase: "não existe" } }] }, { text: "visto" }]);
     await post("/api/chat", { text: "confere a legenda" });

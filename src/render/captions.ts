@@ -1,8 +1,9 @@
 /**
- * Animated subtitles in the final render: the composition from
- * src/core/captions.ts, rendered by the HyperFrames CLI to a WebM with
- * transparency that the render overlays on top of everything (instead of the
- * static ASS text). Cached by content in .chris-cache/legendas/.
+ * Animated subtitles in the render: the composition from src/core/captions.ts,
+ * rendered by the HyperFrames CLI to a WebM with transparency that the render
+ * overlays on top of everything (instead of the ASS text). The final render
+ * animates it; drafts and still frames get the phrases without motion, as the
+ * editor shows them. Cached by content in .chris-cache/legendas/.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -33,6 +34,8 @@ export interface CaptionsRenderOptions {
   /** Render only this part (seconds of the edit); the video then starts at range.start. */
   range?: { start: number; end: number };
   scale?: number;
+  /** false: phrases without motion (drafts and still frames, like the editor). Default true. */
+  animate?: boolean;
   tarjas?: { start: number; end: number }[];
   signal?: AbortSignal;
   onLine?: (line: string) => void;
@@ -45,7 +48,7 @@ export async function ensureCaptionsVideo(project: Project, o: CaptionsRenderOpt
     ? readdirSync(projFontsDir).filter((n) => /\.(ttf|otf|woff2?)$/i.test(n)).map((name) => ({ name, url: `fonts/${name}` }))
     : [];
   const faces = captionFontFaces(project.subtitles.style.fontFamily, "fonts/", projFonts);
-  const html = captionsHtml(project, { duration: o.duration, scale: o.scale, tarjas: o.tarjas, gsapUrl: "gsap.min.js", fonts: faces });
+  const html = captionsHtml(project, { duration: o.duration, scale: o.scale, tarjas: o.tarjas, animate: o.animate, gsapUrl: "gsap.min.js", fonts: faces });
   const h = createHash("sha1").update(html);
   for (const f of faces) {
     const src = fontSource(f.url, projFontsDir);

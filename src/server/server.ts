@@ -31,7 +31,7 @@
  *   POST /api/chat/stop | /api/chat/config {model?, effort?} | DELETE /api/chat
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
-import { bundledAssetsDir, gsapFile } from "../render/captions.js";
+import { bundledAssetsDir } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
 import { createWriteStream, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
@@ -361,11 +361,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         .send(`chris-editor-2000 — servidor local\nprojeto: ${lp.file}\n\nA interface não foi compilada: rode "npm run build".\n`);
     });
   }
-  // Files that come with the editor, for the preview of animated subtitles.
-  app.get("/assets/gsap.min.js", (_req, res) => {
-    res.setHeader("Cache-Control", "max-age=3600");
-    res.sendFile(gsapFile());
-  });
+  // Fonts that come with the editor (Work Sans of the UFCAT subtitles), for the preview.
   app.get("/assets/fonts/:file", (req, res) => {
     const name = path.basename(String(req.params.file));
     const file = path.join(bundledAssetsDir(), "fonts", name);

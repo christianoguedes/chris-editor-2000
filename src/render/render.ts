@@ -85,6 +85,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
         duration: timeline.duration,
         range: whole ? undefined : { start: R0, end: R0 + D },
         scale,
+        // The animation is for the final export; drafts and frames look like the editor.
+        animate: !opts.draft && !opts.still,
         tarjas: tarjaSpans(timeline.clips),
         signal: opts.signal,
       });

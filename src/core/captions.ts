@@ -8,9 +8,11 @@
  * an article or preposition; they move up while a clip with role "tarja"
  * (the speaker's name bar) is on screen.
  *
- * The same HTML is used by the final render (rendered by the HyperFrames CLI
- * to a WebM with transparency, overlaid by ffmpeg) and by the preview (an
- * iframe seeking the GSAP timeline), so both show the same thing.
+ * The final render animates it (the HyperFrames CLI renders the composition
+ * to a WebM with transparency, overlaid by ffmpeg). The editor's preview,
+ * drafts and still frames show the same phrases standing still, with the
+ * same CSS (`captionCss`) and placement (`captionPlacement`), so font, size
+ * and position match the export exactly; only the motion is left out.
  *
  * Runs in the browser too: no Node imports.
  */
@@ -29,6 +31,8 @@ export interface CaptionWord {
 }
 
 export interface CaptionGroup {
+  /** Index of the subtitle item (in project.subtitles.items) the phrase comes from. */
+  item: number;
   words: CaptionWord[];
   /** When the phrase disappears. */
   end: number;
@@ -93,16 +97,19 @@ export function captionGroups(project: Project): CaptionGroup[] {
   // One line per phrase: characters that fit in maxWidth (bold sans ≈ 0.56 em per character; UFCAT: 34 at 1920 px wide).
   const maxWidth = s.maxWidth ?? width * 0.85;
   const maxChars = Math.max(10, Math.floor(maxWidth / (Math.max(8, s.fontSize) * 0.56)));
-  const items = project.subtitles.items.filter((i) => i.end > i.start && i.text.trim()).sort((a, b) => a.start - b.start);
+  const items = project.subtitles.items
+    .map((it, index) => ({ it, index }))
+    .filter(({ it }) => it.end > it.start && it.text.trim())
+    .sort((a, b) => a.it.start - b.it.start);
   const out: CaptionGroup[] = [];
-  for (const it of items) {
+  for (const { it, index } of items) {
     const { words, timed } = itemWords(it);
     const gs = groupWords(words, s.wordsPerGroup, maxChars);
     gs.forEach((g, i) => {
       const lastEnd = g[g.length - 1].end;
       const next = i + 1 < gs.length ? gs[i + 1][0].start : Infinity;
       const end = i + 1 < gs.length || timed ? Math.max(lastEnd + 0.05, Math.min(lastEnd + HOLD, next - 0.04)) : it.end;
-      out.push({ words: g, end, x: it.x, y: it.y });
+      out.push({ item: index, words: g, end, x: it.x, y: it.y });
     });
   }
   // A phrase never stays over the next one.
@@ -150,6 +157,8 @@ export interface CaptionsHtmlOptions {
   /** URL of gsap.min.js. */
   gsapUrl: string;
   fonts: FontFace[];
+  /** false: the phrases just appear and disappear, no motion (drafts and still frames, like the editor shows). Default true. */
+  animate?: boolean;
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -189,25 +198,16 @@ export function captionsHtml(project: Project, o: CaptionsHtmlOptions): string {
   const H = Math.round(full.height * k);
   const groups = project.subtitles.hidden ? [] : captionGroups(project);
   const tarjas = o.tarjas ?? [];
-  const raise = full.height * TARJA_RAISE;
-  const maxW = (s.maxWidth ?? full.width * 0.85) * k;
-  const fs = s.fontSize * k;
-  const ow = s.outlineWidth * k;
-  const box = s.backgroundColor;
+  const animate = o.animate ?? true;
   const blocks = groups.map((g, i) => {
-    const from = g.words[0].start;
-    const raised = tarjas.some((t) => t.start < g.end && t.end > from);
-    const x = (g.x ?? s.x ?? full.width / 2) * k;
-    const y = ((g.y ?? s.y ?? full.height * 0.8) - (raised ? raise : 0)) * k;
-    const left = s.align === "left" ? x : s.align === "right" ? x - maxW : x - maxW / 2;
+    const p = captionPlacement(project, g, tarjas, k);
     const words = g.words.map((w, j) => `<span class="w" id="g${i}w${j}">${esc(w.text)}</span>`).join(" ");
-    return `<div class="grp" id="g${i}" style="left:${r3(left)}px;bottom:${r3(H - y)}px"><span class="line">${words}</span></div>`;
+    return `<div class="grp" id="g${i}" style="left:${r3(p.left)}px;bottom:${r3(H - p.y)}px"><span class="line">${words}</span></div>`;
   });
   const data = groups.map((g) => ({ e: r3(g.end), w: g.words.map((w) => [r3(w.start), r3(w.end)]) }));
   const faces = o.fonts
     .map((f) => `@font-face{font-family:"${css(f.family)}";src:url("${css(f.url)}");font-weight:${f.weight};font-style:${f.style};}`)
     .join("\n");
-  const shadow = `0 ${r3(6 * k)}px ${r3(18 * k)}px rgba(0,0,0,.45)`;
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -218,11 +218,8 @@ export function captionsHtml(project: Project, o: CaptionsHtmlOptions): string {
 ${faces}
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:${W}px;height:${H}px;overflow:hidden;background:transparent}
-.grp{position:absolute;width:${r3(maxW)}px;text-align:${s.align};visibility:hidden;opacity:0;
-  font-family:"${css(s.fontFamily)}",sans-serif;font-weight:${s.bold ? 800 : 500};font-style:${s.italic ? "italic" : "normal"};
-  font-size:${r3(fs)}px;line-height:1.15;letter-spacing:${r3(-0.5 * k)}px;text-wrap:balance}
-.line{${box ? `background:${hexA(box, s.backgroundOpacity)};padding:${r3(fs * 0.12)}px ${r3(fs * 0.25)}px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:${r3(fs * 0.12)}px;` : ""}}
-.w{display:inline-block;color:${s.color};${ow > 0 ? `-webkit-text-stroke:${r3(ow * 2)}px ${s.outlineColor};paint-order:stroke fill;` : ""}text-shadow:${box ? "none" : shadow}}
+${captionCss(project, k)}
+.grp{visibility:hidden;opacity:0}
 </style>
 </head>
 <body>
@@ -230,12 +227,17 @@ html,body{width:${W}px;height:${H}px;overflow:hidden;background:transparent}
 ${blocks.join("\n")}
 <script>
 (function(){
-  var ACCENT=${JSON.stringify(s.highlightColor)}, BASE=${JSON.stringify(s.color)};
+  var ACCENT=${JSON.stringify(s.highlightColor)}, BASE=${JSON.stringify(s.color)}, ANIMATE=${animate};
   var groups=${JSON.stringify(data)};
   var tl=gsap.timeline({paused:true});
-  gsap.set(".w",{opacity:0,y:${r3(28 * k)},scale:0.8});
+  if(ANIMATE) gsap.set(".w",{opacity:0,y:${r3(28 * k)},scale:0.8});
   groups.forEach(function(g,i){
     var grp="#g"+i, start=g.w[0][0];
+    if(!ANIMATE){
+      tl.set(grp,{visibility:"visible",opacity:1},start);
+      tl.set(grp,{opacity:0,visibility:"hidden"},g.e);
+      return;
+    }
     tl.set(grp,{visibility:"visible",opacity:1},Math.max(0,start-0.02));
     g.w.forEach(function(w,j){
       var el="#g"+i+"w"+j;
@@ -257,6 +259,39 @@ ${blocks.join("\n")}
 </body>
 </html>
 `;
+}
+
+/**
+ * CSS of the phrases (selectors .grp, .line, .w), in frame pixels times `k`.
+ * The composition and the editor's preview use this same text.
+ */
+export function captionCss(project: Project, k = 1, scope = ""): string {
+  const s = project.subtitles.style;
+  const full = frameSize(project);
+  const maxW = (s.maxWidth ?? full.width * 0.85) * k;
+  const fs = s.fontSize * k;
+  const ow = s.outlineWidth * k;
+  const box = s.backgroundColor;
+  const shadow = `0 ${r3(6 * k)}px ${r3(18 * k)}px rgba(0,0,0,.45)`;
+  const sc = scope ? scope + " " : "";
+  return `${sc}.grp{position:absolute;width:${r3(maxW)}px;text-align:${s.align};margin:0;padding:0;
+  font-family:"${css(s.fontFamily)}",sans-serif;font-weight:${s.bold ? 800 : 500};font-style:${s.italic ? "italic" : "normal"};
+  font-size:${r3(fs)}px;line-height:1.15;letter-spacing:${r3(-0.5 * k)}px;text-wrap:balance;white-space:normal}
+${sc}.line{${box ? `background:${hexA(box, s.backgroundOpacity)};padding:${r3(fs * 0.12)}px ${r3(fs * 0.25)}px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:${r3(fs * 0.12)}px;` : ""}}
+${sc}.w{display:inline-block;color:${s.color};${ow > 0 ? `-webkit-text-stroke:${r3(ow * 2)}px ${s.outlineColor};paint-order:stroke fill;` : ""}text-shadow:${box ? "none" : shadow}}`;
+}
+
+/** Left edge and baseline-box bottom (y, from the top) of a phrase, in frame pixels times `k`. */
+export function captionPlacement(project: Project, g: CaptionGroup, tarjas: { start: number; end: number }[], k = 1): { left: number; y: number; raised: boolean } {
+  const s = project.subtitles.style;
+  const full = frameSize(project);
+  const maxW = (s.maxWidth ?? full.width * 0.85) * k;
+  const from = g.words[0].start;
+  const raised = tarjas.some((t) => t.start < g.end && t.end > from);
+  const x = (g.x ?? s.x ?? full.width / 2) * k;
+  const y = ((g.y ?? s.y ?? full.height * 0.8) - (raised ? full.height * TARJA_RAISE : 0)) * k;
+  const left = s.align === "left" ? x : s.align === "right" ? x - maxW : x - maxW / 2;
+  return { left, y, raised };
 }
 
 function hexA(hex: string, a: number): string {

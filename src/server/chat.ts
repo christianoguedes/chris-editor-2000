@@ -361,7 +361,7 @@ O comando \`hyperframes\` está disponível no terminal (CLI do HyperFrames: com
 - crie em ${path.join(h.dir(), "animacoes", "<nome>")} (\`hyperframes init\`, ou escreva o index.html: elemento raiz com data-composition-id, data-width/data-height iguais ao tamanho do vídeo, data-duration; timeline GSAP pausada registrada em window.__timelines); para baixar blocos prontos: \`hyperframes catalog\` / \`hyperframes add <bloco>\`; \`hyperframes docs\` explica o formato;
 - confira com \`hyperframes lint\` e, se quiser ver quadros, \`hyperframes snapshot\`;
 - depois chame mcp__${EDITOR_SERVER}__add_hyperframes: a animação vira um bloco na timeline (vídeo com fundo transparente) e o editor cuida do render. Fundo transparente: não pinte o body.
-- Legendas animadas: subtitles.style.animation = "palavra" (palavra por palavra, renderizada com HyperFrames na exportação; estilo padrão UFCAT: Work Sans, destaque #FC831E, contorno #0D2428). Tempos por palavra deixam a animação exata: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
+- Legendas animadas: subtitles.style.animation = "palavra" (palavra por palavra, animada com HyperFrames só no render final; o editor, os rascunhos e os seus screenshots mostram a frase parada com a mesma fonte, tamanho e posição; estilo padrão UFCAT: Work Sans, destaque #FC831E, contorno #0D2428). Tempos por palavra deixam a animação exata: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
 
 ## Memórias
 Você tem duas memórias permanentes, arquivos Markdown que o usuário também vê e edita nas Configurações:

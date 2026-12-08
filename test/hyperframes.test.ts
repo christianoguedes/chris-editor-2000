@@ -29,10 +29,11 @@ import { freshDir, near, pixelAt } from "./helpers.js";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
 
-/** Every RGB pixel of a region of an image/video frame. */
-function region(file: string, x: number, y: number, w: number, h: number): Promise<Buffer> {
+/** Every RGB pixel of a region of an image/video frame (at `ss` seconds), optionally after other filters. */
+function region(file: string, x: number, y: number, w: number, h: number, ss?: number, pre = ""): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const p = spawn(ffmpegPath(), ["-v", "error", "-i", file, "-frames:v", "1", "-vf", `crop=${w}:${h}:${x}:${y},format=rgb24`, "-f", "rawvideo", "-"]);
+    const seek = ss !== undefined ? ["-ss", String(ss)] : [];
+    const p = spawn(ffmpegPath(), ["-v", "error", ...seek, "-i", file, "-frames:v", "1", "-vf", `${pre}crop=${w}:${h}:${x}:${y},format=rgb24`, "-f", "rawvideo", "-"]);
     const chunks: Buffer[] = [];
     p.stdout.on("data", (d: Buffer) => chunks.push(d));
     p.on("close", (code) => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`ffmpeg ${code}`))));
@@ -59,6 +60,23 @@ function rowsWith(buf: Buffer, w: number, rgb: number[], tol = 40): number[] {
 }
 
 const ORANGE = [0xfc, 0x83, 0x1e];
+const OUTLINE = [0x0d, 0x24, 0x28];
+
+/** Bounding box of the pixels of a color. */
+function inkBox(buf: Buffer, w: number, rgb: number[], tol = 25): { left: number; right: number; top: number; bottom: number } {
+  const b = { left: Infinity, right: -1, top: Infinity, bottom: -1 };
+  const h = buf.length / 3 / w;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 3;
+      if (!near([buf[i], buf[i + 1], buf[i + 2]], rgb, tol)) continue;
+      b.left = Math.min(b.left, x);
+      b.right = Math.max(b.right, x);
+      b.top = Math.min(b.top, y);
+      b.bottom = Math.max(b.bottom, y);
+    }
+  return b;
+}
 
 describe("animated subtitles: grouping (UFCAT rules)", () => {
   const w = (text: string, start: number, end = start + 0.3) => ({ text, start, end });
@@ -189,46 +207,87 @@ describe("HyperFrames in the editor (real renders)", () => {
     await expect.poll(async () => (await snap()).media[id].hyperframes?.status, { timeout: 120000, interval: 500 }).toBe("ready");
   });
 
-  it("animated subtitles: UFCAT look in the render, moved up during the tarja; the preview plays the same composition", async () => {
-    const s0 = await snap();
-    const project = structuredClone(s0.project);
-    project.subtitles.style = { ...project.subtitles.style, ...ufcatCaptionStyle(1080, 1920) } as typeof project.subtitles.style;
-    project.subtitles.items = [
-      { start: 0.3, end: 1.2, text: "Bom dia" },
-      { start: 3, end: 3.9, text: "Universidade Federal" },
-    ];
-    await fetch(srv.url + "/api/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(project) });
-
+  it("animated subtitles: animated only in the final render (UFCAT look, raised during the tarja)", async () => {
+    await page.evaluate(async (ufcat) => {
+      const p = structuredClone(window.chrisEditor.store.project);
+      p.subtitles.style = { ...p.subtitles.style, ...ufcat };
+      p.subtitles.items = [
+        { start: 0.3, end: 1.2, text: "Bom dia" },
+        { start: 2.6, end: 4, text: "Universidade Federal" },
+      ];
+      window.chrisEditor.store.apply(p);
+      await window.chrisEditor.store.flush();
+    }, ufcatCaptionStyle(1080, 1920));
     const lp = await loadProject(path.join(dir, "project.json"));
-    const a = path.join(dir, "out", "cap-a.png");
-    const b = path.join(dir, "out", "cap-b.png");
-    // "dia" at 1 s (the phrase overlaps the tarja, 0.5–2.5 s: raised); "Federal" while it is being said at 3.75 s (no tarja).
-    await render(lp, { still: true, range: { start: 1, end: 1.5 }, output: a, probeCache: new ProbeCache() });
-    await render(lp, { still: true, range: { start: 3.75, end: 4 }, output: b, probeCache: new ProbeCache() });
-    const ra = await region(a, 0, 900, 1080, 400);
-    const rb = await region(b, 0, 900, 1080, 400);
-    // White text with the cinza noite outline above y 1248; the word being said in orange.
+    expect(lp.project.subtitles.style).toMatchObject({ animation: "palavra", fontFamily: "Work Sans" });
+    // Final render of two short parts: "dia" at 1 s (the phrase overlaps the tarja, 0.5–2.5 s: raised);
+    // "Federal" at 3.75 s, being said (orange), every word already in place.
+    const a = path.join(dir, "out", "cap-a.mp4");
+    const b = path.join(dir, "out", "cap-b.mp4");
+    await render(lp, { range: { start: 0.8, end: 1.3 }, output: a, probeCache: new ProbeCache() });
+    await render(lp, { range: { start: 3.5, end: 4 }, output: b, probeCache: new ProbeCache() });
+    const ra = await region(a, 0, 900, 1080, 400, 0.2);
+    const rb = await region(b, 0, 900, 1080, 400, 0.25);
     expect(count(ra, [255, 255, 255], 20) + count(ra, ORANGE)).toBeGreaterThan(500);
     expect(count(rb, ORANGE)).toBeGreaterThan(500);
-    const rowsB = rowsWith(rb, 1080, ORANGE);
-    expect(900 + rowsB.at(-1)!).toBeLessThan(1260);
-    // The cinza noite outline marks where each phrase is: raised by 13.5% of the height (≈ 259 px) during the tarja.
-    const OUTLINE = [0x0d, 0x24, 0x28];
+    expect(900 + rowsWith(rb, 1080, ORANGE).at(-1)!).toBeLessThan(1260);
     const topA = rowsWith(ra, 1080, OUTLINE, 25)[0];
     const topB = rowsWith(rb, 1080, OUTLINE, 25)[0];
-    expect(topB - topA).toBeGreaterThan(200);
+    expect(topB - topA).toBeGreaterThan(200); // raised by 13.5% of the height (≈ 259 px)
 
-    // The preview: the composition in an iframe, sought with the playhead.
-    await page.reload();
-    await page.waitForFunction(() => window.chrisEditor?.state().clips > 0);
+    // A still frame (like drafts and the agent's screenshots) has the same phrase standing still: no highlight, same place.
+    const still = path.join(dir, "out", "cap-still.png");
+    await render(lp, { still: true, range: { start: 3.75, end: 4 }, output: still, probeCache: new ProbeCache() });
+    const rs = await region(still, 0, 900, 1080, 400);
+    expect(count(rs, ORANGE)).toBe(0);
+    const boxFinal = inkBox(rb, 1080, OUTLINE);
+    const boxStill = inkBox(rs, 1080, OUTLINE);
+    for (const k of ["left", "right", "top", "bottom"] as const) expect(Math.abs(boxFinal[k] - boxStill[k])).toBeLessThanOrEqual(3);
+  });
+
+  it("the editor shows the phrase standing still, with the export's font, size and position", async () => {
     await page.evaluate(() => window.chrisEditor.seek(3.75));
-    await page.waitForFunction(() => {
-      const f = document.querySelector<HTMLIFrameElement>("iframe.captions-layer");
-      const tl = (f?.contentWindow as unknown as { __timelines?: Record<string, { time(): number }> } | null)?.__timelines?.main;
-      return f && f.style.display !== "none" && tl && Math.abs(tl.time() - 3.75) < 0.01;
-    });
-    // The static layer is not drawn on top of it.
-    expect(await page.locator(".subtitle-layer .subtitle").count()).toBe(0);
+    await page.waitForFunction(() => document.querySelector(".subtitle-layer .subtitle")?.textContent === "Universidade Federal");
+    await page.waitForFunction(() => document.fonts.check('800 76px "Work Sans"'));
+    expect(await page.locator(".subtitle-layer .subtitle").count()).toBe(1);
+    expect(await page.locator("iframe").count()).toBe(0);
+    // Pixel comparison: the preview (scaled to the frame size) against the exported still frame.
+    let shot = await page.locator("#preview").screenshot();
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(150);
+      const cur = await page.locator("#preview").screenshot();
+      if (cur.equals(shot)) break;
+      shot = cur;
+    }
+    const png = path.join(dir, "out", "preview-cap.png");
+    await writeFile(png, shot);
+    const rp = await region(png, 0, 900, 1080, 400, undefined, "scale=1080:1920:flags=bicubic,");
+    const rs = await region(path.join(dir, "out", "cap-still.png"), 0, 900, 1080, 400);
+    const bp = inkBox(rp, 1080, OUTLINE);
+    const bs = inkBox(rs, 1080, OUTLINE);
+    // The preview is drawn at screen size (about 1/3 of the frame): allow a few frame pixels.
+    for (const k of ["left", "right", "top", "bottom"] as const) expect(Math.abs(bp[k] - bs[k]), `${k}: preview ${bp[k]} × export ${bs[k]}`).toBeLessThanOrEqual(12);
+  });
+
+  it("the phrase is easy to edit in the preview: drag to move, double click to change the text", async () => {
+    const node = page.locator(".subtitle-layer .subtitle");
+    const r = (await node.boundingBox())!;
+    const yBefore = (await page.evaluate(() => window.chrisEditor.store.project.subtitles.style.y))!;
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2 - 60, { steps: 6 });
+    await page.mouse.up();
+    const yAfter = (await page.evaluate(() => window.chrisEditor.store.project.subtitles.style.y))!;
+    expect(yAfter).toBeLessThan(yBefore - 100);
+    await expect.poll(async () => (await node.boundingBox())!.y).toBeLessThan(r.y - 40);
+
+    const r2 = (await node.boundingBox())!;
+    await page.mouse.dblclick(r2.x + r2.width / 2, r2.y + r2.height / 2);
+    await page.waitForSelector("textarea.inline-edit");
+    expect(await page.inputValue("textarea.inline-edit")).toBe("Universidade Federal");
+    await page.fill("textarea.inline-edit", "Universidade Federal de Catalão");
+    await page.press("textarea.inline-edit", "Enter");
+    await expect.poll(() => page.evaluate(() => window.chrisEditor.store.project.subtitles.items[1].text)).toBe("Universidade Federal de Catalão");
   });
 
   it("no errors in the page", () => {

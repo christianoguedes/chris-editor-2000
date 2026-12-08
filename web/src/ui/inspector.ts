@@ -497,7 +497,7 @@ export class Inspector {
           ? this.slider("Palavras juntas", st.wordsPerGroup, (v) => setStyle({ wordsPerGroup: Math.round(v) }), { min: 1, max: 12, step: 1 })
           : null,
         st.animation === "palavra"
-          ? h("p", { class: "hint" }, "As legendas animadas são feitas com HyperFrames na exportação; o preview mostra a mesma animação. Elas sobem sozinhas quando um clipe com papel \"tarja\" está na tela.")
+          ? h("p", { class: "hint" }, "Aqui no editor a legenda aparece parada, com a mesma fonte, tamanho e posição do vídeo final; a animação palavra por palavra é feita só na exportação (Render). Arraste a legenda no preview para mudar a posição e dê duplo clique para trocar o texto. Ela sobe sozinha quando um clipe com papel \"tarja\" está na tela.")
           : null,
         h("label", { class: "f" }, h("span", {}, "Fonte"), font, fontList),
         this.slider("Tamanho", st.fontSize, (v) => setStyle({ fontSize: Math.max(8, v) }), { min: 16, max: 200, step: 1, suffix: "px" }),
