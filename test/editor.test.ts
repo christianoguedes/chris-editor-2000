@@ -30,10 +30,14 @@ async function saved(): Promise<Project> {
   await page.waitForFunction(() => window.chrisEditor.state().saveState === "saved", null, { timeout: 5000 });
   return JSON.parse(await readFile(file, "utf8"));
 }
+/** Bounding box of the first match; retries because the timeline may re-render (save echo) between frames. */
 async function box(selector: string) {
-  const b = await page.locator(selector).first().boundingBox();
-  if (!b) throw new Error(`no box for ${selector}`);
-  return b;
+  for (let i = 0; i < 50; i++) {
+    const b = await page.locator(selector).first().boundingBox({ timeout: 1000 }).catch(() => null);
+    if (b && b.width > 0) return b;
+    await page.waitForTimeout(50);
+  }
+  throw new Error(`no box for ${selector}`);
 }
 /** A point on clip c3 that is not covered by t1 (same track, 1.5–2.5 s, drawn above). */
 const grab = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width * 0.15, y: b.y + b.height / 2 });
