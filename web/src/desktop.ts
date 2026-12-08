@@ -5,6 +5,12 @@ export interface DesktopBridge {
   openProject(): Promise<void>;
   newProject(): Promise<void>;
   showInFolder(path: string): Promise<void>;
+  /** Opens a project file (and adds it to the recent ones). */
+  openRecent?(file: string): Promise<void>;
+  /** Start screen: "Abrir do Google Drive…". */
+  driveImport?(): Promise<void>;
+  /** Back to the start screen. */
+  showStart?(): Promise<void>;
   onMenu(fn: (cmd: string) => void): void;
 }
 

@@ -35,6 +35,7 @@
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
  *   GET  /api/transcripts | /api/transcripts/:assetId · POST /api/transcripts/:assetId {force?, language?}
  *   POST /api/transcripts/:assetId/analyze {instructions?}   (see transcribe.ts)
+ *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
 import { bundledAssetsDir } from "../render/captions.js";
@@ -72,6 +73,8 @@ import { checkApiKey, defaultSettingsDir, UserSettings, type SettingsPatch } fro
 import { APP_VERSION } from "./version.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
+import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
+import type { GoogleFetch } from "./google-oauth.js";
 import type { AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, SettingsView } from "./types.js";
 
 /** Built browser UI (vite build → dist/web). */
@@ -103,6 +106,10 @@ export interface ServerOptions {
   settings?: UserSettings;
   /** Replaces fetch for ElevenLabs (tests: a fake API; never the real one). */
   elevenLabsFetch?: ElevenFetch;
+  /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
+  googleFetch?: GoogleFetch;
+  /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
+  drive?: DriveTuning;
   /** Replaces the API key check (tests). */
   keyCheck?: (key: string, model: string) => Promise<void>;
   /** Running inside the desktop app. */
@@ -663,7 +670,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.status(202).json(startRender({ draft: !!req.body?.draft, output: req.body?.output, range }));
   });
 
-  registerExportRoutes(app, { project: () => lp, probes, jobs });
+  // Google Drive (export target and project import).
+  const driveSvc = createDriveService({ settings, fetch: opts.googleFetch ?? netFetch, openExternal: opts.openExternal, ...opts.drive });
+  driveSvc.auth.on("change", () => broadcast({ type: "drive" }));
+  registerDriveRoutes(app, driveSvc, { jobs });
+  registerExportRoutes(app, { project: () => lp, probes, jobs, drive: driveSvc });
 
   // ---------- recursos and music catalog ----------
 
@@ -1229,6 +1240,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     server,
     close: async () => {
       clearInterval(hfTimer);
+      driveSvc.auth.cancel();
       login.cancel();
       chat.stop();
       watcher?.close();

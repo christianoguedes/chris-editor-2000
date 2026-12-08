@@ -14,6 +14,7 @@ import { toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { openSettings, settingsAgentStatus, settingsMemoryChanged } from "./ui/settings.js";
 import { TranscriptionScreen } from "./ui/transcription.js";
 import { ExportDialog } from "./ui/export.js";
+import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
@@ -405,6 +406,7 @@ $("settings").onclick = () => void openSettings(showMessage, () => void chat.loa
 desktop?.onMenu((cmd) => {
   if (cmd === "settings") $("settings").click();
   else if (cmd === "export-project") void exportDialog.open();
+  else if (cmd === "drive-import") $("driveImport").click();
   else if (cmd === "shortcuts") toggleShortcutsHelp();
 });
 
@@ -415,6 +417,17 @@ function focusChat(): void {
 
 const exportDialog = new ExportDialog(store, { message: showMessage });
 $("exportProject").onclick = () => void exportDialog.open();
+// Abrir projeto do Google Drive: downloads it, then opens it like "Abrir projeto".
+$("driveImport").onclick = () =>
+  void openDriveImport({
+    message: showMessage,
+    open: async (file) => {
+      await store.flush().catch(() => {});
+      if (desktop?.openRecent) return desktop.openRecent(file);
+      await api.openProject(file);
+      location.reload();
+    },
+  });
 
 $("renderDraft").onclick = () => void startRender(true);
 $("renderFinal").onclick = () => void startRender(false);
@@ -496,6 +509,7 @@ connectEvents(
       chat.onAgent(ev.status);
       settingsAgentStatus(ev.status);
     } else if (ev.type === "memory") settingsMemoryChanged();
+    else if (ev.type === "drive") notifyDrive();
     else if (ev.type === "error") showMessage(ev.message, "error");
     else if (ev.type === "file-error") {
       fileError = ev.message ? `O arquivo do projeto no disco tem um erro; a tela continua na última versão válida.\n${ev.message}` : "";

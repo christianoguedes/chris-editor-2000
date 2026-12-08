@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld("chrisDesktop", {
   recent: (): Promise<string[]> => ipcRenderer.invoke("recent"),
   showInFolder: (file: string): Promise<void> => ipcRenderer.invoke("show-in-folder", file),
   version: (): Promise<string> => ipcRenderer.invoke("version"),
+  driveImport: (): Promise<void> => ipcRenderer.invoke("drive-import"),
+  showStart: (): Promise<void> => ipcRenderer.invoke("show-start"),
   onMenu: (fn: (cmd: string) => void): void => {
     ipcRenderer.on("menu", (_e, cmd: string) => fn(cmd));
   },

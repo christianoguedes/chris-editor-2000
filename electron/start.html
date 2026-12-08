@@ -39,6 +39,9 @@ chris-editor<span>2000</span></h1>
         <button class="primary" id="new"><b>Novo projeto</b><small>Escolha ou crie uma pasta para ele</small></button>
         <button id="open"><b>Abrir projeto…</b><small>Um arquivo .chris (ou um project.json antigo)</small></button>
       </div>
+      <div class="actions" style="margin-top: -20px">
+        <button id="drive"><b>Abrir do Google Drive…</b><small>Baixa um projeto do seu Drive e abre</small></button>
+      </div>
       <h2>Recentes</h2>
       <ul id="recent"><li class="empty">Nenhum projeto ainda.</li></ul>
       <footer id="version"></footer>
@@ -47,6 +50,7 @@ chris-editor<span>2000</span></h1>
       const d = window.chrisDesktop;
       document.getElementById("new").onclick = () => d.newProject();
       document.getElementById("open").onclick = () => d.openProject();
+      document.getElementById("drive").onclick = () => d.driveImport();
       d.recent().then((list) => {
         if (!list.length) return;
         const ul = document.getElementById("recent");

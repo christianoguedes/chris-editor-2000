@@ -51,6 +51,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Transcrição com a ElevenLabs (lista de chaves com troca automática) e cortes automáticos sugeridos pelo Claude, com aprovação numa tela de diff | ✅ |
 | App para Mac Apple Silicon (`.dmg`) | ✅ |
 | Exportar projeto: escolher o que levar (com selecionar tudo), copiar inteiro ou só o trecho usado, exportar como `.zip` | ✅ |
+| Google Drive: exportar o projeto para uma pasta do Drive e abrir um projeto (pasta ou `.zip`) de lá, com login OAuth | ✅ |
 
 ## Instalação (Windows): o app
 
@@ -299,12 +300,37 @@ O botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…
 - No fim, **Mostrar na pasta** (no app) mostra a pasta exportada ou o `.zip`; no navegador, aparece o caminho para copiar.
 - **Mais opções**: por padrão os vídeos e áudios vão **inteiros**. Dá para levar **só o trecho usado** de cada um (somando as sobras dos dissolves e uma margem, 1 s por padrão), recodificado em alta qualidade (H.264 CRF 16, AAC 256k, mesma resolução, quadros e cores); os clipes passam a apontar para os trechos, com a edição idêntica. E dá para incluir as mídias da biblioteca que não estão na timeline.
 
+### Google Drive
+
+O app conversa direto com o Google Drive (sua conta Google, sem precisar do app do Drive instalado):
+
+- **Conectar**: em **⚙ Configurações → Google Drive**, clique em **Conectar com o Google**. A página de login do Google abre no navegador; depois de autorizar, volte ao app: aparece "Conectado como <seu e-mail>". **Desconectar** revoga o acesso no Google e apaga o token deste computador. O token fica só no seu computador (criptografado no app) e nunca volta para a tela.
+- **Exportar para o Drive**: na tela **📦 Exportar projeto**, troque o **Destino** de "Este computador" para **Google Drive**. Por padrão vai para a pasta **chris-editor** que o app cria no seu Meu Drive; **Escolher…** navega pelas subpastas dela (com **Nova pasta**) ou abre **Outra pasta do Google Drive…** (a janela de escolha do próprio Google, o *Google Picker*). O projeto é exportado numa pasta temporária e enviado (a pasta inteira, ou só o `.zip` se a caixa do .zip estiver marcada) para uma pasta nova dentro da escolhida; a cópia local é apagada no fim. O envio é retomável: se a conexão cair, continua de onde parou.
+- **Abrir do Drive**: botão **☁** no topo, **Arquivo → Importar projeto do Google Drive…** ou **Abrir do Google Drive…** na tela inicial do app. A lista mostra os projetos que o app enviou (pastas com `.chris` ou `project.json`, e `.zip`). Para outro projeto, **Escolher no Google Drive…** abre o Picker: escolha o **.zip** do projeto (o jeito mais fácil) ou a pasta. O projeto é baixado inteiro (mídias, animações, legendas, renders…) para `Documentos/chris-editor/Google Drive/<nome>` (dá para mudar; se já existir, vira "<nome> (2)") e abre. Arquivos do Google Docs/Planilhas/Apresentações dentro da pasta são pulados com um aviso.
+
+**Por que o app só vê alguns arquivos:** ele usa a permissão mais restrita do Drive (`drive.file`): enxerga apenas o que ele mesmo criou e o que você escolher no Picker. Isso dispensa a auditoria de segurança do Google e qualquer conta pode conectar. Uma pasta enviada à mão pelo site do Drive pode aparecer vazia para o app mesmo escolhida no Picker: nesse caso envie o projeto como `.zip` e escolha o `.zip`.
+
+#### Criar o cliente OAuth no Google Cloud (uma vez)
+
+1. Em [console.cloud.google.com](https://console.cloud.google.com/), crie um projeto (ex.: "chris-editor").
+2. **APIs e serviços → Biblioteca**: ative a **Google Drive API** e a **Google Picker API**.
+3. **Tela de permissão OAuth** (Google Auth Platform → Branding/Público): tipo **Externo**, nome do app, e-mail de suporte; em **Acesso a dados**, adicione os escopos `.../auth/drive.file`, `openid` e `.../auth/userinfo.email` (todos não sensíveis). Em **Público**, clique em **Publicar app** (status **Em produção**). Sem publicar, o app fica em modo "Teste": só os usuários de teste cadastrados (até 100) conseguem entrar e o login expira a cada 7 dias (o app avisa e pede para conectar de novo).
+4. **Credenciais → Criar credenciais → ID do cliente OAuth → App para computador**: guarde o **ID do cliente** e o **segredo do cliente**. (Para apps de computador o Google não considera o segredo confidencial, mas não o coloque no código.)
+5. **Credenciais → Criar credenciais → Chave de API**: restrinja a chave à **Google Picker API** (sem restrição de site: o Picker roda numa página local `http://127.0.0.1`).
+6. O **número do projeto** está em **Configurações do projeto** (ou no painel inicial): só dígitos.
+
+Onde colocar:
+
+- **No app**: ⚙ Configurações → Google Drive → **ID do cliente OAuth**, **Segredo do cliente**, **Chave do Google Picker** e **Número do projeto** → Salvar.
+- **Nos instaladores** (para todo mundo já receber configurado): no GitHub, **Settings → Secrets and variables → Actions**, crie os segredos `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_PICKER_API_KEY` e `GOOGLE_CLOUD_PROJECT_NUMBER`. O build grava `dist/google-oauth.json` com eles (`scripts/google-oauth-config.mjs`); sem os segredos o build funciona igual e o usuário preenche nas Configurações. As mesmas variáveis de ambiente também valem ao rodar o servidor (`npm run dev -- serve`). O que for preenchido nas Configurações tem prioridade.
+
 ### Configurações (⚙)
 
 O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferências que valem para todos os projetos:
 
 - **Claude Code**: entrar com a conta Claude (ou sair), ou usar uma chave da API (salvar, testar e remover; ela nunca volta para a tela: aparece só o final, `…wxyz`).
 - **Transcrição (ElevenLabs)**: a lista de chaves, em ordem (adicionar, remover, reordenar, testar).
+- **Google Drive**: o cliente OAuth, a chave do Google Picker, conectar e desconectar (veja [Google Drive](#google-drive)).
 - **Memórias do Claude**: a permanente e a do projeto, para ler, editar ou limpar.
 - **Modelo padrão** e **esforço padrão** do chat.
 - **Pasta de recursos** (transições, logos, vinhetas, músicas).

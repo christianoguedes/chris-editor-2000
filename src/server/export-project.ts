@@ -9,6 +9,8 @@
  *
  *   POST /api/export/plan {options}                → ExportPlanSummary (writes nothing)
  *   POST /api/export      {dest, folderName?, options} → job "export" (result: ExportResult)
+ *   With options.drive = {folderId}: exported to a temporary folder, then
+ *   uploaded to Google Drive (google-drive.ts); the result gets `drive`.
  */
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
@@ -41,6 +43,7 @@ import { assetPath, loadProject, projectFileName, saveProject, type LoadedProjec
 import type { MediaInfo, ProbeCache } from "../core/probe.js";
 import { CACHE_DIR, proxyPath } from "../core/proxy.js";
 import { toSrt } from "../core/srt.js";
+import { assertDriveReady, driveStagingDir, exportToDrive, sendDriveError, type DriveService } from "./google-drive.js";
 import type { JobQueue } from "./jobs.js";
 import { PROJECT_MEMORY_FILE } from "./memory.js";
 import type { JobSummary } from "./types.js";
@@ -492,7 +495,7 @@ export async function runExport(
 /** Registers the export routes on the server. */
 export function registerExportRoutes(
   app: Express,
-  ctx: { project: () => LoadedProject; probes: ProbeCache; jobs: JobQueue },
+  ctx: { project: () => LoadedProject; probes: ProbeCache; jobs: JobQueue; drive?: DriveService },
 ): void {
   const wrap =
     (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
@@ -506,6 +509,32 @@ export function registerExportRoutes(
   app.post(
     "/api/export",
     wrap(async (req, res) => {
+      const toDrive = req.body?.options?.drive;
+      if (toDrive && ctx.drive) {
+        let folder: string;
+        try {
+          folder = assertDriveReady(ctx.drive, toDrive.folderId);
+        } catch (e) {
+          sendDriveError(res, e);
+          return;
+        }
+        const drive = ctx.drive;
+        const lp = ctx.project();
+        const staging = driveStagingDir();
+        const body: ExportRequest = { dest: staging, folderName: req.body?.folderName ? String(req.body.folderName) : undefined, options: req.body?.options };
+        const job: JobSummary = ctx.jobs.add("export", lp.project.name ?? path.basename(lp.dir), async ({ progress, signal }) => {
+          try {
+            const r = await runExport(lp, ctx.probes, body, { progress: (f, s) => progress(f * 0.5, `Preparando${s && s !== "pronto" ? `: ${s}` : ""}`), signal });
+            const uploaded = await exportToDrive(drive.drive, r, folder, staging, { progress: (f, s) => progress(0.5 + f * 0.5, s), signal });
+            progress(1, "pronto");
+            return { ...r, drive: uploaded };
+          } finally {
+            await rm(staging, { recursive: true, force: true }).catch(() => {});
+          }
+        });
+        res.status(202).json(job);
+        return;
+      }
       const dest = String(req.body?.dest ?? "");
       if (!dest || !path.isAbsolute(dest)) {
         res.status(400).json({ error: "escolha uma pasta de destino (caminho completo)" });

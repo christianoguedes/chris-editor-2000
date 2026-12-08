@@ -8,7 +8,7 @@
  *   Double click / "Abrir com": the file comes in argv (Windows) or "open-file" (macOS).
  * - The API key saved in the settings is encrypted with the operating system
  *   (safeStorage: DPAPI on Windows).
- * - Menu: Arquivo (novo, abrir, recentes, pasta do projeto), Exibir, Ajuda.
+ * - Menu: Arquivo (novo, abrir, importar do Google Drive, recentes, pasta do projeto), Exibir, Ajuda.
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -18,6 +18,8 @@ import { fileURLToPath } from "node:url";
 import { HOMEBREW_BIN } from "../core/ffmpeg.js";
 import { findProjectFile, isProjectFile, newProject, projectFileName, saveProject } from "../core/project-io.js";
 import { startServer, type RunningServer } from "../server/server.js";
+import { startDriveServer } from "../server/google-drive.js";
+import { netFetch } from "../server/net.js";
 import { defaultSettingsDir, fileSecretStore, UserSettings, type SecretStore } from "../server/settings.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -59,6 +61,9 @@ let state: DesktopState = { recent: [] };
 let win: BrowserWindow | null = null;
 let server: RunningServer | null = null;
 let currentProject: string | null = null;
+/** Drive-only server for "Abrir do Google Drive" before any project is open. */
+let driveServer: { url: string; close: () => Promise<void> } | null = null;
+const ownUrl = (url: string) => (!!server && url.startsWith(server.url)) || (!!driveServer && url.startsWith(driveServer.url));
 let settings: UserSettings;
 
 async function loadState(): Promise<void> {
@@ -86,7 +91,8 @@ async function saveState(): Promise<void> {
 /**
  * A secret next to the settings (`<name>.enc`), encrypted by the OS when it can
  * (Windows: DPAPI); otherwise a plain file `<name>` readable only by the user.
- * Used for the Claude API key ("anthropic-key") and the ElevenLabs key list ("elevenlabs-keys").
+ * Used for the Claude API key ("anthropic-key"), the ElevenLabs key list ("elevenlabs-keys")
+ * and the Google Drive secrets ("google-drive": client secret, Picker key, refresh token).
  */
 function osSecretStore(name: string): SecretStore {
   const file = path.join(defaultSettingsDir(), `${name}.enc`);
@@ -146,7 +152,7 @@ function createWindow(): BrowserWindow {
   // Links: pages of the editor's own server open in a window (rendered videos),
   // everything else in the browser.
   w.webContents.setWindowOpenHandler(({ url }) => {
-    if (server && url.startsWith(server.url)) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true } };
+    if (ownUrl(url)) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true } };
     void shell.openExternal(url);
     return { action: "deny" };
   });
@@ -163,7 +169,7 @@ function createWindow(): BrowserWindow {
     if (r === 1) e.preventDefault();
   });
   w.webContents.on("will-navigate", (e, url) => {
-    if (url.startsWith("file:") || (server && url.startsWith(server.url))) return;
+    if (url.startsWith("file:") || ownUrl(url)) return;
     e.preventDefault();
     void shell.openExternal(url);
   });
@@ -210,6 +216,18 @@ async function openProject(file: string): Promise<void> {
   app.addRecentDocument(file);
   buildMenu();
   await win?.loadURL(server.url).catch(ignoreAbort);
+}
+
+/** "Importar projeto do Google Drive": in the editor, its own dialog; on the start screen, drive.html. */
+async function driveImport(): Promise<void> {
+  if (currentProject && server) return send("drive-import");
+  try {
+    driveServer ??= await startDriveServer({ settings, fetch: netFetch, openExternal: (url) => void shell.openExternal(url) });
+  } catch (e) {
+    dialog.showErrorBox("Google Drive", (e as Error).message);
+    return;
+  }
+  await win?.loadURL(`${driveServer.url}/drive.html`).catch(ignoreAbort);
 }
 
 async function chooseProject(): Promise<void> {
@@ -273,6 +291,7 @@ function buildMenu(): void {
       submenu: [
         { label: "Novo projeto…", accelerator: "CmdOrCtrl+N", click: () => void createProject() },
         { label: "Abrir projeto…", accelerator: "CmdOrCtrl+O", click: () => void chooseProject() },
+        { label: "Importar projeto do Google Drive…", click: () => void driveImport() },
         {
           label: "Recentes",
           submenu: state.recent.length
@@ -360,6 +379,8 @@ function registerIpc(): void {
   ipcMain.handle("recent", () => state.recent);
   ipcMain.handle("show-in-folder", (_e, file: string) => shell.showItemInFolder(file));
   ipcMain.handle("version", () => app.getVersion());
+  ipcMain.handle("drive-import", () => driveImport());
+  ipcMain.handle("show-start", () => showStart());
 }
 
 // ------------------------------------------------------------------ start
@@ -390,7 +411,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     await loadState();
-    settings = await new UserSettings(undefined, osSecretStore("anthropic-key"), osSecretStore("elevenlabs-keys")).load();
+    settings = await new UserSettings(undefined, osSecretStore("anthropic-key"), osSecretStore("elevenlabs-keys"), osSecretStore("google-drive")).load();
     registerIpc();
     win = createWindow();
     win.on("closed", () => (win = null));
@@ -404,6 +425,7 @@ if (!app.requestSingleInstanceLock()) {
   // Closing the window quits, on macOS too: the project's server lives with it.
   app.on("window-all-closed", () => {
     void server?.close();
+    void driveServer?.close();
     app.quit();
   });
 }
