@@ -1,60 +1,108 @@
 /**
- * Outline icons of the editor's toolbar buttons: 24×24 grid, 1.6 stroke in
- * currentColor, no fill, so a button's color (muted, hover, accent) drives them.
- * Buttons ask for one with `data-icon="name"`; `applyIcons()` puts the SVG in.
+ * The editor's icon set: outline glyphs on a 24×24 grid, 1.5 stroke in
+ * currentColor, round caps and joins, no fill, so the button's color (muted,
+ * hover, selected) drives them. Elements ask for one with `data-icon="name"`;
+ * `applyIcons()` puts the SVG in. `spark` is the only filled one: the Claude mark.
  */
 
-/** Gear: 8 teeth around a ring, a hole in the middle. */
+/** Gear: 8 rounded teeth around a ring, a hole in the middle. */
 function gear(): string {
-  const pts: string[] = [];
   const teeth = 8;
+  const step = (Math.PI * 2) / teeth;
+  const pt = (r: number, a: number) => `${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`;
+  let d = "";
   for (let i = 0; i < teeth; i++) {
-    const a = (i / teeth) * Math.PI * 2;
-    const step = (Math.PI * 2) / teeth;
-    // Each tooth: inner rim → outer edge → outer edge → inner rim.
-    for (const [r, da] of [
-      [7.2, -0.5 * step + 0.06],
-      [9.6, -0.22 * step],
-      [9.6, 0.22 * step],
-      [7.2, 0.5 * step - 0.06],
-    ] as const) {
-      pts.push(`${(12 + r * Math.cos(a + da)).toFixed(2)} ${(12 + r * Math.sin(a + da)).toFixed(2)}`);
-    }
+    const a = i * step - Math.PI / 2;
+    d += `${i ? "L" : "M"}${pt(6.9, a - step * 0.5 + 0.08)} L${pt(9.2, a - step * 0.2)} L${pt(9.2, a + step * 0.2)} L${pt(6.9, a + step * 0.5 - 0.08)} `;
   }
-  return `<path d="M${pts.join(" L")} Z"/><circle cx="12" cy="12" r="3"/>`;
+  return `<path d="${d}Z"/><circle cx="12" cy="12" r="2.8"/>`;
+}
+
+/** Claude's spark: 8 tapered rays around a small core, filled. */
+function spark(): string {
+  const rays = 8;
+  let d = "";
+  for (let i = 0; i < rays; i++) {
+    const a = (i / rays) * Math.PI * 2 - Math.PI / 2 + (i % 2 ? 0.1 : 0);
+    const len = i % 2 ? 7.6 : 9.6;
+    const w = 0.34;
+    const p = (r: number, da: number) => `${(12 + r * Math.cos(a + da)).toFixed(2)} ${(12 + r * Math.sin(a + da)).toFixed(2)}`;
+    d += `M${p(1.6, -w * 1.6)} L${p(len, -0.04)} L${p(len, 0.04)} L${p(1.6, w * 1.6)} Z `;
+  }
+  return `<path d="${d}" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="2.3" fill="currentColor" stroke="none"/>`;
 }
 
 const PATHS: Record<string, string> = {
-  undo: `<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>`,
-  redo: `<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`,
-  // Portrait and landscape frames.
-  portrait: `<rect x="7.5" y="3" width="9" height="18" rx="1.8"/>`,
-  landscape: `<rect x="3" y="7.5" width="18" height="9" rx="1.8"/>`,
-  // "HQ" in a frame: full-quality frame when paused.
-  hq: `<rect x="2.5" y="5.5" width="19" height="13" rx="2.2"/><path d="M6.5 9.2v5.6M6.5 12h3.6M10.1 9.2v5.6"/><path d="M15.4 9.2a2.6 2.8 0 1 0 0 5.6a2.6 2.8 0 1 0 0-5.6Z"/><path d="m16.4 13.6 1.6 1.6"/>`,
+  // ----- top bar
+  undo: `<path d="M9 14.5 4.5 10 9 5.5"/><path d="M4.5 10H14a5 5 0 0 1 0 10h-3"/>`,
+  redo: `<path d="m15 14.5 4.5-4.5L15 5.5"/><path d="M19.5 10H10a5 5 0 0 0 0 10h3"/>`,
+  portrait: `<rect x="7.25" y="3.5" width="9.5" height="17" rx="2"/><path d="M10.75 17.5h2.5"/>`,
+  landscape: `<rect x="3.5" y="7.25" width="17" height="9.5" rx="2"/><path d="M17.5 10.75v2.5"/>`,
+  hq: `<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M7 9.5v5M7 12h3M10 9.5v5"/><circle cx="15.2" cy="12" r="2.4"/><path d="m16.6 13.4 1.4 1.4"/>`,
   settings: gear(),
-  // Speech bubble with a spark: the chat with Claude.
-  chat: `<path d="M20.5 11.5a8 8 0 0 1-11.7 7.1L3.5 20l1.4-5A8 8 0 1 1 20.5 11.5Z"/><path d="M12.5 7.8l.85 2.35 2.35.85-2.35.85-.85 2.35-.85-2.35-2.35-.85 2.35-.85Z"/>`,
-  // Cloud with an arrow down: open from Google Drive.
-  cloudDown: `<path d="M7 18.5a4.5 4.5 0 0 1-.7-8.95 6 6 0 0 1 11.6 1.45 3.75 3.75 0 0 1-.4 7.5"/><path d="M12 12v8.5"/><path d="m9 17.5 3 3 3-3"/>`,
-  // Box with the lid open and an arrow out: export the project with its media.
-  package: `<path d="M3.5 9.5 12 5l8.5 4.5v8.5L12 22.5 3.5 18Z"/><path d="m3.5 9.5 8.5 4.5 8.5-4.5"/><path d="M12 14v8.5"/><path d="M12 1.5v4"/><path d="m10 3.3 2-2 2 2"/>`,
+  spark: spark(),
+  cloudDown: `<path d="M7.5 18a4.5 4.5 0 0 1-.9-8.9A5.6 5.6 0 0 1 17.4 9.5 4.25 4.25 0 0 1 17 18"/><path d="M12 11.5v8"/><path d="m9.25 16.75 2.75 2.75 2.75-2.75"/>`,
+  // Folder with an arrow up and out: export the project.
+  exportProject: `<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.6l2 2.2h7.4a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/><path d="M12 16.2v-5.4"/><path d="m9.6 13.1 2.4-2.4 2.4 2.4"/>`,
   // Dashed frame with a bolt: quick draft render.
-  draft: `<rect x="2.5" y="4.5" width="19" height="15" rx="2.2" stroke-dasharray="2.6 2.2"/><path d="M13 7.5 9 13h3.2l-1 3.5 4-5.5H12Z"/>`,
-  // Film frame (sprocket holes) with play: final render.
-  render: `<rect x="2.5" y="4.5" width="19" height="15" rx="2.2"/><path d="M2.5 8h19M2.5 16h19M6.5 4.5V8M10.5 4.5V8M14.5 4.5V8M18.5 4.5V8M6.5 16v3.5M10.5 16v3.5M14.5 16v3.5M18.5 16v3.5"/><path d="m10.5 10 3.6 2-3.6 2Z"/>`,
-  toStart: `<path d="M6 5.5v13"/><path d="M18 6 9.5 12l8.5 6Z"/>`,
-  toEnd: `<path d="M18 5.5v13"/><path d="M6 6l8.5 6L6 18Z"/>`,
-  prevFrame: `<path d="m14.5 6-6 6 6 6"/>`,
-  nextFrame: `<path d="m9.5 6 6 6-6 6"/>`,
-  play: `<path d="M7.5 4.8v14.4L19 12Z"/>`,
-  pause: `<path d="M8 5v14M16 5v14"/>`,
-  keyboard: `<rect x="2.5" y="6" width="19" height="12" rx="2.2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14.2h8"/>`,
+  draft: `<rect x="3" y="5" width="18" height="14" rx="2.5" stroke-dasharray="2.4 2.1"/><path d="M12.9 8.2 9.6 12.6h2.8l-.9 3.2 3.3-4.4H12Z"/>`,
+  // Solid frame with play: final render.
+  render: `<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.2 9.3v5.4l4.6-2.7Z"/>`,
+  // ----- transport
+  toStart: `<path d="M6.5 6v12"/><path d="M17.5 6.5 10 12l7.5 5.5Z"/>`,
+  toEnd: `<path d="M17.5 6v12"/><path d="M6.5 6.5 14 12l-7.5 5.5Z"/>`,
+  prevFrame: `<path d="m14.5 6.5-5.5 5.5 5.5 5.5"/>`,
+  nextFrame: `<path d="m9.5 6.5 5.5 5.5-5.5 5.5"/>`,
+  play: `<path d="M8 5.6v12.8a.6.6 0 0 0 .9.5l10-6.4a.6.6 0 0 0 0-1L8.9 5.1a.6.6 0 0 0-.9.5Z"/>`,
+  pause: `<rect x="7" y="5.5" width="3" height="13" rx=".8"/><rect x="14" y="5.5" width="3" height="13" rx=".8"/>`,
+  stop: `<rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/>`,
+  keyboard: `<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M9.8 10h.01M13.2 10h.01M16.5 10h.01M8 14h8"/>`,
+  // ----- timeline toolbar
+  split: `<path d="M12 3.5v17"/><path d="m8.5 9-3 3 3 3M15.5 9l3 3-3 3"/>`,
+  select: `<path d="M6 4.5 18 11l-5.2 1.6L10.2 18Z"/>`,
+  razor: `<circle cx="6.5" cy="7" r="2.5"/><circle cx="6.5" cy="17" r="2.5"/><path d="M8.6 8.4 19 16M8.6 15.6 19 8"/>`,
+  duplicate: `<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>`,
+  dissolve: `<rect x="3.5" y="6.5" width="11" height="11" rx="2"/><rect x="9.5" y="6.5" width="11" height="11" rx="2" stroke-dasharray="1.8 1.8"/>`,
+  trash: `<path d="M4.5 7h15"/><path d="M9.5 7V5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7"/><path d="M6.5 7l.8 11.2a2 2 0 0 0 2 1.8h5.4a2 2 0 0 0 2-1.8L17.5 7"/>`,
+  magnet: `<path d="M6 4.5v7a6 6 0 0 0 12 0v-7"/><path d="M6 8.5h3.5M14.5 8.5H18"/><path d="M9.5 4.5v7a2.5 2.5 0 0 0 5 0v-7"/>`,
+  addTrack: `<rect x="3.5" y="5.5" width="17" height="5" rx="1.5"/><path d="M3.5 15.5h8M3.5 18.5h5"/><path d="M17 13.5v6M14 16.5h6"/>`,
+  caption: `<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M10.5 10.3a2.2 2.2 0 1 0 0 3.4M17 10.3a2.2 2.2 0 1 0 0 3.4"/>`,
+  zoomIn: `<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5M10.5 8v5M8 10.5h5"/>`,
+  zoomOut: `<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5M8 10.5h5"/>`,
+  fit: `<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>`,
+  // ----- track header
+  eye: `<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>`,
+  eyeOff: `<path d="M9.9 5.8A9.6 9.6 0 0 1 12 5.5C18 5.5 21.5 12 21.5 12a16 16 0 0 1-2.6 3.4M6.4 7.3C3.9 9 2.5 12 2.5 12S6 18.5 12 18.5a9.3 9.3 0 0 0 4.4-1.1"/><path d="M4 4l16 16"/>`,
+  volume: `<path d="M4.5 9.5v5h3.2l4.8 4V5.5l-4.8 4Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a7.7 7.7 0 0 1 0 11"/>`,
+  mute: `<path d="M4.5 9.5v5h3.2l4.8 4V5.5l-4.8 4Z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>`,
+  lock: `<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>`,
+  unlock: `<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 6.8-1.2"/>`,
+  up: `<path d="m6.5 14.5 5.5-5.5 5.5 5.5"/>`,
+  down: `<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>`,
+  close: `<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`,
+  // ----- media kinds and files
+  video: `<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/>`,
+  image: `<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.7"/><path d="m4 17.5 5-4.5 3.5 3 3-2.5 4.5 4"/>`,
+  audio: `<path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>`,
+  transcript: `<path d="M6.5 3.5h7.5l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z"/><path d="M13.5 3.5V8h5M8.5 12h7M8.5 15.5h5"/>`,
+  folder: `<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.6l2 2.2h7.4a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>`,
+  folderUp: `<path d="M12 19V8M7.5 12.5 12 8l4.5 4.5"/><path d="M5 4.5h14"/>`,
+  archive: `<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M12 3.5v2M12 7.5v2M12 11.5v2"/><rect x="10.3" y="14" width="3.4" height="3.5" rx=".8"/>`,
+  // ----- states and keyframes
+  check: `<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
+  warning: `<path d="M10.3 4.6 2.9 17.5a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4M12 17h.01"/>`,
+  stopwatch: `<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5V10M10 3h4M18.2 6.8l1.3-1.3"/>`,
+  keyframe: `<path d="M12 4.5 19.5 12 12 19.5 4.5 12Z"/>`,
+  keyPrev: `<path d="m11 7.5-4.5 4.5 4.5 4.5"/><path d="M15.5 9 18.5 12 15.5 15 12.5 12Z"/>`,
+  keyNext: `<path d="m13 7.5 4.5 4.5-4.5 4.5"/><path d="M8.5 9 11.5 12 8.5 15 5.5 12Z"/>`,
+  plus: `<path d="M12 5.5v13M5.5 12h13"/>`,
 };
 
-export function icon(name: string): string {
+export const ICON_NAMES = Object.keys(PATHS);
+
+export function icon(name: string, size = 18): string {
   const body = PATHS[name] ?? "";
-  return `<svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  return `<svg class="ico" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
 /** Fills every `[data-icon]` element under `root` with its SVG. */

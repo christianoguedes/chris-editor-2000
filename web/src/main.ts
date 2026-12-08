@@ -351,11 +351,28 @@ function setMark(which: "in" | "out"): void {
   timeline.render();
 }
 
+// A click outside the text fields gives the keyboard back to the editing shortcuts:
+// the timeline and the preview don't take the focus, so the last field used would keep
+// it (and Space would type there instead of playing).
+const EDITABLE = "input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), textarea, select, [contenteditable]";
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    const t = e.target as Element | null;
+    if (!t || t.closest(EDITABLE) || t.closest("dialog")) return;
+    const a = document.activeElement as HTMLElement | null;
+    if (a && a !== document.body && (a.matches(EDITABLE) || a.matches("button, input"))) a.blur();
+  },
+  true,
+);
+
 window.addEventListener("keydown", (e) => {
   // Transcription screen: X / Delete cut the selected words, Space plays its preview, Esc clears the selection.
   if (transcription.handleKey(e)) return;
   const el = e.target as HTMLElement;
-  if (el.closest("input, textarea, select, [contenteditable], dialog")) return;
+  if (el.closest(`${EDITABLE}, dialog`)) return;
+  // A focused button or checkbox would also take Space / Enter as a click.
+  if ((e.key === " " || e.key === "Enter") && el.closest("button, input, label")) e.preventDefault();
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   const code = e.code;
