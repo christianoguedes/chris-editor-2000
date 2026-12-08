@@ -6,7 +6,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
 - **Uma fonte da verdade:** o `project.json`. A UI, o render e os agentes leem e escrevem o mesmo arquivo.
 
-> **Status: app para Windows.** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e um instalador `.exe` gerado a cada commit na `main`. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+> **Status: app para Windows.** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e um instalador `.exe` publicado em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
 ![Editor com keyframes, cross dissolve e o chat com o Claude](docs/fase4.png)
 
@@ -57,7 +57,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 4. Na tela inicial: **Novo projeto** (escolha uma pasta e o formato 9:16 ou 16:9) ou **Abrir projeto…** (um `project.json`). Os projetos recentes ficam listados.
 5. Para usar o chat, abra **⚙ Configurações → Claude Code → Entrar com a conta Claude** (assinatura Pro/Max) e termine o login no navegador. Quem preferir pode usar uma chave da API.
 
-Cada commit na `main` roda os testes e, se passarem, publica uma nova versão em Releases (`v0.1.N`). Para atualizar, baixe e execute o instalador novo: os projetos e as configurações continuam.
+Cada versão nova (veja [Versões](#versões)) aparece em Releases com a lista do que mudou. Para atualizar, baixe e execute o instalador novo: os projetos e as configurações continuam.
 
 ## Instalação para desenvolvimento (Windows)
 
@@ -226,7 +226,19 @@ npm run ffmpeg:win   # baixa o ffmpeg para vendor\ffmpeg (usado pelo instalador)
 npm run dist:win     # gera release\chris-editor-2000-<versão>-setup.exe
 ```
 
-O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions a cada commit na `main`.
+O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions para cada versão.
+
+### Versões
+
+- Cada commit na `main` (e cada pull request) só roda os testes.
+- O instalador e a Release são gerados quando uma **tag de versão** `vX.Y.Z` é enviada ([versionamento semântico](https://semver.org/lang/pt-BR/): X muda o que é incompatível, Y traz novidades, Z só corrige):
+
+  ```bash
+  npm version 0.3.0 -m "Versão %s"   # atualiza o package.json, faz o commit e cria a tag v0.3.0
+  git push origin main --follow-tags
+  ```
+
+- O CI confere se a tag bate com a versão do `package.json`, roda os testes, gera o `.exe` e publica a Release com os títulos dos commits desde a versão anterior.
 
 ## Documentação
 
