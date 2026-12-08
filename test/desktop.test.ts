@@ -39,7 +39,8 @@ describe.skipIf(!canRun)("desktop app", () => {
     expect(await w.textContent("#recent")).toContain("Nenhum projeto");
     await app.close();
 
-    // A project.json given on the command line (double click, "Abrir com").
+    // A .chris file given on the command line (double click, "Abrir com").
+    expect(path.basename(file)).toBe("Exemplo.chris");
     app = await launch(file);
     w = await app.firstWindow();
     await w.waitForFunction(() => window.chrisEditor?.state().clips > 0, null, { timeout: 30000 });
@@ -58,6 +59,7 @@ describe.skipIf(!canRun)("desktop app", () => {
     w = await app.firstWindow();
     await w.waitForSelector("#recent li button");
     expect(await w.textContent("#recent")).toContain(file);
+    expect(await w.textContent("#recent li .name")).toBe("Exemplo");
     await w.click("#recent li button");
     await w.waitForFunction(() => window.chrisEditor?.state().clips > 0, null, { timeout: 30000 });
   });

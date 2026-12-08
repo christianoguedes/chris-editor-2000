@@ -4,12 +4,12 @@
  * Run `chris-editor help` for the list of commands.
  */
 import { readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { spawn } from "node:child_process";
 import { ProbeCache, probe } from "../core/probe.js";
-import { assetIdFor, loadProject, portablePath, probeAssets, saveProject, newProject } from "../core/project-io.js";
+import { assetIdFor, loadProject, portablePath, probeAssets, projectFileName, saveProject, newProject } from "../core/project-io.js";
 import { ensureProxy } from "../core/proxy.js";
 import { parseSrt } from "../core/srt.js";
 import { ProjectValidationError, projectJsonSchema, type ProjectInput } from "../schema/project.js";
@@ -20,32 +20,36 @@ const HELP = `chris-editor — motor de edição (fase 2: preview no navegador)
 
 Uso: chris-editor <comando> [opções]
 
-  init <project.json> [--aspect 9:16|16:9] [--fps 30] [--name "..."]
+  init <projeto.chris | pasta> [--aspect 9:16|16:9] [--fps 30] [--name "..."]
         Cria um projeto vazio com 3 trilhas (v1 base, v2 meio, v3 topo).
-  import <project.json> <arquivos...>
+        Com uma pasta (ou um nome sem extensão), cria "<nome>.chris" nela.
+  import <projeto.chris> <arquivos...>
         Adiciona arquivos como assets (id gerado pelo nome do arquivo).
-  srt <project.json> <legenda.srt>
+  srt <projeto.chris> <legenda.srt>
         Importa as legendas de um .srt para o projeto (substitui as atuais).
-  validate <project.json>
+  validate <projeto.chris>
         Valida o projeto e mostra duração, clipes e avisos.
   probe <arquivo>
         Mostra as informações de mídia de um arquivo (JSON).
-  proxy <project.json>
+  proxy <projeto.chris>
         Gera os proxies de preview (480p) de todos os vídeos do projeto.
-  render <project.json> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]
+  render <projeto.chris> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]
         Renderiza. --draft usa os proxies em ~480p (rápido, para conferência).
         --from/--to renderizam só um trecho (em segundos).
-  snapshot <project.json> <segundos> [-o quadro.png] [--draft]
+  snapshot <projeto.chris> <segundos> [-o quadro.png] [--draft]
         Salva um quadro do vídeo final naquele instante (para conferir a edição).
-  plan <project.json> [--draft]
+  plan <projeto.chris> [--draft]
         Mostra o comando ffmpeg e o grafo de filtros sem renderizar.
-  serve <project.json> [--port 4800] [--host 127.0.0.1] [--open] [--recursos pasta]
+  serve <projeto.chris> [--port 4800] [--host 127.0.0.1] [--open] [--recursos pasta]
         Abre o editor: servidor local + interface no navegador (http://127.0.0.1:4800).
         --open abre o navegador automaticamente.
         --recursos escolhe a pasta de recursos (transições, logos, vinhetas, músicas);
         padrão: Documentos/chris-editor/Recursos.
   schema [--out arquivo.json]
-        Imprime o JSON Schema do project.json.
+        Imprime o JSON Schema do arquivo do projeto (.chris).
+
+O arquivo do projeto é um JSON com a extensão .chris. Nos comandos, dá para passar
+também a pasta do projeto ou um project.json antigo (continua abrindo, com o mesmo nome).
 
 Variáveis: CHRIS_FFMPEG / CHRIS_FFPROBE = caminho do ffmpeg/ffprobe.
            CHRIS_EDITOR_RECURSOS = pasta de recursos. HTTPS_PROXY = proxy para os catálogos de música.
@@ -109,17 +113,21 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "init": {
-      const file = need(0, "o caminho do project.json");
+      let file = path.resolve(need(0, "o caminho do projeto (ex.: \"Meu vídeo.chris\")"));
+      // A folder (existing, or a name without extension) gets "<folder name>.chris".
+      if ((existsSync(file) && statSync(file).isDirectory()) || !path.extname(file)) file = path.join(file, projectFileName(o.name ?? path.basename(file)));
       if (existsSync(file)) fail(`${file} já existe`);
       const aspect = (o.aspect ?? "9:16") as "9:16" | "16:9";
       if (aspect !== "9:16" && aspect !== "16:9") fail("--aspect deve ser 9:16 ou 16:9");
-      await saveProject(file, newProject(o.name ?? path.basename(path.dirname(path.resolve(file))), aspect, o.fps ? Number(o.fps) : 30));
+      // Named after the .chris file ("Meu vídeo.chris" → "Meu vídeo"), or the folder of a project.json.
+      const name = o.name ?? (path.extname(file).toLowerCase() === ".chris" ? path.basename(file, path.extname(file)) : path.basename(path.dirname(file)));
+      await saveProject(file, newProject(name, aspect, o.fps ? Number(o.fps) : 30));
       console.log(`criado ${file}`);
       return;
     }
 
     case "import": {
-      const file = need(0, "o project.json");
+      const file = need(0, "o arquivo do projeto (.chris)");
       const files = pos.slice(1);
       if (!files.length) fail("informe ao menos um arquivo");
       const lp = await loadProject(file);
@@ -133,18 +141,18 @@ async function main(argv: string[]): Promise<void> {
           `+ ${id}  (${info.kind}${info.kind !== "audio" ? ` ${info.width}x${info.height}` : ""}${info.duration ? ` ${info.duration.toFixed(2)}s` : ""})`,
         );
       }
-      await saveProject(file, lp.project);
+      await saveProject(lp.file, lp.project);
       return;
     }
 
     case "srt": {
-      const file = need(0, "o project.json");
+      const file = need(0, "o arquivo do projeto (.chris)");
       const srt = need(1, "o arquivo .srt");
       const lp = await loadProject(file);
       const items = parseSrt(await readFile(srt, "utf8"));
       lp.project.subtitles.items = items;
       lp.project.subtitles.source = portablePath(lp.dir, srt);
-      await saveProject(file, lp.project);
+      await saveProject(lp.file, lp.project);
       console.log(`${items.length} legendas importadas`);
       return;
     }
@@ -155,7 +163,7 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "validate": {
-      const lp = await loadProject(need(0, "o project.json"));
+      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
       const media = await probeAssets(lp);
       const tl = resolveTimeline(lp.project, media);
       if (o.json) {
@@ -169,7 +177,7 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "proxy": {
-      const lp = await loadProject(need(0, "o project.json"));
+      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
       const media = await probeAssets(lp);
       for (const [id, info] of media) {
         if (info.kind !== "video") continue;
@@ -181,7 +189,7 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "plan": {
-      const lp = await loadProject(need(0, "o project.json"));
+      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
       const { plan, workDir } = await prepareRender(lp, { draft: o.draft });
       console.log(`# executar a partir de: ${workDir}\n# (graph.txt e subs.ass são gravados lá pelo render)\n`);
       console.log(commandLine(plan));
@@ -192,7 +200,7 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "render": {
-      const lp = await loadProject(need(0, "o project.json"));
+      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
       const t0 = Date.now();
       const r = await render(lp, {
         output: o.output,
@@ -209,7 +217,7 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "snapshot": {
-      const lp = await loadProject(need(0, "o project.json"));
+      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
       const t = Number(need(1, "o instante em segundos"));
       if (!Number.isFinite(t) || t < 0) fail("instante inválido");
       const r = await render(lp, { output: o.output, draft: o.draft, still: true, range: { start: t, end: t + 1 }, probeCache: new ProbeCache() });
@@ -220,7 +228,7 @@ async function main(argv: string[]): Promise<void> {
 
     case "serve": {
       const { startServer } = await import("../server/server.js");
-      const file = need(0, "o project.json");
+      const file = need(0, "o arquivo do projeto (.chris)");
       const srv = await startServer({ projectFile: file, port: Number(o.port ?? 4800), host: o.host ?? "127.0.0.1", recursosDir: o.recursos });
       if (o.open) openBrowser(srv.url);
       return;

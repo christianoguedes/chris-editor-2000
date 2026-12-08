@@ -2,7 +2,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│                    project.json  (fonte única)               │
+│             <nome>.chris  (JSON, fonte única)                │
 │   assets · tracks · clips · chroma · transform · legendas    │
 └───────▲───────────────────────▲───────────────────────▲──────┘
         │ escreve               │ lê/edita              │ lê
@@ -18,7 +18,7 @@
                        └────────────────────────────────────────┘
 ```
 
-**Princípio central:** tudo passa pelo `project.json`. Não existe estado escondido na interface. Isso é o que permite a um agente "abrir o app com a edição já montada".
+**Princípio central:** tudo passa pelo arquivo do projeto, `<nome>.chris` (JSON; projetos antigos: `project.json`, que continua abrindo com o mesmo nome). Não existe estado escondido na interface. Isso é o que permite a um agente "abrir o app com a edição já montada".
 
 ## Organização do código
 
@@ -37,7 +37,7 @@ src/
   core/proxy.ts       proxies em cache (720p padrão, fps constante, HDR→SDR)
   core/color.ts       filtros de tone mapping HDR→SDR (zscale + tonemap hable)
   core/waveform.ts    picos de áudio (50/s) para a forma de onda da timeline, em cache
-  core/project-io.ts  ler e gravar project.json (gravação atômica), caminhos
+  core/project-io.ts  ler e gravar o arquivo do projeto (.chris ou project.json antigo; gravação atômica), achar o projeto numa pasta, caminhos
   render/plan.ts      project → comando ffmpeg + grafo de filtros
   render/ass.ts       legendas estáticas (ASS/libass)
   render/render.ts    executa o render (final ou rascunho)
@@ -58,7 +58,7 @@ src/
   server/transcript-analysis.ts  leitura da transcrição pelo Claude (cortes sugeridos + texto "bonito")
   server/transcribe.ts  job de transcrição, cache em .chris-cache/transcricoes, rotas /api/transcripts
   core/export-plan.ts exportar projeto: trechos usados, margem, junção, reescrita dos clipes  [funciona no navegador]
-  server/export-project.ts exportar projeto: plano, cópia/corte com ffmpeg, project.json novo, rotas
+  server/export-project.ts exportar projeto: plano, cópia/corte com ffmpeg, <nome>.chris novo, rotas
   server/zip.ts       gravador de .zip em streaming (sem dependências, ZIP64)
   electron/main.ts    app desktop: roda o servidor no mesmo processo, tela inicial, menus, diálogos nativos
   electron/preload.cts ponte window.chrisDesktop (seletores de arquivo/pasta, menu)
@@ -84,7 +84,7 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 
 ### Proxies
 - O lado menor fica com 480 px (nunca amplia o original), H.264 `veryfast` com CRF 26, um keyframe a cada 10 quadros e sem B-frames. Com isso, posicionar o vídeo em qualquer ponto e pular de um trecho para outro é instantâneo no navegador.
-- `-fps_mode passthrough` mantém **os mesmos timestamps do original**, então todo tempo do `project.json` vale para os dois.
+- `-fps_mode passthrough` mantém **os mesmos timestamps do original**, então todo tempo do arquivo do projeto vale para os dois.
 - O cache fica em `<projeto>/.chris-cache/proxies/`, com uma chave formada por caminho, tamanho e data de modificação do arquivo. Se o original mudar, um novo proxy é gerado.
 
 ### Render
@@ -113,7 +113,7 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - **Timeline** (`web/src/ui/timeline.ts`): DOM simples, com pixels por segundo ajustáveis. O ímã encaixa em 0, no cursor e nas bordas dos outros clipes e legendas, a até 8 px.
 - **Alças no preview** (`web/src/ui/handles.ts`): convertem a posição do mouse para coordenadas do quadro final e usam o mesmo `placeClip()` do render para achar o clipe sob o mouse (inclusive girado). O conta-gotas lê a cor do quadro **original** da fonte, antes do chroma key.
 - **Mídia:** `GET /api/fs` lista pastas do computador (no Windows, também as letras de unidade) para o diálogo "Importar…", que só registra o caminho. O arrastar do Explorer usa `POST /api/upload`, que grava uma cópia em `media/`. Em ambos os casos o proxy começa a ser gerado na hora.
-- **Testes:** `test/edit.test.ts` cobre as operações puras; `test/editor.test.ts` dirige a interface no Chrome headless com mouse e teclado (arrastar, aparar, cortar, alças, chroma, legendas, biblioteca) e confere o `project.json` gravado e um render depois das edições.
+- **Testes:** `test/edit.test.ts` cobre as operações puras; `test/editor.test.ts` dirige a interface no Chrome headless com mouse e teclado (arrastar, aparar, cortar, alças, chroma, legendas, biblioteca) e confere o arquivo do projeto gravado e um render depois das edições.
 
 ### Animação e transições (fase 4)
 - **Keyframes** (`src/core/animation.ts`): tempos relativos ao início do clipe; o `ease` de um keyframe vale para o trecho até o próximo. O preview avalia em JS a cada quadro (`transformAt`); o render compila a mesma curva para uma expressão do ffmpeg (`keyframeExpr`), com as mesmas fórmulas de suavização.
@@ -131,7 +131,7 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - **Ferramentas do editor:** servidor MCP no próprio processo (`createSdkMcpServer`, nome `editor`, as ferramentas chegam ao modelo como `mcp__editor__*`): `get_project`, `patch_project` (JSON Patch), `update_project`, `screenshot` (por `time`, `phrase` ou `at: "cursor"`; quadro em rascunho + descrição do instante; `interface: true` captura a janela no app), `import_media`, `add_hyperframes`, `hyperframes_status`, `render_video`, `list_recursos`, `search_music`, `use_music`, `use_recurso`. Entradas validadas com Zod; as edições passam pelo mesmo `setProject` do `PUT /api/project`.
 - **Permissões (autonomia com freio):** `permissionMode: "default"` + `canUseTool`. `needsApproval` libera ferramentas de leitura e as do editor; pede aprovação para comandos que apagam (`rm`, `del`, `Remove-Item`, `git clean`…) e para escrever ou mexer fora da pasta do projeto, dos recursos e das memórias. O pedido vira um item `permission` no chat (Permitir/Negar → `POST /api/chat/permission`).
 - **Contexto:** cada mensagem começa com um bloco `<editor>` montado por `describeMoment` (`src/core/describe-moment.ts`, roda também no navegador): tempo exato (`MM:SS.mmm`, quadro), clipes visíveis de cima para baixo com transform/opacidade/chroma/papel, legenda e áudio; mais seleção e marcas I/O. `findPhrase` acha o instante de uma frase nas legendas (usa `words` quando há).
-- **Memórias** (`src/server/memory.ts`): `memoria.md` global (ao lado do `settings.json`) e do projeto (ao lado do `project.json`). Entram no prompt de sistema a cada mensagem; o agente as edita como arquivos. `GET/PUT /api/memory`; texto vazio apaga o arquivo. Depois de cada turno o servidor avisa a interface com `{type: "memory"}`.
+- **Memórias** (`src/server/memory.ts`): `memoria.md` global (ao lado do `settings.json`) e do projeto (ao lado do arquivo do projeto, `.chris`). Entram no prompt de sistema a cada mensagem; o agente as edita como arquivos. `GET/PUT /api/memory`; texto vazio apaga o arquivo. Depois de cada turno o servidor avisa a interface com `{type: "memory"}`.
 - **Conta:** `claude auth status --json` / `auth login --claudeai` / `auth logout` (`LoginFlow`: abre o navegador pelo `shell.openExternal` do Electron e aceita o código colado na interface). Rotas `/api/agent*`; mudanças chegam pelo WebSocket como `{type: "agent"}`. Com `agentAuth: "apiKey"`, a chave das Configurações vai como `ANTHROPIC_API_KEY` no ambiente do CLI; senão ela é retirada.
 - **Ambiente do CLI** (`agentEnv`): PATH com a pasta `bin` das Configurações (atalhos `hyperframes` e `node`, que rodam o próprio Electron como Node) e o ffmpeg do editor; variáveis de uma sessão do Claude Code que abriu o editor são removidas.
 - A conversa (itens e `sessionId`) fica em `.chris-cache/chat.json`.
@@ -155,15 +155,15 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - O render final é marcado como **BT.709** (`-colorspace/-color_primaries/-color_trc bt709`), que é o que players e navegadores assumem para HD.
 - Imagens RGB (PNG/JPG) são convertidas para YUV com BT.709. Os valores YUV das fontes de vídeo passam sem alteração. Assim o preview (o navegador decodificando o proxy) e o render exibido num player mostram as mesmas cores.
 
-### O `project.json` como estado completo
+### O arquivo do projeto como estado completo
 - O estado da tela que importa para a sessão (cursor, marcas I/O, seleção, zoom, ímã, aba, chat aberto) fica em `project.editor`. O `EditorStore` muda essa seção com `setView` (sem passo no desfazer; grava com 800 ms de espera, sem atrasar o salvamento de uma edição). Ao receber um projeto de fora, compara o conteúdo sem `editor`: se só o `editor` mudou, emite `"view"` e a interface segue (seek, seleção, zoom); se o conteúdo mudou, vira um passo de desfazer como antes. Desfazer não volta o cursor.
 - O cursor é gravado quando para (pausa, seek), nunca durante a reprodução.
 - Ao receber um projeto, o store compara com a **última versão conhecida do servidor** (três vias), não só com a sua: um eco que só traz campos do `editor` não descarta uma edição local ainda não salva, e dos campos do `editor` só seguem os que o outro programa mudou (um agente que regrava o cursor que leu não puxa o cursor de volta).
-- No servidor, ler o `project.json` do disco e gravá-lo passam por uma fila única (`exclusive`), e as alterações feitas pelo próprio servidor (importar, recursos, chat) usam `updateProject(fn)`, que relê o disco antes de aplicar `fn`.
+- No servidor, ler o arquivo do projeto do disco e gravá-lo passam por uma fila única (`exclusive`), e as alterações feitas pelo próprio servidor (importar, recursos, chat) usam `updateProject(fn)`, que relê o disco antes de aplicar `fn`.
 - Ecos de salvamento sem mudança de mídia não redesenham a biblioteca nem a timeline (redesenhar cancelaria um arrasto em andamento).
 - `resolveTimeline(..., { skipMissing: true })` no preview e no snapshot do servidor: um asset sem arquivo deixa só os clipes dele de fora. O render continua exigindo todos os arquivos.
 - **Ninguém apaga o trabalho de ninguém.** Cada salvamento da interface leva no cabeçalho `x-chris-base` a chave do conteúdo da versão em que a edição começou (`core/content-key.ts`). O servidor relê o disco antes de gravar; se o arquivo mudou nesse meio tempo (um agente gravou e o vigia ainda não viu), um salvamento que só muda o `editor` é juntado à versão do agente, e uma edição de conteúdo é recusada com 409 e o projeto atual. A interface então mostra a versão do agente e a sua alteração fica a um Ctrl+Z. Sem o cabeçalho (agentes usando a API), o `PUT` grava direto, como antes.
-- Se o `project.json` no disco não carrega (JSON quebrado ou inválido), o servidor manda `{type: "file-error"}` e a interface mantém a última versão válida com o aviso, até o arquivo ser corrigido (`message: null`).
+- Se o arquivo do projeto no disco não carrega (JSON quebrado ou inválido), o servidor manda `{type: "file-error"}` e a interface mantém a última versão válida com o aviso, até o arquivo ser corrigido (`message: null`).
 - `test/sync.test.ts` cobre os dois sentidos: a interface gravando tudo no arquivo e um "agente" reescrevendo o arquivo no disco (asset, trilha, keyframes, dissolve, chroma, legenda, estado da tela), com o preview comparado ao render.
 
 ### Servidor
@@ -179,7 +179,7 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 
 ### Exportar projeto
 - `POST /api/export/plan {options}` devolve o resumo sem gravar nada (grupos com quantidade e tamanho, arquivos, renders de `out/`, total estimado, avisos); a tela recalcula a cada mudança. `POST /api/export {dest, folderName?, options}` vira um job `export` (progresso por arquivo, cancelável); o resultado é `{dir, project}` (pasta) ou `{zip}` (exportado como .zip).
-- A saída é uma pasta nova (nunca sobrescreve: `nome (2)`…) com `project.json` (caminhos relativos com `/`), `media/`, `animacoes/<pasta>/`, `legendas/<nome>.srt`, `fonts/`, `renders/`, `.chris-cache/transcricoes/` e `memoria.md`. O `project.json` aberto nunca é alterado; o novo é validado e relido antes de terminar, e uma falha ou cancelamento apaga a pasta parcial.
+- A saída é uma pasta nova (nunca sobrescreve: `nome (2)`…) com `<nome do projeto>.chris` (caminhos relativos com `/`), `media/`, `animacoes/<pasta>/`, `legendas/<nome>.srt`, `fonts/`, `renders/`, `.chris-cache/transcricoes/` e `memoria.md`. O arquivo do projeto aberto nunca é alterado; o novo é validado e relido antes de terminar, e uma falha ou cancelamento apaga a pasta parcial.
 - **Trechos usados** (`usedSourceRanges`): saem do mesmo `resolveTimeline` do render e do preview, então incluem as sobras usadas pelos dissolves. Com a margem, cada intervalo é limitado à duração da mídia, o início é alinhado ao quadro e intervalos que se tocam são unidos (`mergeRanges`). Cada intervalo vira um arquivo (`-ss` antes do `-i`, x264 CRF 16 `medium`, AAC 256k, `-fps_mode passthrough`, tags de cor da fonte no grafo com `setparams` e nas opções de saída) e um asset (`id`, ou `id_1`, `id_2`… quando há mais de um); os clipes recebem o novo asset e `in`/`out` deslocados (`rewriteProject`).
 - HyperFrames: a pasta da animação é copiada com as datas preservadas, então a impressão digital é a mesma e o WebM já renderizado (`.chris-cache/hyperframes`) é copiado junto: o projeto exportado não precisa renderizar a animação de novo.
 - Grupo desmarcado que a timeline usa: o asset fica com o caminho absoluto original, com aviso. Mídias não usadas ficam de fora, a menos que `includeUnused`.
@@ -206,9 +206,11 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - O ffmpeg vem em `resources/ffmpeg` (Windows: builds win64 GPL do BtbN, baixados por `scripts/get-ffmpeg-win.ps1`; Mac: builds estáticos arm64 de ffmpeg.martin-riedl.de, baixados por `scripts/get-ffmpeg-mac.sh`, em `Contents/Resources/ffmpeg`); o main define `CHRIS_FFMPEG`/`CHRIS_FFPROBE`.
 - `enable-unsafe-swiftshader`: garante WebGL2 mesmo sem GPU (máquinas virtuais, CI).
 - Links externos abrem no navegador; fechar a janela com edição não salva pergunta antes.
-- Instalador: electron-builder, NSIS de um clique por usuário (`npm run dist:win`); no Mac, um `.dmg` arm64 (`npm run dist:mac`). O `extraResources` do ffmpeg fica nos blocos `win` e `mac` do `package.json`.
+- Instalador: electron-builder, NSIS assistido por usuário com o mínimo de telas (opções → progresso → fim), sem administrador nem escolha de pasta (`npm run dist:win`); no Mac, um `.dmg` arm64 (`npm run dist:mac`). O `extraResources` do ffmpeg fica nos blocos `win` e `mac` do `package.json`.
+- **Arquivos `.chris`:** o ícone de documento é `build/file-icon.png` (quadrado, 512 ou 1024 px). O hook `beforePack` (`scripts/file-icons.cjs`, sem dependências) gera dele `build/file-icon.ico` e `build/file-icon.icns` (não versionados). Mac: `mac.fileAssociations` (`CFBundleDocumentTypes`, papel Editor, rank Owner, ícone `file-icon.icns`) mais o UTI exportado `com.christianoguedes.chris-editor-2000.project` (conforma a `public.json`, extensão `chris`, MIME `application/x-chris-editor-project`) em `mac.extendInfo`; o Finder registra ao copiar o app. Windows: o `fileAssociations` do electron-builder registraria sempre (e só funciona por máquina), então a associação fica em `build/installer.nsh` (`nsis.include`): página "Opções" com a caixa "Associar arquivos .chris ao chris-editor-2000" (marcada; instalação silenciosa também associa), que grava em `HKCU\Software\Classes` a extensão `.chris` → ProgID `chris-editor-2000.project` (ícone `resources\file-icon.ico`, `shell\open\command` = `"<exe>" "%1"`) e avisa o Explorer (`SHChangeNotify`); desmarcada ou na desinstalação, remove (só se for nossa). A página de "para quem instalar" é pulada (`customInstallMode`: sempre só o usuário atual). O arquivo é UTF-8 com BOM (o makensis lê sem BOM na página de código do sistema).
+- O app recebe o arquivo pelo `argv` (Windows, também na segunda instância) ou pelo evento `open-file` (Mac); aceita `.chris` e `.json`.
 - Sem conta de desenvolvedor da Apple: `identity: null` e o hook `afterPack` (`scripts/mac-adhoc-sign.cjs`) assina o `.app` ad-hoc (`codesign --sign -`) antes do `.dmg`. O Apple Silicon não roda binário Mach-O sem assinatura válida, e as mudanças do electron-builder no bundle quebram a do Electron. Binários em `Resources` (ffmpeg, o CLI do Claude Code, módulos nativos) mantêm a assinatura que já é válida; os outros recebem a ad-hoc. Sem notarização: na primeira abertura o usuário usa botão direito → Abrir (ou `xattr -dr com.apple.quarantine`).
-- macOS (Apple Silicon): no app o ffmpeg vem embutido; na instalação manual (desenvolvimento) vem do Homebrew (`ffmpeg-full`, procurado em `/opt/homebrew/opt/ffmpeg-full/bin` por `core/ffmpeg.ts`) ou de `npm run ffmpeg:mac` com `CHRIS_FFMPEG`; o main põe `/opt/homebrew/bin` e `/usr/local/bin` no PATH (app aberto pelo Finder recebe um PATH mínimo), cria o menu do app (Configurações, Sair) e o Editar, e trata `open-file` (project.json aberto pelo Finder ou solto no Dock). Fechar a janela encerra o app, como no Windows.
+- macOS (Apple Silicon): no app o ffmpeg vem embutido; na instalação manual (desenvolvimento) vem do Homebrew (`ffmpeg-full`, procurado em `/opt/homebrew/opt/ffmpeg-full/bin` por `core/ffmpeg.ts`) ou de `npm run ffmpeg:mac` com `CHRIS_FFMPEG`; o main põe `/opt/homebrew/bin` e `/usr/local/bin` no PATH (app aberto pelo Finder recebe um PATH mínimo), cria o menu do app (Configurações, Sair) e o Editar, e trata `open-file` (`.chris` ou `project.json` aberto pelo Finder ou solto no Dock). Fechar a janela encerra o app, como no Windows.
 
 ### CI (GitHub Actions)
 - `.github/workflows/build.yml`: job `test` no Ubuntu (ffmpeg, xvfb, Chromium do Playwright, typecheck e todos os testes, incluindo o app Electron) a cada push e pull request.

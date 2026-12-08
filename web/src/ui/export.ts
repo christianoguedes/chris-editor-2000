@@ -107,7 +107,7 @@ export class ExportDialog {
       h("summary", {}, "Mais opções"),
       h("label", { class: "ex-check" }, this.modeCopy, " Copiar os vídeos e áudios inteiros"),
       h("label", { class: "ex-check" }, this.modeTrim, " Levar só o trecho usado de cada um, com margem de ", this.margin, " s"),
-      h("p", { class: "hint ex-sub" }, "Recodifica os trechos em alta qualidade; o project.json novo já aponta para eles."),
+      h("p", { class: "hint ex-sub" }, "Recodifica os trechos em alta qualidade; o projeto exportado já aponta para eles."),
       h("label", { class: "ex-check" }, this.unused, " Incluir também mídias da biblioteca que não estão na timeline"),
     );
     const dlg = h(
@@ -229,6 +229,8 @@ export class ExportDialog {
   private change(fn: (o: ExportOptions) => void, delay = 0): void {
     if (!this.options) return;
     fn(this.options);
+    // A plan already on its way was made with the old options: ignore it (it would undo this change on screen).
+    this.seq++;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.refresh(), delay);
   }

@@ -190,7 +190,7 @@ describe("HyperFrames in the editor (real renders)", () => {
   });
 
   it("the final render overlays the animation (its transparent parts show what is below)", async () => {
-    const lp = await loadProject(path.join(dir, "project.json"));
+    const lp = await loadProject(path.join(dir, "Exemplo.chris"));
     const out = path.join(dir, "out", "f.png");
     await render(lp, { still: true, range: { start: 1.5, end: 2.5 }, output: out, probeCache: new ProbeCache() });
     expect(near(await pixelAt(out, 0, 250, 450), [255, 0, 0])).toBe(true);
@@ -218,7 +218,7 @@ describe("HyperFrames in the editor (real renders)", () => {
       window.chrisEditor.store.apply(p);
       await window.chrisEditor.store.flush();
     }, ufcatCaptionStyle(1080, 1920));
-    const lp = await loadProject(path.join(dir, "project.json"));
+    const lp = await loadProject(path.join(dir, "Exemplo.chris"));
     expect(lp.project.subtitles.style).toMatchObject({ animation: "palavra", fontFamily: "Work Sans" });
     // Final render of two short parts: "dia" at 1 s (the phrase overlaps the tarja, 0.5–2.5 s: raised);
     // "Federal" at 3.75 s, being said (orange), every word already in place.

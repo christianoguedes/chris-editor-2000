@@ -1,11 +1,11 @@
 /**
  * Project export: writes a self-contained
- * folder with a new project.json (relative paths) and every file the edit
+ * folder with a new project file, `<project name>.chris` (relative paths), and every file the edit
  * uses — whole, or cut to the used parts plus a margin — and, optionally, the
  * rendered videos, transcripts and the project memory; or all of it as a
  * single .zip.
  *
- * The opened project's project.json is never touched.
+ * The opened project's file is never touched.
  *
  *   POST /api/export/plan {options}                → ExportPlanSummary (writes nothing)
  *   POST /api/export      {dest, folderName?, options} → job "export" (result: ExportResult)
@@ -37,7 +37,7 @@ import {
 } from "../core/export-plan.js";
 import { runFfmpeg, runFfprobe } from "../core/ffmpeg.js";
 import { compositionEntry, compositionFingerprint } from "../core/hyperframes.js";
-import { assetPath, loadProject, saveProject, type LoadedProject } from "../core/project-io.js";
+import { assetPath, loadProject, projectFileName, saveProject, type LoadedProject } from "../core/project-io.js";
 import type { MediaInfo, ProbeCache } from "../core/probe.js";
 import { CACHE_DIR, proxyPath } from "../core/proxy.js";
 import { toSrt } from "../core/srt.js";
@@ -63,7 +63,7 @@ export interface BuiltExport {
   summary: ExportPlanSummary;
   /** Checked groups only. */
   items: WorkItem[];
-  /** The project.json to write. */
+  /** The project to write. */
   project: ReturnType<typeof rewriteProject>;
 }
 
@@ -126,7 +126,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
   const options = normalizeExportOptions(rawOptions);
   const project = lp.project;
   const warnings: string[] = [];
-  const names = new Names(["project.json", PROJECT_MEMORY_FILE]);
+  const names = new Names([projectFileName(project.name ?? path.basename(lp.dir)), PROJECT_MEMORY_FILE]);
   const candidates: WorkItem[] = [];
   const used = usedAssetIds(project);
   const usedByGroup = new Map<ExportGroupKey, number>();
@@ -462,7 +462,7 @@ export async function runExport(
         done = before + it.bytes;
       }
     }
-    const projectFile = path.join(dir, "project.json");
+    const projectFile = path.join(dir, projectFileName(summary.projectName));
     await saveProject(projectFile, built.project);
     // The export must open in the editor.
     await loadProject(projectFile);

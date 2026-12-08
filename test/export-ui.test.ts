@@ -102,7 +102,7 @@ describe("export dialog", () => {
     execFileSync("unzip", ["-q", zipFile, "-d", unzipped]);
     const out = path.join(unzipped, "Minha exportação");
     expect(existsSync(path.join(out, "renders", "render.mp4"))).toBe(true);
-    const lp = await loadProject(path.join(out, "project.json"));
+    const lp = await loadProject(path.join(out, "Exemplo.chris"));
     expect(lp.project.assets.find((a) => a.id === "bruto")!.path).toBe("media/bruto_trecho.mp4");
     expect(lp.project.clips.find((c) => c.id === "c3")).toMatchObject({ in: 0.5, out: 2.5 });
 

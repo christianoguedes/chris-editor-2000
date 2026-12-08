@@ -220,6 +220,9 @@ describe("export (files)", () => {
     const res = done.result as Required<ExportResult>;
     expect(res.dir).toBe(path.join(dest, "Exemplo - exportado"));
     expect(res.zip).toBeUndefined();
+    // The exported project file is "<project name>.chris".
+    expect(res.project).toBe(path.join(res.dir, "Exemplo.chris"));
+    expect(existsSync(path.join(res.dir, "project.json"))).toBe(false);
 
     // The opened project is untouched.
     expect(await readFile(file, "utf8")).toBe(original);
@@ -325,14 +328,14 @@ describe("export (files)", () => {
     const unzip = ["/usr/bin/unzip", "/usr/local/bin/unzip"].find((u) => existsSync(u));
     if (unzip) {
       const list = execFileSync(unzip, ["-l", res.zip!], { encoding: "utf8" });
-      expect(list).toContain("Cortado/project.json");
+      expect(list).toContain("Cortado/Exemplo.chris");
       expect(list).toContain("Cortado/media/bruto_trecho.mp4");
       execFileSync(unzip, ["-tq", res.zip!]); // throws on a bad CRC
-      expect(execFileSync(unzip, ["-l", again.zip!], { encoding: "utf8" })).toContain("Cortado (2)/project.json");
+      expect(execFileSync(unzip, ["-l", again.zip!], { encoding: "utf8" })).toContain("Cortado (2)/Exemplo.chris");
       // Unzipped, it opens and keeps the trimmed edit.
       const out = path.join(dir, "unzipped");
       execFileSync(unzip, ["-q", res.zip!, "-d", out]);
-      const lp = await loadProject(path.join(out, "Cortado", "project.json"));
+      const lp = await loadProject(path.join(out, "Cortado", "Exemplo.chris"));
       expect(lp.project.clips.find((c) => c.id === "c3")).toMatchObject({ asset: "broll", in: 0.5, out: 2.5 });
     }
     expect(await readFile(file, "utf8")).toBe(original);

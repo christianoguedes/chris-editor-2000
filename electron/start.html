@@ -33,7 +33,7 @@
       <p class="sub">Editor de vídeo com preview leve, render em qualidade máxima e o Claude junto.</p>
       <div class="actions">
         <button class="primary" id="new"><b>Novo projeto</b><small>Escolha ou crie uma pasta para ele</small></button>
-        <button id="open"><b>Abrir projeto…</b><small>Um project.json existente</small></button>
+        <button id="open"><b>Abrir projeto…</b><small>Um arquivo .chris (ou um project.json antigo)</small></button>
       </div>
       <h2>Recentes</h2>
       <ul id="recent"><li class="empty">Nenhum projeto ainda.</li></ul>
@@ -53,7 +53,9 @@
             const parts = f.split(/[\\/]/);
             const name = document.createElement("div");
             name.className = "name";
-            name.textContent = parts[parts.length - 2] || f;
+            // "Meu vídeo.chris" shows as "Meu vídeo"; a legacy project.json by its folder.
+            const last = parts[parts.length - 1];
+            name.textContent = /\.chris$/i.test(last) ? last.slice(0, -6) : parts[parts.length - 2] || f;
             const p = document.createElement("div");
             p.className = "path";
             p.textContent = f;

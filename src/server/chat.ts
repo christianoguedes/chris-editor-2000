@@ -4,7 +4,7 @@
  * The chat panel is a front end for the Claude Code CLI, driven through the
  * Agent SDK (which launches the CLI binary bundled with it). Claude Code has
  * its own tools (files, terminal, web) plus the editor's tools, served
- * in-process over MCP: read/patch project.json (the same path the UI edits,
+ * in-process over MCP: read/patch the project file (the same path the UI edits,
  * so every change shows up live and can be undone), screenshots of the edit
  * at any time or phrase, media import, renders, recursos, music and
  * HyperFrames animations.
@@ -186,13 +186,13 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
   return {
     get_project: {
       description:
-        "Lê o project.json atual (exatamente como está salvo) e um resumo: duração, avisos da timeline e informações das mídias. Releia antes de editar se não tiver certeza do estado atual: o usuário edita na interface enquanto vocês conversam.",
+        "Lê o arquivo do projeto aberto (.chris, em JSON; exatamente como está salvo) e um resumo: duração, avisos da timeline e informações das mídias. Releia antes de editar se não tiver certeza do estado atual: o usuário edita na interface enquanto vocês conversam.",
       shape: {},
       run: async () => text({ file: h.projectFile(), project: h.project(), summary: h.describe() }),
     },
     patch_project: {
       description:
-        'Edita partes do project.json com operações JSON Patch (RFC 6902: replace, add, remove; caminhos JSON Pointer, ex.: "/clips/2/start", "/clips/-" para acrescentar, "/subtitles/items/0/text"). Aplicado de uma vez e validado; se o resultado for inválido nada muda e o erro diz o campo. Prefira esta ferramenta para mudanças pontuais. A mudança aparece na hora na interface e o usuário pode desfazer.',
+        'Edita partes do arquivo do projeto (o JSON do .chris) com operações JSON Patch (RFC 6902: replace, add, remove; caminhos JSON Pointer, ex.: "/clips/2/start", "/clips/-" para acrescentar, "/subtitles/items/0/text"). Aplicado de uma vez e validado; se o resultado for inválido nada muda e o erro diz o campo. Prefira esta ferramenta para mudanças pontuais. A mudança aparece na hora na interface e o usuário pode desfazer.',
       shape: { ops: z.array(PatchOp).min(1) },
       run: async (i) => {
         await h.setProject(applyPatch(h.project(), i.ops as z.infer<typeof PatchOp>[]));
@@ -200,7 +200,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       },
     },
     update_project: {
-      description: "Substitui o project.json inteiro (validado antes de salvar). Use para reestruturações grandes; para ajustes, use patch_project.",
+      description: "Substitui o conteúdo inteiro do arquivo do projeto (o JSON do .chris; validado antes de salvar). Use para reestruturações grandes; para ajustes, use patch_project.",
       shape: { project: z.record(z.string(), z.unknown()) },
       run: async (i) => {
         await h.setProject(i.project);
@@ -452,6 +452,13 @@ export function transcriptForModel(b: TranscriptBundle, pauseMin = 0.8): string 
 
 const DOCS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "docs", "FORMATO-DO-PROJETO.md");
 
+/** How the prompt describes the open project file. */
+function projectFileNote(file: string): string {
+  return path.extname(file).toLowerCase() === ".chris"
+    ? "um arquivo .chris é JSON puro em UTF-8, no formato do manual"
+    : "projeto antigo, project.json: o mesmo formato JSON dos arquivos .chris";
+}
+
 function systemPrompt(h: ChatHost, memory: { global: string; project: string }): string {
   const manual = existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "";
   const mf = h.memoryFiles();
@@ -462,8 +469,8 @@ Você é o Claude Code rodando dentro do chris-editor-2000, um editor de vídeo 
 
 ## O projeto
 - Pasta do projeto (diretório atual): ${h.dir()}
-- Arquivo da edição: ${h.projectFile()} (formato no manual abaixo).
-- Edite a edição pelas ferramentas mcp__${EDITOR_SERVER}__* (patch_project, update_project…): elas validam, a mudança aparece na hora na timeline e no preview do usuário, e ele pode desfazer com Ctrl+Z. Não escreva o project.json direto.
+- Arquivo da edição: ${h.projectFile()} (${projectFileNote(h.projectFile())}; formato no manual abaixo).
+- Edite a edição pelas ferramentas mcp__${EDITOR_SERVER}__* (patch_project, update_project…): elas validam, a mudança aparece na hora na timeline e no preview do usuário, e ele pode desfazer com Ctrl+Z. Não escreva ${path.basename(h.projectFile())} direto.
 - O usuário também edita pela interface: releia (get_project) quando precisar do estado atual.
 - Cada mensagem do usuário começa com um bloco <editor>: o tempo EXATO do cursor na timeline e o que está na tela nesse instante (clipes de cima para baixo, legenda, áudio), mais seleção e trecho marcado (I/O). "Aqui", "agora", "esse clipe" e "este trecho" se referem a ele.
 - Para validar algo visualmente, chame mcp__${EDITOR_SERVER}__screenshot quando achar necessário: por tempo (segundos), por número do quadro, por frase falada (legenda) ou na posição atual do cursor.
@@ -487,7 +494,7 @@ Para vídeos falados (entrevistas, depoimentos, aulas), você pode transcrever e
 Você tem duas memórias permanentes, arquivos Markdown que o usuário também vê e edita nas Configurações:
 - Global (vale para todos os projetos): ${mf.global}
 - Deste projeto: ${mf.project}
-Quando perceber uma preferência duradoura do usuário (estilo, cores, jeito de editar, nomes), ou ele pedir "lembre que…", anote na memória certa editando o arquivo (crie se não existir). Decisões e fatos deste vídeo vão na do projeto. Mantenha curtas, em tópicos, sem repetir; corrija o que mudou. Não anote o que já está no project.json.
+Quando perceber uma preferência duradoura do usuário (estilo, cores, jeito de editar, nomes), ou ele pedir "lembre que…", anote na memória certa editando o arquivo (crie se não existir). Decisões e fatos deste vídeo vão na do projeto. Mantenha curtas, em tópicos, sem repetir; corrija o que mudou. Não anote o que já está no arquivo do projeto.
 
 <memoria-global>
 ${memoryForPrompt(memory.global)}
@@ -500,7 +507,7 @@ ${memoryForPrompt(memory.project)}
 ## Como responder
 Faça o que foi pedido e, ao terminar, diga em poucas frases o que mudou (tempos e ids ajudam o usuário a achar na timeline). Para música de fundo, transições, logos e vinhetas, use os recursos (list_recursos, use_recurso) e o catálogo de músicas livres (search_music, use_music); com música CC BY, lembre o usuário do crédito (botão "Créditos" na aba Mídia).
 
-# Manual do project.json
+# Manual do arquivo do projeto (.chris)
 
 ${manual}`;
 }

@@ -199,7 +199,7 @@ export type ServerEvent =
   /** A transcript or its analysis was created/changed (GET /api/transcripts/:assetId to read it). */
   | { type: "transcript"; assetId: string }
   | { type: "error"; message: string }
-  /** project.json on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
+  /** The project file on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
   | { type: "file-error"; message: string | null };
 
 /** User settings as the UI sees them (GET /api/settings). The key itself is never sent. */

@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { WebSocket } from "ws";
+import { findProjectFile, isProjectFile, loadProject, projectFileName } from "../src/core/project-io.js";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { freshDir } from "./helpers.js";
@@ -90,5 +92,47 @@ describe("server", () => {
     const done = await waitJob(job.id);
     expect(done.status, done.error).toBe("done");
     expect((done.result as { width: number }).width).toBe(480);
+  });
+});
+
+describe("project files (.chris and legacy project.json)", () => {
+  it("new projects are <name>.chris; a legacy project.json still opens, saves and reloads under its own name", async () => {
+    const current = async () => (await (await api("/api/project")).json()).file as string;
+    expect(path.basename(await current())).toBe("Exemplo.chris");
+    expect(findProjectFile(dir)).toBe(path.join(dir, "Exemplo.chris"));
+    expect(isProjectFile("a/Meu vídeo.chris") && isProjectFile("a/project.json") && !isProjectFile("a/b.mp4")).toBe(true);
+    expect(projectFileName('Meu: vídeo')).toBe("Meu_ vídeo.chris");
+
+    const legacyDir = path.join(dir, "antigo");
+    const legacy = await makeSample(legacyDir, { long: false, legacy: true });
+    expect(path.basename(legacy)).toBe("project.json");
+    expect(findProjectFile(legacyDir)).toBe(legacy);
+    // A folder opens the project inside it.
+    expect((await loadProject(legacyDir)).file).toBe(legacy);
+
+    const ws = new WebSocket(srv.url.replace("http", "ws") + "/api/events");
+    const msgs: { type: string; reason?: string; snapshot?: { project: { name?: string } } }[] = [];
+    await new Promise<void>((resolve) => ws.on("message", (d) => (msgs.push(JSON.parse(String(d))), msgs.length === 1 && resolve())));
+    try {
+      const r = await api("/api/project/open", json({ file: legacy }));
+      expect(r.status).toBe(200);
+      expect((await r.json()).file).toBe(legacy);
+      // Saving keeps project.json: no rename, no .chris next to it.
+      const s = await (await api("/api/project")).json();
+      s.project.name = "Antigo";
+      expect((await api("/api/project", json(s.project, "PUT"))).status).toBe(200);
+      expect(JSON.parse(await readFile(legacy, "utf8")).name).toBe("Antigo");
+      expect((await readdir(legacyDir)).filter((f) => f.endsWith(".chris"))).toEqual([]);
+      // An agent editing project.json on disk is picked up by the watcher.
+      const p = JSON.parse(await readFile(legacy, "utf8"));
+      p.name = "Editado no disco";
+      await writeFile(legacy, JSON.stringify(p, null, 2));
+      await expect.poll(() => msgs.some((m) => m.reason === "file-changed" && m.snapshot?.project.name === "Editado no disco"), { timeout: 5000 }).toBe(true);
+    } finally {
+      ws.close();
+      // Back to the .chris project, by its folder.
+      expect((await api("/api/project/open", json({ file: dir }))).status).toBe(200);
+    }
+    expect(await current()).toBe(path.join(dir, "Exemplo.chris"));
   });
 });

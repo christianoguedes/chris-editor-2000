@@ -113,8 +113,8 @@ describe("chat in the editor", () => {
     await page.waitForSelector(".msg.assistant b", { timeout: 20000 });
     await idle();
 
-    // The edit reached project.json and the editor (as an undoable step).
-    const onDisk = JSON.parse(await readFile(path.join(dir, "project.json"), "utf8"));
+    // The edit reached the project file and the editor (as an undoable step).
+    const onDisk = JSON.parse(await readFile(path.join(dir, "Exemplo.chris"), "utf8"));
     expect(onDisk.clips[1].transitionIn).toEqual({ type: "dissolve", duration: 0.5 });
     await expect.poll(() => page.locator('[data-trans="c2:in"]').count()).toBe(1);
 
@@ -128,7 +128,8 @@ describe("chat in the editor", () => {
     expect(call.options).toMatchObject({ model: "claude-sonnet-5-5", effort: "high", cwd: dir, permissionMode: "default" });
     expect(Object.keys(call.options.mcpServers ?? {})).toEqual(["editor"]);
     const sys = call.options.systemPrompt as { append: string };
-    expect(sys.append).toContain("Manual do project.json");
+    expect(sys.append).toContain("Manual do arquivo do projeto (.chris)");
+    expect(sys.append).toContain(`Arquivo da edição: ${path.join(dir, "Exemplo.chris")} (um arquivo .chris é JSON puro`);
     expect(sys.append).toContain(path.join(dir, "memoria.md"));
     const shot = agent.results[0][1].result as { content: { type: string; text?: string }[] };
     expect(shot.content[0].type).toBe("image");
@@ -205,7 +206,7 @@ describe("chat in the editor", () => {
   });
 
   it("an invalid edit comes back to the agent as an error and changes nothing", async () => {
-    const before = await readFile(path.join(dir, "project.json"), "utf8");
+    const before = await readFile(path.join(dir, "Exemplo.chris"), "utf8");
     const errorsBefore = await page.locator(".msg.tool.error").count();
     agent.script.push([{ tools: [{ name: "patch_project", input: { ops: [{ op: "replace", path: "/clips/0/out", value: -3 }] } }] }, { text: "Ops, valor inválido." }]);
     await post("/api/chat", { text: "teste" });
@@ -214,7 +215,7 @@ describe("chat in the editor", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toMatch(/clips\.0\.out/);
     await expect.poll(() => page.locator(".msg.tool.error").count()).toBe(errorsBefore + 1);
-    expect(JSON.parse(await readFile(path.join(dir, "project.json"), "utf8")).clips[0].out).toBe(JSON.parse(before).clips[0].out);
+    expect(JSON.parse(await readFile(path.join(dir, "Exemplo.chris"), "utf8")).clips[0].out).toBe(JSON.parse(before).clips[0].out);
   });
 
   it("memories: edited in the settings, sent to the agent, cleared", async () => {

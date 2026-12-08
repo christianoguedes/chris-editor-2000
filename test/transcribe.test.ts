@@ -313,7 +313,7 @@ describe("transcription", () => {
     expect(unknown.isError).toBe(true);
     expect(unknown.content[0].text).toContain("cortes desconhecidos: nope");
 
-    const onDisk = parseProject(JSON.parse(await readFile(path.join(dir, "proj", "project.json"), "utf8")));
+    const onDisk = parseProject(JSON.parse(await readFile(path.join(dir, "proj", "Exemplo.chris"), "utf8")));
     const added = onDisk.clips.filter((c) => out.clips.includes(c.id));
     expect(added.every((c) => c.asset === "bruto")).toBe(true);
     expect(added[0].in).toBeGreaterThan(0.5); // the first "olá" is gone

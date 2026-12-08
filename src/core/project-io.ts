@@ -1,7 +1,16 @@
-/** Reading/writing project.json and resolving asset paths (Node only). */
+/**
+ * Reading/writing the project file and resolving asset paths (Node only).
+ *
+ * The project file is JSON (UTF-8, schema in src/schema/project.ts) named
+ * `<name>.chris`. Older projects are a `project.json`: they still open and
+ * keep that name. Everything else (media, .chris-cache, memoria.md, out/)
+ * lives in the project file's folder, whatever the file is called.
+ */
 import { ufcatCaptionStyle } from "./captions.js";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { safeFileName } from "./export-plan.js";
 import { parseProject, type Project, type ProjectInput } from "../schema/project.js";
 import { ProbeCache, type MediaInfo } from "./probe.js";
 import { resolveTimeline, type ResolvedTimeline } from "./timeline.js";
@@ -12,8 +21,54 @@ export interface LoadedProject {
   project: Project;
 }
 
+/** Extension of project files. */
+export const PROJECT_EXT = ".chris";
+/** Name of project files made before the .chris extension (still opened). */
+export const LEGACY_PROJECT_FILE = "project.json";
+
+/** A project file name: `.chris`, or a legacy `.json` (project.json). */
+export function isProjectFile(file: string): boolean {
+  const ext = path.extname(file).toLowerCase();
+  return ext === PROJECT_EXT || ext === ".json";
+}
+
+/** File name of a new project: "<name>.chris" (safe on Windows and macOS). */
+export function projectFileName(name: string): string {
+  return `${safeFileName(name)}${PROJECT_EXT}`;
+}
+
+/** The project file inside a folder: its .chris file (the first, by name), else a legacy project.json. */
+export function findProjectFile(dir: string): string | null {
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const chris = names.filter((n) => n.toLowerCase().endsWith(PROJECT_EXT) && !n.startsWith(".")).sort();
+  for (const n of chris) if (statSync(path.join(dir, n)).isFile()) return path.join(dir, n);
+  const legacy = path.join(dir, LEGACY_PROJECT_FILE);
+  return existsSync(legacy) ? legacy : null;
+}
+
+/** A project path given by a person: a project file, or a folder that holds one. */
+export function resolveProjectPath(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    if (statSync(abs).isDirectory()) {
+      const found = findProjectFile(abs);
+      if (!found) throw new Error(`nenhum projeto (*${PROJECT_EXT} ou ${LEGACY_PROJECT_FILE}) em ${abs}`);
+      return found;
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  return abs;
+}
+
+/** Loads a project file (.chris or legacy project.json), or the one inside a folder. */
 export async function loadProject(file: string): Promise<LoadedProject> {
-  const abs = path.resolve(file);
+  const abs = resolveProjectPath(file);
   let data: unknown;
   try {
     data = JSON.parse(await readFile(abs, "utf8"));
@@ -38,7 +93,7 @@ export function assetPath(dir: string, p: string): string {
   return path.resolve(dir, p);
 }
 
-/** Path to store in project.json: relative (with "/") when inside the project folder. */
+/** Path to store in the project file: relative (with "/") when inside the project folder. */
 export function portablePath(dir: string, file: string): string {
   const rel = path.relative(dir, path.resolve(file));
   if (!rel.startsWith("..") && !path.isAbsolute(rel)) return rel.split(path.sep).join("/");
