@@ -155,9 +155,13 @@ describe("chat in the editor", () => {
   });
 
   it("screenshot by phrase finds the moment in the subtitles", async () => {
-    const project = JSON.parse(await readFile(path.join(dir, "project.json"), "utf8"));
-    project.subtitles.items = [{ start: 1, end: 3, text: "A universidade transforma a nossa região" }];
-    await fetch(srv.url + "/api/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(project) });
+    // Edited in the editor, like the user would (an outside PUT would race with the page's own saves).
+    await page.evaluate(async () => {
+      const p = structuredClone(window.chrisEditor.store.project);
+      p.subtitles.items = [{ start: 1, end: 3, text: "A universidade transforma a nossa região" }];
+      window.chrisEditor.store.apply(p);
+      await (window.chrisEditor.store as unknown as { flush(): Promise<void> }).flush();
+    });
     agent.script.push([{ tools: [{ name: "screenshot", input: { phrase: "nossa regiao" } }, { name: "screenshot", input: { phrase: "não existe" } }] }, { text: "visto" }]);
     await post("/api/chat", { text: "confere a legenda" });
     await idle();

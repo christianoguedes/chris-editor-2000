@@ -461,8 +461,19 @@ export class ChatSession {
     /** Model and effort for conversations without a saved choice (user settings). */
     private readonly defaults: () => { model: string; effort: ChatEffort } = () => ({ model: CHAT_MODELS[0].id, effort: "medium" }),
   ) {
-    this.tools = editorTools(host);
+    // "At the cursor": the time sent with the message, unless the saved playhead moved since
+    // (project.editor.playhead is written by the page with a delay, so right after a seek it is stale).
+    this.tools = editorTools({
+      ...host,
+      playhead: () => {
+        const saved = host.playhead();
+        return this.cursor && saved === this.cursor.savedAtSend ? this.cursor.time : saved;
+      },
+    });
   }
+
+  /** Cursor time sent with the current message, and the saved playhead at that moment. */
+  private cursor: { time: number; savedAtSend: number } | null = null;
 
   private get file(): string {
     return path.join(this.host.dir(), CACHE_DIR, "chat.json");
@@ -611,6 +622,7 @@ export class ChatSession {
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
     this.push({ kind: "user", text: userText, at: Date.now() });
+    this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       const memory = await this.host.readMemory();
       const options: Options = {
