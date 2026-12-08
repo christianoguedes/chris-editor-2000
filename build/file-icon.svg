@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+ <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB24A"/><stop offset="1" stop-color="#FC5C1E"/></linearGradient></defs>
+ <path d="M220 60 H640 L840 260 V900 Q840 964 776 964 H220 Q156 964 156 900 V124 Q156 60 220 60Z" fill="#F4F5F7"/>
+ <path d="M640 60 V200 Q640 260 700 260 H840Z" fill="#C9CED6"/>
+ <g transform="translate(498 520) scale(0.5) translate(-512 -512)">
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#16181C"/>
+  <g transform="skewX(-12) translate(105 0)"><path d="M720 300 H370 Q290 300 290 380 V644 Q290 724 370 724 H720" fill="none" stroke="url(#g)" stroke-width="112"/></g>
+  <path d="M480 410 L640 512 L480 614 Z" fill="#fff" stroke="#fff" stroke-width="28" stroke-linejoin="round"/>
+ </g>
+ <text x="498" y="880" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="104" fill="#16181C">.chris</text>
+</svg>

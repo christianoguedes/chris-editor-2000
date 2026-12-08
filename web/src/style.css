@@ -44,7 +44,8 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
   grid-area: bar; display: flex; align-items: center; gap: 12px;
   padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line);
 }
-.brand { font-weight: 700; letter-spacing: .2px; }
+.brand { font-weight: 700; letter-spacing: .2px; display: flex; align-items: center; }
+.brand-mark { width: 18px; height: 18px; margin-right: 7px; opacity: .9; }
 .brand span { color: var(--accent); margin-left: 2px; }
 .project-name { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
 .undo { display: flex; gap: 2px; }
