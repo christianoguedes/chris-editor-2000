@@ -1,0 +1,274 @@
+/**
+ * Transcription of library videos and the suggested cuts.
+ *
+ * A "transcribe" job: extracts the audio (ffmpeg, 16 kHz mono AAC, small
+ * upload) → ElevenLabs Scribe with key failover (elevenlabs.ts) → Claude's
+ * analysis (transcript-analysis.ts). The result is stored per asset in
+ * <project>/.chris-cache/transcricoes/<assetId>.json as a TranscriptBundle;
+ * the media file's content key (path, size, mtime) is saved with it, so a
+ * changed file is transcribed again. Every store emits
+ * ServerEvent {type: "transcript", assetId}.
+ *
+ * HTTP API (registered by registerTranscriptRoutes):
+ *   GET  /api/transcripts                       [{assetId, hasAnalysis, createdAt}]
+ *   GET  /api/transcripts/:assetId              TranscriptBundle | 404
+ *   POST /api/transcripts/:assetId {force?, language?}   → JobSummary
+ *   POST /api/transcripts/:assetId/analyze {instructions?} → JobSummary
+ */
+import type { Express, NextFunction, Request, Response } from "express";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { contentKey } from "../core/content-key.js";
+import { runFfmpeg } from "../core/ffmpeg.js";
+import type { MediaInfo } from "../core/probe.js";
+import { assetPath } from "../core/project-io.js";
+import { CACHE_DIR } from "../core/proxy.js";
+import type { Transcript, TranscriptBundle } from "../core/transcript.js";
+import type { Project } from "../schema/project.js";
+import type { AgentQuery } from "./chat.js";
+import { NO_KEYS_MESSAGE, scribe, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
+import type { Job, JobQueue } from "./jobs.js";
+import type { UserSettings } from "./settings.js";
+import { analyzeTranscript } from "./transcript-analysis.js";
+import type { JobSummary, ServerEvent } from "./types.js";
+
+export const TRANSCRIPTS_DIR = "transcricoes";
+
+export interface TranscriptHost {
+  dir(): string;
+  project(): Project;
+  /** Probe of an asset's file (undefined: missing). */
+  media(assetId: string): MediaInfo | undefined;
+  settings: UserSettings;
+  jobs: JobQueue;
+  fetch: ElevenFetch;
+  agent: { query?: AgentQuery; executable?: () => string | undefined; env?: () => Record<string, string> };
+  emit(ev: ServerEvent): void;
+}
+
+/** An error with the HTTP status the routes answer with. */
+export class TranscriptError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Content key of a media file: changes when the file does. */
+export function mediaKey(info: Pick<MediaInfo, "path" | "size" | "mtimeMs">): string {
+  return contentKey({ path: path.resolve(info.path), size: info.size, mtime: Math.round(info.mtimeMs) });
+}
+
+export class Transcripts {
+  /** Transcribe jobs per asset (only one at a time for each). */
+  private running = new Map<string, Job>();
+
+  constructor(private readonly host: TranscriptHost) {}
+
+  private folder(): string {
+    return path.join(this.host.dir(), CACHE_DIR, TRANSCRIPTS_DIR);
+  }
+
+  file(assetId: string): string {
+    return path.join(this.folder(), `${assetId}.json`);
+  }
+
+  private asset(assetId: string) {
+    const a = this.host.project().assets.find((x) => x.id === assetId);
+    if (!a) throw new TranscriptError(404, `asset "${assetId}" não existe no projeto`);
+    return a;
+  }
+
+  /** Content key of the asset's file as it is on disk now (null: missing). */
+  private async currentKey(assetId: string): Promise<string | null> {
+    const a = this.host.project().assets.find((x) => x.id === assetId);
+    if (!a) return null;
+    const file = assetPath(this.host.dir(), a.path);
+    const st = await stat(file).catch(() => null);
+    return st ? mediaKey({ path: file, size: st.size, mtimeMs: st.mtimeMs }) : null;
+  }
+
+  /** The stored bundle, if it still matches the media file (null otherwise). */
+  async read(assetId: string): Promise<TranscriptBundle | null> {
+    if (!this.host.project().assets.some((a) => a.id === assetId)) return null;
+    const f = this.file(assetId);
+    if (!existsSync(f)) return null;
+    let b: TranscriptBundle;
+    try {
+      b = JSON.parse(await readFile(f, "utf8")) as TranscriptBundle;
+    } catch {
+      return null;
+    }
+    const key = await this.currentKey(assetId);
+    if (!b.transcript || (key && b.transcript.contentKey && b.transcript.contentKey !== key)) return null;
+    return b;
+  }
+
+  async list(): Promise<{ assetId: string; hasAnalysis: boolean; createdAt: string }[]> {
+    const names = await readdir(this.folder()).catch(() => [] as string[]);
+    const out: { assetId: string; hasAnalysis: boolean; createdAt: string }[] = [];
+    for (const n of names) {
+      if (!n.endsWith(".json")) continue;
+      const b = await this.read(n.slice(0, -5));
+      if (b) out.push({ assetId: b.transcript.assetId, hasAnalysis: !!b.analysis, createdAt: b.transcript.createdAt });
+    }
+    return out.sort((a, b) => a.assetId.localeCompare(b.assetId));
+  }
+
+  private async write(b: TranscriptBundle): Promise<void> {
+    await mkdir(this.folder(), { recursive: true });
+    const f = this.file(b.transcript.assetId);
+    const tmp = `${f}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(b), "utf8");
+    await rename(tmp, f);
+    this.host.emit({ type: "transcript", assetId: b.transcript.assetId });
+  }
+
+  /** The transcribe job running for an asset. */
+  job(assetId: string): Job | undefined {
+    const j = this.running.get(assetId);
+    return j && (j.status === "queued" || j.status === "running") ? j : undefined;
+  }
+
+  private label(assetId: string): string {
+    const a = this.asset(assetId);
+    return `Transcrição: ${a.name ?? path.basename(a.path)}`;
+  }
+
+  private checkMedia(assetId: string): MediaInfo {
+    const a = this.asset(assetId);
+    if (a.type !== "video" && a.type !== "audio") throw new TranscriptError(400, "só dá para transcrever vídeos e áudios");
+    const info = this.host.media(assetId);
+    if (!info) throw new TranscriptError(404, `o arquivo de "${assetId}" não foi encontrado`);
+    if (!info.hasAudio) throw new TranscriptError(400, "esse arquivo não tem áudio");
+    return info;
+  }
+
+  /**
+   * Transcribes (unless a valid transcript exists and !force) and analyses
+   * (unless the stored transcript already has an analysis and !force).
+   */
+  async start(assetId: string, o: { force?: boolean; language?: string } = {}): Promise<JobSummary> {
+    const info = this.checkMedia(assetId);
+    const running = this.job(assetId);
+    if (running) return running;
+    const cached = o.force ? null : await this.read(assetId);
+    if (!cached && !this.host.settings.elevenLabsKeys.length) throw new TranscriptError(400, NO_KEYS_MESSAGE);
+    const job = this.host.jobs.add("transcribe", this.label(assetId), async ({ progress, signal }) => {
+      let bundle = cached;
+      if (!bundle) {
+        const transcript = await this.transcribe(assetId, info, o.language, progress, signal);
+        bundle = { transcript, analysis: null };
+        await this.write(bundle);
+      }
+      if (bundle.analysis && !o.force) {
+        progress(1, "Pronto");
+        return { assetId, analysis: true };
+      }
+      return this.runAnalysis(bundle, undefined, progress, signal);
+    }, { assetId });
+    this.running.set(assetId, job);
+    return job;
+  }
+
+  /** Re-runs only Claude's analysis of the stored transcript. */
+  async analyze(assetId: string, o: { instructions?: string } = {}): Promise<JobSummary> {
+    this.asset(assetId);
+    if (this.job(assetId)) throw new TranscriptError(409, "a transcrição desse vídeo ainda está rodando");
+    const bundle = await this.read(assetId);
+    if (!bundle) throw new TranscriptError(404, "esse vídeo ainda não foi transcrito");
+    const job = this.host.jobs.add("transcribe", this.label(assetId), ({ progress, signal }) => this.runAnalysis(bundle, o.instructions, progress, signal), { assetId });
+    this.running.set(assetId, job);
+    return job;
+  }
+
+  private async transcribe(assetId: string, info: MediaInfo, language: string | undefined, progress: (f: number, stage?: string) => void, signal: AbortSignal): Promise<Transcript> {
+    progress(0, "Extraindo o áudio");
+    const key = (await this.currentKey(assetId)) ?? mediaKey(info);
+    await mkdir(this.folder(), { recursive: true });
+    const audio = path.join(this.folder(), `${assetId}.${process.pid}.m4a`);
+    try {
+      await runFfmpeg(["-i", info.path, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "48k", audio], {
+        signal,
+        totalSeconds: info.duration || undefined,
+        onProgress: (f) => progress(f * 0.15, "Extraindo o áudio"),
+      });
+      progress(0.2, "Transcrevendo (ElevenLabs)");
+      const data = await readFile(audio);
+      const r = await withKeyFailover(
+        this.host.settings,
+        (k) => scribe(this.host.fetch, k.key, { name: "audio.m4a", type: "audio/mp4", data }, { language, signal }),
+        signal,
+      );
+      return {
+        assetId,
+        language: r.language,
+        duration: info.duration,
+        words: r.words,
+        model: r.model,
+        createdAt: new Date().toISOString(),
+        contentKey: key,
+      };
+    } finally {
+      await rm(audio, { force: true });
+    }
+  }
+
+  private async runAnalysis(bundle: TranscriptBundle, instructions: string | undefined, progress: (f: number, stage?: string) => void, signal: AbortSignal) {
+    progress(0.6, "Analisando com o Claude");
+    const s = this.host.settings.value;
+    const next: TranscriptBundle = { transcript: bundle.transcript, analysis: bundle.analysis };
+    try {
+      next.analysis = await analyzeTranscript(
+        bundle.transcript,
+        { ...this.host.agent, model: s.model, effort: s.effort, cwd: this.host.dir() },
+        { instructions, signal, onProgress: (f) => progress(0.6 + f * 0.4, "Analisando com o Claude") },
+      );
+    } catch (e) {
+      if (signal.aborted) throw e;
+      next.analysisError = (e as Error).message;
+    }
+    await this.write(next);
+    return { assetId: bundle.transcript.assetId, analysis: !!next.analysis && !next.analysisError, analysisError: next.analysisError };
+  }
+}
+
+export function registerTranscriptRoutes(app: Express, t: Transcripts): void {
+  const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
+    fn(req, res).catch((e: unknown) => {
+      if (e instanceof TranscriptError) res.status(e.status).json({ error: e.message });
+      else next(e);
+    });
+  const lang = (v: unknown) => (typeof v === "string" && /^[a-zA-Z-]{2,8}$/.test(v.trim()) ? v.trim().toLowerCase() : undefined);
+
+  app.get(
+    "/api/transcripts",
+    wrap(async (_req, res) => {
+      res.json(await t.list());
+    }),
+  );
+  app.get(
+    "/api/transcripts/:assetId",
+    wrap(async (req, res) => {
+      const b = await t.read(String(req.params.assetId));
+      if (!b) throw new TranscriptError(404, "esse vídeo ainda não foi transcrito");
+      res.json(b);
+    }),
+  );
+  app.post(
+    "/api/transcripts/:assetId",
+    wrap(async (req, res) => {
+      res.status(202).json(await t.start(String(req.params.assetId), { force: req.body?.force === true, language: lang(req.body?.language) }));
+    }),
+  );
+  app.post(
+    "/api/transcripts/:assetId/analyze",
+    wrap(async (req, res) => {
+      const instructions = typeof req.body?.instructions === "string" ? req.body.instructions.slice(0, 2000) : undefined;
+      res.status(202).json(await t.analyze(String(req.params.assetId), { instructions }));
+    }),
+  );
+}

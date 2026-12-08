@@ -12,6 +12,10 @@ export interface Turn {
   text?: string;
   /** Editor tools by their short name (screenshot, patch_project…) or built-in tools (Bash, Write…). */
   tools?: { name: string; input: Record<string, unknown> }[];
+  /** Structured output (options.outputFormat) carried by the final result message (last turn wins). */
+  structured?: unknown;
+  /** Text of the final result message (last turn wins). */
+  result?: string;
 }
 
 export interface FakeAgent {
@@ -23,7 +27,7 @@ export interface FakeAgent {
   script: Turn[][];
 }
 
-const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "render_video", "list_recursos", "search_music", "use_music", "use_recurso"]);
+const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts"]);
 const msg = (m: unknown) => m as SDKMessage;
 
 /** `script`: one entry per user message; each a list of model turns. */
@@ -86,7 +90,8 @@ export function fakeAgent(): FakeAgent {
           yield msg({ type: "user", parent_tool_use_id: null, message: { role: "user", content: [block] } });
         }
       }
-      yield msg({ type: "result", subtype: "success", is_error: false, result: "", session_id: sid });
+      const last = turns[turns.length - 1] ?? {};
+      yield msg({ type: "result", subtype: "success", is_error: false, result: last.result ?? "", structured_output: last.structured, session_id: sid });
     })();
   };
   return fa;

@@ -7,13 +7,18 @@
  * The API key goes through a SecretStore: the desktop app encrypts it with the
  * operating system (Electron safeStorage / Windows DPAPI); without one it is
  * kept in a separate file readable only by the user.
+ *
+ * The ElevenLabs keys (transcription) are a list, tried in order: the whole
+ * list (key, label, last error, last use) is one JSON value in a second
+ * SecretStore ("elevenlabs-keys"), never in settings.json.
  */
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { ChatEffort } from "./types.js";
+import type { ChatEffort, ElevenLabsKeySummary } from "./types.js";
 
 export interface SecretStore {
   get(): Promise<string | null>;
@@ -34,6 +39,24 @@ export const SettingsSchema = z.object({
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };
+
+/** One saved ElevenLabs key (only inside the server and its SecretStore). */
+export interface ElevenLabsKey {
+  id: string;
+  key: string;
+  label?: string;
+  lastError?: string;
+  lastUsedAt?: number;
+}
+
+const ElevenLabsKeysSchema = z.array(
+  z.object({ id: z.string().min(1), key: z.string().min(1), label: z.string().optional(), lastError: z.string().optional(), lastUsedAt: z.number().optional() }),
+);
+
+/** What the UI may see of a key: never the key itself. */
+export function keySummary(k: ElevenLabsKey): ElevenLabsKeySummary {
+  return { id: k.id, hint: `…${k.key.slice(-4)}`, label: k.label, lastError: k.lastError, lastUsedAt: k.lastUsedAt };
+}
 
 export function defaultSettingsDir(): string {
   if (process.env.CHRIS_EDITOR_SETTINGS) return path.dirname(path.resolve(process.env.CHRIS_EDITOR_SETTINGS));
@@ -73,7 +96,12 @@ export class UserSettings {
   constructor(
     readonly file: string = defaultSettingsFile(),
     private readonly secrets: SecretStore = fileSecretStore(path.join(path.dirname(file), "anthropic-key")),
+    private readonly elevenSecrets: SecretStore = fileSecretStore(path.join(path.dirname(file), "elevenlabs-keys")),
   ) {}
+
+  private eleven: ElevenLabsKey[] = [];
+  /** Writes of the key list, one after the other. */
+  private elevenWrite: Promise<unknown> = Promise.resolve();
 
   async load(): Promise<this> {
     if (existsSync(this.file)) {
@@ -84,7 +112,75 @@ export class UserSettings {
       }
     }
     this.key = await this.secrets.get();
+    try {
+      const raw = await this.elevenSecrets.get();
+      this.eleven = raw ? ElevenLabsKeysSchema.parse(JSON.parse(raw)) : [];
+    } catch {
+      this.eleven = [];
+    }
     return this;
+  }
+
+  /** ElevenLabs keys in the order they are tried (copies, with the keys). */
+  get elevenLabsKeys(): ElevenLabsKey[] {
+    return this.eleven.map((k) => ({ ...k }));
+  }
+
+  /** The list as the UI sees it. */
+  elevenLabsSummary(): ElevenLabsKeySummary[] {
+    return this.eleven.map(keySummary);
+  }
+
+  private saveEleven(): Promise<void> {
+    const value = this.eleven.length ? JSON.stringify(this.eleven) : null;
+    const run = this.elevenWrite.then(() => this.elevenSecrets.set(value));
+    this.elevenWrite = run.catch(() => {});
+    return run;
+  }
+
+  /** Adds a key at the end of the list (the same key again only updates its label). Returns its id. */
+  async addElevenLabsKey(key: string, label?: string): Promise<string> {
+    const k = key.trim();
+    if (!k) throw new Error("cole a chave da ElevenLabs");
+    if (/\s/.test(k)) throw new Error("a chave não pode ter espaços");
+    const lbl = label?.trim() || undefined;
+    const existing = this.eleven.find((x) => x.key === k);
+    if (existing) {
+      if (lbl) existing.label = lbl;
+      await this.saveEleven();
+      return existing.id;
+    }
+    const id = randomUUID().slice(0, 8);
+    this.eleven.push({ id, key: k, label: lbl });
+    await this.saveEleven();
+    return id;
+  }
+
+  async removeElevenLabsKey(id: string): Promise<void> {
+    const before = this.eleven.length;
+    this.eleven = this.eleven.filter((k) => k.id !== id);
+    if (this.eleven.length === before) throw new Error("essa chave não existe");
+    await this.saveEleven();
+  }
+
+  /** New order: `ids` first, in that order; keys not listed keep their relative order after them. */
+  async orderElevenLabsKeys(ids: string[]): Promise<void> {
+    const byId = new Map(this.eleven.map((k) => [k.id, k]));
+    for (const id of ids) if (!byId.has(id)) throw new Error(`chave desconhecida: ${id}`);
+    const first = [...new Set(ids)].map((id) => byId.get(id)!);
+    this.eleven = [...first, ...this.eleven.filter((k) => !first.includes(k))];
+    await this.saveEleven();
+  }
+
+  /** Records the outcome of a call with a key: success clears its error and sets lastUsedAt. */
+  async markElevenLabsKey(id: string, outcome: { ok: true } | { error: string }): Promise<void> {
+    const k = this.eleven.find((x) => x.id === id);
+    if (!k) return;
+    if ("ok" in outcome) {
+      delete k.lastError;
+      k.lastUsedAt = Date.now();
+    } else k.lastError = outcome.error;
+    await this.saveEleven();
   }
 
   get value(): Settings {

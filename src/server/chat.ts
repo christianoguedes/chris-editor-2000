@@ -33,6 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { CACHE_DIR } from "../core/proxy.js";
+import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion, type TranscriptBundle } from "../core/transcript.js";
 import { ProjectValidationError, type Project } from "../schema/project.js";
 import { memoryForPrompt, type MemoryFiles } from "./memory.js";
 import type {
@@ -92,6 +93,10 @@ export interface ChatHost {
   addHyperframes(o: { path: string; start?: number; track?: string; duration?: number; role?: "tarja"; name?: string }): Promise<{ assetId: string; clipId?: string; status: string }>;
   /** Render state of the HyperFrames animations in the project. */
   hyperframesStatus(): Promise<unknown>;
+  /** Starts transcribing a video (ElevenLabs) and analysing it (Claude) in the background. */
+  startTranscription(assetId: string, o: { force?: boolean; language?: string }): Promise<JobSummary>;
+  /** The stored transcript + analysis of an asset (null: none), and the transcription job running for it. */
+  transcript(assetId: string): Promise<{ bundle: TranscriptBundle | null; job?: JobSummary }>;
   memoryFiles(): MemoryFiles;
   readMemory(): Promise<{ global: string; project: string }>;
   /** Folders the agent may change without asking (besides the project folder). */
@@ -318,6 +323,76 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         return text({ ok: true, recurso: p, clip: r.clipId, summary: h.describe() });
       },
     },
+    transcribe_video: {
+      description:
+        "Transcreve um vídeo/áudio da biblioteca (asset) com a ElevenLabs, palavra por palavra e literal (com muletas, repetições e sons), e em seguida analisa a transcrição com o Claude, que sugere cortes (erros, repetições, hesitações, sons, falas fora do vídeo) e um texto limpo para legendas. Roda em segundo plano (a interface mostra o progresso); acompanhe com read_transcript. Se já existe transcrição válida, só refaz a análise que faltar; force=true transcreve de novo. language: código ISO (\"por\" para português) só se o usuário pedir; o padrão detecta sozinho.",
+      shape: { asset: z.string().min(1), force: z.boolean().optional(), language: z.string().min(2).max(8).optional() },
+      run: async (i) => {
+        const job = await h.startTranscription(i.asset as string, { force: i.force as boolean | undefined, language: i.language as string | undefined });
+        return text({ job: job.id, status: job.status, note: "Transcrevendo em segundo plano. Use read_transcript para ver o resultado quando terminar." });
+      },
+    },
+    read_transcript: {
+      description:
+        "Lê a transcrição e a análise de um asset em forma compacta: as palavras numeradas (id, tempo no arquivo, texto literal; [som] para sons; ~~riscado~~ o que um corte sugerido tira), os cortes sugeridos (id, motivo, palavras, se vem ligado por padrão, nota), as pausas longas e o texto limpo resultante. Diz também se a transcrição ainda está rodando ou se a análise falhou.",
+      shape: { asset: z.string().min(1), pauseMin: z.number().positive().optional() },
+      run: async (i) => {
+        const { bundle, job } = await h.transcript(i.asset as string);
+        if (!bundle)
+          return text(
+            job
+              ? `Ainda transcrevendo (${Math.round(job.progress * 100)}%${job.stage ? `, ${job.stage}` : ""}). Tente de novo daqui a pouco.`
+              : `O asset "${i.asset}" ainda não foi transcrito: use transcribe_video.`,
+          );
+        return text(transcriptForModel(bundle, (i.pauseMin as number | undefined) ?? 0.8) + (job ? `\n\n(Uma nova análise está rodando: ${Math.round(job.progress * 100)}%.)` : ""));
+      },
+    },
+    apply_transcript_cuts: {
+      description:
+        "Coloca o vídeo transcrito na timeline JÁ CORTADO (um clipe por trecho mantido, emendados, em uma trilha livre ou nova) e, com captions=true, cria as legendas com o texto limpo e os tempos de cada palavra (substitui as legendas que estiverem nesse trecho). Por padrão usa os cortes sugeridos que vêm ligados; enable/disable mudam cortes pelo id (\"c3\", ou \"p12\" para uma pausa). pauseMin: corta pausas maiores que isso (s; null desliga; padrão 0.8). pad: silêncio mantido em volta de cada corte (padrão 0.12 s). at: onde inserir na timeline (s; padrão: o cursor). SÓ use depois que o usuário aprovar os cortes.",
+      shape: {
+        asset: z.string().min(1),
+        enable: z.array(z.string()).optional(),
+        disable: z.array(z.string()).optional(),
+        pauseMin: z.number().positive().nullable().optional(),
+        pad: z.number().min(0).max(1).optional(),
+        captions: z.boolean().default(true),
+        at: z.number().min(0).optional(),
+      },
+      run: async (i) => {
+        const { bundle } = await h.transcript(i.asset as string);
+        if (!bundle) throw new Error(`O asset "${i.asset}" ainda não foi transcrito: use transcribe_video.`);
+        const options = { pauseMin: i.pauseMin === undefined ? 0.8 : (i.pauseMin as number | null), pad: i.pad as number | undefined };
+        const enable = new Set((i.enable as string[] | undefined) ?? []);
+        const disable = new Set((i.disable as string[] | undefined) ?? []);
+        // Every pause between words (any length) has an id "p<word>": those can be turned on or off too.
+        const allPauses = pauseCuts(bundle.transcript, 0, options.pad);
+        const known = new Set([...(bundle.analysis?.cuts ?? []).map((c) => c.id), ...allPauses.map((c) => c.id)]);
+        const unknown = [...enable, ...disable].filter((id) => !known.has(id));
+        if (unknown.length) throw new Error(`cortes desconhecidos: ${unknown.join(", ")} (veja os ids em read_transcript)`);
+        const cuts: CutSuggestion[] = (bundle.analysis?.cuts ?? []).map((c) => ({ ...c, enabled: disable.has(c.id) ? false : enable.has(c.id) ? true : c.enabled }));
+        for (const pc of allPauses) {
+          if (disable.has(pc.id)) cuts.push({ ...pc, enabled: false });
+          else if (enable.has(pc.id)) cuts.push(pc);
+        }
+        const at = (i.at as number | undefined) ?? h.playhead();
+        const before = new Set(h.project().clips.map((c) => c.id));
+        const next = insertTranscribed(h.project(), { assetId: i.asset as string, transcript: bundle.transcript, analysis: bundle.analysis, cuts, options, at, captions: i.captions !== false });
+        await h.setProject(next);
+        const added = next.clips.filter((c) => !before.has(c.id));
+        const total = keptRanges(bundle.transcript, cuts, options).reduce((s, k) => s + k.end - k.start, 0);
+        return text({
+          ok: true,
+          clips: added.map((c) => c.id),
+          track: added[0]?.track,
+          start: added[0]?.start,
+          duration: Math.round(total * 100) / 100,
+          removedSeconds: Math.round((bundle.transcript.duration - total) * 100) / 100,
+          captions: i.captions !== false,
+          summary: h.describe(),
+        });
+      },
+    },
     use_recurso: {
       description:
         'Coloca um arquivo da pasta de recursos (path de list_recursos) na edição com o padrão da categoria: transição com chroma key verde centrada no corte mais perto do cursor; logo no canto superior direito durante o vídeo todo; vinheta no início (where="start") ou no fim (where="end"); música como trilha de fundo.',
@@ -333,6 +408,42 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       },
     },
   };
+}
+
+/** Transcript + analysis as compact text for the model. */
+export function transcriptForModel(b: TranscriptBundle, pauseMin = 0.8): string {
+  const t = b.transcript;
+  const a = b.analysis;
+  const cuts = a?.cuts ?? [];
+  const inCut = new Map<number, CutSuggestion>();
+  for (const c of cuts) for (let i = c.from; i <= c.to; i++) inCut.set(i, c);
+  const lines: string[] = [`asset "${t.assetId}": ${t.duration.toFixed(1)} s, idioma ${t.language || "?"}, ${t.words.length} palavras (ElevenLabs ${t.model}).`];
+  lines.push("", "Palavras (id@início texto; ~~x~~ = tirada por um corte ligado, ~x~ = corte sugerido desligado):");
+  const parts: string[] = [];
+  for (const w of t.words) {
+    const c = inCut.get(w.id);
+    const label = w.type === "event" ? `[som] ${w.text}` : w.text;
+    parts.push(`${w.id}@${w.start.toFixed(1)} ${c ? (c.enabled ? `~~${label}~~` : `~${label}~`) : label}`);
+  }
+  lines.push(parts.join(" | "));
+  if (a) {
+    lines.push("", `Cortes sugeridos (${cuts.length}):`);
+    for (const c of cuts)
+      lines.push(
+        `- ${c.id} [${c.reason}] palavras ${c.from}–${c.to} (${c.start.toFixed(2)}–${c.end.toFixed(2)} s) ${c.enabled ? "ligado" : "desligado (duvidoso)"}: "${t.words
+          .slice(c.from, c.to + 1)
+          .map((w) => w.text)
+          .join(" ")}"${c.note ? ` — ${c.note}` : ""}`,
+      );
+    if (a.summary) lines.push("", `Resumo da análise: ${a.summary}`);
+  } else lines.push("", b.analysisError ? `A análise do Claude falhou: ${b.analysisError}` : "Ainda sem análise.");
+  const pauses = pauseCuts(t, pauseMin);
+  lines.push("", `Pausas maiores que ${pauseMin} s (${pauses.length}): ${pauses.map((p) => `${p.id} ${p.start.toFixed(1)}–${p.end.toFixed(1)} s`).join(", ") || "nenhuma"}.`);
+  const enabled = cuts.filter((c) => c.enabled);
+  const total = keptRanges(t, enabled, { pauseMin }).reduce((s, k) => s + k.end - k.start, 0);
+  lines.push(`Com os cortes ligados e essas pausas: ${total.toFixed(1)} s de ${t.duration.toFixed(1)} s.`);
+  lines.push("", `Texto limpo: ${cleanText(t, a, enabled)}`);
+  return lines.join("\n");
 }
 
 // ------------------------------------------------------------------ prompt
@@ -362,6 +473,13 @@ O comando \`hyperframes\` está disponível no terminal (CLI do HyperFrames: com
 - confira com \`hyperframes lint\` e, se quiser ver quadros, \`hyperframes snapshot\`;
 - depois chame mcp__${EDITOR_SERVER}__add_hyperframes: a animação vira um bloco na timeline (vídeo com fundo transparente) e o editor cuida do render. Fundo transparente: não pinte o body.
 - Legendas animadas: subtitles.style.animation = "palavra" (palavra por palavra, animada com HyperFrames só no render final; o editor, os rascunhos e os seus screenshots mostram a frase parada com a mesma fonte, tamanho e posição; estilo padrão UFCAT: Work Sans, destaque #FC831E, contorno #0D2428). Tempos por palavra deixam a animação exata: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
+
+## Transcrição e cortes automáticos
+Para vídeos falados (entrevistas, depoimentos, aulas), você pode transcrever e sugerir cortes:
+1. mcp__${EDITOR_SERVER}__transcribe_video (asset da biblioteca): a ElevenLabs transcreve palavra por palavra (literal, com muletas e sons) e o Claude sugere cortes (erros, repetições — fica a última tentativa boa —, hesitações, sons, falas fora do vídeo) e o texto limpo. Roda em segundo plano; precisa de uma chave da ElevenLabs em ⚙ Configurações → Transcrição (se faltar, explique isso ao usuário).
+2. mcp__${EDITOR_SERVER}__read_transcript: veja a transcrição, os cortes (ids c1, c2…; pausas p<id da palavra antes>) e o texto limpo. Apresente ao usuário um resumo claro dos cortes sugeridos (o que sai e por quê, quanto tempo sobra).
+3. SEMPRE peça a aprovação do usuário antes de inserir. Ele também pode revisar tudo na tela Transcrição, ligando e desligando cada corte.
+4. Com o OK, mcp__${EDITOR_SERVER}__apply_transcript_cuts insere o vídeo já cortado na timeline (com legendas palavra por palavra, se ele quiser), respeitando os cortes que ele ligou ou desligou.
 
 ## Memórias
 Você tem duas memórias permanentes, arquivos Markdown que o usuário também vê e edita nas Configurações:
@@ -767,6 +885,12 @@ export function describeCall(name: string, input: unknown): string {
       return "Colocou uma música de fundo";
     case "use_recurso":
       return `Usou o recurso ${base(i.path)}`;
+    case "transcribe_video":
+      return `Começou a transcrever ${short(i.asset, 40)}`;
+    case "read_transcript":
+      return `Leu a transcrição de ${short(i.asset, 40)}`;
+    case "apply_transcript_cuts":
+      return `Inseriu ${short(i.asset, 40)} já cortado na timeline`;
     case "render_video":
       return i.draft === false ? "Começou o render final" : "Começou um render rascunho";
     case "Bash":
@@ -801,7 +925,7 @@ export function describeCall(name: string, input: unknown): string {
 const LOGIN_HELP =
   "O Claude Code não está conectado à sua conta. Abra as Configurações (⚙) e clique em “Entrar com a conta Claude” (ou escolha usar uma chave da API).";
 
-function friendlyError(e: unknown, stderr = ""): string {
+export function friendlyError(e: unknown, stderr = ""): string {
   const m = `${(e as Error)?.message ?? String(e)}\n${stderr}`;
   if (/auth|login|logged in|401|invalid api key|oauth/i.test(m)) return LOGIN_HELP;
   if (/rate.?limit|usage limit|429/i.test(m)) return "Limite de uso da sua conta atingido. Espere um pouco e tente de novo.";

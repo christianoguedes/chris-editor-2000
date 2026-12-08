@@ -90,13 +90,18 @@ export function groupWords(words: CaptionWord[], maxWords: number, maxChars: num
   return groups;
 }
 
+/** Characters of one phrase line: what fits in maxWidth (bold sans ≈ 0.56 em per character; UFCAT: 34 at 1920 px wide). */
+export function captionMaxChars(project: Project): number {
+  const s = project.subtitles.style;
+  const { width } = frameSize(project);
+  const maxWidth = s.maxWidth ?? width * 0.85;
+  return Math.max(10, Math.floor(maxWidth / (Math.max(8, s.fontSize) * 0.56)));
+}
+
 /** Every phrase of the project, in time order. */
 export function captionGroups(project: Project): CaptionGroup[] {
   const s = project.subtitles.style;
-  const { width } = frameSize(project);
-  // One line per phrase: characters that fit in maxWidth (bold sans ≈ 0.56 em per character; UFCAT: 34 at 1920 px wide).
-  const maxWidth = s.maxWidth ?? width * 0.85;
-  const maxChars = Math.max(10, Math.floor(maxWidth / (Math.max(8, s.fontSize) * 0.56)));
+  const maxChars = captionMaxChars(project);
   const items = project.subtitles.items
     .map((it, index) => ({ it, index }))
     .filter(({ it }) => it.end > it.start && it.text.trim())

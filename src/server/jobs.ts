@@ -15,6 +15,8 @@ export interface Job {
   error?: string;
   createdAt: number;
   finishedAt?: number;
+  /** Asset the job works on (transcribe jobs). */
+  assetId?: string;
 }
 
 type Task = (ctx: { progress: (f: number, stage?: string) => void; signal: AbortSignal }) => Promise<unknown>;
@@ -37,8 +39,8 @@ export class JobQueue extends EventEmitter {
     return this.jobs.get(id);
   }
 
-  add(type: Job["type"], label: string, task: Task): Job {
-    const job: Job = { id: randomUUID(), type, label, status: "queued", progress: 0, createdAt: Date.now() };
+  add(type: Job["type"], label: string, task: Task, extra: { assetId?: string } = {}): Job {
+    const job: Job = { id: randomUUID(), type, label, status: "queued", progress: 0, createdAt: Date.now(), ...extra };
     this.jobs.set(job.id, job);
     this.pending.push({ job, task });
     this.emit("job", job);
