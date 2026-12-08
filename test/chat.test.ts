@@ -173,6 +173,15 @@ describe("chat in the editor", () => {
     expect(missing.isError).toBe(true);
   });
 
+  it("screenshot by frame number uses the project fps", async () => {
+    agent.script.push([{ tools: [{ name: "screenshot", input: { frame: 45 } }] }, { text: "visto" }]);
+    await post("/api/chat", { text: "mostra o quadro 45" });
+    await idle();
+    const r = agent.results.at(-1)![0].result as { content: { type: string; text?: string }[] };
+    const fps = await page.evaluate(() => window.chrisEditor.store.project.format.fps);
+    expect(Number(r.content.at(-1)!.text!.match(/Quadro em ([\d.]+) s/)![1])).toBeCloseTo(45 / fps, 3);
+  });
+
   it("deleting files asks the user first: Negar and Permitir", async () => {
     agent.script.push([{ text: "Vou limpar.", tools: [{ name: "Bash", input: { command: "rm -rf renders" } }] }, { text: "Certo, não apaguei." }]);
     await page.fill(".chat textarea", "limpa os renders");

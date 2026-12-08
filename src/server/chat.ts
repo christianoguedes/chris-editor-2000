@@ -209,9 +209,10 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     screenshot: {
       description:
-        'Mostra como fica a edição (o vídeo final, em rascunho) em um instante, para você conferir algo. Diga o instante de um destes jeitos: time (segundos na timeline), phrase (um trecho de fala/legenda: usa o momento em que ela é dita) ou at="cursor" (a posição atual do cursor do usuário na timeline). Use sempre que precisar validar enquadramento, legendas, animações, chroma key etc. interface=true mostra também a janela do editor (só no app).',
+        'Mostra como fica a edição (o vídeo final, em rascunho) em um instante, para você conferir algo. Diga o instante de um destes jeitos: time (segundos na timeline), frame (número do quadro na timeline, contando do 0, na taxa de quadros do projeto), phrase (um trecho de fala/legenda: usa o momento em que ela é dita) ou at="cursor" (a posição atual do cursor do usuário na timeline). Use sempre que precisar validar enquadramento, legendas, animações, chroma key etc. interface=true mostra também a janela do editor (só no app).',
       shape: {
         time: z.number().min(0).optional(),
+        frame: z.number().int().min(0).optional(),
         phrase: z.string().min(1).optional(),
         at: z.enum(["cursor"]).optional(),
         interface: z.boolean().optional(),
@@ -220,6 +221,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         let t: number;
         let note = "";
         if (typeof i.time === "number") t = i.time;
+        else if (typeof i.frame === "number") t = i.frame / h.project().format.fps;
         else if (typeof i.phrase === "string") {
           const found = h.findPhrase(i.phrase);
           if (!found.length) return { isError: true, content: [{ type: "text", text: `A frase "${i.phrase}" não está nas legendas. Use time em segundos.` }] };
@@ -464,7 +466,7 @@ Você é o Claude Code rodando dentro do chris-editor-2000, um editor de vídeo 
 - Edite a edição pelas ferramentas mcp__${EDITOR_SERVER}__* (patch_project, update_project…): elas validam, a mudança aparece na hora na timeline e no preview do usuário, e ele pode desfazer com Ctrl+Z. Não escreva o project.json direto.
 - O usuário também edita pela interface: releia (get_project) quando precisar do estado atual.
 - Cada mensagem do usuário começa com um bloco <editor>: o tempo EXATO do cursor na timeline e o que está na tela nesse instante (clipes de cima para baixo, legenda, áudio), mais seleção e trecho marcado (I/O). "Aqui", "agora", "esse clipe" e "este trecho" se referem a ele.
-- Para validar algo visualmente, chame mcp__${EDITOR_SERVER}__screenshot quando achar necessário: por tempo, por frase falada (legenda) ou na posição atual do cursor.
+- Para validar algo visualmente, chame mcp__${EDITOR_SERVER}__screenshot quando achar necessário: por tempo (segundos), por número do quadro, por frase falada (legenda) ou na posição atual do cursor.
 - Renders finais demoram: só chame render_video com draft=false quando o usuário pedir.
 
 ## Animações HyperFrames
