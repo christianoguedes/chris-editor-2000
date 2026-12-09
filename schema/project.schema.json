@@ -267,6 +267,16 @@
               "muted": {
                 "default": false,
                 "type": "boolean"
+              },
+              "fadeIn": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60
+              },
+              "fadeOut": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60
               }
             }
           },
@@ -427,6 +437,37 @@
                     "v"
                   ]
                 }
+              },
+              "volume": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "t": {
+                      "type": "number"
+                    },
+                    "v": {
+                      "type": "number"
+                    },
+                    "ease": {
+                      "default": "linear",
+                      "type": "string",
+                      "enum": [
+                        "linear",
+                        "ease",
+                        "easeIn",
+                        "easeOut",
+                        "hold"
+                      ],
+                      "description": "Interpolation from this keyframe to the next: linear, ease (in and out), easeIn, easeOut, or hold (jump at the next keyframe)."
+                    }
+                  },
+                  "required": [
+                    "t",
+                    "v"
+                  ]
+                }
               }
             },
             "description": "Animation. A property with keyframes ignores its value in `transform`. Before the first / after the last keyframe the value holds."
@@ -446,6 +487,9 @@
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "maximum": 30
+              },
+              "cross": {
+                "type": "boolean"
               }
             },
             "description": "Transition at an edge of the clip."
@@ -465,6 +509,9 @@
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "maximum": 30
+              },
+              "cross": {
+                "type": "boolean"
               }
             },
             "description": "Transition at an edge of the clip."
@@ -477,6 +524,12 @@
             "enum": [
               "tarja"
             ]
+          },
+          "transcript": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
           }
         },
         "required": [
@@ -569,13 +622,36 @@
               "type": "string",
               "enum": [
                 "none",
-                "palavra"
+                "palavra",
+                "subir",
+                "maquina",
+                "negrito",
+                "karaoke",
+                "caixa",
+                "foco"
               ]
             },
             "highlightColor": {
               "default": "#FC831E",
               "type": "string",
               "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "boxColor": {
+              "default": "#FC831E",
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "dimOpacity": {
+              "default": 0.45,
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "emphasisScale": {
+              "default": 1.3,
+              "type": "number",
+              "minimum": 1,
+              "maximum": 2.5
             },
             "wordsPerGroup": {
               "default": 5,
@@ -638,6 +714,12 @@
               },
               "y": {
                 "type": "number"
+              },
+              "clip": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_.-]+$"
               }
             },
             "required": [

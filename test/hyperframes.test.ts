@@ -112,7 +112,7 @@ describe("animated subtitles: grouping (UFCAT rules)", () => {
     });
     expect(captionGroups(p).map((g) => g.words.map((x) => x.text).join(" "))).toEqual(["antes da tarja", "com tarja"]);
     const html = captionsHtml(p, { duration: 7, tarjas: [{ start: 4, end: 8 }], gsapUrl: "gsap.min.js", fonts: [] });
-    const bottoms = [...html.matchAll(/id="g\d" style="left:[\d.]+px;bottom:([\d.]+)px"/g)].map((m) => Number(m[1]));
+    const bottoms = [...html.matchAll(/id="g\d"[^>]*style="left:[\d.]+px;bottom:([\d.]+)px/g)].map((m) => Number(m[1]));
     expect(bottoms[0]).toBe(1920 - 1248);
     expect(bottoms[1]).toBeCloseTo(1920 - 1248 + 1920 * 0.135, 3);
     expect(html).toContain('data-composition-id="main"');
@@ -180,7 +180,7 @@ describe("HyperFrames in the editor (real renders)", () => {
     // The block shows on the timeline (rendering, then ready).
     await page.waitForSelector(`[data-clip="${clip.id}"]`);
     await expect.poll(async () => (await snap()).media[asset.id].hyperframes?.status, { timeout: 120000, interval: 500 }).toBe("ready");
-    await expect.poll(() => page.locator(`[data-clip="${clip.id}"]`).textContent()).toContain("✦ Caixa");
+    await expect.poll(() => page.locator(`[data-clip="${clip.id}"]`).textContent()).toContain("Caixa");
 
     // The agent sees it described in the moment.
     agent.script.push([{ text: "ok" }]);
@@ -207,13 +207,13 @@ describe("HyperFrames in the editor (real renders)", () => {
     await expect.poll(async () => (await snap()).media[id].hyperframes?.status, { timeout: 120000, interval: 500 }).toBe("ready");
   });
 
-  it("animated subtitles: animated only in the final render (UFCAT look, raised during the tarja)", async () => {
+  it("animated subtitles: the same animation in the final render and in stills (raised during the tarja)", async () => {
     await page.evaluate(async (ufcat) => {
       const p = structuredClone(window.chrisCut.store.project);
       p.subtitles.style = { ...p.subtitles.style, ...ufcat };
       p.subtitles.items = [
-        { start: 0.3, end: 1.2, text: "Bom dia" },
-        { start: 2.6, end: 4, text: "Universidade Federal" },
+        { start: 0.3, end: 1.2, text: "Bom dia", words: [{ text: "Bom", start: 0.3, end: 0.7 }, { text: "dia", start: 0.7, end: 1.2 }] },
+        { start: 2.6, end: 4, text: "Universidade Federal", words: [{ text: "Universidade", start: 2.6, end: 3.4 }, { text: "Federal", start: 3.4, end: 4 }] },
       ];
       window.chrisCut.store.apply(p);
       await window.chrisCut.store.flush();
@@ -235,21 +235,23 @@ describe("HyperFrames in the editor (real renders)", () => {
     const topB = rowsWith(rb, 1080, OUTLINE, 25)[0];
     expect(topB - topA).toBeGreaterThan(200); // raised by 13.5% of the height (≈ 259 px)
 
-    // A still frame (like drafts and the agent's screenshots) has the same phrase standing still: no highlight, same place.
+    // A still frame (like drafts and the agent's screenshots) shows the same moment of the animation.
     const still = path.join(dir, "out", "cap-still.png");
     await render(lp, { still: true, range: { start: 3.75, end: 4 }, output: still, probeCache: new ProbeCache() });
     const rs = await region(still, 0, 900, 1080, 400);
-    expect(count(rs, ORANGE)).toBe(0);
+    expect(count(rs, ORANGE)).toBeGreaterThan(500);
     const boxFinal = inkBox(rb, 1080, OUTLINE);
     const boxStill = inkBox(rs, 1080, OUTLINE);
     for (const k of ["left", "right", "top", "bottom"] as const) expect(Math.abs(boxFinal[k] - boxStill[k])).toBeLessThanOrEqual(3);
   });
 
-  it("the editor shows the phrase standing still, with the export's font, size and position", async () => {
+  it("the editor shows the same moment of the animation, with the export's font, size and position", async () => {
     await page.evaluate(() => window.chrisCut.seek(3.75));
-    await page.waitForFunction(() => document.querySelector(".subtitle-layer .subtitle")?.textContent === "Universidade Federal");
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll<HTMLElement>(".subtitle-layer .subtitle")].some((e) => getComputedStyle(e).visibility !== "hidden" && e.textContent?.includes("Federal")),
+    );
     await page.waitForFunction(() => document.fonts.check('800 76px "Work Sans"'));
-    expect(await page.locator(".subtitle-layer .subtitle").count()).toBe(1);
+    expect(await page.locator(".subtitle-layer .subtitle:visible").count()).toBe(1);
     expect(await page.locator("iframe").count()).toBe(0);
     // Pixel comparison: the preview (scaled to the frame size) against the exported still frame.
     let shot = await page.locator("#preview").screenshot();
@@ -270,7 +272,7 @@ describe("HyperFrames in the editor (real renders)", () => {
   });
 
   it("the phrase is easy to edit in the preview: drag to move, double click to change the text", async () => {
-    const node = page.locator(".subtitle-layer .subtitle");
+    const node = page.locator(".subtitle-layer .subtitle:visible");
     const r = (await node.boundingBox())!;
     const yBefore = (await page.evaluate(() => window.chrisCut.store.project.subtitles.style.y))!;
     await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);

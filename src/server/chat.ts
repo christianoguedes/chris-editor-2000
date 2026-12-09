@@ -346,12 +346,12 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
               ? `Ainda transcrevendo (${Math.round(job.progress * 100)}%${job.stage ? `, ${job.stage}` : ""}). Tente de novo daqui a pouco.`
               : `O asset "${i.asset}" ainda não foi transcrito: use transcribe_video.`,
           );
-        return text(transcriptForModel(bundle, (i.pauseMin as number | undefined) ?? 0.8) + (job ? `\n\n(Uma nova análise está rodando: ${Math.round(job.progress * 100)}%.)` : ""));
+        return text(transcriptForModel(bundle, (i.pauseMin as number | undefined) ?? 5) + (job ? `\n\n(Uma nova análise está rodando: ${Math.round(job.progress * 100)}%.)` : ""));
       },
     },
     apply_transcript_cuts: {
       description:
-        "Coloca o vídeo transcrito na timeline JÁ CORTADO (um clipe por trecho mantido, emendados, em uma trilha livre ou nova) e, com captions=true, cria as legendas com o texto limpo e os tempos de cada palavra (substitui as legendas que estiverem nesse trecho). Por padrão usa os cortes sugeridos que vêm ligados; enable/disable mudam cortes pelo id (\"c3\", ou \"p12\" para uma pausa). pauseMin: corta pausas maiores que isso (s; null desliga; padrão 0.8). pad: silêncio mantido em volta de cada corte (padrão 0.12 s). at: onde inserir na timeline (s; padrão: o cursor). SÓ use depois que o usuário aprovar os cortes.",
+        "Coloca o vídeo transcrito na timeline JÁ CORTADO (um clipe por trecho mantido, emendados, em uma trilha livre ou nova) e, com captions=true, cria as legendas com o texto limpo e os tempos de cada palavra (substitui as legendas que estiverem nesse trecho). Por padrão usa os cortes sugeridos que vêm ligados; enable/disable mudam cortes pelo id (\"c3\", ou \"p12\" para uma pausa). pauseMin: corta pausas maiores que isso (s; null desliga; padrão 5). pad: silêncio mantido em volta de cada corte (padrão 0.12 s). at: onde inserir na timeline (s; padrão: o cursor). SÓ use depois que o usuário aprovar os cortes.",
       shape: {
         asset: z.string().min(1),
         enable: z.array(z.string()).optional(),
@@ -364,7 +364,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       run: async (i) => {
         const { bundle } = await h.transcript(i.asset as string);
         if (!bundle) throw new Error(`O asset "${i.asset}" ainda não foi transcrito: use transcribe_video.`);
-        const options = { pauseMin: i.pauseMin === undefined ? 0.8 : (i.pauseMin as number | null), pad: i.pad as number | undefined };
+        const options = { pauseMin: i.pauseMin === undefined ? 5 : (i.pauseMin as number | null), pad: i.pad as number | undefined };
         const enable = new Set((i.enable as string[] | undefined) ?? []);
         const disable = new Set((i.disable as string[] | undefined) ?? []);
         // Every pause between words (any length) has an id "p<word>": those can be turned on or off too.
@@ -413,7 +413,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
 }
 
 /** Transcript + analysis as compact text for the model. */
-export function transcriptForModel(b: TranscriptBundle, pauseMin = 0.8): string {
+export function transcriptForModel(b: TranscriptBundle, pauseMin = 5): string {
   const t = b.transcript;
   const a = b.analysis;
   const cuts = a?.cuts ?? [];
@@ -481,7 +481,8 @@ O comando \`hyperframes\` está disponível no terminal (CLI do HyperFrames: com
 - crie em ${path.join(h.dir(), "animacoes", "<nome>")} (\`hyperframes init\`, ou escreva o index.html: elemento raiz com data-composition-id, data-width/data-height iguais ao tamanho do vídeo, data-duration; timeline GSAP pausada registrada em window.__timelines); para baixar blocos prontos: \`hyperframes catalog\` / \`hyperframes add <bloco>\`; \`hyperframes docs\` explica o formato;
 - confira com \`hyperframes lint\` e, se quiser ver quadros, \`hyperframes snapshot\`;
 - depois chame mcp__${EDITOR_SERVER}__add_hyperframes: a animação vira um bloco na timeline (vídeo com fundo transparente) e o editor cuida do render. Fundo transparente: não pinte o body.
-- Legendas animadas: subtitles.style.animation = "palavra" (palavra por palavra, animada com HyperFrames só no render final; o editor, os rascunhos e os seus screenshots mostram a frase parada com a mesma fonte, tamanho e posição; estilo padrão UFCAT: Work Sans, destaque #FC831E, contorno #0D2428). Tempos por palavra deixam a animação exata: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
+- Legendas animadas: subtitles.style.animation escolhe a animação de todas as legendas que têm o tempo de cada palavra (subtitles.items[].words, vindas da transcrição): "palavra" (Destaque, o padrão: a palavra falada ganha a cor highlightColor), "subir" (Surgir), "maquina" (Máquina de escrever), "negrito" (Negrito na fala; dimOpacity apaga as outras), "karaoke" (Karaokê), "caixa" (Caixa na palavra; boxColor), "foco" (Palavra em foco; emphasisScale) ou "none". Legendas sem words ficam paradas. O preview, os rascunhos e o render mostram a mesma animação. Estilo padrão: Work Sans, destaque #FC831E, contorno #0D2428. Legendas com "clip" estão vinculadas a esse clipe (movem, cortam e somem junto); tirar o "clip" desvincula. Para tempos por palavra sem a ElevenLabs: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
+- Dissolve: transitionIn/transitionOut { type: "dissolve", duration, cross }. cross: true faz a fusão com o clipe encostado naquela ponta; cross: false aparece/some do transparente mesmo que outro clipe encoste depois. Para uma fusão entre dois clipes, ponha cross: true no transitionIn do clipe da direita.
 
 ## Transcrição e cortes automáticos
 Para vídeos falados (entrevistas, depoimentos, aulas), você pode transcrever e sugerir cortes:

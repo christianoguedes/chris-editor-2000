@@ -225,7 +225,9 @@ Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo 
 - **Chroma key:** selecione o clipe e, no inspetor, escolha Verde, Azul ou Magenta, qualquer cor no seletor RGB (ou digite `#RRGGBB`), ou use o **Conta-gotas** e clique no fundo no preview.
 - **Legendas:** duplo clique na legenda do preview para editar o texto (Enter confirma, Shift+Enter quebra linha). Arrastar a legenda muda a posição de todas; no inspetor dá para dar a uma legenda uma posição própria. Clique em "Legendas" na timeline para o estilo (fonte, tamanho, cores, contorno, fundo).
 - **Keyframes:** no inspetor, o ⏱ ao lado de Zoom, X, Y, Rotação ou Opacidade liga a animação daquela propriedade. A partir daí, mudar o valor (no inspetor ou arrastando no preview) grava um keyframe no cursor. ◆ adiciona/remove o keyframe no cursor, ◀ ▶ pulam entre eles, e "Até o próximo ◆" escolhe a suavização. Os keyframes do clipe selecionado aparecem como losangos amarelos na timeline (clique para ir até ele).
-- **Transições:** arraste o **⧖ Dissolve** (na barra da timeline ou na seção Transições do inspetor) até um clipe: a metade esquerda acende para o **início**, a direita para o **fim**, com a prévia do dissolve de 1 s na borda; solte para aplicar (Esc cancela, Ctrl+Z desfaz). Encostado em outro clipe vira cross dissolve; sozinho, o clipe aparece/some do transparente. Ctrl+D (ou clicar no ⧖ Dissolve) põe o dissolve na entrada **e** na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor. Também dá para usar "+ Dissolve" na seção Transições do inspetor. A transição aparece como uma caixa sobre o corte; arraste as bordas dela para mudar a duração, clique para selecionar e Delete para remover.
+- **Transições:** arraste o **⧖ Dissolve** (na barra da timeline ou na seção Transições do inspetor) até um clipe: a metade esquerda acende para o **início**, a direita para o **fim**, com a prévia do dissolve de 1 s na borda; solte para aplicar (Esc cancela, Ctrl+Z desfaz). Solto **no corte entre dois clipes encostados**, vira fusão (cross dissolve); numa ponta livre, o clipe aparece/some do transparente, e continua assim mesmo que depois você encoste outro clipe ali (para virar fusão, aplique o dissolve de novo no corte). Ctrl+D (ou clicar no ⧖ Dissolve) põe o dissolve na entrada **e** na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor. Também dá para usar "+ Dissolve" na seção Transições do inspetor. A transição aparece como uma caixa sobre o corte; arraste as bordas dela para mudar a duração, clique para selecionar e Delete para remover.
+- **Som:** a forma de onda cresce com a altura das trilhas (botão na barra da timeline ou **Alt + roda**: três alturas). A linha sobre a onda mostra o volume; as **bolinhas nos cantos de cima** do clipe arrastam o **fade in** e o **fade out** do som, independentes do dissolve (os dois convivem, cada um com a sua duração). O **alto-falante** à direita do clipe liga/desliga o som. No inspetor, **Áudio** tem o volume do clipe inteiro (com ⏱ para keyframes de volume), os fades e "Sem som".
+- **Botão direito** num clipe ou legenda: Editar transcrição, Desvincular legenda, Silenciar, Dividir, Duplicar, Excluir.
 - Tudo é salvo sozinho no arquivo do projeto (`.chris`) (o indicador ao lado de desfazer/refazer mostra "Salvo").
 
 ### Recursos e músicas
@@ -263,22 +265,31 @@ O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele ro
 - **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. O editor renderiza a animação em segundo plano ("renderizando…" no bloco) e refaz quando os arquivos mudam. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
 - **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do arquivo do projeto). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
 - **Conta:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Claude Code → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): escolha "Chave da API" em **Entrar com** e cole a chave. A chave fica só no seu computador (no app, criptografada pelo Windows ou pelo Chaves do macOS); nunca a cole no chat.
-- **Modelo:** Opus 5.5 (padrão), Sonnet 5.5 (mais rápido), Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz). **Esforço:** de Baixo a Máximo: quanto ele pensa antes de agir. O padrão de cada um fica nas Configurações; o seletor do chat muda só a conversa atual.
+- **Créditos:** cada mensagem consome créditos da sua conta Anthropic (da API ou do limite do seu plano Claude).
+- **Anexos:** o clipe 📎 (ou arrastar/colar no chat) anexa arquivos à mensagem; eles são copiados para `anexos/` na pasta do projeto e o Claude os lê de lá.
+- **Modelo** e **esforço** ficam discretos embaixo da caixa de texto. Modelo: Sonnet 5.5 (padrão), Opus 5.5, Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz). **Esforço:** de Baixo a Máximo: quanto ele pensa antes de agir. O padrão é Sonnet com esforço Médio, e muda nas Configurações; o seletor do chat muda só a conversa atual.
 - Os seus ajustes e skills do Claude Code (pasta `~/.claude`) também valem aqui.
 - A conversa fica salva em `.chris-cache/chat.json` na pasta do projeto e continua a mesma sessão do Claude Code; "Nova conversa" começa outra.
 
 ### Legendas animadas
 
-Projetos novos já vêm com legendas animadas no **padrão UFCAT**: as palavras entram uma a uma quando são ditas, a palavra falada fica em laranja `#FC831E`, o texto é Work Sans branco com contorno cinza noite, acima da interface do Instagram, e as frases sobem quando uma tarja de nome está na tela. No inspetor de legendas: **Animação** (palavra por palavra ou texto fixo), **Palavra falada** (cor), **Palavras juntas**, **Aplicar estilo UFCAT**, e os campos de sempre (fonte, tamanho, cores, posição).
+As legendas que vêm da **transcrição** (com o tempo de cada palavra) são animadas. A animação se escolhe na tela da transcrição, na aba **Legenda**, com uma prévia de cada uma:
 
-No editor a legenda aparece **parada**, já dividida nas frases que vão aparecer, com a **mesma fonte, tamanho e posição** do vídeo final: **arraste** no preview para mudar a posição (de todas, ou só desta se ela tiver posição própria) e dê **duplo clique** para trocar o texto (Enter salva, Esc cancela). A animação palavra por palavra é feita **só na exportação final** (Render), com HyperFrames; o Rascunho e as imagens de um quadro mostram a legenda parada, como no editor. Com tempos por palavra (ex.: `hyperframes transcribe`, que o Claude sabe usar), a animação acompanha a fala exatamente.
+| Animação | O que faz |
+|---|---|
+| **Destaque** (padrão, o antigo "UFCAT") | as palavras entram uma a uma quando são ditas; a falada fica na cor de destaque |
+| **Surgir** | cada palavra sobe e aparece quando é dita |
+| **Máquina de escrever** | as letras aparecem no ritmo da fala |
+| **Negrito na fala** | a frase aparece apagada e a palavra falada fica em negrito, colorida |
+| **Karaokê** | a frase vai acendendo conforme é dita |
+| **Caixa na palavra** | uma caixa colorida acompanha a palavra falada |
+| **Palavra em foco** | a palavra falada cresce e muda de cor |
 
-- O preview usa os **proxies** (720p por padrão; **⚙ Configurações → Qualidade do preview** troca para 480p, mais leve, ou 1080p). Vídeo com taxa de quadros variável (comum em celular) vira taxa constante no proxy, e HDR vira SDR. Enquanto um proxy não fica pronto, o preview usa o arquivo original. O progresso aparece no canto superior direito.
-- **Original ao pausar:** com o vídeo parado, o editor carrega o quadro do arquivo original para você conferir foco e detalhes. Vídeos que o navegador não consegue tocar (por exemplo, HEVC sem suporte de hardware) continuam no proxy.
-- **Rascunho** e **Render** rodam no servidor. Ao terminar, aparece um link "abrir vídeo".
-- **O arquivo do projeto (`.chris`) é tudo.** Cada mudança é gravada nele na hora, inclusive o estado da tela (cursor, marcas I/O, seleção, zoom, ímã, aba aberta) na seção `editor`. Se você (ou uma IA) editar o arquivo `.chris` em outro programa (é JSON puro, em UTF-8), a interface atualiza sozinha: timeline, preview, inspetor, cursor e seleção. Um caminho de arquivo errado só tira aquele clipe do preview; um JSON inválido deixa a tela na última versão válida, com um aviso, até ser corrigido. Dá para combinar: o agente monta a edição e você ajusta na interface, ou o contrário.
-- Use o **Chrome** ou o **Edge** (ou o app).
-- Os clipes com áudio mostram a **forma de onda** na timeline, já com o volume do clipe.
+Cada uma tem os seus parâmetros (cor de destaque, cor da caixa, quanto as outras palavras apagam, tamanho da palavra em foco), além de fonte, tamanho, cor e palavras por frase. O preview, o Rascunho e o Render mostram a mesma animação. Legendas digitadas à mão (sem tempo por palavra) ficam paradas. O estilo padrão é Work Sans branco com contorno cinza noite e destaque laranja `#FC831E`, acima da interface do Instagram; as frases sobem quando uma tarja de nome está na tela. No inspetor de legendas ficam fonte, tamanho, cores, posição e o botão **Estilo padrão**.
+
+Arraste a legenda no preview para mudar a posição (de todas, ou só desta se ela tiver posição própria) e dê **duplo clique** para trocar o texto (Enter salva, Esc cancela).
+
+**Legenda vinculada ao vídeo:** as legendas da transcrição ficam presas ao pedaço de vídeo de onde veio a fala (ícone 🔗 no clipe). Mover, cortar ou apagar o clipe faz o mesmo com as legendas, e arrastar a legenda move o clipe. **Botão direito → Desvincular** solta os dois (a animação pode sair do tempo da fala; decisão sua).
 
 ### Transcrição e cortes automáticos
 
@@ -286,10 +297,12 @@ Na biblioteca, o botão **📝** de um vídeo (ou áudio) transcreve com a **Ele
 
 - **À esquerda, "O que foi dito"**: tudo, exatamente como foi falado, com hesitações ("é…", "né"), frases repetidas, sons ("(risos)", tosse) e pausas ("⏸ 3,2 s"). O que o Claude sugere cortar aparece **tachado**, com o motivo (erro, repetição, hesitação, som, pausa, fora de contexto). Clique num corte para ligar ou desligar; sugestões em dúvida vêm desligadas (sublinhado tracejado). Arraste sobre as palavras (ou Shift + clique) e aperte **X** para cortar um trecho você mesmo.
 - **À direita, "Texto final"**: o texto "bonito", com pontuação, só com o que fica. Muda na hora conforme os cortes.
-- **Cortar pausas maiores que _N_ s**: corta silêncios longos entre uma frase e outra (1, 2, 3, 5, 10 s ou o valor que quiser; desmarque para desativar).
+- **Prévia** no formato do projeto, com a legenda animada por cima, para conferir o tempo antes de inserir. As abas ao lado separam **Cortes** (pausas e seleção), **Legenda** (animação, fonte e parâmetros) e **Claude** (resumo e pedido de ajuste).
+- **Cortar pausas maiores que _N_ s**: corta silêncios longos entre uma frase e outra (padrão 5 s; 1, 2, 3, 10 s ou o valor que quiser; desmarque para desativar).
 - Clique numa palavra para ouvir dali; **▶ Ouvir resultado** toca só o que fica.
 - **Reanalisar com o Claude** (com instruções, ex.: "seja mais agressivo nas hesitações") e **Transcrever de novo**.
 - **Aprovar e inserir na timeline**: o vídeo entra no cursor já cortado, um clipe por trecho. Com **Gerar legenda com o texto final** marcado (o padrão), a legenda vai junto, na faixa de legendas do topo, com o tempo de cada palavra (a legenda animada acompanha a fala). Ctrl+Z desfaz tudo de uma vez.
+- **Editar transcrição** (botão direito no clipe na timeline): volta para esta tela com as escolhas de antes; **Atualizar na timeline** troca o vídeo e as legendas vinculadas no mesmo lugar, empurrando o que vem depois se ficar mais longo.
 
 O Claude do chat também sabe usar isso ("transcreve o bruto e me sugere os cortes"), mas sempre pede a sua aprovação antes de inserir. As transcrições ficam em `.chris-cache/transcricoes/` na pasta do projeto; transcrever o mesmo arquivo de novo não gasta créditos, a menos que você peça.
 

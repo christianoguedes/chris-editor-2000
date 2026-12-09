@@ -224,7 +224,7 @@ export class ChatPanel {
       ...[
         "Cria uma tarja com o nome Ana Souza, Reitora, aparecendo aqui por 4 segundos",
         "Deixa as legendas da transcrição com a animação Karaokê",
-        "Coloca um cross dissolve de 0,5 s entre todos os cortes da trilha de baixo",
+        "Coloca uma fusão de 0,5 s entre todos os cortes da trilha de baixo",
         "Confere se o logo está cobrindo alguma legenda",
       ].map((t) => h("button", { class: "chat-example", onclick: () => ((this.input.value = t), this.input.focus()) }, t)),
     );

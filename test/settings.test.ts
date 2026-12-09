@@ -63,7 +63,7 @@ afterAll(async () => {
 describe("settings", () => {
   it("starts with defaults and no key", async () => {
     const s = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
-    expect(s).toMatchObject({ model: "claude-opus-5-5", effort: "medium", proxySize: 720, apiKey: { source: "none" }, agentAuth: "subscription" });
+    expect(s).toMatchObject({ model: "claude-sonnet-5-5", effort: "medium", proxySize: 720, apiKey: { source: "none" }, agentAuth: "subscription" });
     expect(getProxyShortSide()).toBe(720);
   });
 

@@ -74,11 +74,12 @@ Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou d
   // ou "duration": 6.5      // alternativa a "out"; obrigatório para imagens
   "transform": { ... },
   "chromaKey": { ... },      // opcional
-  "keyframes": { ... },      // opcional: animação de posição, zoom, rotação, opacidade
-  "transitionIn": { "type": "dissolve", "duration": 1 },   // opcional
-  "transitionOut": { "type": "dissolve", "duration": 1 },  // opcional
-  "audio": { "volume": 1, "muted": false },
-  "role": "tarja"            // opcional: tarja de nome (as legendas animadas sobem enquanto ela aparece)
+  "keyframes": { ... },      // opcional: animação de posição, zoom, rotação, opacidade e volume
+  "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // opcional
+  "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // opcional
+  "audio": { "volume": 1, "muted": false, "fadeIn": 0.5, "fadeOut": 1 },  // fades do som: opcionais
+  "role": "tarja",           // opcional: tarja de nome (as legendas animadas sobem enquanto ela aparece)
+  "transcript": "tr1"        // opcional: inserção da transcrição de onde o clipe veio (todos os pedaços do mesmo vídeo cortado têm o mesmo id)
 }
 ```
 
@@ -86,6 +87,15 @@ Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou d
 - Sem `out` nem `duration`, um vídeo vai até o fim do arquivo.
 - Vários clipes podem usar o mesmo asset, por exemplo vários cortes do mesmo vídeo bruto.
 - Pedir mais tempo do que o arquivo tem gera um aviso, e o clipe é encurtado.
+- `transcript`: "Editar transcrição" (botão direito no clipe) reabre a tela da transcrição e, ao aprovar, troca todos os clipes com esse id e as legendas vinculadas, começando no mesmo lugar; o que vinha depois é empurrado (ou puxado) pela diferença de duração.
+
+### `audio`: som do clipe
+
+| Campo | Padrão | Significado |
+|---|---|---|
+| `volume` | `1` | volume do clipe inteiro (0 a 4; `1` = 100%). Com keyframes de `volume`, valem os keyframes |
+| `muted` | `false` | sem som |
+| `fadeIn`, `fadeOut` | — | segundos de fade do som no começo e no fim (0 a 60). Independentes do dissolve: os dois se multiplicam, cada um com a sua duração. Os dois juntos nunca passam da duração do clipe |
 
 ### `transform`: posição e tamanho
 
@@ -115,7 +125,7 @@ Exemplos:
 
 ### `keyframes`: animação
 
-Anima `x`, `y`, `scale`, `rotation` e `opacity`. Cada propriedade tem uma lista de keyframes `{ "t", "v", "ease" }`:
+Anima `x`, `y`, `scale`, `rotation`, `opacity` e `volume` (0 a 4, como `audio.volume`). Cada propriedade tem uma lista de keyframes `{ "t", "v", "ease" }`:
 
 - `t`: segundos **a partir do início do clipe na timeline** (`start`), não do arquivo. Em ordem crescente.
 - `v`: o valor, na mesma unidade do `transform` (px, fator de zoom, graus, 0–1).
@@ -137,7 +147,7 @@ Anima `x`, `y`, `scale`, `rotation` e `opacity`. Cada propriedade tem uma lista 
 ### `transitionIn` / `transitionOut`: dissolve
 
 ```json
-{ "type": "dissolve", "duration": 1 }
+{ "type": "dissolve", "duration": 1, "cross": true }
 ```
 
 Funciona como o **cross dissolve** do Premiere:
@@ -145,6 +155,7 @@ Funciona como o **cross dissolve** do Premiere:
 - **Clipes encostados na mesma trilha** (o fim de um é o início do outro): o dissolve fica **centrado no corte**. O clipe da direita começa a aparecer `duration/2` antes do corte e o da esquerda continua `duration/2` depois, usando material extra dos arquivos (as "alças": o que existe antes do `in` do clipe da direita e depois do `out` do da esquerda). O áudio também faz cross-fade. Guarde-o no `transitionIn` do clipe da **direita** (a interface faz assim).
 - Se faltar material nas alças, o dissolve é deslocado para o lado que tem material ou encurtado, com um aviso.
 - **Clipe sozinho** (nada encostado): `transitionIn` faz o clipe aparecer do transparente (vídeo e áudio) e `transitionOut` faz sumir.
+- `cross` decide se o dissolve vira fusão quando há um clipe encostado: `true` faz a fusão (a interface grava assim quando o dissolve é aplicado no corte entre dois clipes encostados, com Ctrl+D ou arrastando); `false` mantém o aparecer/sumir do transparente mesmo que outro clipe seja encostado depois (a interface grava assim quando a ponta está livre). Sem `cross` (projetos antigos, arquivos escritos à mão), vira fusão sempre que houver um clipe encostado.
 - `duration` de 0 a 30 segundos.
 
 ### `chromaKey`
@@ -181,12 +192,15 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
     "y": 1536,         // padrão: 80% da altura. É a BASE (parte de baixo) do bloco de texto
     "maxWidth": 918,   // padrão: 85% da largura; acima disso o texto quebra a linha
     "align": "center", // center | left | right
-    "animation": "palavra",      // "none" (texto fixo, padrão do schema) | "palavra" (palavra por palavra)
-    "highlightColor": "#FC831E", // cor da palavra que está sendo falada ("palavra")
-    "wordsPerGroup": 5           // máximo de palavras juntas na tela ("palavra")
+    "animation": "palavra",      // "none" (texto fixo, padrão do schema) ou uma das animações abaixo
+    "highlightColor": "#FC831E", // cor de destaque (Destaque, Negrito na fala, Karaokê, Palavra em foco)
+    "boxColor": "#FC831E",       // cor da caixa (Caixa na palavra)
+    "dimOpacity": 0.45,          // opacidade das palavras ainda não ditas (Negrito na fala, Karaokê)
+    "emphasisScale": 1.3,        // tamanho da palavra falada (Palavra em foco; 1 a 2,5)
+    "wordsPerGroup": 5           // máximo de palavras juntas na tela
   },
   "items": [
-    { "id": "s1", "start": 0.5, "end": 2.5, "text": "Primeira linha\nsegunda linha" },
+    { "id": "s1", "start": 0.5, "end": 2.5, "text": "Primeira linha\nsegunda linha", "clip": "c3" },
     { "id": "s2", "start": 3.0, "end": 5.0, "text": "Esta aparece mais alto", "y": 1200 },
     { "start": 5.2, "end": 6.4, "text": "Com tempo por palavra",
       "words": [ { "text": "Com", "start": 5.2, "end": 5.4 }, { "text": "tempo", "start": 5.4, "end": 5.8 },
@@ -195,9 +209,22 @@ Na prática, uma **transição em chroma key** é só um clipe numa trilha acima
 }
 ```
 
-**Legendas animadas** (`"animation": "palavra"`, o padrão dos projetos novos): as palavras entram uma a uma quando são ditas (sobem e crescem com um pequeno salto), a palavra falada fica em `highlightColor` e a frase some logo depois da última palavra. As frases têm até `wordsPerGroup` palavras, cabem numa linha de `maxWidth` e nunca terminam em artigo ou preposição ("transforma | a nossa região"). Enquanto um clipe com `"role": "tarja"` está na tela, as frases sobem 13,5% da altura para não cobrir a tarja. A animação é feita com HyperFrames só no render final (WebM transparente por cima de tudo, guardado em `.chris-cache/legendas/`); o editor, os rascunhos (`--draft`) e os quadros (`snapshot`) mostram as mesmas frases paradas, com a mesma fonte, tamanho e posição.
-- `words` (opcional) dá o tempo exato de cada palavra, no tempo da timeline (por exemplo da tela Transcrição, que insere o vídeo já cortado e cria as legendas com os tempos de cada palavra, ou de `hyperframes transcribe`). Sem ele, as palavras são distribuídas pelo item conforme o tamanho.
-- O **estilo UFCAT** (botão no inspetor) é: Work Sans ExtraBold (vem com o editor), texto branco com contorno cinza noite `#0D2428`, palavra falada em laranja `#FC831E`, base a 65% da altura (y 1248 em 1920) no vertical.
+**Legendas animadas**: valem para as legendas que têm `words` (o tempo de cada palavra, vindo da tela Transcrição ou de `hyperframes transcribe`); as outras ficam paradas. A animação é uma só para o projeto e se escolhe na tela da transcrição:
+
+| `animation` | Nome na interface | O que faz | Parâmetros |
+|---|---|---|---|
+| `palavra` | Destaque (padrão) | as palavras entram uma a uma quando são ditas, com um pequeno salto; a falada fica na cor de destaque | `highlightColor` |
+| `subir` | Surgir | cada palavra sobe e aparece quando é dita | — |
+| `maquina` | Máquina de escrever | as letras aparecem uma a uma no ritmo da fala | — |
+| `negrito` | Negrito na fala | a frase inteira aparece apagada e a palavra falada fica em negrito, na cor de destaque | `highlightColor`, `dimOpacity` |
+| `karaoke` | Karaokê | a frase inteira aparece apagada e vai acendendo na cor de destaque | `highlightColor`, `dimOpacity` |
+| `caixa` | Caixa na palavra | uma caixa colorida acompanha a palavra falada | `boxColor` |
+| `foco` | Palavra em foco | a palavra falada cresce e ganha a cor de destaque | `highlightColor`, `emphasisScale` |
+
+As frases têm até `wordsPerGroup` palavras, cabem numa linha de `maxWidth` e nunca terminam em artigo ou preposição ("transforma | a nossa região"). Enquanto um clipe com `"role": "tarja"` está na tela, as frases sobem 13,5% da altura para não cobrir a tarja. O editor, os rascunhos e os quadros (`snapshot`) mostram a mesma animação; no render final ela é feita com HyperFrames (WebM transparente por cima de tudo, guardado em `.chris-cache/legendas/`).
+- `words` (opcional): o tempo de cada palavra, no tempo da timeline.
+- `clip` (opcional): o clipe a que a legenda está **vinculada** (a tela Transcrição vincula cada legenda ao pedaço de vídeo de onde veio a fala). Mover, cortar ou apagar o clipe faz o mesmo com as legendas dele, e arrastar uma legenda vinculada move o clipe. "Desvincular" (botão direito) tira o `clip`: aí cada um se move sozinho e a animação pode sair do tempo da fala.
+- O **estilo padrão** (botão "Estilo padrão" no inspetor) é: Work Sans ExtraBold (vem com o editor), texto branco com contorno cinza noite `#0D2428`, destaque em laranja `#FC831E`, base a 65% da altura (y 1248 em 1920) no vertical.
 
 - Os tempos das legendas estão no **tempo da timeline**, ou seja, do vídeo editado.
 - Cada item pode sobrescrever `x`/`y`.

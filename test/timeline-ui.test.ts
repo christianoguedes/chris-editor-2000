@@ -104,7 +104,7 @@ describe("dragging a dissolve onto the timeline", () => {
     expect((await clip("c1")).transitionIn).toBeUndefined();
 
     await drag(chip, at);
-    expect((await clip("c1")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c1")).transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
     expect((await clip("c1")).transitionOut).toBeUndefined();
     expect(await page.evaluate(() => window.chrisCut.state().selection)).toEqual({ kind: "transition", clipId: "c1", side: "in" });
     await page.keyboard.press("Control+z");
@@ -124,7 +124,7 @@ describe("dragging a dissolve onto the timeline", () => {
     await shot("ui-dissolve-drag.png", { x: 0, y: tl.y - 40, width: 1440, height: 900 - tl.y + 40 });
     await page.mouse.up();
     // Stored as the incoming transition of the clip on the right of the cut.
-    expect((await clip("c2")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c2")).transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
     expect((await clip("c1")).transitionOut).toBeUndefined();
     await expect.poll(() => page.locator('[data-trans="c2:in"].cross').count()).toBe(1);
   });
@@ -135,7 +135,7 @@ describe("dragging a dissolve onto the timeline", () => {
     const chip = center(await box(".insp .dz-chip"));
     const c3 = await box('[data-clip="c3"]');
     await drag(chip, { x: c3.x + c3.width * 0.9, y: c3.y + c3.height / 2 });
-    expect((await clip("c3")).transitionOut).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c3")).transitionOut).toMatchObject({ type: "dissolve", duration: 1 });
   });
 });
 
@@ -144,8 +144,8 @@ describe("Ctrl+D on the selected clip", () => {
     await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
     await page.keyboard.press("Control+d");
     const c3 = await clip("c3");
-    expect(c3.transitionIn).toEqual({ type: "dissolve", duration: 1 });
-    expect(c3.transitionOut).toEqual({ type: "dissolve", duration: 1 });
+    expect(c3.transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
+    expect(c3.transitionOut).toMatchObject({ type: "dissolve", duration: 1 });
     // One undo step.
     await page.keyboard.press("Control+z");
     expect((await clip("c3")).transitionIn).toBeUndefined();
@@ -154,14 +154,14 @@ describe("Ctrl+D on the selected clip", () => {
     // c1 touches c2 on its right: the end becomes the cross dissolve on the cut.
     await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
     await page.keyboard.press("Control+d");
-    expect((await clip("c1")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
-    expect((await clip("c2")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c1")).transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
+    expect((await clip("c2")).transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
   });
 
   it("with nothing selected keeps the old behaviour (nearest edit point)", async () => {
     await page.evaluate(() => window.chrisCut.seek(2));
     await page.keyboard.press("Control+d");
-    expect((await clip("c2")).transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect((await clip("c2")).transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
     expect((await clip("c1")).transitionIn).toBeUndefined();
   });
 });
