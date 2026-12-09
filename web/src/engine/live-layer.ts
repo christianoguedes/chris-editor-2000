@@ -1,0 +1,283 @@
+/**
+ * Live HyperFrames animations in the preview, without a render
+ * (docs/PLANO-SEQUENCIAS.md, 7.2).
+ *
+ * Each animation clip on screen (or starting soon) gets an <iframe> of its
+ * composition, served by our own server at /hf/<assetId>/… (same origin: the
+ * browser only captures same-origin content). The iframe is the child of a
+ * capture <canvas> using HTML-in-Canvas: every frame the composition is
+ * seeked to the clip's local time, the canvas asks for a paint and, in its
+ * `paint` event, draws the iframe into itself with `drawElementImage`. The
+ * engine then hands that canvas to the compositor exactly like a video
+ * frame, so transform, opacity, keyframes, dissolves, chroma key and layer
+ * order work unchanged.
+ *
+ * - Capture happens at the canvas's backing/CSS scale, so each capture
+ *   canvas has its CSS size equal to the composition size.
+ * - A canvas outside the viewport never paints, and an invisible one
+ *   (opacity 0) captures nothing: the capture canvases live in a 1×1 px
+ *   clipped box at the top-left corner, behind the interface.
+ * - A frame is used only after the composition is ready: the HyperFrames
+ *   runtime says so (`__renderReady`/`__playerReady`) and its fonts loaded.
+ * - When the composition changes (new fingerprint → new URL) the old iframe
+ *   keeps being shown until the new one is ready, so nothing blinks.
+ * - The iframe is muted (the server injects that); the composition's sound
+ *   is the mixer's job.
+ */
+
+export type HtmlInCanvasForm = "layoutsubtree" | "drawable";
+
+/**
+ * The form this browser's HTML-in-Canvas takes, or null without it.
+ * Electron 45 (Chromium 156) with the CanvasDrawElement flag: `layoutsubtree`;
+ * Chromium 157+: `content="drawable"` + `drawable` on the children.
+ * (Same detection as @hyperframes/core/html-in-canvas, Apache-2.0.)
+ */
+export function htmlInCanvasForm(): HtmlInCanvasForm | null {
+  const ctx = (window as { CanvasRenderingContext2D?: { prototype: object } }).CanvasRenderingContext2D?.prototype;
+  if (!ctx || !("drawElementImage" in ctx)) return null;
+  const canvas = document.createElement("canvas");
+  if (!("requestPaint" in canvas)) return null;
+  // 155 already has updateElementGeometry but still wants layoutsubtree, so this order matters.
+  if ("layoutSubtree" in canvas) return "layoutsubtree";
+  return "updateElementGeometry" in canvas ? "drawable" : null;
+}
+
+/** Seconds a composition may take to get ready before the clip falls back to its video. */
+const READY_TIMEOUT_MS = 15_000;
+
+export interface LiveClip {
+  clipId: string;
+  /** Composition URL (changes with the folder's fingerprint). */
+  url: string;
+  width: number;
+  height: number;
+  /** On screen now (seek and capture) or just prepared (upcoming). */
+  active: boolean;
+  /** Composition time to show (clip-local: t - start + in). */
+  time: number;
+}
+
+interface HfWindow extends Window {
+  __player?: { renderSeek?: (t: number) => void; seek?: (t: number) => void };
+  __timelines?: Record<string, { seek: (t: number, suppress?: boolean) => unknown; totalTime?: (t: number, suppress?: boolean) => unknown }>;
+  __renderReady?: boolean;
+  __playerReady?: boolean;
+}
+
+interface Instance {
+  url: string;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  iframe: HTMLIFrameElement;
+  ready: boolean;
+  failed: boolean;
+  /** Composition time of the frame in the canvas (null: nothing captured yet). */
+  captured: number | null;
+  /** Time asked in the pending paint (null: no paint pending). */
+  pending: number | null;
+  pendingAt: number;
+}
+
+interface Entry {
+  clipId: string;
+  cur: Instance;
+  /** The previous version, shown while `cur` loads. */
+  old?: Instance;
+}
+
+export class LiveLayer {
+  private box: HTMLDivElement;
+  private entries = new Map<string, Entry>();
+  /** Called when every paint asked in this frame has been captured. */
+  onFrame: (() => void) | null = null;
+  /** Clips whose composition failed (never got ready): they use the video. */
+  readonly failed = new Set<string>();
+
+  constructor(private readonly form: HtmlInCanvasForm) {
+    this.box = document.createElement("div");
+    this.box.className = "live-capture";
+    Object.assign(this.box.style, {
+      position: "fixed",
+      left: "0",
+      top: "0",
+      width: "1px",
+      height: "1px",
+      overflow: "hidden",
+      pointerEvents: "none",
+      zIndex: "-1",
+      contain: "strict",
+    } as Partial<CSSStyleDeclaration>);
+    document.body.appendChild(this.box);
+  }
+
+  /** Paints still waiting for their `paint` event. */
+  get pending(): boolean {
+    for (const e of this.entries.values()) if (e.cur.pending !== null || (e.old && e.old.pending !== null)) return true;
+    return false;
+  }
+
+  /** Creates, seeks and disposes the iframes. Call once per animation frame. */
+  sync(clips: LiveClip[]): void {
+    const wanted = new Set<string>();
+    for (const c of clips) {
+      if (this.failed.has(`${c.clipId}|${c.url}`)) continue;
+      wanted.add(c.clipId);
+      let e = this.entries.get(c.clipId);
+      if (!e) {
+        e = { clipId: c.clipId, cur: this.create(c) };
+        this.entries.set(c.clipId, e);
+      } else if (e.cur.url !== c.url) {
+        // New version of the composition: keep showing the old one until the new is ready.
+        if (e.old) this.dispose(e.old);
+        e.old = e.cur.captured !== null ? e.cur : undefined;
+        if (!e.old) this.dispose(e.cur);
+        e.cur = this.create(c);
+      }
+      if (e.cur.failed) {
+        this.failed.add(`${c.clipId}|${c.url}`);
+        this.drop(e);
+        continue;
+      }
+      if (e.cur.ready && e.old) {
+        if (e.cur.captured !== null) {
+          this.dispose(e.old);
+          e.old = undefined;
+        }
+      }
+      if (!c.active) continue;
+      for (const inst of [e.cur, e.old]) if (inst?.ready) this.capture(inst, c.time);
+    }
+    for (const [id, e] of this.entries) if (!wanted.has(id)) this.drop(e);
+  }
+
+  /** The capture canvas of a clip (its latest frame), or null before the first capture. */
+  frameFor(clipId: string): HTMLCanvasElement | null {
+    const e = this.entries.get(clipId);
+    if (!e) return null;
+    if (e.cur.captured !== null) return e.cur.canvas;
+    return e.old?.captured != null ? e.old.canvas : null;
+  }
+
+  /** True when the clip shows the current version captured at `time`. */
+  settled(clipId: string, time: number): boolean {
+    const e = this.entries.get(clipId);
+    if (!e) return this.failed.size > 0 && [...this.failed].some((k) => k.startsWith(clipId + "|"));
+    return !e.old && e.cur.captured !== null && Math.abs(e.cur.captured - time) < 1e-4 && e.cur.pending === null;
+  }
+
+  /** Live clips (debug, tests). */
+  get size(): number {
+    return this.entries.size;
+  }
+
+  destroy(): void {
+    for (const e of this.entries.values()) this.drop(e);
+    this.entries.clear();
+    this.box.remove();
+  }
+
+  // ---------- internals ----------
+
+  private create(c: LiveClip): Instance {
+    const canvas = document.createElement("canvas");
+    canvas.width = c.width;
+    canvas.height = c.height;
+    Object.assign(canvas.style, { position: "absolute", left: "0", top: "0", width: `${c.width}px`, height: `${c.height}px` });
+    if (this.form === "layoutsubtree") canvas.setAttribute("layoutsubtree", "");
+    else canvas.setAttribute("content", "drawable");
+    const iframe = document.createElement("iframe");
+    Object.assign(iframe.style, { width: `${c.width}px`, height: `${c.height}px`, border: "0", display: "block", colorScheme: "light" });
+    if (this.form === "drawable") iframe.setAttribute("drawable", "");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.tabIndex = -1;
+    iframe.src = c.url;
+    canvas.appendChild(iframe);
+    this.box.appendChild(canvas);
+    const inst: Instance = { url: c.url, canvas, ctx: canvas.getContext("2d")!, iframe, ready: false, failed: false, captured: null, pending: null, pendingAt: 0 };
+    canvas.addEventListener("paint", () => this.onPaint(inst));
+    void this.waitReady(inst);
+    return inst;
+  }
+
+  private async waitReady(inst: Instance): Promise<void> {
+    const until = performance.now() + READY_TIMEOUT_MS;
+    await new Promise<void>((r) => inst.iframe.addEventListener("load", () => r(), { once: true }));
+    let noRuntimeSince = 0;
+    for (;;) {
+      if (!inst.iframe.isConnected) return;
+      const w = inst.iframe.contentWindow as HfWindow | null;
+      const timelines = w?.__timelines && Object.keys(w.__timelines).length > 0;
+      if (w?.__renderReady || w?.__playerReady) break;
+      // No runtime at all (blocked script): its own timelines are enough after a moment.
+      if (timelines && !w?.__player) {
+        noRuntimeSince ||= performance.now();
+        if (performance.now() - noRuntimeSince > 1500) break;
+      }
+      if (performance.now() > until) {
+        inst.failed = true;
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    try {
+      await inst.iframe.contentDocument?.fonts?.ready;
+    } catch {
+      /* no fonts API */
+    }
+    inst.ready = true;
+  }
+
+  private seek(inst: Instance, t: number): void {
+    const w = inst.iframe.contentWindow as HfWindow | null;
+    if (!w) return;
+    try {
+      if (typeof w.__player?.renderSeek === "function") w.__player.renderSeek(t);
+      else if (typeof w.__player?.seek === "function") w.__player.seek(t);
+      else {
+        const id = inst.iframe.contentDocument?.querySelector("[data-composition-id]")?.getAttribute("data-composition-id");
+        const tl = (id && w.__timelines?.[id]) || Object.values(w.__timelines ?? {})[0];
+        tl?.seek(t, false);
+      }
+    } catch (e) {
+      console.warn("animação ao vivo: seek falhou", e);
+    }
+  }
+
+  private capture(inst: Instance, t: number): void {
+    // Wait for the paint in flight (a lost one is asked again after a while).
+    if (inst.pending !== null && performance.now() - inst.pendingAt < 500) return;
+    if (inst.captured !== null && Math.abs(inst.captured - t) < 1e-6) return;
+    this.seek(inst, t);
+    inst.pending = t;
+    inst.pendingAt = performance.now();
+    (inst.canvas as HTMLCanvasElement & { requestPaint: () => void }).requestPaint();
+  }
+
+  private onPaint(inst: Instance): void {
+    if (inst.pending === null) return;
+    const t = inst.pending;
+    inst.pending = null;
+    const ctx = inst.ctx as CanvasRenderingContext2D & { drawElementImage: (el: Element, x: number, y: number) => unknown };
+    try {
+      ctx.clearRect(0, 0, inst.canvas.width, inst.canvas.height);
+      ctx.drawElementImage(inst.iframe, 0, 0);
+      inst.captured = t;
+    } catch (e) {
+      console.warn("animação ao vivo: captura falhou", e);
+    }
+    if (!this.pending) this.onFrame?.();
+  }
+
+  private drop(e: Entry): void {
+    this.dispose(e.cur);
+    if (e.old) this.dispose(e.old);
+    this.entries.delete(e.clipId);
+  }
+
+  private dispose(inst: Instance): void {
+    inst.pending = null;
+    inst.iframe.src = "about:blank";
+    inst.canvas.remove();
+  }
+}

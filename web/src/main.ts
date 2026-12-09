@@ -3,6 +3,7 @@ import { applyIcons, icon, setIcon } from "./ui/icons.js";
 import { installTooltips } from "./ui/tooltip.js";
 import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
+import { watchUserActivity } from "./activity.js";
 import { loadProjectFonts } from "./fonts.js";
 import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
@@ -31,6 +32,7 @@ const store = new EditorStore();
 store.onConflict = () =>
   showMessage("O arquivo do projeto foi alterado por outro programa (por exemplo, uma IA) enquanto você editava. A tela mostra a versão nova; Ctrl+Z traz a sua alteração de volta.", "warn");
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));
+watchUserActivity();
 
 const seek = (t: number) => {
   stopShuttle();

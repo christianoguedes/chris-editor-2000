@@ -1,0 +1,307 @@
+/**
+ * Live HyperFrames animations (docs/PLANO-SEQUENCIAS.md, phase 1): the
+ * composition served at /hf/<asset>/… (path safety, runtime injected), the
+ * render policy (render only when idle, cancelled by activity, current video
+ * preferred, any change in the folder invalidates it at once) and the
+ * preview's live layer (HTML-in-Canvas; Playwright's Chromium 157+ has it
+ * on by default) with the fallback to the rendered WebM when the browser
+ * does not support it.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { makeSample } from "../examples/make-sample.js";
+import { injectLive, resolveInside } from "../src/core/hf-live.js";
+import { idleRenderDecision, missingRenders, previewSource } from "../src/core/render-policy.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import type { JobSummary, ProjectSnapshot } from "../src/server/types.js";
+import { fakeAgent } from "./fake-agent.js";
+import { freshDir, near } from "./helpers.js";
+
+const require = createRequire(import.meta.url);
+const MAGENTA = [0x80, 0x40, 0xc0];
+
+describe("live compositions: path safety and injection", () => {
+  const root = path.resolve("/proj/animacoes/tarja");
+
+  it("keeps every request inside the animation's folder", () => {
+    expect(resolveInside(root, ["index.html"])).toBe(path.join(root, "index.html"));
+    expect(resolveInside(root, ["fonts", "Work Sans.ttf"])).toBe(path.join(root, "fonts", "Work Sans.ttf"));
+    for (const bad of [[".."], ["..", "projeto.chris"], ["fonts", "..", "..", "x"], ["a/../../b"], ["a\\..\\..\\b"], ["C:", "x"], [""], [], ["x\0y"], [".git", "config"], ["node_modules", "x.js"], [".chris-cache", "a.webm"]]) {
+      expect(resolveInside(root, bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it("mutes the page, adds the runtime once and the per-clip variables", () => {
+    const html = `<!doctype html><html><head><title>x</title></head><body><div data-composition-id="main"></div></body></html>`;
+    const out = injectLive(html, { runtimeUrl: "/hf/_lib/runtime.js", variables: { nome: "Ana </script>" } });
+    expect(out.indexOf("muted=true")).toBeGreaterThan(out.indexOf("<head>"));
+    expect(out.indexOf("muted=true")).toBeLessThan(out.indexOf("<title>"));
+    expect(out).toContain('window.__hfVariables={"nome":"Ana \\u003c/script>"}');
+    expect(out).toMatch(/<script data-chris-live src="\/hf\/_lib\/runtime\.js"><\/script><\/body>/);
+    // A composition that already carries the runtime does not get a second one.
+    const compiled = injectLive(html.replace("</body>", '<script src="hyperframe.runtime.iife.js"></script></body>'), { runtimeUrl: "/r.js" });
+    expect(compiled).not.toContain("/r.js");
+  });
+});
+
+describe("render policy (pure)", () => {
+  const items = [
+    { key: "a", ready: true },
+    { key: "b", ready: false },
+    { key: "c", ready: false, failed: true },
+  ];
+  const base = { now: 10_000, idleMs: 3000, running: null, busy: false, items };
+
+  it("renders only after a quiet moment, one at a time, what is missing", () => {
+    expect(missingRenders(items).map((i) => i.key)).toEqual(["b"]);
+    expect(idleRenderDecision({ ...base, lastActivity: 9000 })).toEqual({ kind: "wait", ms: 2000 });
+    expect(idleRenderDecision({ ...base, lastActivity: 6000 })).toEqual({ kind: "start", key: "b" });
+    expect(idleRenderDecision({ ...base, lastActivity: 6000, running: "b" })).toEqual({ kind: "none" });
+    expect(idleRenderDecision({ ...base, lastActivity: 0, items: [{ key: "a", ready: true }] })).toEqual({ kind: "none" });
+  });
+
+  it("cancels at the first interaction, when the version changed and during an export", () => {
+    expect(idleRenderDecision({ ...base, lastActivity: 9500, running: "b" })).toEqual({ kind: "cancel", key: "b", reason: "activity" });
+    expect(idleRenderDecision({ ...base, lastActivity: 0, running: "old" })).toEqual({ kind: "cancel", key: "old", reason: "stale" });
+    expect(idleRenderDecision({ ...base, lastActivity: 0, running: "b", busy: true })).toEqual({ kind: "cancel", key: "b", reason: "busy" });
+    expect(idleRenderDecision({ ...base, lastActivity: 0, busy: true })).toEqual({ kind: "none" });
+  });
+
+  it("the preview prefers the current video, else live, else waits for the render", () => {
+    expect(previewSource({ videoReady: true, liveSupported: true })).toBe("video");
+    expect(previewSource({ videoReady: false, liveSupported: true })).toBe("live");
+    expect(previewSource({ videoReady: false, liveSupported: false })).toBe("none");
+    expect(previewSource({ videoReady: false, liveSupported: true, liveFailed: true })).toBe("none");
+    expect(previewSource({ videoReady: true, liveSupported: true, preferLive: true })).toBe("live");
+    expect(previewSource({ videoReady: true, liveSupported: false, preferLive: true })).toBe("video");
+  });
+});
+
+/** Raw GET (no URL normalization by the client), returns the status. */
+function rawGet(url: string, p: string): Promise<number> {
+  const u = new URL(url);
+  return new Promise((resolve, reject) => {
+    const r = request({ host: u.hostname, port: u.port, path: p, method: "GET" }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    r.on("error", reject);
+    r.end();
+  });
+}
+
+/** Frame-pixel RGBA of the preview canvas (frame coordinates). */
+async function previewPixel(page: Page, x: number, y: number): Promise<number[]> {
+  return page.evaluate(
+    ([x, y]) => {
+      const c = document.getElementById("preview") as HTMLCanvasElement;
+      const k = c.width / 1080;
+      const cv = document.createElement("canvas");
+      cv.width = c.width;
+      cv.height = c.height;
+      const ctx = cv.getContext("2d")!;
+      ctx.drawImage(c, 0, 0);
+      return [...ctx.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data].slice(0, 3);
+    },
+    [x, y],
+  );
+}
+
+/** The whole preview canvas as RGBA bytes. */
+async function previewPixels(page: Page): Promise<{ w: number; h: number; data: number[] }> {
+  return page.evaluate(() => {
+    const c = document.getElementById("preview") as HTMLCanvasElement;
+    const cv = document.createElement("canvas");
+    cv.width = c.width;
+    cv.height = c.height;
+    const ctx = cv.getContext("2d")!;
+    ctx.drawImage(c, 0, 0);
+    return { w: c.width, h: c.height, data: [...ctx.getImageData(0, 0, c.width, c.height).data] };
+  });
+}
+
+describe("live animations in the preview", () => {
+  let dir: string;
+  let srv: RunningServer;
+  let browser: Browser;
+  let page: Page;
+  let clipId: string;
+  let assetId: string;
+  const agent = fakeAgent();
+  const errors: string[] = [];
+  let busy: NodeJS.Timeout | undefined;
+  const snap = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+  const hf = async () => (await snap()).media[assetId].hyperframes!;
+  /** Keeps the editor "in use" (as the UI does while playing/editing): no idle render. */
+  const hold = () => {
+    clearInterval(busy);
+    busy = setInterval(() => void fetch(srv.url + "/api/activity", { method: "POST" }).catch(() => {}), 300);
+  };
+  const release = () => clearInterval(busy);
+
+  beforeAll(async () => {
+    dir = await freshDir("live");
+    const file = await makeSample(dir, { long: false });
+    const anim = path.join(dir, "animacoes", "caixa");
+    await mkdir(anim, { recursive: true });
+    await copyFile(require.resolve("gsap/dist/gsap.min.js"), path.join(anim, "gsap.min.js"));
+    await writeFile(
+      path.join(anim, "index.html"),
+      `<!doctype html><html><head><meta charset="UTF-8"/><script src="gsap.min.js"></script>
+<style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transparent}#box{position:absolute;left:100px;top:300px;width:300px;height:300px;background:#8040c0;border-radius:40px}</style></head>
+<body><div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1080" data-height="1920">
+<div id="box"></div>
+<script>window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.from("#box",{x:-400,rotation:-30,duration:1,ease:"none"});tl.set({},{},2);window.__timelines["main"]=tl;</script>
+</div></body></html>`,
+    );
+    srv = await startServer({ projectFile: file, port: 0, log: false, agentQuery: agent.query, idleRenderMs: 1500 });
+    hold();
+    agent.script.push([{ tools: [{ name: "add_hyperframes", input: { path: "animacoes/caixa", start: 0.5, name: "Caixa" } }] }, { text: "ok" }]);
+    await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "põe a caixa" }) });
+    for (let i = 0; i < 200 && !(agent.results[0]?.length); i++) await new Promise((r) => setTimeout(r, 100));
+    const s = await snap();
+    assetId = s.project.assets.find((a) => a.type === "hyperframes")!.id;
+    clipId = s.project.clips.find((c) => c.asset === assetId)!.id;
+    browser = await chromium.launch();
+    page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+    await page.goto(srv.url);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  }, 60_000);
+
+  afterAll(async () => {
+    release();
+    await browser?.close();
+    await srv?.close();
+  });
+
+  it("serves the composition at /hf/<asset>/ with the runtime, and nothing outside its folder", async () => {
+    const st = await hf();
+    expect(st.status).toBe("pending"); // the editor is in use: no render yet
+    expect(st.live).toBe(`/hf/${assetId}/index.html?k=${st.key}`);
+    const html = await (await fetch(srv.url + st.live)).text();
+    expect(html).toContain('<script data-chris-live src="/hf/_lib/runtime.js"></script>');
+    expect((await fetch(srv.url + `/hf/${assetId}/gsap.min.js`)).status).toBe(200);
+    expect((await fetch(srv.url + "/hf/_lib/runtime.js")).status).toBe(200);
+    expect((await fetch(srv.url + "/hf/_lib/gsap.min.js")).status).toBe(200);
+    expect(await rawGet(srv.url, `/hf/${assetId}/../../Exemplo.chris`)).toBe(404);
+    expect(await rawGet(srv.url, `/hf/${assetId}/%2e%2e/%2e%2e/Exemplo.chris`)).toBe(404);
+    expect(await rawGet(srv.url, `/hf/${assetId}/..%2f..%2fExemplo.chris`)).toBe(404);
+    expect(await rawGet(srv.url, `/hf/${assetId}/..%5c..%5cExemplo.chris`)).toBe(404);
+    expect(await rawGet(srv.url, `/hf/nada/index.html`)).toBe(404);
+    // A video asset is not served this way.
+    const video = (await snap()).project.assets.find((a) => a.type === "video")!.id;
+    expect(await rawGet(srv.url, `/hf/${video}/index.html`)).toBe(404);
+    expect(await (await fetch(srv.url + `/hf/${assetId}/index.html?vars=${encodeURIComponent('{"nome":"Ana"}')}`)).text()).toContain('window.__hfVariables={"nome":"Ana"}');
+  });
+
+  it("without a render, the preview shows the animation live, in the compositor", async () => {
+    expect(await page.evaluate(() => window.chrisCut.engine.liveSupported)).toBe(true);
+    await page.evaluate(() => window.chrisCut.seek(2.0)); // 1.5 s into the clip: the box in place
+    await page.evaluate(() => window.chrisCut.engine.ready());
+    expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
+    expect(await page.locator(".live-capture iframe").count()).toBe(1);
+    const px = await previewPixel(page, 250, 450);
+    expect(near(px, MAGENTA, 12)).toBe(true);
+    expect(near(await previewPixel(page, 700, 450), MAGENTA, 60)).toBe(false);
+    // Halfway through the slide: the box is 200 px to the left and turned.
+    await page.evaluate(() => window.chrisCut.seek(1.0));
+    await page.evaluate(() => window.chrisCut.engine.ready());
+    expect(near(await previewPixel(page, 110, 450), MAGENTA, 12)).toBe(true);
+    expect(near(await previewPixel(page, 330, 450), MAGENTA, 60)).toBe(false);
+    // Outside the clip (and beyond the lookahead) the iframe is gone.
+    await page.evaluate(() => window.chrisCut.seek(4.9));
+    await expect.poll(() => page.locator(".live-capture iframe").count()).toBe(0);
+  });
+
+  it("a browser without HTML-in-Canvas falls back to the rendered video, as before", async () => {
+    const p2 = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+    await p2.addInitScript(() => {
+      localStorage.setItem("chrisCut.chatOpen", "0");
+      delete (CanvasRenderingContext2D.prototype as unknown as Record<string, unknown>).drawElementImage;
+    });
+    await p2.goto(srv.url);
+    await p2.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    expect(await p2.evaluate(() => window.chrisCut.engine.liveSupported)).toBe(false);
+    await p2.evaluate(() => window.chrisCut.engine.seek(2.0));
+    await p2.waitForTimeout(800);
+    expect(await p2.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([]);
+    expect(await p2.locator(".live-capture").count()).toBe(0);
+    // No video yet: nothing drawn (the clip waits for its render).
+    expect(near(await previewPixel(p2, 250, 450), MAGENTA, 12)).toBe(false);
+    await p2.close();
+  });
+
+  it("renders only when idle, stops at the first interaction, then resumes", async () => {
+    release();
+    await expect.poll(async () => (await hf()).status, { timeout: 15000, interval: 100 }).toBe("rendering");
+    hold();
+    await expect.poll(async () => (await hf()).status, { timeout: 5000, interval: 100 }).toBe("pending");
+    const jobs = (await (await fetch(srv.url + "/api/jobs")).json()) as JobSummary[];
+    expect(jobs.some((j) => j.type === "proxy" && j.label.includes("caixa") && j.status === "canceled")).toBe(true);
+    // Still live meanwhile.
+    expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
+    release();
+    await expect.poll(async () => { const h = await hf(); return h.status === "error" ? `error: ${h.error}` : h.status; }, { timeout: 120000, interval: 500 }).toBe("ready");
+  }, 150_000);
+
+  it("with the current video ready, the preview uses it; live and video match", async () => {
+    await expect.poll(() => page.evaluate(() => window.chrisCut.engine.liveClips.length), { timeout: 10000 }).toBe(0);
+    const frames: Record<string, { w: number; h: number; data: number[] }> = {};
+    for (const live of [false, true]) {
+      await page.evaluate((v) => (window.chrisCut.engine.preferLive = v), live);
+      await page.evaluate(() => window.chrisCut.seek(1.0));
+      await page.evaluate(() => window.chrisCut.engine.ready());
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.chrisCut.engine.ready());
+      frames[live ? "live" : "video"] = await previewPixels(page);
+    }
+    await page.evaluate(() => (window.chrisCut.engine.preferLive = false));
+    const a = frames.video.data;
+    const b = frames.live.data;
+    let sum = 0;
+    let off = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const d = (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / 3;
+      sum += d;
+      if (d > 24) off++;
+    }
+    const n = a.length / 4;
+    console.log(`live × video (t=1.0, ${frames.live.w}×${frames.live.h}): mean diff ${(sum / n).toFixed(2)}, pixels off ${((off / n) * 100).toFixed(2)}%`);
+    expect(sum / n).toBeLessThan(4);
+    expect(off / n).toBeLessThan(0.02);
+  });
+
+  it("any change in the folder drops the video at once: live with the new version, new render queued for idle", async () => {
+    hold();
+    await page.evaluate(() => window.chrisCut.seek(2.0));
+    await page.evaluate(() => window.chrisCut.engine.ready());
+    expect(near(await previewPixel(page, 250, 450), MAGENTA, 12)).toBe(true);
+    const before = (await hf()).key;
+    const f = path.join(dir, "animacoes", "caixa", "index.html");
+    const t0 = Date.now();
+    await writeFile(f, (await readFile(f, "utf8")).replace("#8040c0", "#40c080"));
+    await expect.poll(async () => near(await previewPixel(page, 250, 450), [0x40, 0xc0, 0x80], 12), { timeout: 5000, interval: 20 }).toBe(true);
+    const ms = Date.now() - t0;
+    console.log(`edit in the folder → new picture in the preview: ${ms} ms`);
+    expect(ms).toBeLessThan(2500);
+    const st = await hf();
+    expect(st.key).not.toBe(before);
+    expect(st.status).toBe("pending");
+    expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
+    // Any file counts, not only the HTML.
+    const k2 = st.key;
+    await writeFile(path.join(dir, "animacoes", "caixa", "nota.txt"), "x");
+    await expect.poll(async () => (await hf()).key, { timeout: 3000 }).not.toBe(k2);
+    release();
+  });
+
+  it("no errors in the page", () => {
+    expect(errors).toEqual([]);
+  });
+});

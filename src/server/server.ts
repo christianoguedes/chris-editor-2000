@@ -40,7 +40,7 @@
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
 import { randomUUID } from "node:crypto";
-import { bundledAssetsDir } from "../render/captions.js";
+import { bundledAssetsDir, gsapFile } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
 import { createWriteStream, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
@@ -67,6 +67,8 @@ import { agentEnv, authStatus, bundledClaudeExecutable, hyperframesCli, LoginFlo
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
 import { isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
+import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
+import { IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core/render-policy.js";
 import { netFetch } from "./net.js";
 import { checkElevenLabsKey, ElevenLabsError, type ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
@@ -82,6 +84,8 @@ import type { AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, P
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
 const FONT_EXT = /\.(ttf|otf)$/i;
+/** Folders inside an animation whose changes do not change it (renders, caches). */
+const HF_IGNORED = new Set(["renders", ".hyperframes", ".chris-cache", "node_modules", ".git", "snapshots"]);
 const MEDIA_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|mxf|png|jpe?g|webp|bmp|gif|tiff?|wav|mp3|m4a|aac|flac|ogg)$/i;
 
 export interface ServerOptions {
@@ -116,6 +120,8 @@ export interface ServerOptions {
   keyCheck?: (key: string, model: string) => Promise<void>;
   /** Running inside the desktop app. */
   desktop?: boolean;
+  /** Quiet time (ms) before animations are rendered in the background (default IDLE_RENDER_MS). */
+  idleRenderMs?: number;
 }
 
 export interface RunningServer {
@@ -185,18 +191,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   function queueProxy(info: MediaInfo): void {
-    const key = info.hyperframes ? `${info.path}|${info.hyperframes.key}` : info.path;
+    // Animations are rendered by the idle worker (idleTick), never right away.
+    if (info.hyperframes) return void watchAnimations();
+    const key = info.path;
     if (info.kind !== "video" || hasProxy(lp.dir, info) || proxyJobs.has(key)) return;
-    if (info.hyperframes && hfErrors.get(info.path)?.startsWith(info.hyperframes.key + "|")) return; // this version already failed
     const dir = lp.dir;
-    const label = info.hyperframes ? `animação ${path.basename(path.dirname(info.path))}` : path.basename(info.path);
+    const label = path.basename(info.path);
     const job = jobs.add("proxy", label, ({ progress, signal }) =>
       ensureProxy(dir, info, (f) => progress(f), signal)
-        .then(() => void hfErrors.delete(info.path))
-        .catch((e: Error) => {
-          if (info.hyperframes) hfErrors.set(info.path, `${info.hyperframes.key}|${e.message}`);
-          throw e;
-        })
         .finally(() => {
           proxyJobs.delete(key);
           broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
@@ -229,6 +231,97 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       .finally(() => (hfChecking = false));
   }, 2500);
 
+  // ---------------------------------------------------------------- animations: render when idle
+
+  const idleMs = opts.idleRenderMs ?? IDLE_RENDER_MS;
+  /** Last user activity (UI playback, edits, clicks: POST /api/activity, PUT /api/project). */
+  let lastActivity = Date.now();
+  const touch = () => (lastActivity = Date.now());
+  /** The one animation render running in the background. */
+  let idleJob: { key: string; job: Job; canceled?: boolean } | null = null;
+  const hfRenderKey = (info: MediaInfo) => `${info.path}|${info.hyperframes!.key}`;
+  const hfFailed = (info: MediaInfo) => !!hfErrors.get(info.path)?.startsWith(info.hyperframes!.key + "|");
+
+  /** Animations of the project, in timeline order (what plays first renders first). */
+  function hfMedia(): MediaInfo[] {
+    const firstUse = (id: string) => Math.min(Infinity, ...lp.project.clips.filter((c) => c.asset === id).map((c) => c.start));
+    const seen = new Set<string>();
+    const out: MediaInfo[] = [];
+    for (const a of [...lp.project.assets].sort((x, y) => firstUse(x.id) - firstUse(y.id))) {
+      const m = media.get(a.id);
+      if (!m?.hyperframes || seen.has(hfRenderKey(m))) continue;
+      seen.add(hfRenderKey(m));
+      out.push(m);
+    }
+    return out;
+  }
+
+  function idleTick(): void {
+    const infos = hfMedia();
+    const items: IdleRenderItem[] = infos.map((m) => ({ key: hfRenderKey(m), ready: hasProxy(lp.dir, m), failed: hfFailed(m) }));
+    const busy = jobs.list().some((j) => (j.type === "render" || j.type === "export") && (j.status === "running" || j.status === "queued"));
+    const a = idleRenderDecision({ now: Date.now(), lastActivity, idleMs, running: idleJob?.key ?? null, busy, items });
+    if (a.kind === "cancel" && idleJob && !idleJob.canceled) {
+      idleJob.canceled = true;
+      jobs.cancel(idleJob.job.id);
+    }
+    if (a.kind !== "start") return;
+    const info = infos.find((m) => hfRenderKey(m) === a.key)!;
+    const dir = lp.dir;
+    const key = a.key;
+    const job = jobs.add("proxy", `animação ${path.basename(path.dirname(info.path))}`, ({ progress, signal }) =>
+      ensureProxy(dir, info, (f) => progress(f), signal)
+        .then(() => void hfErrors.delete(info.path))
+        .catch((e: Error) => {
+          // Cancelled by an interaction: not an error, it starts again when idle.
+          if (!signal.aborted) hfErrors.set(info.path, `${info.hyperframes!.key}|${e.message}`);
+          throw e;
+        })
+        .finally(() => {
+          if (idleJob?.key === key) idleJob = null;
+          broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
+        }),
+    );
+    idleJob = { key, job };
+    broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
+  }
+  const idleTimer = setInterval(idleTick, 250);
+
+  /** One watcher per animation folder used in the project: any change invalidates its render at once. */
+  const hfWatchers = new Map<string, FSWatcher>();
+  let hfWatchTimer: NodeJS.Timeout | undefined;
+  function watchAnimations(): void {
+    const roots = new Set<string>();
+    for (const a of lp.project.assets) {
+      const m = media.get(a.id);
+      if (m?.hyperframes) roots.add(path.dirname(m.hyperframes.entry));
+    }
+    for (const [root, w] of hfWatchers) {
+      if (!roots.has(root)) {
+        w.close();
+        hfWatchers.delete(root);
+      }
+    }
+    for (const root of roots) {
+      if (hfWatchers.has(root)) continue;
+      try {
+        const w = watch(root, { recursive: true }, (_ev, name) => {
+          const first = String(name ?? "").split(/[\\/]/)[0];
+          if (HF_IGNORED.has(first)) return;
+          clearTimeout(hfWatchTimer);
+          hfWatchTimer = setTimeout(() => void checkHyperframes().catch(() => {}), 60);
+        });
+        w.on("error", () => {
+          w.close();
+          hfWatchers.delete(root);
+        });
+        hfWatchers.set(root, w);
+      } catch {
+        /* folder gone or no recursive watch here: the poll still notices */
+      }
+    }
+  }
+
   function fontUrls(): string[] {
     const dir = path.join(lp.dir, "fonts");
     if (!existsSync(dir)) return [];
@@ -259,11 +352,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         url: `/media/${encodeURIComponent(a.id)}${m.hyperframes ? `?hf=${m.hyperframes.key}` : ""}`,
         alpha: m.alpha,
         hyperframes: m.hyperframes
-          ? hasProxy(lp.dir, m)
-            ? { status: "ready" }
-            : hfErrors.get(m.path)?.startsWith(m.hyperframes.key + "|")
-              ? { status: "error", error: hfErrors.get(m.path)!.slice(m.hyperframes.key.length + 1) }
-              : { status: "rendering" }
+          ? {
+              status: hasProxy(lp.dir, m) ? "ready" : hfFailed(m) ? "error" : idleJob?.key === hfRenderKey(m) ? "rendering" : "pending",
+              error: hfFailed(m) ? hfErrors.get(m.path)!.slice(m.hyperframes.key.length + 1) : undefined,
+              key: m.hyperframes.key,
+              live: `/hf/${encodeURIComponent(a.id)}/${encodeURIComponent(path.basename(m.hyperframes.entry))}?k=${m.hyperframes.key}`,
+            }
           : undefined,
       };
     }
@@ -398,6 +492,50 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!FONT_EXT.test(name) || !existsSync(file)) res.status(404).end();
     else res.sendFile(file, { dotfiles: "allow" });
   });
+  // ---- live compositions (same origin: the preview draws them with HTML-in-Canvas)
+  app.get("/hf/_lib/runtime.js", (_req, res) => {
+    res.setHeader("Cache-Control", "max-age=3600");
+    res.type("text/javascript").sendFile(runtimeFile(), { dotfiles: "allow" });
+  });
+  app.get("/hf/_lib/gsap.min.js", (_req, res) => {
+    res.setHeader("Cache-Control", "max-age=3600");
+    res.type("text/javascript").sendFile(gsapFile(), { dotfiles: "allow" });
+  });
+  app.get(
+    "/hf/:assetId/*rest",
+    wrap(async (req, res) => {
+      const asset = lp.project.assets.find((a) => a.id === req.params.assetId);
+      const info = asset && media.get(asset.id);
+      if (!asset || asset.type !== "hyperframes" || !info?.hyperframes) throw new HttpError(404, "animação desconhecida");
+      const root = path.dirname(info.hyperframes.entry);
+      const rest = (req.params as unknown as { rest: string[] | string }).rest;
+      const file = resolveInside(root, Array.isArray(rest) ? rest : String(rest).split("/"));
+      if (!file || !existsSync(file) || !(await stat(file)).isFile()) throw new HttpError(404, "arquivo não encontrado");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      if (/\.html?$/i.test(file)) {
+        // Hook for per-clip values: ?vars={"nome":"Ana"} (clip `vars`, a later phase).
+        let variables: Record<string, unknown> | undefined;
+        if (typeof req.query.vars === "string") {
+          try {
+            const v = JSON.parse(req.query.vars) as unknown;
+            if (v && typeof v === "object" && !Array.isArray(v)) variables = v as Record<string, unknown>;
+          } catch {
+            throw new HttpError(400, "vars inválido");
+          }
+        }
+        res.type("html").send(injectLive(await readFile(file, "utf8"), { runtimeUrl: "/hf/_lib/runtime.js", variables }));
+        return;
+      }
+      res.sendFile(file, { dotfiles: "allow" });
+    }),
+  );
+  /** The UI reports activity (playback, edits, clicks): animation renders wait for quiet. */
+  app.post("/api/activity", (_req, res) => {
+    touch();
+    res.json({ ok: true });
+  });
+
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
   });
@@ -414,6 +552,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   );
 
   async function putProject(req: Request, res: Response): Promise<void> {
+    // An edit (not just the playhead or the selection) counts as activity.
+    try {
+      if (contentKey(parseProject(req.body)) !== contentKey(lp.project)) touch();
+    } catch {
+      touch();
+    }
     {
       await syncFromDisk();
       // The editor sends the content key of the version it edited from. If
@@ -1016,7 +1160,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               ? "pronta: já aparece no preview"
               : st?.status === "error"
                 ? `o render falhou: ${st.error}`
-                : "renderizando em segundo plano (aparece no preview quando terminar; use hyperframes_status para acompanhar)",
+                : "já aparece no preview ao vivo; o vídeo para a exportação é renderizado quando o editor fica parado (use hyperframes_status para acompanhar)",
         };
       },
       hyperframesStatus: async () => {
@@ -1265,6 +1409,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     server,
     close: async () => {
       clearInterval(hfTimer);
+      clearInterval(idleTimer);
+      clearTimeout(hfWatchTimer);
+      for (const w of hfWatchers.values()) w.close();
       driveSvc.auth.cancel();
       login.cancel();
       chat.stop();

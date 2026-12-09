@@ -18,6 +18,7 @@
  *  - click a track header to make it the active track; double click its name to rename
  * Snapping (magnet) to 0, playhead, clip and subtitle edges; Alt disables it while dragging.
  */
+import { htmlInCanvasForm } from "../engine/live-layer.js";
 import { waveformCanvas } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
@@ -554,9 +555,20 @@ export class TimelineView {
         );
         b.dataset.clip = c.id;
         place(b, c.start, c.start + len, this.pps);
-        const hfNote = hf?.status === "rendering" ? " · renderizando…" : hf?.status === "error" ? " · erro no render" : "";
-        if (hf && hf.status !== "ready") b.classList.add(`tl-hf-${hf.status}`);
-        b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})${hf ? "\nanimação HyperFrames" : ""}${hf?.error ? `\n${hf.error}` : hfNote}\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
+        // With the live engine an animation shows at once: its render (when idle) is only for the export.
+        const live = !!hf && hf.status !== "error" && liveSupported();
+        const hfNote = live
+          ? ""
+          : hf?.status === "rendering"
+            ? " · renderizando…"
+            : hf?.status === "pending"
+              ? " · aguardando render"
+              : hf?.status === "error"
+                ? " · erro no render"
+                : "";
+        if (hf && hf.status !== "ready" && !live) b.classList.add(`tl-hf-${hf.status === "pending" ? "rendering" : hf.status}`);
+        const liveNote = live ? (hf!.status === "ready" ? "\nvídeo pronto" : hf!.status === "rendering" ? "\nao vivo; renderizando o vídeo para a exportação" : "\nao vivo; o vídeo é renderizado quando o editor fica parado") : "";
+        b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})${hf ? "\nanimação HyperFrames" : ""}${hf?.error ? `\n${hf.error}` : hfNote}${liveNote}\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
         const m = this.store.media[c.asset];
         const sound = !!m?.hasAudio && kind !== "image";
         if (sound) {
@@ -1327,3 +1339,9 @@ export function fmtTime(t: number, fps: number): string {
 }
 
 export { HEAD_W };
+
+let liveCache: boolean | undefined;
+/** The browser shows animations live (HTML-in-Canvas). */
+function liveSupported(): boolean {
+  return (liveCache ??= htmlInCanvasForm() !== null);
+}

@@ -9,7 +9,7 @@
 import { CHROMA_GLSL, keyColorUV } from "../../../src/core/chroma.js";
 import type { ClipPlacement } from "../../../src/core/layout.js";
 
-export type Drawable = HTMLVideoElement | HTMLImageElement | ImageBitmap;
+export type Drawable = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageBitmap;
 
 export interface DrawItem {
   /** Texture cache key (clip id for videos, asset id for images). */

@@ -51,6 +51,10 @@ if (process.platform === "darwin") {
 // The preview needs WebGL2. Without a usable GPU (virtual machines, old
 // drivers) Chromium no longer falls back to software rendering by itself.
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");
+// HTML-in-Canvas: HyperFrames animations drawn live in the preview
+// (web/src/engine/live-layer.ts). Electron 45 (Chromium 156) has it behind
+// this flag; from Chromium 157 it is on by default and the flag is harmless.
+app.commandLine.appendSwitch("enable-blink-features", "CanvasDrawElement");
 
 interface DesktopState {
   recent: string[];
