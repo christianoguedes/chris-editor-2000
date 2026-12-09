@@ -55,7 +55,10 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     opts.output ?? (opts.still ? "out/frame.png" : opts.draft ? "out/draft.mp4" : lp.project.render.output),
   );
   const inputs = new Map<string, string>();
-  const videoAssets = [...new Set(timeline.clips.map((c) => c.asset.id))];
+  // Animation clips with their own variable values render separately (below);
+  // an animation whose clips all have their own values needs no shared render.
+  const clipVars = new Map(timeline.clips.map((c) => [c.clip.id, media.get(c.asset.id)?.hyperframes ? customValues(c.clip.variables, media.get(c.asset.id)!.hyperframes!.variables) : undefined]));
+  const videoAssets = [...new Set(timeline.clips.filter((c) => !clipVars.get(c.clip.id)).map((c) => c.asset.id))];
 
   for (const [i, id] of videoAssets.entries()) {
     const info = media.get(id)!;
@@ -77,8 +80,9 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   const clipInputs = new Map<string, string>();
   for (const c of timeline.clips) {
     const info = media.get(c.asset.id);
-    const vars = info?.hyperframes ? customValues(c.clip.variables, info.hyperframes.variables) : undefined;
+    const vars = clipVars.get(c.clip.id);
     if (!info || !vars) continue;
+
     opts.onProgress?.(0, "animações");
     const file = await ensureProxy(lp.dir, info, undefined, opts.signal, vars);
     if (file) clipInputs.set(c.clip.id, file);
