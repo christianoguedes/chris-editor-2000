@@ -50,7 +50,7 @@ function writtenProps(vars: Record<string, unknown> | undefined, out: Set<string
 }
 
 /** Inline scripts (no src) of a document, in order. */
-const inlineScripts = (doc: Document) => [...doc.querySelectorAll("script")].filter((s) => !s.src && !s.hasAttribute("data-hyperframes-preview-runtime"));
+const inlineScripts = (doc: Document) => [...doc.querySelectorAll("script")].filter((s) => !s.src && !s.hasAttribute("data-hyperframes-preview-runtime") && !s.hasAttribute("data-chris-live"));
 /** The elements of a composition, for comparing two versions of it. */
 const composed = (doc: Document) => {
   const root = doc.querySelector("[data-composition-id]");
