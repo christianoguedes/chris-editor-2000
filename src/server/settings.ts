@@ -39,6 +39,8 @@ export const SettingsSchema = z.object({
   recursosDir: z.string().optional(),
   /** Short side of new preview proxies. */
   proxySize: z.union([z.literal(480), z.literal(720), z.literal(1080)]).default(720),
+  /** Video encoding: the graphics card when there is a usable one ("gpu"), or always the processor ("cpu"). */
+  acceleration: z.enum(["gpu", "cpu"]).default("gpu"),
   /** How Claude Code signs in: the user's Claude subscription (claude auth login) or the saved API key. */
   agentAuth: z.enum(["subscription", "apiKey"]).default("subscription"),
   /** Google Drive: OAuth client ID typed in Configurações (the secret goes to the SecretStore). */

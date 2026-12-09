@@ -1,0 +1,132 @@
+/**
+ * "Renderizar" dialog, driven in headless Chrome: opens from the top bar
+ * (and Ctrl+M), picks a draft of the part between the marks with the
+ * "Equilibrado" performance into a chosen file, follows the progress to the
+ * finished video, remembers the choices; Ctrl+Shift+M still renders a draft
+ * at once. The graphics card is faked as absent (the processor encodes).
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { makeSample } from "../examples/make-sample.js";
+import { setEncoderProbe } from "../src/core/gpu.js";
+import { probe } from "../src/core/probe.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import type { JobSummary } from "../src/server/types.js";
+import { freshDir } from "./helpers.js";
+
+let srv: RunningServer;
+let browser: Browser;
+let page: Page;
+let dir: string;
+const errors: string[] = [];
+
+beforeAll(async () => {
+  dir = await freshDir("render-ui");
+  const file = await makeSample(path.join(dir, "proj"), { long: false });
+  srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, encoderProbe: async () => false });
+  browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+  await page.goto(srv.url);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+  setEncoderProbe();
+});
+
+const dlg = () => page.locator("dialog.renderizar");
+const jobs = async () => (await (await fetch(srv.url + "/api/jobs")).json()) as JobSummary[];
+
+describe("render dialog", () => {
+  it("one Renderizar button; opens with HQ, the whole timeline and Máximo", async () => {
+    expect(await page.locator("#renderDraft, #renderFinal").count()).toBe(0);
+    expect(await page.locator("#render").textContent()).toBe("Renderizar");
+    await page.click("#render");
+    await dlg().waitFor();
+    expect(await dlg().locator('.rd-choice[data-value="hq"]').getAttribute("class")).toContain("on");
+    expect(await dlg().locator('.rd-choice[data-value="max"]').getAttribute("class")).toContain("on");
+    expect(await dlg().locator('.rd-part input[value="all"]').isChecked()).toBe(true);
+    // No marks yet: that option is off.
+    expect(await dlg().locator('.rd-part input[value="marks"]').isDisabled()).toBe(true);
+    await expect.poll(() => dlg().locator(".rd-name").inputValue()).toBe("render.mp4");
+    expect(await dlg().locator(".rd-folder").inputValue()).toBe(path.join(dir, "proj", "out"));
+    expect(await dlg().locator(".rd-summary").textContent()).toBe("1080×1920·30 fps·0:04·originais·máximo");
+    await dlg().locator("header .ib").click();
+    await expect.poll(() => dlg().count()).toBe(0);
+  });
+
+  it("renders a draft of the marked part, Equilibrado, into a chosen file", async () => {
+    await page.evaluate(() => window.chrisCut.store.setView({ in: 1, out: 3 }));
+    await page.keyboard.press("Control+m");
+    await dlg().waitFor();
+    await dlg().locator('.rd-choice[data-value="draft"]').click();
+    // The default name follows the quality.
+    expect(await dlg().locator(".rd-name").inputValue()).toBe("draft.mp4");
+    await dlg().locator('.rd-choice[data-value="balanced"]').click();
+    await dlg().locator('.rd-part input[value="marks"]').check();
+    expect(await dlg().locator('.rd-part-opt[data-value="marks"]').textContent()).toContain("0:01 → 0:03 (0:02)");
+    expect(await dlg().locator(".rd-summary").textContent()).toBe("480×854·30 fps·0:02·rascunho·equilibrado");
+    await dlg().locator(".rd-folder").fill(path.join(dir, "saida"));
+    await dlg().locator(".rd-name").fill("meu rascunho");
+    await dlg().locator(".rd-start").click();
+
+    // Equilibrado runs at a lower priority: on a busy test machine it waits for the other files' renders.
+    await dlg().locator(".rd-result.ok").waitFor({ timeout: 280_000 });
+    const out = path.join(dir, "saida", "meu rascunho.mp4");
+    expect(existsSync(out)).toBe(true);
+    const info = await probe(out);
+    expect(info.duration).toBeCloseTo(2, 1);
+    expect(Math.min(info.width, info.height)).toBe(480);
+    expect(await dlg().locator(".rd-path").getAttribute("title")).toBe(out);
+    expect(await dlg().locator(".rd-done").textContent()).toContain("processador");
+    // In a browser there is no "Mostrar na pasta": the path can be copied; the video opens in a tab.
+    expect(await dlg().locator(".rd-show").count()).toBe(0);
+    expect(await dlg().locator(".rd-copy").count()).toBe(1);
+    const job = (await jobs()).find((j) => j.type === "render")!;
+    expect(await dlg().locator(".rd-open").getAttribute("href")).toBe(`/api/jobs/${job.id}/output`);
+    expect(job.result).toMatchObject({ performance: "balanced", encoder: "libx264", output: out });
+    // The jobs list shows it too.
+    await page.locator("#jobs .job.done", { hasText: "Render rascunho" }).waitFor();
+    await dlg().locator(".rd-cancel").click();
+    await expect.poll(() => dlg().count()).toBe(0);
+  }, 300_000);
+
+  it("remembers the last choices", async () => {
+    await page.click("#render");
+    await dlg().waitFor();
+    expect(await dlg().locator('.rd-choice[data-value="draft"]').getAttribute("class")).toContain("on");
+    expect(await dlg().locator('.rd-choice[data-value="balanced"]').getAttribute("class")).toContain("on");
+    expect(await dlg().locator('.rd-part input[value="marks"]').isChecked()).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => dlg().count()).toBe(0);
+  });
+
+  it("Ctrl+Shift+M still renders a draft at once (no dialog)", async () => {
+    const before = (await jobs()).filter((j) => j.type === "render").length;
+    await page.locator("#timeline").click({ position: { x: 5, y: 5 } }).catch(() => {});
+    await page.keyboard.press("Control+Shift+M");
+    await expect.poll(async () => (await jobs()).filter((j) => j.type === "render").length).toBe(before + 1);
+    expect(await dlg().count()).toBe(0);
+    const job = (await jobs()).filter((j) => j.type === "render").at(-1)!;
+    expect(job.label).toBe("render (draft)");
+    await expect.poll(async () => (await jobs()).find((j) => j.id === job.id)?.status, { timeout: 280_000 }).toBe("done");
+    expect((await jobs()).find((j) => j.id === job.id)!.result).toMatchObject({ performance: "balanced" });
+  }, 300_000);
+
+  it("the API refuses an unknown performance mode", async () => {
+    const r = await fetch(srv.url + "/api/render", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ draft: true, performance: "turbo" }) });
+    expect(r.status).toBe(400);
+    const d = await (await fetch(srv.url + "/api/render/defaults")).json();
+    expect(d).toMatchObject({ final: path.join(dir, "proj", "out", "render.mp4"), draft: path.join(dir, "proj", "out", "draft.mp4"), sep: path.sep });
+  });
+
+  it("no errors in the page", () => {
+    expect(errors).toEqual([]);
+  });
+});

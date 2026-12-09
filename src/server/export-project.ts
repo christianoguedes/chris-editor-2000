@@ -38,6 +38,8 @@ import {
   type TrimPiece,
 } from "../core/export-plan.js";
 import { runFfmpeg, runFfprobe } from "../core/ffmpeg.js";
+import { h264CodecArgs, type H264Encoder } from "../core/encoders.js";
+import { withH264Encoder } from "../core/gpu.js";
 import { compositionEntry, compositionFingerprint } from "../core/hyperframes.js";
 import { assetPath, loadProject, projectFileName, saveProject, type LoadedProject } from "../core/project-io.js";
 import type { MediaInfo, ProbeCache } from "../core/probe.js";
@@ -325,8 +327,13 @@ async function colorTags(file: string): Promise<{ primaries?: string; trc?: stri
   }
 }
 
-/** ffmpeg arguments that cut [start, end] of a video/audio file, re-encoded at high quality. */
-export async function trimArgs(src: string, dest: string, start: number, end: number, info: MediaInfo): Promise<string[]> {
+/**
+ * ffmpeg arguments that cut [start, end] of a video/audio file, re-encoded at
+ * high quality. A graphics card's encoder (`encoder`) is only used for 8-bit
+ * SDR video: H.264 hardware encoders have no 10-bit, and HDR keeps libx264.
+ */
+export async function trimArgs(src: string, dest: string, start: number, end: number, info: MediaInfo, encoder: H264Encoder = "libx264"): Promise<string[]> {
+  const enc = info.hdr ? "libx264" : encoder;
   const t = (n: number) => n.toFixed(6);
   const args = ["-ss", t(start), "-i", src, "-t", t(end - start)];
   if (info.kind === "video") {
@@ -341,7 +348,8 @@ export async function trimArgs(src: string, dest: string, start: number, end: nu
     args.push("-map", "0:v:0", ...(info.hasAudio ? ["-map", "0:a:0"] : []));
     if (params.length) args.push("-vf", `setparams=${params.join(":")}`);
     args.push(
-      "-c:v", "libx264", "-crf", "16", "-preset", "medium",
+      ...h264CodecArgs(enc, { crf: 16, preset: "medium" }),
+      ...(enc === "libx264" ? [] : ["-pix_fmt", "yuv420p"]),
       // Same timestamps (and so frame rate, VFR included) as the source.
       "-fps_mode", "passthrough",
       ...(c.primaries ? ["-color_primaries", c.primaries] : []),
@@ -416,6 +424,7 @@ export async function runExport(
   const total = Math.max(1, items.reduce((n, c) => n + c.bytes, 0)) * (options.zip ? 1.25 : 1);
   let done = 0;
   let finished = false;
+  const gpuWarnings: string[] = [];
   const report = (stage: string) => ctx.progress?.(Math.min(0.99, done / total), stage);
   await mkdir(dir, { recursive: true });
   try {
@@ -454,14 +463,17 @@ export async function runExport(
         done += it.bytes;
       } else {
         const before = done;
-        await runFfmpeg(await trimArgs(it.src, out, it.start, it.end, it.info), {
-          totalSeconds: it.end - it.start,
-          signal: ctx.signal,
-          onProgress: (f) => {
-            done = before + f * it.bytes;
-            report(stage);
-          },
-        });
+        const r = await withH264Encoder({ signal: ctx.signal }, async (enc) =>
+          runFfmpeg(await trimArgs(it.src, out, it.start, it.end, it.info, enc), {
+            totalSeconds: it.end - it.start,
+            signal: ctx.signal,
+            onProgress: (f) => {
+              done = before + f * it.bytes;
+              report(stage);
+            },
+          }),
+        );
+        if (r.warning) gpuWarnings.push(`${path.basename(it.src)}: ${r.warning}`);
         done = before + it.bytes;
       }
     }
@@ -483,7 +495,7 @@ export async function runExport(
     }
     finished = true;
     ctx.progress?.(1, "pronto");
-    const counts = { files: items.length + 1, bytes: items.reduce((n, c) => n + c.bytes, 0), warnings: summary.warnings };
+    const counts = { files: items.length + 1, bytes: items.reduce((n, c) => n + c.bytes, 0), warnings: [...summary.warnings, ...gpuWarnings] };
     return zipFile ? { zip: zipFile, ...counts } : { dir, project: projectFile, ...counts };
   } finally {
     // Nothing half-written stays behind, and a .zip export leaves only the .zip.

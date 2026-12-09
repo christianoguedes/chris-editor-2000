@@ -17,6 +17,8 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { createRequire } from "node:module";
 import path from "node:path";
 import { ffmpegPath, ffprobePath } from "./ffmpeg.js";
+import { getAcceleration, type Acceleration } from "./gpu.js";
+import { hyperframesWorkers, lowerPriority, type PerformanceMode } from "./performance.js";
 
 const require = createRequire(import.meta.url);
 
@@ -133,6 +135,23 @@ export interface HyperframesRenderOptions {
   variables?: Record<string, unknown>;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
+  /** "balanced": about half the workers and a lower OS priority. Default "max". */
+  performance?: PerformanceMode;
+  /** "cpu": Chrome draws without the graphics card. Default: the user's choice (setAcceleration). */
+  acceleration?: Acceleration;
+}
+
+/**
+ * Performance and graphics card flags of a render. `--gpu` (HyperFrames'
+ * hardware encoding) is never passed: it only applies to MP4/H.265 output,
+ * and the editor renders WebM with transparency (VP9). With the graphics
+ * card, Chrome's capture uses it when it works (HyperFrames' default probes
+ * it and falls back to software); with the processor, it is turned off.
+ */
+export function hyperframesPerfArgs(o: Pick<HyperframesRenderOptions, "performance" | "acceleration">): string[] {
+  const args = ["-w", hyperframesWorkers(o.performance)];
+  if ((o.acceleration ?? getAcceleration()) === "cpu") args.push("--no-browser-gpu");
+  return args;
 }
 
 /** Renders a composition to a WebM with transparency. */
@@ -152,6 +171,7 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
     await writeFile(varsFile, JSON.stringify(o.variables), "utf8");
     args.push("--variables-file", path.resolve(varsFile));
   }
+  args.push(...hyperframesPerfArgs(o));
   const env = { ...r.env };
   // The editor queues its own renders; HyperFrames' per-user lock would make a
   // render fail (--no-wait) whenever another one (another window, a test) runs.
@@ -195,6 +215,8 @@ function runOnce(command: string, args: string[], dir: string, env: Record<strin
   return new Promise<void>((resolve, reject) => {
     // Own process group (POSIX): a cancel must also stop the Chrome processes the CLI started.
     const p = spawn(command, args, { cwd: dir, env, windowsHide: true, detached: process.platform !== "win32" });
+    // Chrome and ffmpeg, started by the CLI later, inherit the priority.
+    if (o.performance === "balanced") lowerPriority(p.pid);
     let log = "";
     const onData = (d: Buffer) => {
       const s = d.toString();

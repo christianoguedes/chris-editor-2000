@@ -23,13 +23,15 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Proxies automáticos (em cache): 720p por padrão (480p ou 1080p nas Configurações), taxa de quadros constante | ✅ |
 | HDR (iPhone/Samsung) convertido para SDR no preview e no render | ✅ |
 | Forma de onda do áudio nos clipes da timeline | ✅ |
-| Configurações (⚙): chave da API, modelo e esforço padrão, pasta de recursos, qualidade do preview | ✅ |
+| Configurações (⚙) organizadas em seções (Geral, Desempenho, Claude, Memórias, Transcrição, Google Drive): chave da API, modelo e esforço padrão, pasta de recursos, qualidade do preview | ✅ |
+| Desempenho: codificar vídeo pela **placa de vídeo (GPU)** — NVIDIA, Intel, AMD ou Apple, detectada com um teste real — ou pelo **processador (CPU)**; vale para render, rascunho, proxies, exportação e animações. Se a placa falhar, o processador termina o trabalho, com um aviso | ✅ |
+| Janela **Renderizar** (Ctrl+M): alta qualidade (HQ) ou rascunho, o vídeo todo ou o trecho entre as marcas, pasta e nome do arquivo, desempenho **Máximo** (padrão) ou **Equilibrado** (metade dos núcleos e prioridade baixa: o computador continua usável), progresso, abrir o vídeo e mostrar na pasta | ✅ |
 | App para Windows (instalador `.exe`) e Mac Apple Silicon (`.dmg`) com tela inicial e projetos recentes | ✅ |
 | Render final (H.264 ou ProRes) e render de rascunho (`--draft`, a partir dos proxies) | ✅ |
 | Servidor local: API HTTP + WebSocket + mídia com suporte a *range* | ✅ |
 | Preview no navegador (WebGL): camadas, chroma key, zoom, legendas, play/pausa quadro a quadro | ✅ |
 | "Original ao pausar": mostra o quadro do arquivo original (4K) quando o vídeo está parado | ✅ |
-| Troca 9:16/16:9, botões de render | ✅ |
+| Troca 9:16/16:9, botão Renderizar | ✅ |
 | Atualização automática quando um agente edita o arquivo do projeto (`.chris`) | ✅ |
 | Timeline editável: arrastar no tempo e entre trilhas, aparar bordas, cortar, duplicar, excluir, ímã, zoom | ✅ |
 | Trilhas: criar, excluir, reordenar, ocultar, silenciar, travar | ✅ |
@@ -143,7 +145,7 @@ O que muda em relação ao Windows (vale para o app e para a instalação manual
 - **Configurações** em `~/Library/Application Support/ChrisCut/` (`settings.json`, `memoria.md`); a chave da API, se usar, fica criptografada com o **Chaves (Keychain)** do macOS. Na primeira vez o macOS pode perguntar se o app pode usar o Chaves: clique em **Sempre Permitir**.
 - **Pendrives e cartões de memória** aparecem em **Volumes** no diálogo "Importar…".
 - **Fechar a janela encerra o app** (como no Windows), porque o servidor do projeto vive junto com ela.
-- O preview usa a GPU (WebGL2) e os Macs com Apple Silicon dão conta; o render final usa o ffmpeg na CPU.
+- O preview usa a GPU (WebGL2) e os Macs com Apple Silicon dão conta; o render usa a placa de vídeo do Mac (VideoToolbox) para codificar o H.264, a menos que você escolha o processador em Configurações → Desempenho.
 
 ## Teste rápido
 
@@ -186,7 +188,7 @@ chriscut init C:\edicoes\video2   # cria C:\edicoes\video2\video2.chris
 | `validate <projeto.chris> [--json]` | Valida e mostra duração e avisos |
 | `probe <arquivo>` | Informações de mídia (JSON) |
 | `proxy <projeto.chris>` | Gera os proxies (720p por padrão) |
-| `render <projeto.chris> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]` | Renderiza (o projeto inteiro ou um trecho) |
+| `render <projeto.chris> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp] [--equilibrado] [--cpu]` | Renderiza (o projeto inteiro ou um trecho); `--equilibrado` usa metade dos núcleos com prioridade baixa, `--cpu` não usa a placa de vídeo |
 | `snapshot <projeto.chris> <segundos> [-o quadro.png] [--draft]` | Imagem de um quadro do vídeo final |
 | `plan <projeto.chris> [--draft]` | Mostra o comando ffmpeg e o grafo de filtros, sem renderizar |
 | `serve <projeto.chris> [--port 4800] [--open] [--recursos pasta]` | Abre o editor: servidor local + interface em http://127.0.0.1:4800 |
@@ -200,7 +202,7 @@ Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo 
 |---|---|
 | Espaço · J / K / L | Play/pausa · para trás / parar / para frente (aperte de novo para 2× e 4×) |
 | ← / → (Shift: 5 quadros) · ↑ / ↓ | Quadro anterior/seguinte · ponto de edição anterior/seguinte |
-| I / O · Ctrl + Shift + X | Marcar entrada/saída (os renders usam só o trecho marcado) · limpar |
+| I / O · Ctrl + Shift + X | Marcar entrada/saída (o render pode usar só o trecho marcado) · limpar |
 | V · C | Ferramenta de seleção · lâmina (clique no clipe para cortar ali) |
 | Ctrl + K (Ctrl + Shift + K) | Cortar no cursor o clipe selecionado (todas as trilhas) |
 | Ctrl + D | Dissolve de 1 s na entrada e na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor |
@@ -213,7 +215,7 @@ Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo 
 | S | Liga/desliga o ímã (segure Alt ao arrastar para soltar só naquele arraste) |
 | = / − · \\ · Ctrl + roda · Shift + roda | Zoom da timeline · ajustar ao projeto · zoom com o mouse · rolar para os lados |
 | Ctrl + Z / Ctrl + Shift + Z (Ctrl + Y) | Desfazer / refazer |
-| Ctrl + S · Ctrl + M (Ctrl + Shift + M) | Salvar agora · render final (rascunho) |
+| Ctrl + S · Ctrl + M (Ctrl + Shift + M) | Salvar agora · janela Renderizar (rascunho rápido, direto) |
 | Ctrl + . | Ir para o chat com o Claude |
 | Esc | Volta para a seleção / tira a seleção / cancela |
 

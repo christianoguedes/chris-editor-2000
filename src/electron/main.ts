@@ -304,6 +304,7 @@ function buildMenu(): void {
         },
         { type: "separator" },
         { label: "Mostrar a pasta do projeto", enabled: inProject, click: () => currentProject && shell.showItemInFolder(currentProject) },
+        { label: "Renderizar…", enabled: inProject, click: () => send("render") },
         { label: "Exportar projeto…", enabled: inProject, click: () => send("export-project") },
         { label: "Tela inicial", enabled: inProject, click: () => void showStart() },
         { type: "separator" },

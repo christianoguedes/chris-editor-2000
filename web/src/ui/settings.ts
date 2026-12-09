@@ -2,10 +2,14 @@
  * Settings (⚙): the user's own preferences, kept outside the projects — how
  * Claude Code signs in (Claude account or API key), the chat's default model
  * and effort, the agent's memories (global and of this project), the
- * recursos folder, the preview quality and the ElevenLabs keys used to
- * transcribe videos.
+ * recursos folder, the preview quality, the graphics card or processor for
+ * video encoding, and the ElevenLabs keys used to transcribe videos.
+ *
+ * Layout: a navigation column (Geral, Desempenho, Claude, Memórias,
+ * Transcrição, Google Drive, Sobre) beside one scrolling page of sections;
+ * the item of the section in view is highlighted.
  */
-import { iconButton } from "./icons.js";
+import { iconButton, inlineIcon } from "./icons.js";
 import type { AgentStatus, SettingsView } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { desktop } from "../desktop.js";
@@ -28,7 +32,7 @@ export function settingsMemoryChanged(): void {
 
 export interface SettingsOptions {
   /** Scrolls to a section when the dialog opens. */
-  section?: "transcricao";
+  section?: "transcricao" | "desempenho" | "drive";
 }
 
 export async function openSettings(
@@ -101,7 +105,7 @@ export async function openSettings(
   // ---- Claude Code account
   const authMode = h(
     "select",
-    {},
+    { class: "set-auth" },
     h("option", { value: "subscription", selected: s.agentAuth === "subscription" }, "Minha conta Claude (assinatura Pro/Max)"),
     h("option", { value: "apiKey", selected: s.agentAuth === "apiKey" }, "Chave da API (cobrada por uso no Claude Console)"),
   );
@@ -209,8 +213,8 @@ export async function openSettings(
     );
   void loadMemory();
 
-  const model = h("select", {}, ...s.models.map((m) => h("option", { value: m.id, selected: m.id === s.model, title: m.note }, `${m.label} — ${m.note}`)));
-  const effort = h("select", {}, ...s.efforts.map((e) => h("option", { value: e.id, selected: e.id === s.effort }, e.label)));
+  const model = h("select", { class: "set-model" }, ...s.models.map((m) => h("option", { value: m.id, selected: m.id === s.model, title: m.note }, `${m.label} — ${m.note}`)));
+  const effort = h("select", { class: "set-effort" }, ...s.efforts.map((e) => h("option", { value: e.id, selected: e.id === s.effort }, e.label)));
   const savePref = async (patch: Parameters<typeof api.saveSettings>[0], what: string) => {
     try {
       s = await api.saveSettings(patch);
@@ -239,7 +243,7 @@ export async function openSettings(
   const resetDir = h("button", { class: "btn sm", title: "Voltar para Documentos\\ChrisCut\\Recursos", onclick: () => void applyDir("") }, "Padrão");
   const proxy = h(
     "select",
-    {},
+    { class: "set-proxy" },
     ...[
       [480, "Leve (480p): computadores mais fracos"],
       [720, "Normal (720p)"],
@@ -332,7 +336,158 @@ export async function openSettings(
   showEleven();
   const elHead = h("h3", { id: "set-transcricao" }, "Transcrição (ElevenLabs)");
 
+  // ---- Performance: graphics card or processor
+  const accelBox = h("div", { class: "set-choices", role: "radiogroup", "aria-label": "Codificar vídeo com" });
+  const accelFound = h("p", { class: "set-detect" }, "Procurando a placa de vídeo…");
+  const accelOption = (value: SettingsView["acceleration"], ico: string, title: string, text: string) => {
+    const input = h("input", { type: "radio", name: "set-accel", value, checked: s.acceleration === value });
+    input.onchange = async () => {
+      if (!input.checked) return;
+      await savePref({ acceleration: value }, value === "gpu" ? "Placa de vídeo" : "Processador");
+      showAccel();
+    };
+    return h(
+      "label",
+      { class: "set-choice", "data-accel": value },
+      input,
+      h("span", { class: "set-choice-ico" }, inlineIcon(ico, 22)),
+      h("span", { class: "set-choice-text" }, h("b", {}, title), h("span", {}, text)),
+    );
+  };
+  accelBox.append(
+    accelOption("gpu", "gpu", "Placa de vídeo (GPU)", "Mais rápido. Usa a placa de vídeo quando houver uma que funcione; se ela falhar, o processador termina o trabalho."),
+    accelOption("cpu", "cpu", "Processador (CPU)", "Sempre o processador: mais lento, porém o mais compatível. Deixa a placa de vídeo livre."),
+  );
+  let found: { label: string | null } | null = null;
+  const showAccel = () => {
+    for (const el of accelBox.querySelectorAll<HTMLElement>(".set-choice")) el.classList.toggle("on", el.dataset.accel === s.acceleration);
+    if (!found) return;
+    accelFound.className = `set-detect ${found.label ? "ok" : "none"}`;
+    accelFound.textContent = found.label
+      ? `Placa de vídeo: ${found.label}${s.acceleration === "cpu" ? " (não usada: você escolheu o processador)" : ""}.`
+      : "Placa de vídeo: nenhuma compatível encontrada — usando o processador.";
+  };
+  showAccel();
+  void api.acceleration().then(
+    (a) => {
+      found = { label: a.label };
+      showAccel();
+    },
+    () => (accelFound.textContent = "Não consegui verificar a placa de vídeo."),
+  );
+
+  // ---- Layout: a navigation column and the sections, one scrolling page.
   const row = (label: string, ...field: (HTMLElement | null)[]) => h("label", { class: "set-row" }, h("span", {}, label), h("div", { class: "set-field" }, ...field));
+  const group = (...children: (HTMLElement | string | null)[]) => h("div", { class: "set-card" }, ...children);
+  type SectionId = "geral" | "desempenho" | "claude" | "memorias" | "transcricao" | "drive";
+  const sections: { id: SectionId; ico: string; label: string; el: HTMLElement }[] = [];
+  const section = (id: SectionId, ico: string, label: string, heading: HTMLElement, desc: (string | HTMLElement)[] | null, ...children: (HTMLElement | null)[]) => {
+    const el = h(
+      "section",
+      { class: "set-sec", "data-sec": id },
+      h("div", { class: "set-sec-head" }, h("span", { class: "set-sec-ico" }, inlineIcon(ico, 18)), heading),
+      desc ? h("p", { class: "set-sec-desc" }, ...desc) : null,
+      ...children,
+    );
+    sections.push({ id, ico, label, el });
+    return el;
+  };
+  const title = (text: string, id?: string) => h("h3", id ? { id } : {}, text);
+
+  const main = h(
+    "div",
+    { class: "set-main" },
+    section(
+      "geral",
+      "sliders",
+      "Geral",
+      title("Geral"),
+      ["Onde ficam os arquivos que você reaproveita em todos os projetos."],
+      group(row("Pasta de recursos", dir, pick, resetDir), h("p", { class: "hint" }, "Transições, logos, vinhetas e músicas guardadas para todos os projetos.")),
+    ),
+    section(
+      "desempenho",
+      "gauge",
+      "Desempenho",
+      title("Desempenho"),
+      ["Quem faz o trabalho pesado de gerar vídeo: o render final e o rascunho, as cópias para o preview, a exportação do projeto e as animações HyperFrames."],
+      group(h("div", { class: "set-label" }, "Codificar vídeo com"), accelBox, accelFound),
+      h(
+        "p",
+        { class: "hint" },
+        "O preview do editor sempre usa a placa de vídeo (WebGL), qualquer que seja a escolha. Quanto do computador cada render usa (Máximo ou Equilibrado) é escolhido na janela Renderizar.",
+      ),
+      group(row("Qualidade do preview", proxy), h("p", { class: "hint" }, "Tamanho das cópias otimizadas que o editor cria para tocar o vídeo com fluidez. O render final sempre usa os originais.")),
+    ),
+    section(
+      "claude",
+      "spark",
+      "Claude",
+      title("Claude Code"),
+      ["O chat roda o Claude Code neste computador: ele edita o projeto, cria animações e baixa arquivos sozinho, e pede permissão antes de apagar arquivos ou mexer fora da pasta do projeto."],
+      group(row("Entrar com", authMode), acct, loginBox, keyRows),
+      group(
+        row("Modelo padrão", model),
+        row("Esforço padrão", effort),
+        h("p", { class: "hint" }, "O modelo e o esforço também podem ser trocados no próprio chat; aqui fica o padrão das conversas novas."),
+      ),
+    ),
+    section(
+      "memorias",
+      "bookmark",
+      "Memórias",
+      title("Memórias do Claude"),
+      ["O Claude lê as duas memórias em toda mensagem e anota sozinho o que aprender. Você pode editar ou limpar quando quiser."],
+      group(
+        h("label", { class: "set-mem" }, h("span", {}, "Memória permanente (todos os projetos)"), memGlobal, memButtons("global", memGlobal, "Memória permanente")),
+        h("label", { class: "set-mem" }, h("span", {}, "Memória deste projeto"), memProject, memButtons("project", memProject, "Memória do projeto")),
+        memInfo,
+      ),
+    ),
+    section(
+      "transcricao",
+      "transcript",
+      "Transcrição",
+      elHead,
+      [
+        "A transcrição dos vídeos usa o ElevenLabs. As chaves são tentadas em ordem; se uma ficar sem crédito, o app passa para a próxima. Crie chaves em ",
+        h("a", { href: ELEVEN_HELP, target: "_blank", rel: "noreferrer" }, "elevenlabs.io"),
+        ". Elas ficam guardadas só neste computador e nunca são mostradas de novo.",
+      ],
+      group(elList, h("div", { class: "set-field set-eleven-add" }, elKey, elLabel, elAdd)),
+    ),
+    section("drive", "cloudDown", "Google Drive", title("Google Drive", "set-drive"), null, group(driveSettingsSection(showStatus))),
+  );
+
+  const navButtons = sections.map(({ id, ico, label, el }) => {
+    const b = h("button", { type: "button", class: "set-nav-item", "data-sec": id }, inlineIcon(ico, 16), h("span", {}, label));
+    b.onclick = () => {
+      // The last sections cannot reach the top of the page: mark the one asked for, whatever the scroll says.
+      pinned = id;
+      markNav(id);
+      el.scrollIntoView({ block: "start", behavior: "smooth" });
+    };
+    return b;
+  });
+  let pinned: SectionId | null = null;
+  const markNav = (id: SectionId) => {
+    for (const b of navButtons) b.classList.toggle("on", b.dataset.sec === id);
+  };
+  main.addEventListener("scroll", () => {
+    // Scrolling to a section picked in the menu: that section stays marked.
+    if (pinned) return markNav(pinned);
+    const top = main.scrollTop + 24;
+    let current = sections[0].id;
+    for (const sec of sections) if (sec.el.offsetTop <= top) current = sec.id;
+    // At the bottom, a short last section can never reach the top: it counts once visible.
+    if (main.scrollTop + main.clientHeight >= main.scrollHeight - 2) current = sections[sections.length - 1].id;
+    markNav(current);
+  });
+  // The user scrolls again: the marked item follows the page.
+  const unpin = () => (pinned = null);
+  for (const ev of ["wheel", "touchstart", "keydown", "mousedown"]) main.addEventListener(ev, unpin, { passive: true });
+  markNav("geral");
+
   const dlg = h(
     "dialog",
     { class: "settings" },
@@ -340,46 +495,25 @@ export async function openSettings(
     h(
       "div",
       { class: "body" },
-      h("h3", {}, "Claude Code"),
       h(
-        "p",
-        { class: "hint" },
-        "O chat roda o Claude Code neste computador: ele edita o projeto, cria animações e baixa arquivos sozinho, e pede permissão antes de apagar arquivos ou mexer fora da pasta do projeto.",
+        "nav",
+        { class: "set-nav", "aria-label": "Seções" },
+        ...navButtons,
+        h("span", { class: "spacer" }),
+        h("button", { type: "button", class: "set-nav-item set-nav-about", onclick: () => (dlg.close(), void openAbout(message)) }, inlineIcon("info", 16), h("span", {}, "Sobre o ChrisCut")),
       ),
-      row("Entrar com", authMode),
-      acct,
-      loginBox,
-      keyRows,
-      h("h3", {}, "Memórias do Claude"),
-      h("p", { class: "hint" }, "O Claude lê as duas memórias em toda mensagem e anota sozinho o que aprender. Você pode editar ou limpar quando quiser."),
-      h("label", { class: "set-mem" }, h("span", {}, "Memória permanente (todos os projetos)"), memGlobal, memButtons("global", memGlobal, "Memória permanente")),
-      h("label", { class: "set-mem" }, h("span", {}, "Memória deste projeto"), memProject, memButtons("project", memProject, "Memória do projeto")),
-      memInfo,
-      row("Modelo padrão", model),
-      row("Esforço padrão", effort),
-      h("p", { class: "hint" }, "O modelo e o esforço também podem ser trocados no próprio chat; aqui fica o padrão das conversas novas."),
-      h("h3", {}, "Mídia"),
-      row("Pasta de recursos", dir, pick, resetDir),
-      h("p", { class: "hint" }, "Transições, logos, vinhetas e músicas guardadas para todos os projetos."),
-      row("Qualidade do preview", proxy),
-      h("p", { class: "hint" }, "Tamanho das cópias otimizadas que o editor cria para tocar o vídeo com fluidez. O render final sempre usa os originais."),
-      elHead,
-      h(
-        "p",
-        { class: "hint" },
-        "A transcrição dos vídeos usa o ElevenLabs. As chaves são tentadas em ordem; se uma ficar sem crédito, o app passa para a próxima. Crie chaves em ",
-        h("a", { href: ELEVEN_HELP, target: "_blank", rel: "noreferrer" }, "elevenlabs.io"),
-        ". Elas ficam guardadas só neste computador e nunca são mostradas de novo.",
-      ),
-      elList,
-      h("div", { class: "set-field set-eleven-add" }, elKey, elLabel, elAdd),
-      h("h3", { id: "set-drive" }, "Google Drive"),
-      driveSettingsSection(showStatus),
+      main,
+    ),
+    h(
+      "footer",
+      {},
       status,
       h(
         "p",
         { class: "set-foot" },
-        `ChrisCut ${s.version} · configurações em ${s.settingsFile} · `,
+        `ChrisCut ${s.version} · `,
+        h("span", { class: "set-file", title: s.settingsFile }, `configurações em ${s.settingsFile}`),
+        " · ",
         h("button", { type: "button", class: "linkish", onclick: () => (dlg.close(), void openAbout(message)) }, "Sobre o ChrisCut"),
       ),
     ),
@@ -405,9 +539,12 @@ export async function openSettings(
   });
   document.body.appendChild(dlg);
   dlg.showModal();
-  if (opts.section === "transcricao") {
-    elHead.scrollIntoView({ block: "start" });
-    elKey.focus();
+  if (opts.section) {
+    const sec = sections.find((x) => x.id === opts.section)!;
+    pinned = sec.id;
+    markNav(sec.id);
+    sec.el.scrollIntoView({ block: "start" });
+    if (opts.section === "transcricao") elKey.focus();
   }
 }
 

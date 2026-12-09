@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { captionFontFaces, captionsHtml } from "../core/captions.js";
-import { renderHyperframes } from "../core/hyperframes.js";
+import { renderHyperframes, type HyperframesRenderOptions } from "../core/hyperframes.js";
 import { CACHE_DIR } from "../core/proxy.js";
 import type { Project } from "../schema/project.js";
 
@@ -38,6 +38,8 @@ export interface CaptionsRenderOptions {
   tarjas?: { start: number; end: number }[];
   signal?: AbortSignal;
   onLine?: (line: string) => void;
+  performance?: HyperframesRenderOptions["performance"];
+  acceleration?: HyperframesRenderOptions["acceleration"];
 }
 
 /** Renders (or reuses) the subtitles of `project` as a transparent WebM. Returns its path. */
@@ -78,7 +80,7 @@ async function renderCaptionsVideo(
   projFontsDir: string,
   out: string,
   fps: number,
-  o: { range?: { start: number; end: number }; signal?: AbortSignal; onLine?: (line: string) => void },
+  o: Pick<CaptionsRenderOptions, "range" | "signal" | "onLine" | "performance" | "acceleration">,
 ): Promise<string> {
   const comp = path.join(root, key);
   await mkdir(path.join(comp, "fonts"), { recursive: true });
@@ -88,7 +90,14 @@ async function renderCaptionsVideo(
     const src = fontSource(f.url, projFontsDir);
     if (existsSync(src)) await copyFile(src, path.join(comp, f.url));
   }
-  await renderHyperframes(path.join(comp, "index.html"), out, { fps, range: o.range, signal: o.signal, onLine: o.onLine });
+  await renderHyperframes(path.join(comp, "index.html"), out, {
+    fps,
+    range: o.range,
+    signal: o.signal,
+    onLine: o.onLine,
+    performance: o.performance,
+    acceleration: o.acceleration,
+  });
   return out;
 }
 
