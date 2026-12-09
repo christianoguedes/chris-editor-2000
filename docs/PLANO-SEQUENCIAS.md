@@ -1,6 +1,6 @@
 # Sequências de animação (HyperFrames): análise e plano
 
-> **Status: proposta para revisão. Nada disto está implementado.**
+> **Status: fase 0 (prova 1) e fase 1 implementadas (motor ao vivo, render quando ocioso, legendas reais; seção 13). O som das composições, a sequência e as instâncias ainda não.**
 > Pesquisa feita em dezembro de 2026, com o HyperFrames 0.10.25 (o projeto usa a CLI 0.10.23) e o Electron 45.6 (Chromium 156).
 > Atualizado depois das respostas do usuário: o alvo é **só o app Electron** (o Chromium vem embutido, sem outros navegadores). O teste rápido do HTML-in-Canvas no nosso Electron 45 deu certo (seção 7.5). O som de dentro das animações entra no plano (seção 6.2).
 
@@ -317,3 +317,26 @@ Bônus da Fase 1: as **legendas animadas** também são composições HyperFrame
 - **Toda edição na sequência vira HTML:** posição, dimensões, rotação, opacidade, tempo (início/duração), camada, dissolve (fade de entrada/saída como tween de opacidade), volume e fades do áudio. Com tween no elemento, a edição vira keyframe GSAP no instante do cursor; sem tween, vira o valor base do elemento.
 - **CSS que o editor não entende** fica só para a IA (aparece como somente leitura).
 - **Legendas sem regra especial:** as legendas animadas aparecem reais, com o motor ao vivo, em todos os previews, inclusive a tela de transcrição (que hoje mostra a legenda sem animação).
+
+## 13. Fase 0 (prova 1) e fase 1: o que foi feito (dez/2026)
+
+**Feito:**
+- Flag `CanvasDrawElement` no Electron 45 (`src/electron/main.ts`). O Chromium do Playwright instalado (158) já traz o recurso ligado, no formato `content="drawable"`, então os testes de interface exercitam o motor ao vivo de verdade; o teste do app Electron confere que ele está ligado.
+- `/hf/<asset>/…` serve a pasta da animação no mesmo endereço (`src/core/hf-live.ts`), com o runtime do HyperFrames da própria CLI (0.10.23, sem dependência nova), página muda e gancho para valores por clipe (`?vars=` → `window.__hfVariables`).
+- Camada ao vivo (`web/src/engine/live-layer.ts`). Diferente do esboço da seção 7.2, o iframe não é filho do canvas do compositor: a captura sai na escala tamanho interno ÷ tamanho CSS do canvas, e o canvas do preview tem outro tamanho. Cada clipe tem um canvas 2D de captura (tamanho CSS = composição, tamanho interno = tamanho do clipe no preview: a "qualidade do preview" da seção 7.2, automática) e o compositor o desenha como um quadro de vídeo. Os canvas ficam numa caixa de 1×1 px no canto, atrás da interface: testado que assim o Chromium pinta e captura a composição inteira (com opacidade 0 a captura sai vazia; fora da tela não pinta).
+- Render quando ocioso, vídeo em dia com preferência, mudança na pasta descartando o render (observador recursivo da pasta), exportação renderizando o que falta: como na seção 7.4 (`src/core/render-policy.ts`). Ao ficar pronto, o vídeo só substitui o ao vivo quando já mostra o quadro certo (sem piscar).
+- Legendas animadas reais: o preview mostra a composição da exportação (`captionsHtml`) num iframe por cima do canvas. Não precisa do HTML-in-Canvas porque a legenda é sempre a camada de cima da exportação; assim vale em qualquer navegador e na tela de transcrição, que deixou de ter regra própria.
+
+**Medido** (4 núcleos sem placa de vídeo, renderização por software, Electron 45 com xvfb, máquina compartilhada com outros processos, carga média de 3 a 4 durante a medição; composição 1080×1920 com GSAP, fonte, sombras, gradiente e 12 elementos animados; preview de 405×720, captura automática a 0,375):
+
+| Animações ao vivo | Só as animações (tempo por quadro tocando) | Com os 3 vídeos do exemplo por baixo | Sem animação (referência) |
+|---|---|---|---|
+| 1 | 16,7 ms (60 fps) | 32,6 ms | 26,1 ms |
+| 3 | 20,1 ms (50 fps) | 49,3 ms | |
+| 5 | 31,0 ms (32 fps) | 56,3 ms | |
+
+- Com captura em resolução cheia (1080×1920), 1 animação sobre os vídeos ficou em ~67 ms por quadro: a qualidade automática é o que torna 3 a 5 animações viáveis sem placa de vídeo.
+- **Fidelidade:** captura ao vivo em resolução cheia × quadro do WebM renderizado (t = 1 s, 1080×1920, comparando com o alfa aplicado): diferença média 0,31 de 255, 0,2% dos pixels com diferença acima de 24. No canvas do preview (282×501), ao vivo × vídeo: diferença média 0,06.
+- Uma edição num arquivo da pasta aparece no preview em 0,8 a 1,1 s (observador, nova impressão, recarga do iframe e do runtime).
+
+**Falta:** som das composições pelo mixer (6.2); a sequência (fases 2 a 5); queda automática para o WebM quando o tempo de quadro estoura (7.2, item 6) e a lista de defeitos de captura (`findCaptureDefect`); o cabeçalho secreto nas mutações da API e a CSP das composições (7.3, segurança); medir numa máquina com placa de vídeo.
