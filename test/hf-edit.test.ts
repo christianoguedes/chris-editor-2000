@@ -269,6 +269,67 @@ describe("sequence: edits change only what they need", () => {
   });
 });
 
+describe("sequence: text variables ($nome)", () => {
+  it("binding a text to a declared variable only adds data-var-text; the fallback text stays", () => {
+    const out = apply(TARJA, { op: "bind-variable", element: "nome", id: "nome" });
+    expect(out).toBe(edited(TARJA, ['data-track-index="1">Ana Souza', 'data-track-index="1" data-var-text="nome">Ana Souza']));
+    const m = readSequence(out);
+    expect(el(m, "nome")).toMatchObject({ variable: "nome", text: "Ana Souza" });
+    expect(m.variables).toHaveLength(2);
+  });
+
+  it("a new variable is declared as a string whose default is the text shown, appended to the list as written", () => {
+    const out = apply(TARJA, { op: "bind-variable", element: "cargo", id: "funcao_atual" });
+    expect(out).toBe(
+      edited(
+        TARJA,
+        ['data-track-index="2">Reitora', 'data-track-index="2" data-var-text="funcao_atual">Reitora'],
+        ['"default":"Reitora"}]', '"default":"Reitora"},{"id":"funcao_atual","type":"string","label":"Funcao atual","default":"Reitora"}]'],
+      ),
+    );
+    const m = readSequence(out);
+    expect(m.variables.at(-1)).toEqual({ id: "funcao_atual", type: "string", label: "Funcao atual", default: "Reitora" });
+    // Undo: back to static text, the unused declaration goes away.
+    const back = apply(out, { op: "unbind-variable", element: "cargo" });
+    expect(back).toBe(TARJA);
+  });
+
+  it("without declarations: the attribute is created on the root; a label is kept; an element without id gets one written", () => {
+    const html = CAIXA.replace('<div id="box"></div>', '<div id="box"></div><p class="t" data-start="0">Olá "mundo" d\'água</p>');
+    const t = readSequence(html).elements.find((e) => e.tag === "p")!;
+    const out = apply(html, { op: "bind-variable", element: t.id, id: "titulo", label: "Título" });
+    const m = readSequence(out);
+    expect(m.variables).toEqual([{ id: "titulo", type: "string", label: "Título", default: 'Olá "mundo" d\'água' }]);
+    const bound = m.elements.find((e) => e.variable === "titulo")!;
+    expect(bound).toMatchObject({ id: t.id, text: 'Olá "mundo" d\'água' });
+    expect(out).toContain(`data-composition-variables='[{"id":"titulo","type":"string","label":"Título","default":"Olá \\"mundo\\" d&#39;água"}]'`);
+    // Removing it brings the original back.
+    const back = apply(out, { op: "unbind-variable", element: t.id });
+    expect(back).toBe(html.replace('<p class="t" data-start="0">', `<p class="t" data-start="0" data-hf-id="${t.id}">`));
+  });
+
+  it("texts the AI bound already show as variables; unbinding writes the default as the static text", () => {
+    const html = TARJA.replace('data-track-index="2">Reitora', 'data-track-index="2" data-var-text="cargo">Cargo aqui');
+    expect(el(readSequence(html), "cargo").variable).toBe("cargo");
+    const back = apply(html, { op: "unbind-variable", element: "cargo" });
+    // The default ("Reitora") is what it showed; the declaration is gone (nothing else uses it).
+    expect(el(readSequence(back), "cargo")).toMatchObject({ text: "Reitora" });
+    expect(el(readSequence(back), "cargo").variable).toBeUndefined();
+    expect(readSequence(back).variables.map((v) => v.id)).toEqual(["nome"]);
+  });
+
+  it("a declaration still used elsewhere (CSS var) is kept; invalid names and non-text variables are refused", () => {
+    const html = TARJA.replace('data-track-index="2">Reitora', 'data-track-index="2" data-var-text="cargo">Reitora').replace("color: #fc831e; }", "color: #fc831e; --x: var(--cargo); }");
+    expect(readSequence(apply(html, { op: "unbind-variable", element: "cargo" })).variables.map((v) => v.id)).toEqual(["nome", "cargo"]);
+    rejects(TARJA, { op: "bind-variable", element: "nome", id: "1abc" }, /nome de variável inválido/);
+    rejects(TARJA, { op: "bind-variable", element: "nome", id: "a b" }, /nome de variável inválido/);
+    rejects(TARJA, { op: "unbind-variable", element: "nome" }, /não é uma variável/);
+    const num = TARJA.replace('"label":"Cargo","default":"Reitora"}', '"label":"Cargo","default":"Reitora"},{"id":"n","type":"number","label":"N","default":2}');
+    rejects(num, { op: "bind-variable", element: "nome", id: "n" }, /não é de texto/);
+  });
+});
+
+
 describe("sequence: server", () => {
   let srv: RunningServer;
   let dir: string;

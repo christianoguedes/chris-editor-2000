@@ -32,6 +32,8 @@ import {
 import { assignHfIds, EXCLUDED_TAGS } from "@hyperframes/parsers/hf-ids";
 import { decodeAuthoredAttribute, scanHtmlOpeningTags, type HtmlOpeningTagSpan } from "@hyperframes/parsers/html-attribute-spans";
 import { parseHTML } from "@hyperframes/parsers/linkedom";
+import { VARIABLE_ID } from "./hf-variables.js";
+
 
 // ---------------------------------------------------------------------------
 // Model
@@ -108,6 +110,8 @@ export interface SequenceElement {
   label?: string;
   /** Text content when the element holds only text. */
   text?: string;
+  /** Id of the variable bound to its text (`data-var-text`). */
+  variable?: string;
   /** Static values from base `gsap.set(...)` calls. */
   base: Record<string, number | string>;
   tweens: SequenceTween[];
@@ -168,6 +172,8 @@ interface Loaded {
   doc: Document;
   root: Element;
   rootSpan?: HtmlOpeningTagSpan;
+  /** Element whose data-composition-variables holds the declarations (the root, or <html>). */
+  declarer: Element;
   spans: Map<Element, HtmlOpeningTagSpan>;
   /** Elements that had no `id`/`data-hf-id` in the source (their id is computed). */
   computed: Set<Element>;
@@ -308,7 +314,7 @@ function load(html: string): Loaded {
       if (EXCLUDED_TAGS.has(tag)) continue;
       const kind = kindOf(child, root);
       const timed = child.hasAttribute("data-start") || child.hasAttribute("data-duration") || child.hasAttribute("data-track-index");
-      if (timed || kind !== "visual" || attr(child, "id") || targeted.has(child) || cssAnimated.has(child)) listed.push(child);
+      if (timed || kind !== "visual" || attr(child, "id") || targeted.has(child) || cssAnimated.has(child) || child.hasAttribute("data-var-text")) listed.push(child);
       if (kind !== "composition") walk(child);
     }
   };
@@ -369,6 +375,8 @@ function load(html: string): Loaded {
     if (label) e.label = label;
     const text = simpleText(el);
     if (text !== undefined) e.text = text;
+    const bound = attr(el, "data-var-text")?.trim();
+    if (bound) e.variable = bound;
     if (!spans.has(el)) e.readOnly = "O elemento não pôde ser localizado no código.";
     byId.set(id, el);
     info.set(id, e);
@@ -427,7 +435,10 @@ function load(html: string): Loaded {
     warnings.push("Parte da animação é desenhada por código a cada quadro (modifiers/onUpdate): o script pode sobrescrever mudanças feitas no editor.");
   for (const [el, sels] of cssAnimated) elementOf.get(el)?.cssAnimations.push(...sels);
 
-  const declared = readCompositionVariables(attr(root, "data-composition-variables"));
+  // Declared on the root, or on <html> (both are the top-level composition's own).
+  const htmlEl = doc.documentElement;
+  const declarer = !root.hasAttribute("data-composition-variables") && htmlEl?.hasAttribute("data-composition-variables") ? htmlEl : root;
+  const declared = readCompositionVariables(attr(declarer, "data-composition-variables"));
   const variables: SequenceVariable[] = declared.declarations.map((v) => {
     const x = v as unknown as Record<string, unknown>;
     return { id: String(x.id), type: String(x.type), label: x.label === undefined ? undefined : String(x.label), default: x.default };
@@ -447,7 +458,7 @@ function load(html: string): Loaded {
     warnings,
   };
   if (parsed?.timelineVar) model.timelineVar = parsed.timelineVar;
-  return { html, doc, root, rootSpan: spans.get(root), spans, computed, script, parsed, model, byId, info };
+  return { html, doc, root, rootSpan: spans.get(root), declarer, spans, computed, script, parsed, model, byId, info };
 }
 
 function safeQuery(doc: Document, sel: string): Element[] {
@@ -593,7 +604,14 @@ export type SequenceOp =
   /** Opacity fade at the element's start ("in") or end ("out"); `duration: null` removes it. */
   | { op: "dissolve"; element: string; edge: "in" | "out"; duration: number | null }
   | { op: "text"; element: string; text: string }
-  | { op: "variable"; id: string; value: unknown };
+  | { op: "variable"; id: string; value: unknown }
+  /**
+   * Turns the text of an element into a variable (`data-var-text`), declaring
+   * it (type string, default = the text shown) when it is not declared yet.
+   */
+  | { op: "bind-variable"; element: string; id: string; label?: string }
+  /** Back to static text: removes `data-var-text` (and the declaration when nothing else uses it). */
+  | { op: "unbind-variable"; element: string };
 
 /** Applies one operation; returns the new HTML (throws SequenceEditError when it cannot be done). */
 export function applySequenceOp(html: string, op: SequenceOp): string {
@@ -620,6 +638,10 @@ export function applySequenceOp(html: string, op: SequenceOp): string {
       return setText(html, op.element, op.text);
     case "variable":
       return setVariableDefault(html, op.id, op.value);
+    case "bind-variable":
+      return bindTextVariable(html, op.element, op.id, { label: op.label });
+    case "unbind-variable":
+      return unbindTextVariable(html, op.element);
     default:
       throw new SequenceEditError(`operação desconhecida: ${(op as { op: string }).op}`);
   }
@@ -993,13 +1015,116 @@ export function setMediaProps(html: string, id: string, m: { mediaStart?: number
 export function setText(html: string, id: string, text: string): string {
   const d = load(html);
   const { el, e, span } = element(d, id);
-  if (e.text === undefined && (el.children.length || !["div", "span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "b", "i", "small", "label", "li", "a"].includes(e.tag)))
+  const range = textRange(d, el, e, span);
+  const splices = [stampSplice(d, el, e, span), { ...range, text: escapeText(text) }];
+  return finish(d, applySplices(html, splices.filter((s): s is Splice => !!s)));
+}
+
+const TEXT_TAGS = ["div", "span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "b", "i", "small", "label", "li", "a"];
+
+/** Source range of the text inside an element that holds only text (throws otherwise). */
+function textRange(d: Loaded, el: Element, e: SequenceElement, span: HtmlOpeningTagSpan): { start: number; end: number } {
+  const id = e.id;
+  if (e.text === undefined && (el.children.length || !TEXT_TAGS.includes(e.tag)))
     throw new SequenceEditError(`o texto de "${id}" não é simples (tem outros elementos dentro): edite pelo código ou peça ao Claude`);
-  const close = html.slice(span.end).search(new RegExp(`</${span.name}\\s*>`, "i"));
+  const close = d.html.slice(span.end).search(new RegExp(`</${span.name}\\s*>`, "i"));
   if (close < 0) throw new SequenceEditError(`não encontrei o fim do elemento "${id}" no código`);
-  const inner = html.slice(span.end, span.end + close);
+  const inner = d.html.slice(span.end, span.end + close);
   if (inner.includes("<")) throw new SequenceEditError(`o texto de "${id}" não é simples: edite pelo código`);
-  const splices = [stampSplice(d, el, e, span), { start: span.end, end: span.end + close, text: escapeText(text) }];
+  return { start: span.end, end: span.end + close };
+}
+
+/** The declaration list as written (throws when it cannot be edited). */
+function declarationList(d: Loaded): { span: HtmlOpeningTagSpan; attr?: HtmlOpeningTagSpan["attributes"][number]; list: AnyNode[] } {
+  const span = d.spans.get(d.declarer);
+  if (!span) throw new SequenceEditError("o elemento raiz da composição não foi localizado no código");
+  const a = span.attributes.find((x) => x.name.toLowerCase() === "data-composition-variables");
+  if (!a || a.kind !== "value") return { span, attr: a, list: [] };
+  let list: AnyNode;
+  try {
+    list = JSON.parse(decodeAuthoredAttribute(a.value));
+  } catch {
+    throw new SequenceEditError("as variáveis não são um JSON válido: edite pelo código");
+  }
+  if (!Array.isArray(list)) throw new SequenceEditError("as variáveis não são uma lista JSON: edite pelo código");
+  return { span, attr: a, list };
+}
+
+/** Splice that adds one declaration (appended to the list as written when it can, else the list rewritten). */
+function addDeclarationSplice(d: Loaded, decl: Record<string, unknown>): Splice | null {
+  const { span, attr: a, list } = declarationList(d);
+  const lit = JSON.stringify(decl);
+  if (!a) {
+    const at = span.attributes.length ? span.attributes[span.attributes.length - 1].end : span.start + 1 + span.name.length;
+    return { start: at, end: at, text: ` data-composition-variables='${escapeAttr(JSON.stringify([decl]), "'")}'` };
+  }
+  if (a.kind === "value" && a.quote && decodeAuthoredAttribute(a.value) === a.value && !lit.includes(a.quote) && !/[&<]/.test(lit)) {
+    const close = a.value.lastIndexOf("]");
+    if (close >= 0) {
+      const before = a.value.slice(0, close).replace(/\s+$/, "");
+      return { start: a.valueStart + before.length, end: a.valueStart + before.length, text: (before.endsWith("[") ? "" : ",") + lit };
+    }
+  }
+  return attrSplice(d.html, span, "data-composition-variables", JSON.stringify([...list, decl]));
+}
+
+/** A label for a variable named in code (`titulo_principal` → "Titulo principal"). */
+function labelFor(id: string): string {
+  const s = id.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : id;
+}
+
+/**
+ * Binds the text of an element to the variable `varId` (`data-var-text`). A
+ * new variable is declared as a string whose default is the text the element
+ * shows (or its label/name when it is empty); the element keeps a real
+ * fallback text. An existing declaration is reused as it is.
+ */
+export function bindTextVariable(html: string, id: string, varId: string, o: { label?: string } = {}): string {
+  if (!VARIABLE_ID.test(varId)) throw new SequenceEditError(`nome de variável inválido: "${varId}" (use letras, números, _ e -, começando com uma letra)`);
+  const d = load(html);
+  const { el, e, span } = element(d, id);
+  const range = textRange(d, el, e, span);
+  if (e.variable === varId) return html;
+  const existing = d.model.variables.find((v) => v.id === varId);
+  if (existing && existing.type !== "string") throw new SequenceEditError(`a variável "${varId}" já existe e não é de texto (tipo ${existing.type})`);
+  const shown = (e.text ?? "").trim();
+  const splices: (Splice | null)[] = [stampSplice(d, el, e, span), attrSplice(html, span, "data-var-text", varId)];
+  if (!existing) {
+    const label = o.label?.trim() || labelFor(varId);
+    const def = shown || label;
+    splices.push(addDeclarationSplice(d, { id: varId, type: "string", label, default: def }));
+    if (!shown) splices.push({ ...range, text: escapeText(def) });
+  } else if (!shown && typeof existing.default === "string") splices.push({ ...range, text: escapeText(existing.default) });
+  return finish(d, applySplices(html, splices.filter((s): s is Splice => !!s)));
+}
+
+/**
+ * Back to static text: removes `data-var-text`, writes the variable's default
+ * as the element's text (what it showed), and removes the declaration when no
+ * other element, CSS `var(--id)` or script refers to it.
+ */
+export function unbindTextVariable(html: string, id: string): string {
+  const d = load(html);
+  const { el, e, span } = element(d, id);
+  const varId = e.variable;
+  if (!varId) throw new SequenceEditError(`o texto de "${id}" não é uma variável`);
+  const decl = d.model.variables.find((v) => v.id === varId);
+  const splices: (Splice | null)[] = [stampSplice(d, el, e, span), attrSplice(html, span, "data-var-text", null)];
+  if (decl && (typeof decl.default === "string" || typeof decl.default === "number") && String(decl.default) !== e.text) {
+    splices.push({ ...textRange(d, el, e, span), text: escapeText(String(decl.default)) });
+  }
+  const others = Array.from(d.doc.querySelectorAll("[data-var-text], [data-var-src]")).some(
+    (x) => x !== el && (attr(x, "data-var-text")?.trim() === varId || attr(x, "data-var-src")?.trim() === varId),
+  );
+  const word = new RegExp(`(^|[^\\w-])${varId.replace(/[-]/g, "\\-")}([^\\w-]|$)`);
+  const inCss = html.includes(`--${varId}`);
+  const inScript = /getVariables|__hfVariables/.test(html) && Array.from(d.doc.querySelectorAll("script")).some((s) => word.test(s.textContent ?? ""));
+  if (decl && !others && !inCss && !inScript) {
+    const { span: ds, list } = declarationList(d);
+    const rest = list.filter((x: AnyNode) => !(x && x.id === varId));
+    splices.push(attrSplice(html, ds, "data-composition-variables", rest.length ? JSON.stringify(rest) : null));
+  }
   return finish(d, applySplices(html, splices.filter((s): s is Splice => !!s)));
 }
 
@@ -1011,8 +1136,9 @@ export function setVariableDefault(html: string, varId: string, value: unknown):
   const typeOk =
     v.type === "number" ? typeof value === "number" && Number.isFinite(value) : v.type === "boolean" ? typeof value === "boolean" : v.type === "string" || v.type === "color" || v.type === "enum" ? typeof value === "string" : true;
   if (!typeOk) throw new SequenceEditError(`valor inválido para a variável "${varId}" (tipo ${v.type})`);
-  const span = d.rootSpan;
-  const a = span?.attributes.find((x) => x.name.toLowerCase() === "data-composition-variables");
+  const span = d.spans.get(d.declarer);
+  const a = span?.attributes
+.find((x) => x.name.toLowerCase() === "data-composition-variables");
   if (!span || !a || a.kind !== "value") throw new SequenceEditError("as variáveis não puderam ser localizadas no código");
   const decoded = decodeAuthoredAttribute(a.value);
   let list: AnyNode;

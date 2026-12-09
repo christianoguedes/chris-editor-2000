@@ -456,6 +456,21 @@ export function updateClip(p: Project, id: string, patch: Partial<Clip>): Projec
   return next;
 }
 
+/**
+ * Sets one value of an animation clip's variables (`undefined` goes back to
+ * the composition's default); an empty map is removed.
+ */
+export function setClipVariable(p: Project, id: string, varId: string, value: string | number | boolean | undefined): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const vars = { ...(c.variables ?? {}) };
+  if (value === undefined) delete vars[varId];
+  else vars[varId] = value;
+  if (Object.keys(vars).length) c.variables = vars;
+  else delete c.variables;
+  return next;
+}
+
 // ---------------------------------------------------------------- tracks
 
 export function addTrack(p: Project, name?: string): { project: Project; trackId: string } {
