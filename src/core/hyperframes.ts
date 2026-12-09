@@ -144,6 +144,9 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
   if (o.fps) args.push("-f", String(o.fps));
   if (o.range) args.push("--start", String(o.range.start), "--end", String(o.range.end));
   const env = { ...r.env };
+  // The editor queues its own renders; HyperFrames' per-user lock would make a
+  // render fail (--no-wait) whenever another one (another window, a test) runs.
+  env.HYPERFRAMES_RENDER_LOCK ??= "off";
   // ffmpeg for HyperFrames' own encode: the same one the editor uses.
   const ff = path.dirname(ffmpegPath());
   if (ff && ff !== ".") {
