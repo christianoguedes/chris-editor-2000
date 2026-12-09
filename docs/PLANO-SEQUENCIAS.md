@@ -2,6 +2,7 @@
 
 > **Status: proposta para revisão. Nada disto está implementado.**
 > Pesquisa feita em dezembro de 2026, com o HyperFrames 0.10.25 (o projeto usa a CLI 0.10.23) e o Electron 45.6 (Chromium 156).
+> Atualizado depois das respostas do usuário: o alvo é **só o app Electron** (o Chromium vem embutido, sem outros navegadores). O teste rápido do HTML-in-Canvas no nosso Electron 45 deu certo (seção 7.5). O som de dentro das animações entra no plano (seção 6.2).
 
 ## 1. Resumo
 
@@ -12,9 +13,9 @@ Para chegar lá, recomendo:
 1. **O HTML continua sendo a fonte da verdade da animação.** O JSON do projeto só guarda o caminho do `index.html` e, novidade, valores por instância (textos, cores) usando as variáveis do HyperFrames. Editar a sequência grava o HTML preservando o código. Como o caminho não muda, o JSON continua apontando para a versão nova.
 2. **Reaproveitar o que o HyperFrames já publica como código aberto** (Apache-2.0, no npm): o leitor e o gravador de GSAP e de atributos HTML que o Studio usa, e o runtime que edita animações ao vivo sem recarregar. Não precisamos reinventar o parser.
 3. **O preview da sequência roda ao vivo, sem render.** A animação abre num iframe do mesmo servidor, e nosso relógio controla a timeline GSAP dela (`window.__timelines`), como faz o player do HyperFrames.
-4. **A timeline principal também roda ao vivo, sem render.** Isso usa o **HTML-in-Canvas**, API do Chrome estável desde a versão 157: o iframe vira uma textura WebGL no nosso compositor, como se fosse um quadro de vídeo. Assim posição, escala, opacidade, dissolve, chroma e ordem das camadas continuam funcionando.
-   - Onde a API não existir (Firefox, Safari, Electron antigo), continua o vídeo renderizado.
-   - O render passa a acontecer em segundo plano, mantendo a versão anterior na tela até terminar.
+4. **A timeline principal também roda ao vivo, sem render.** Isso usa o **HTML-in-Canvas**, um recurso do próprio Chromium que "fotografa" um pedaço de HTML para dentro do canvas. O iframe vira uma textura WebGL no nosso compositor, como se fosse um quadro de vídeo. Assim posição, escala, opacidade, dissolve, chroma e ordem das camadas continuam funcionando.
+   - No nosso Electron 45 o recurso já existe, mas desligado; liga com uma linha (`enable-blink-features=CanvasDrawElement`). Testado: funciona (seção 7.5). A partir do Chromium 157 (Electron 46+) vem ligado.
+   - O render passa a ser feito só para a exportação (e, opcionalmente, quando o app estiver ocioso), nunca mais esperando por ele para ver.
 5. **Começar por três provas de conceito pequenas** antes de investir na interface: desempenho do HTML-in-Canvas, escrita que preserva o código e edição ao vivo.
 
 ## 2. Como é hoje
@@ -148,7 +149,11 @@ O somente leitura aparece na timeline da sequência com um cadeado e a dica "Pe�
 ### 6.2 Pontos negativos
 
 - **Mídia dentro da composição** (vídeo ou áudio no HTML) precisa ficar sincronizada no seek. O runtime cuida disso, mas é o caso mais frágil.
-- **Áudio da composição:** na primeira versão o iframe fica mudo. O áudio continua vindo do render. A maioria das nossas animações (tarjas, títulos, legendas) não tem som.
+- **Som da composição.** Hoje o editor já ignora o som de dentro das animações (a animação entra como vídeo sem áudio). A proposta é mudar isso:
+  - O iframe fica mudo.
+  - Os `<audio>`/`<video>` da composição (com `data-start`, `data-volume`, `data-fade-in/out`) são lidos do HTML e tocados pelo **nosso mixer**, como se fossem clipes de áudio: sincronia, volume, keyframes, fades, mudo e forma de onda já existem.
+  - A exportação mistura esses arquivos pelo ffmpeg, do mesmo jeito.
+  - Só não cobre som sintetizado por script (raro). Esforço: P.
 - **Fontes e imagens carregam de forma assíncrona.** Antes de mostrar, é preciso esperar `document.fonts.ready` e a prontidão do runtime, senão aparece um quadro com a fonte errada.
 
 ### 6.3 Alternativa: embutir o Studio do HyperFrames
@@ -173,13 +178,13 @@ Serve como **ponte temporária**, não como solução final.
 |---|---|---|---|---|
 | **A. Render melhorado** (o atual, em segundo plano, rascunho, versão antiga na tela) | Total (é o render) | Total | Hoje | Pequeno |
 | **B. Iframe sobreposto** (o canvas é dividido em camadas e os iframes ficam entre elas, posicionados por CSS) | Muito alta | Parcial: transformação e opacidade por CSS, sem chroma, ordem das camadas trabalhosa | Hoje, em qualquer navegador | Médio a grande |
-| **C. HTML-in-Canvas** (o iframe vira textura WebGL) | Muito alta | **Total**: entra no compositor como um quadro de vídeo | Chrome 157 ou superior (estável desde nov/2026). Electron 46 (hoje em beta) ou Electron 45 com flag. | Médio |
+| **C. HTML-in-Canvas** (o iframe vira textura WebGL) | Muito alta | **Total**: entra no compositor como um quadro de vídeo | Electron 45 com a flag (**testado, funciona**). Electron 46+ sem flag. | Médio |
 | **D. Janela invisível do Electron** (renderização offscreen virando textura) | Muito alta | Total | Só no app desktop, hoje | Médio a grande, com cópia de quadros pesada em 1080p |
 
 **Recomendação: C como motor principal e A como reserva.**
 
 - A **opção C** integra de verdade com o que já existe. O compositor trata a animação como trata um vídeo, então posição, escala, keyframes, opacidade, dissolve, chroma, máscara de camadas e "Ver no contexto" funcionam sem código especial.
-- A **opção A** continua para três casos: navegadores sem a API, um clipe que fique pesado demais para rodar ao vivo e, sempre, a exportação.
+- A **opção A** continua para dois casos: a exportação (o ffmpeg precisa de um vídeo) e uma animação pesada demais para rodar ao vivo (ou com um defeito de captura conhecido).
 - A **opção B** só vale se a C falhar na prova de conceito.
 - A **opção D** só vale se for preciso funcionar no Electron 45 sem a flag. Não recomendo.
 
@@ -194,30 +199,46 @@ Serve como **ponte temporária**, não como solução final.
 
 ### 7.3 Pontos negativos da opção C
 
-- **Disponibilidade.**
-  - No Chrome atual, funciona.
-  - No app desktop, precisamos do Electron 46 (beta hoje; o Chromium exato ainda precisa ser confirmado) ou de ligar a flag `CanvasDrawElement` no Electron 45, que usa a forma antiga da API.
-  - A API mudou entre versões (`texElementImage2D` foi removida no 157 em favor de `texElementSubImage2D`), então precisamos de detecção por recurso.
-  - Firefox e Safari não têm a API e ficam com o vídeo renderizado.
+- **Versão do Chromium.** O alvo é só o Electron, então controlamos a versão.
+  - No Electron 45 ligamos a flag `CanvasDrawElement` (testado).
+  - Ao atualizar para o Electron 46+, o formato do recurso muda um pouco (`layoutsubtree` vira `content="drawable"`). A detecção pronta do `@hyperframes/core/html-in-canvas` cobre os dois.
 - **Desempenho.**
   - Iframes do mesmo endereço rodam na **mesma thread** do editor, então uma animação pesada (muito blur, filtros, centenas de elementos) deixa a interface lenta.
   - Seek em cada quadro de várias composições 1080p ao mesmo tempo ainda precisa ser medido na prova de conceito.
   - *Mitigação:* limite de camadas ao vivo, qualidade reduzida e queda automática para o WebM.
-- **Sincronia.** A captura pode atrasar um quadro em relação ao vídeo. No preview é aceitável; a exportação não é afetada. A prova de conceito mede isso.
+- **Sincronia.** No teste, a captura saiu no instante exato pedido em 30 de 30 quadros (seek → evento `paint` → textura). Falta confirmar com composições reais.
+- **Escala.** A captura sai na escala do canvas (tamanho interno ÷ tamanho na tela). O canvas de captura precisa ter o tamanho da composição na tela ou a textura precisa ser maior. Isso é só um detalhe de implementação, já visto no teste.
 - **Segurança.** Para a captura funcionar, o iframe precisa estar no mesmo endereço do editor (conteúdo de outra origem não é pintado). Isso significa que um HTML baixado da internet roda com acesso ao endereço da nossa API. *Mitigação:*
   - Exigir nas mutações da API um cabeçalho secreto que o iframe não conhece.
   - Política de segurança de conteúdo restritiva nas páginas das composições.
   - Aviso ao importar modelos de terceiros.
 - **Defeitos conhecidos da captura.** O HyperFrames mantém uma lista (`findCaptureDefect`, por exemplo faces traseiras em 3D). Quando houver defeito, aquele clipe usa o WebM.
-- **Testes.** O Chromium do Playwright instalado aqui é o 153 e não tem a API no formato novo. Precisamos atualizar o Playwright ou testar com a flag, e os testes de pixel ao vivo × render precisam de tolerância.
+- **Testes.** O Chromium do Playwright instalado aqui é o 153. Os testes da camada ao vivo rodam no próprio Electron (como o teste do app já faz) ou com a flag, e os testes de pixel ao vivo × render precisam de tolerância.
 - **Atualizar o Electron** pode quebrar a assinatura e o empacotamento dos instaladores e trazer regressões. É uma trilha separada.
 
 ### 7.4 O que muda no render (opção A, que continua existindo)
 
-- **"Mantém a anterior enquanto atualiza".** Depois de uma edição, o WebM antigo continua disponível. O novo é renderizado em segundo plano, com prioridade baixa, e só substitui o antigo quando termina. A exportação espera por ele se ainda não tiver terminado.
-- **Render só para exportar** quando o motor ao vivo estiver ativo. Ninguém fica esperando render para ver o resultado.
-- **Rascunho** (`-q draft`, resolução menor) para quem usa a opção A no preview, e qualidade final só na exportação.
-- **Render por trecho** (`--start/--end`). Possível, porque o parser sabe qual tween mudou, mas é frágil: uma propriedade alterada continua valendo até o fim. **Fica para depois**, se o tempo de render incomodar.
+Medido aqui (4 núcleos, sem placa de vídeo): uma tarja de 5 s em 1080p leva **14 s** para renderizar. Em rascunho (`-q draft`) leva 12 s, porque o tempo é gasto capturando os quadros no Chrome, não codificando. Durante o render, o HyperFrames abre processos do Chrome que ocupam a CPU, então **renderizar em segundo plano deixa a edição mais pesada**, não mais leve.
+
+- **Render só para exportar.** O preview usa o motor ao vivo, então ninguém espera render para ver.
+- **Pré-render quando ocioso (opcional).** Com o app parado por alguns segundos (sem tocar e sem editar), renderiza com um só processo e cancela ao primeiro toque. A exportação já encontra os vídeos prontos.
+- **Reserva por animação.** Se uma animação não couber no tempo de quadro ao vivo, aquela animação passa a usar o vídeo renderizado e mostra a versão anterior até o novo ficar pronto.
+- **Render por trecho** (`--start/--end`). Possível, mas frágil: uma propriedade alterada continua valendo até o fim. **Fica para depois.**
+
+### 7.5 Teste rápido no nosso Electron 45 (dez/2026)
+
+Feito antes da Fase 0, com um iframe de 1920×1080 (uma caixa com texto e sombra movida por script), dentro de um canvas WebGL2, no Electron 45.6.1 com a flag:
+
+| Verificação | Resultado |
+|---|---|
+| Recurso presente sem a flag | Não |
+| Recurso presente com a flag | Sim (`drawElementImage`, `texElementSubImage2D`, `requestPaint`, evento `paint`) |
+| Iframe do mesmo servidor vira textura | Sim, pixel certo no lugar certo |
+| Quadro capturado no instante pedido | 30 de 30 |
+| Tempo por quadro, 1080p, renderização por software | 16,5 ms (o limite do ritmo de pintura de 60 Hz) |
+| Canvas fora da área visível | Não pinta: o canvas de captura precisa estar na tela (pode ficar atrás da interface) |
+
+Com placa de vídeo deve sobrar mais folga. Falta medir composições reais do HyperFrames (GSAP, fontes, várias ao mesmo tempo) na Fase 0.
 
 ## 8. Riscos consolidados
 
@@ -225,7 +246,7 @@ Serve como **ponte temporária**, não como solução final.
 |---|---|---|---|
 | APIs internas do HyperFrames mudam | Médio | Alta (0.x) | Versão fixa, adaptador, testes de contrato |
 | Desempenho ao vivo ruim em máquinas fracas | Alto | Média | Qualidade ½/¼, limite de camadas, queda para o WebM |
-| Electron 46 atrasa ou quebra algo | Médio | Média | Flag no 45, WebM como reserva, trilha separada |
+| A flag do Electron 45 muda de comportamento ao atualizar | Médio | Média | Detecção dos dois formatos, teste no Electron, WebM como reserva |
 | HTML difícil de editar visualmente | Baixo | Alta | Somente leitura, com Claude e código |
 | Conflito de gravação com o Claude ou um editor externo | Médio | Média | Hash na gravação, observador de pasta, desfazer com verificação |
 | Diferença visual preview × exportação | Médio | Baixa | Mesmo motor e runtime, testes de pixel |
@@ -239,22 +260,21 @@ Esforço: **P** ≈ 1 a 3 dias, **M** ≈ 1 semana, **G** ≈ 2 semanas ou mais 
 | Fase | Entrega | Esforço | Pronto quando |
 |---|---|---|---|
 | **0. Provas de conceito** | Três PoCs descartáveis (abaixo) | P | Desempenho, fidelidade e round-trip medidos; decisão de seguir |
-| **1. Motor ao vivo na timeline principal** | Servir composições no mesmo endereço; camada HTML-in-Canvas no compositor com detecção e reserva no WebM; render em segundo plano mantendo a versão anterior; qualidade do preview | M | Uma edição do Claude no HTML aparece na timeline em menos de 1 s, sem render |
+| **1. Motor ao vivo na timeline principal** | Flag no Electron 45; servir composições no mesmo endereço; camada HTML-in-Canvas no compositor com reserva no WebM; render só na exportação (pré-render quando ocioso); qualidade do preview; som das composições pelo nosso mixer | M | Uma edição do Claude no HTML aparece na timeline em menos de 1 s, sem render, com som |
 | **2. Sequência somente leitura** | Duplo clique, trilha de navegação, timeline interna (elementos, tweens, keyframes), preview sincronizado, "Ver no contexto" | M | Navegar e tocar qualquer animação nossa |
 | **3. Edição** | Mover e aparar elementos e tweens; keyframes pelo inspector; textos e variáveis; preview ao vivo no arraste; gravação que preserva o código; desfazer único; detecção de conflito; lint | G | Ajustar a entrada da tarja sem abrir código; diff do HTML mínimo |
 | **4. Instâncias** | `vars` por clipe no JSON (preview e render); "Tornar única"; composições aninhadas; duração da sequência acompanhando o clipe | M | Duas tarjas com nomes diferentes a partir do mesmo HTML |
 | **5. Claude na sequência** | Contexto do chat com a sequência aberta, o elemento selecionado e o tempo local; ajuste do prompt | P | "Faz o título entrar mais devagar" altera o tween certo |
 | **6. Testes, documentação, versão** | Testes de round-trip, de pixel (ao vivo × render), de interface; Playwright novo; FORMATO, ARQUITETURA e README | M | Suíte verde local e no CI |
-| **Trilha paralela: Electron 46** | Atualizar quando sair a versão estável; ajustar a flag no 45 até lá | P a M | Instaladores dos três sistemas funcionando |
+| **Trilha paralela: Electron 46** | Atualizar quando sair a versão estável (recurso ligado por padrão) | P a M | Instaladores funcionando, camada ao vivo sem flag |
 
 Bônus da Fase 1: as **legendas animadas** também são composições HyperFrames, então podem usar o mesmo motor. O preview passaria a mostrar a legenda exatamente como sai na exportação, em vez da imitação em DOM de hoje.
 
 ### Fase 0: provas de conceito
 
 1. **PoC ao vivo.**
-   - Um iframe de composição dentro do canvas do compositor, com `texElementSubImage2D`, no Electron 45 com flag e no Chrome atual.
-   - Medir fps com 1, 3 e 5 animações 1080p simultâneas.
-   - Medir o atraso em quadros.
+   - O mecanismo já foi validado (seção 7.5). Falta repetir com **composições reais do HyperFrames** (runtime, GSAP, fontes) dentro do canvas do compositor.
+   - Medir fps com 1, 3 e 5 animações 1080p simultâneas, numa máquina com placa de vídeo.
    - Comparar os pixels de um quadro com o WebM renderizado.
 2. **PoC de round-trip.** Com o `@hyperframes/parsers`:
    - Ler os tweens das nossas animações (tarja, legendas, exemplos).
@@ -272,9 +292,9 @@ Bônus da Fase 1: as **legendas animadas** também são composições HyperFrame
 ## 10. Decisões para você
 
 1. **Editar a sequência muda todas as instâncias** (como no Premiere), com "Tornar única" para separar. Você concorda?
-2. **App desktop:** ligar a flag no Electron 45 agora (forma antiga da API, mais risco) ou esperar o Electron 46 estável para o motor ao vivo? Até lá, o app usaria o render melhorado e o modo navegador (Chrome) já teria o motor ao vivo.
+2. ~~Flag no Electron 45 ou esperar o 46?~~ **Decidido pelo teste:** flag no Electron 45 agora; o Electron 46 entra como atualização normal.
 3. **Interface própria** (recomendado) ou **Studio do HyperFrames embutido** como ponte enquanto a nossa não fica pronta?
-4. **Áudio dentro das animações** fica fora da primeira versão (continua vindo do render)?
+4. ~~Áudio fora da primeira versão?~~ **Entra na Fase 1**, pelo nosso mixer (seção 6.2).
 
 ## 11. Fontes
 
