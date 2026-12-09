@@ -493,7 +493,10 @@ export function moveSubtitle(p: Project, index: number, start: number): Project 
   const it = p.subtitles.items[index];
   const len = it.end - it.start;
   const s = snapFrame(Math.max(0, start), p.format.fps);
-  return updateSubtitle(p, index, { start: s, end: s + len });
+  const d = s - it.start;
+  // Word timings (captions of a transcription) move with the text.
+  const words = it.words?.map((w) => ({ ...w, start: round(Math.max(0, w.start + d)), end: round(Math.max(0, w.end + d)) }));
+  return updateSubtitle(p, index, { start: s, end: s + len, ...(words ? { words } : {}) });
 }
 
 export function addSubtitle(p: Project, start: number, text = "Nova legenda", duration = 2): { project: Project; index: number } {
@@ -541,4 +544,144 @@ export function snapTo(t: number, points: number[], tolerance: number): { t: num
   let best: number | null = null;
   for (const p of points) if (Math.abs(p - t) <= tolerance && (best === null || Math.abs(p - t) < Math.abs(best - t))) best = p;
   return best === null ? { t, snapped: null } : { t: best, snapped: best };
+}
+
+// ---------------------------------------------------------------- linked captions
+
+/** Timeline length of a clip without the media info (Infinity when unknown). */
+function knownLength(c: Clip): number {
+  try {
+    return clipDuration(c);
+  } catch {
+    return Infinity;
+  }
+}
+
+/**
+ * Keeps the captions linked to a clip (`SubtitleItem.clip`) in sync after an
+ * edit `before` → `after`, wherever the edit came from:
+ *
+ * - the clip moved, was trimmed or rippled: its captions follow its content
+ *   (the same source time stays under the same words);
+ * - the clip was split: captions after the cut go with the new piece;
+ * - part of the clip was cut away: captions there are cut too (words outside
+ *   are dropped), captions entirely outside go away; the clip was deleted:
+ *   its captions are deleted;
+ * - a linked caption was dragged (start and end moved by the same amount):
+ *   its clip and the other captions of the clip move along.
+ *
+ * Captions the edit itself changed in any other way are left as they are.
+ * Returns `after` untouched when there is nothing to do.
+ */
+export function syncLinked(before: Project, after: Project): Project {
+  if (before === after || !after.subtitles.items.some((it) => it.clip)) return after;
+  const eps = 1e-6;
+  const fps = after.format.fps;
+  const prevItems = new Map(before.subtitles.items.filter((it) => it.id).map((it) => [it.id!, it]));
+  const beforeClips = new Map(before.clips.map((c) => [c.id, c]));
+  let next: Project | null = null;
+  const work = () => (next ??= clone(after));
+
+  // A linked caption dragged on its own: move its clip (and so the others) along.
+  for (const it of after.subtitles.items) {
+    const old = it.id ? prevItems.get(it.id) : undefined;
+    if (!it.clip || !old || old.clip !== it.clip) continue;
+    const d = it.start - old.start;
+    if (Math.abs(d) < eps || Math.abs(it.end - old.end - d) > 1 / fps + eps || it.text !== old.text) continue;
+    const bc = beforeClips.get(it.clip);
+    const ac = after.clips.find((c) => c.id === it.clip);
+    if (!bc || !ac || Math.abs(ac.start - bc.start) > eps) continue;
+    const p = work();
+    const clip = p.clips.find((c) => c.id === it.clip)!;
+    clip.start = round(Math.max(0, clip.start + d));
+    for (const other of p.subtitles.items) {
+      if (other.clip !== it.clip || other.id === it.id) continue;
+      other.start = round(other.start + d);
+      other.end = round(other.end + d);
+      if (other.words) for (const w of other.words) ((w.start = round(w.start + d)), (w.end = round(w.end + d)));
+    }
+    // The clip moved through the caption: the caption itself is already in place.
+    return syncLinked(before, p);
+  }
+
+  const items: SubtitleItem[] = [];
+  let changed = false;
+  for (const it0 of (next ?? after).subtitles.items) {
+    const old = it0.id ? prevItems.get(it0.id) : undefined;
+    const bc = it0.clip ? beforeClips.get(it0.clip) : undefined;
+    // Only captions the edit did not touch, linked to a clip that existed before.
+    if (!it0.clip || !bc || !old || old.start !== it0.start || old.end !== it0.end || old.text !== it0.text) {
+      items.push(it0);
+      continue;
+    }
+    // Timeline time in the old clip → source time → timeline time in the clip that plays it now.
+    const srcOf = (t: number) => t - bc.start + bc.in;
+    const candidates = [after.clips.find((c) => c.id === bc.id), ...after.clips.filter((c) => !beforeClips.has(c.id) && c.asset === bc.asset)].filter(
+      (c): c is Clip => !!c,
+    );
+    const homeOf = (src: number) => candidates.find((c) => src >= c.in - eps && src < c.in + knownLength(c) - eps);
+    // Words (or the whole caption) by the clip that now plays them; a caption across a cut is split.
+    const words = it0.words?.length ? it0.words : null;
+    const parts: { home: Clip; words: typeof it0.words; from: number; to: number }[] = [];
+    if (words) {
+      for (const w of words) {
+        const home = homeOf(srcOf((w.start + w.end) / 2));
+        if (!home) continue;
+        const last = parts[parts.length - 1];
+        if (last && last.home === home) {
+          last.words!.push(w);
+          last.to = w.end;
+        } else parts.push({ home, words: [w], from: w.start, to: w.end });
+      }
+      if (parts.length) {
+        parts[0].from = Math.min(parts[0].from, it0.start);
+        parts[parts.length - 1].to = Math.max(parts[parts.length - 1].to, it0.end);
+      }
+    } else {
+      const home = homeOf(srcOf((it0.start + it0.end) / 2));
+      if (home) parts.push({ home, words: undefined, from: it0.start, to: it0.end });
+    }
+    if (!parts.length) {
+      // Its piece of the clip is gone (deleted or trimmed away).
+      changed = true;
+      continue;
+    }
+    if (parts.length > 1 || words?.length !== parts[0].words?.length) changed = true;
+    parts.forEach((part, k) => {
+      const { home } = part;
+      const map = (t: number) => round(srcOf(t) - home.in + home.start);
+      const lo = home.start;
+      const hi = home.start + knownLength(home);
+      const moved: SubtitleItem = { ...structuredClone(it0), start: Math.max(lo, map(part.from)), end: Math.min(hi, map(part.to)), clip: home.id };
+      if (part.words) {
+        moved.words = part.words.map((w) => ({ ...w, start: map(w.start), end: map(w.end) }));
+        if (part.words.length !== words!.length) moved.text = part.words.map((w) => w.text).join(" ");
+      }
+      if (k > 0) moved.id = nextId("s", [...(next ?? after).subtitles.items.map((x) => x.id ?? ""), ...items.map((x) => x.id ?? "")]);
+      if (moved.end - moved.start < 1 / fps - eps) {
+        changed = true;
+        return;
+      }
+      if (moved.start !== it0.start || moved.end !== it0.end || moved.clip !== it0.clip || moved.text !== it0.text) changed = true;
+      items.push(moved);
+    });
+  }
+  if (!changed) return next ?? after;
+  const p = work();
+  p.subtitles.items = items.sort((a, b) => a.start - b.start);
+  return p;
+}
+
+/** Unlinks the captions of these clips: from then on they move on their own. */
+export function unlinkCaptions(p: Project, clipIds: string[]): Project {
+  const ids = new Set(clipIds);
+  if (!p.subtitles.items.some((it) => it.clip && ids.has(it.clip))) return p;
+  const next = clone(p);
+  for (const it of next.subtitles.items) if (it.clip && ids.has(it.clip)) delete it.clip;
+  return next;
+}
+
+/** True when some caption is linked to the clip. */
+export function hasLinkedCaptions(p: Project, clipId: string): boolean {
+  return p.subtitles.items.some((it) => it.clip === clipId);
 }

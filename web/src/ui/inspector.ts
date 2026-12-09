@@ -7,7 +7,7 @@
  *
  * Sliders update live (transient) and become one undo step on release.
  */
-import { ufcatCaptionStyle } from "../../../src/core/captions.js";
+import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
   deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle,
 } from "../../../src/core/edit.js";
@@ -481,35 +481,27 @@ export class Inspector {
     const check = (label: string, value: boolean, fn: (v: boolean) => Project) =>
       h("label", { class: "f check" }, h("input", { type: "checkbox", checked: value, onchange: (e: Event) => this.apply(fn((e.target as HTMLInputElement).checked)) }), h("span", {}, label));
 
-    const animSel = h(
-      "select",
-      {},
-      h("option", { value: "none", selected: st.animation === "none" }, "Nenhuma (texto fixo)"),
-      h("option", { value: "palavra", selected: st.animation === "palavra" }, "Palavra por palavra"),
-    );
-    animSel.addEventListener("change", () => this.apply(setStyle({ animation: animSel.value as typeof st.animation })));
-    const ufcat = h(
+    const reset = h(
       "button",
       {
         class: "btn sm",
-        title: "Work Sans, texto branco com contorno cinza noite, palavra falada em laranja #FC831E, acima de 65% da altura",
-        onclick: () => this.apply(setStyle(ufcatCaptionStyle(frame.width, frame.height))),
+        "data-tip": "Work Sans, texto branco com contorno escuro, animação Destaque com a palavra falada em laranja, acima de 65% da altura",
+        onclick: () => this.apply(setStyle(defaultCaptionStyle(frame.width, frame.height))),
       },
-      "Aplicar estilo UFCAT",
+      "Estilo padrão",
     );
+    const anim = CAPTION_ANIMATIONS.find((a) => a.id === st.animation);
 
     return [
       this.section(
         "Estilo das legendas",
-        h("div", { class: "row" }, ufcat),
-        h("div", { class: "f" }, h("span", {}, "Animação"), animSel),
-        st.animation === "palavra" ? this.color("Palavra falada", st.highlightColor, (v) => setStyle({ highlightColor: v })) : null,
-        st.animation === "palavra"
-          ? this.slider("Palavras juntas", st.wordsPerGroup, (v) => setStyle({ wordsPerGroup: Math.round(v) }), { min: 1, max: 12, step: 1 })
-          : null,
-        st.animation === "palavra"
-          ? h("p", { class: "hint" }, "Aqui no editor a legenda aparece parada, com a mesma fonte, tamanho e posição do vídeo final; a animação palavra por palavra é feita só na exportação (Render). Arraste a legenda no preview para mudar a posição e dê duplo clique para trocar o texto. Ela sobe sozinha quando um clipe com papel \"tarja\" está na tela.")
-          : null,
+        h("div", { class: "row" }, reset),
+        h(
+          "p",
+          { class: "hint" },
+          anim ? `Animação: ${anim.label}. ` : "Sem animação. ",
+          "A animação vale só para as legendas que vêm de uma transcrição (com o tempo de cada palavra); escolha e ajuste na tela da transcrição (botão direito no clipe › Editar transcrição). As demais legendas ficam paradas.",
+        ),
         h("label", { class: "f" }, h("span", {}, "Fonte"), font, fontList),
         this.slider("Tamanho", st.fontSize, (v) => setStyle({ fontSize: Math.max(8, v) }), { min: 16, max: 200, step: 1, suffix: "px" }),
         h("div", { class: "row" }, check("Negrito", st.bold, (v) => setStyle({ bold: v })), check("Itálico", st.italic, (v) => setStyle({ italic: v }))),

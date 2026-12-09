@@ -17,7 +17,7 @@
  *
  * All times here are seconds in the SOURCE media unless the name says otherwise.
  */
-import type { Clip, Project, SubtitleItem } from "../schema/project.js";
+import type { Clip, Project, SubtitleItem, SubtitleStyle } from "../schema/project.js";
 import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
 import { nextId, snapFrame } from "./edit.js";
 
@@ -294,9 +294,22 @@ function clipEnd(c: Clip): number {
  */
 export function insertTranscribed(
   p: Project,
-  args: { assetId: string; transcript: Transcript; analysis: TranscriptAnalysis | null; cuts: CutSuggestion[]; options: CutOptions; at: number; captions: boolean },
+  args: {
+    assetId: string;
+    transcript: Transcript;
+    analysis: TranscriptAnalysis | null;
+    cuts: CutSuggestion[];
+    options: CutOptions;
+    at: number;
+    captions: boolean;
+    /** Put the clips on this track (it must be free in the inserted span). */
+    track?: string;
+    /** Caption look to use (replaces the project's subtitle style). */
+    style?: Partial<SubtitleStyle>;
+  },
 ): Project {
   const next = structuredClone(p);
+  if (args.style) Object.assign(next.subtitles.style, args.style);
   const asset = next.assets.find((a) => a.id === args.assetId);
   if (!asset) throw new Error(`asset "${args.assetId}" não existe`);
   if (asset.type === "image" || asset.type === "hyperframes") throw new Error(`o asset "${args.assetId}" não é um vídeo nem um áudio`);
@@ -322,16 +335,20 @@ export function insertTranscribed(
   const videoAssets = new Set(next.assets.filter((a) => a.type === "video").map((a) => a.id));
   const holdsVideo = (trackId: string) => next.clips.some((c) => c.track === trackId && videoAssets.has(c.asset));
   const free = next.tracks.filter((tr) => !busy(tr.id));
-  let trackId = (free.find((tr) => holdsVideo(tr.id)) ?? free.find((tr) => !next.clips.some((c) => c.track === tr.id)))?.id;
+  let trackId = args.track && next.tracks.some((tr) => tr.id === args.track) ? args.track : (free.find((tr) => holdsVideo(tr.id)) ?? free.find((tr) => !next.clips.some((c) => c.track === tr.id)))?.id;
   if (!trackId) {
     trackId = nextId("v", next.tracks.map((tr) => tr.id));
     next.tracks.push({ id: trackId, name: next.tracks.length ? `Trilha ${next.tracks.length + 1}` : "Vídeo", hidden: false, muted: false, locked: false });
   }
   const taken = next.clips.map((c) => c.id);
+  const group = nextId("tr", next.clips.map((c) => c.transcript ?? ""));
+  const pieceIds: string[] = [];
   for (const pc of pieces) {
     const id = nextId("c", taken);
     taken.push(id);
+    pieceIds.push(id);
     next.clips.push({
+      transcript: group,
       id,
       asset: asset.id,
       track: trackId,
@@ -345,12 +362,15 @@ export function insertTranscribed(
   if (next.duration !== undefined && next.duration < spanEnd) next.duration = spanEnd;
 
   if (args.captions) {
-    const words: CaptionWord[] = [];
+    // Words per piece: a caption never spans a cut, and belongs to the clip that plays it.
+    const perPiece: CaptionWord[][] = pieces.map(() => []);
     for (const { w, text } of cleanWords(t, args.analysis, args.cuts)) {
       // The clip that plays the middle of the word; words inside a removed range get no caption.
       const mid = (w.start + w.end) / 2;
-      const pc = pieces.find((x) => mid >= x.in - 1e-6 && mid <= x.out + 1e-6);
-      if (!pc) continue;
+      const pi = pieces.findIndex((x) => mid >= x.in - 1e-6 && mid <= x.out + 1e-6);
+      if (pi < 0) continue;
+      const pc = pieces[pi];
+      const words = perPiece[pi];
       const map = (s: number) => pc.start + (Math.min(Math.max(s, pc.in), pc.out) - pc.in);
       let start = r6(map(w.start));
       const end = r6(Math.max(map(w.end), start + 1 / fps));
@@ -362,25 +382,83 @@ export function insertTranscribed(
       }
       words.push({ text, start, end: Math.max(end, start + 0.01) });
     }
-    const groups = groupWords(words, next.subtitles.style.wordsPerGroup, captionMaxChars(next));
     next.subtitles.items = next.subtitles.items.filter((it) => !(it.start < spanEnd - 1e-6 && it.end > at + 1e-6));
     const ids = next.subtitles.items.map((it) => it.id ?? "");
-    const items: SubtitleItem[] = groups.map((g, i) => {
-      const lastEnd = g[g.length - 1].end;
-      const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : spanEnd;
-      const end = Math.max(lastEnd, Math.min(lastEnd + CAPTION_HOLD, nextStart, spanEnd));
-      const id = nextId("s", ids);
-      ids.push(id);
-      return {
-        id,
-        start: g[0].start,
-        end: r6(Math.max(end, g[0].start + 1 / fps)),
-        text: g.map((x) => x.text).join(" "),
-        words: g.map((x) => ({ text: x.text, start: x.start, end: x.end })),
-      };
+    const items: SubtitleItem[] = [];
+    perPiece.forEach((words, pi) => {
+      const pc = pieces[pi];
+      const pieceEnd = r6(pc.start + (pc.out - pc.in));
+      const groups = groupWords(words, next.subtitles.style.wordsPerGroup, captionMaxChars(next));
+      groups.forEach((g, i) => {
+        const lastEnd = g[g.length - 1].end;
+        const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : pieceEnd;
+        const end = Math.min(pieceEnd, Math.max(lastEnd, Math.min(lastEnd + CAPTION_HOLD, nextStart)));
+        const id = nextId("s", ids);
+        ids.push(id);
+        items.push({
+          id,
+          start: g[0].start,
+          end: r6(Math.max(end, g[0].start + 1 / fps)),
+          text: g.map((x) => x.text).join(" "),
+          words: g.map((x) => ({ text: x.text, start: x.start, end: x.end })),
+          clip: pieceIds[pi],
+        });
+      });
     });
     next.subtitles.items.push(...items);
     next.subtitles.items.sort((a, b) => a.start - b.start);
   }
+  return next;
+}
+
+/** The clips of a transcription insert and the captions linked to them, with the span they cover. */
+export function transcriptGroup(p: Project, group: string): { clips: Clip[]; track: string; start: number; end: number } | null {
+  const clips = p.clips.filter((c) => c.transcript === group);
+  if (!clips.length) return null;
+  const ids = new Set(clips.map((c) => c.id));
+  const start = Math.min(...clips.map((c) => c.start));
+  let end = Math.max(...clips.map((c) => clipEnd(c)));
+  for (const it of p.subtitles.items) if (it.clip && ids.has(it.clip)) end = Math.max(end, it.end);
+  return { clips, track: clips[0].track, start, end };
+}
+
+/**
+ * "Editar transcrição": replaces the clips of a transcription insert (and the
+ * captions linked to them) with a new cut of the same video, starting where
+ * the old one started, on the same track. What came after the old cut on the
+ * timeline (clips and subtitles starting at or after its end) moves by the
+ * difference in length, so nothing overlaps and nothing leaves a gap.
+ */
+export function replaceTranscribed(
+  p: Project,
+  group: string,
+  args: Omit<Parameters<typeof insertTranscribed>[1], "at" | "track">,
+): Project {
+  const old = transcriptGroup(p, group);
+  if (!old) throw new Error("os clipes desta transcrição não estão mais na timeline");
+  const ids = new Set(old.clips.map((c) => c.id));
+  const base = structuredClone(p);
+  base.clips = base.clips.filter((c) => !ids.has(c.id));
+  base.subtitles.items = base.subtitles.items.filter((it) => !(it.clip && ids.has(it.clip)));
+  const fps = base.format.fps;
+  const kept = keptRanges(args.transcript, args.cuts, args.options);
+  const newLen = snapFrame(kept.reduce((s, r) => s + r.end - r.start, 0), fps);
+  const oldLen = old.end - old.start;
+  const d = r6(snapFrame(old.start + newLen, fps) - snapFrame(old.start + oldLen, fps));
+  const eps = 1e-6;
+  if (Math.abs(d) > eps) {
+    for (const c of base.clips) if (c.start >= old.end - eps) c.start = r6(Math.max(0, c.start + d));
+    for (const it of base.subtitles.items) {
+      if (it.start < old.end - eps) continue;
+      it.start = r6(it.start + d);
+      it.end = r6(it.end + d);
+      if (it.words) for (const w of it.words) ((w.start = r6(w.start + d)), (w.end = r6(w.end + d)));
+    }
+    if (base.duration !== undefined) base.duration = r6(Math.max(0.1, base.duration + d));
+  }
+  const next = insertTranscribed(base, { ...args, at: old.start, track: old.track });
+  // Keep the transcription id, so the next "Editar transcrição" finds the clips again.
+  const before = new Set(base.clips.map((c) => c.transcript));
+  for (const c of next.clips) if (c.transcript && !before.has(c.transcript)) c.transcript = group;
   return next;
 }

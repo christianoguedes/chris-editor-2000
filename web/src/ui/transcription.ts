@@ -9,9 +9,13 @@
  * are kept in localStorage: `project.editor` has a fixed schema.
  */
 import { iconButton, inlineIcon } from "./icons.js";
+import { frameSize, type Project, type SubtitleStyle } from "../../../src/schema/project.js";
+import { SubtitleLayer } from "../engine/subtitles.js";
+import { captionStyleControls } from "./caption-style.js";
 import {
   cleanText,
   insertTranscribed,
+  replaceTranscribed,
   keptRanges,
   pauseCuts,
   type CutReason,
@@ -60,9 +64,13 @@ interface Choices {
   pauseOn: boolean;
   pauseMin: number;
   captions: boolean;
+  /** Caption look chosen here (over the project's subtitle style). */
+  style?: Partial<SubtitleStyle>;
 }
 
-const DEFAULT_CHOICES: Choices = { overrides: {}, manual: [], pauseOn: true, pauseMin: 1, captions: true };
+const DEFAULT_CHOICES: Choices = { overrides: {}, manual: [], pauseOn: true, pauseMin: 5, captions: true };
+
+type SideTab = "cortes" | "legenda" | "claude";
 
 /** "3,2 s" */
 function fmtS(t: number): string {
@@ -106,12 +114,22 @@ export class TranscriptionScreen {
   private dragMoved = false;
   /** Playing only the kept ranges ("Ouvir resultado"). */
   private resultPlay: KeptRange[] | null = null;
+  /** "Editar transcrição": the transcription insert being replaced. */
+  private replace: string | null = null;
+  private tab: SideTab = "cortes";
+  /** What the cut would put on the timeline (at 0): pieces and captions, for the preview. */
+  private preview: Project | null = null;
+  private previewKey = "";
 
   // Parts of the dialog.
   private body = h("div", { class: "tr-main" });
   private video = h("video", { class: "tr-video", preload: "auto", playsInline: true });
+  private stage = h("div", { class: "tr-stage-box" });
+  private layer = new SubtitleLayer(this.stage);
+  private clock = h("span", { class: "tr-clock" });
+  private sideBody = h("div", { class: "tr-side-body" });
+  private tabs = h("div", { class: "tr-tabs", role: "tablist" });
   private grid = h("div", { class: "tr-grid", tabIndex: -1 });
-  private summary = h("div", { class: "tr-summary" });
   private counters = h("div", { class: "tr-counters" });
   private strip = h("div", { class: "tr-strip", hidden: true });
   private cutSelBtn = h("button", { class: "btn sm btn-ico", disabled: true, "data-tip": "Cortar as palavras selecionadas", "data-key": "X ou Delete" }, inlineIcon("razor", 13), "Cortar seleção");
@@ -119,7 +137,7 @@ export class TranscriptionScreen {
   private pauseMin = h("input", { type: "number", min: String(PAUSE_MIN), step: "0.1", class: "tr-pause-n" });
   private pausePresets = h("div", { class: "seg tr-presets" });
   private captions = h("input", { type: "checkbox" });
-  private instructions = h("textarea", { rows: 2, placeholder: "Instruções (opcional), ex.: seja mais agressivo nas hesitações", spellcheck: true });
+  private instructions = h("textarea", { rows: 3, placeholder: "O que você quer mudar?", spellcheck: true });
   private approve = h("button", { class: "btn primary" }, "Aprovar e inserir na timeline");
   private title = h("h2", {});
 
@@ -151,18 +169,29 @@ export class TranscriptionScreen {
     for (const p of PAUSE_PRESETS) {
       this.pausePresets.append(h("button", { "data-pause": String(p), onclick: () => this.change({ pauseMin: p, pauseOn: true }) }, `${p} s`));
     }
-    this.captions.onchange = () => this.change({ captions: this.captions.checked });
+    this.captions.onchange = () => {
+      this.change({ captions: this.captions.checked });
+      this.renderTabs();
+    };
     this.approve.onclick = () => this.insert();
+    this.stage.prepend(this.video);
+    new ResizeObserver(() => this.layoutStage()).observe(this.stage);
   }
 
   get isOpen(): boolean {
     return !!this.dlg?.open;
   }
 
-  /** Opens the screen of an asset: shows its transcript, or starts transcribing it. */
-  async open(assetId: string): Promise<void> {
+  /**
+   * Opens the screen of an asset: shows its transcript, or starts transcribing it.
+   * `replace`: the transcription insert on the timeline to redo ("Editar transcrição").
+   */
+  async open(assetId: string, o: { replace?: string } = {}): Promise<void> {
     this.close();
     this.assetId = assetId;
+    this.replace = o.replace ?? null;
+    this.preview = null;
+    this.previewKey = "";
     this.bundle = null;
     this.sel = null;
     this.choices = this.loadChoices();
@@ -337,22 +366,38 @@ export class TranscriptionScreen {
     }
   }
 
+  /** The caption look: the project's style with what was chosen here. */
+  private captionStyle(): SubtitleStyle {
+    const base = this.store.project.subtitles.style;
+    const st = { ...base, ...(this.choices.style ?? {}) };
+    // A transcription is made to be animated: start from "Destaque" when the project has none.
+    if (base.animation === "none" && !this.choices.style?.animation) st.animation = "palavra";
+    return st;
+  }
+
+  private insertArgs() {
+    const b = this.bundle!;
+    return {
+      assetId: this.assetId,
+      transcript: b.transcript,
+      analysis: b.analysis,
+      cuts: this.cuts(),
+      options: this.options(),
+      captions: this.choices.captions,
+      style: this.choices.captions ? this.captionStyle() : undefined,
+    };
+  }
+
   private insert(): void {
     const b = this.bundle;
     if (!b) return;
-    const cuts = this.cuts();
-    const kept = keptRanges(b.transcript, cuts, this.options());
+    const args = this.insertArgs();
+    const kept = keptRanges(b.transcript, args.cuts, args.options);
     let next;
     try {
-      next = insertTranscribed(this.store.project, {
-        assetId: this.assetId,
-        transcript: b.transcript,
-        analysis: b.analysis,
-        cuts,
-        options: this.options(),
-        at: this.env.time(),
-        captions: this.choices.captions,
-      });
+      next = this.replace
+        ? replaceTranscribed(this.store.project, this.replace, args)
+        : insertTranscribed(this.store.project, { ...args, at: this.env.time() });
     } catch (e) {
       this.env.message(`Não foi possível inserir: ${(e as Error).message}`, "error");
       return;
@@ -362,11 +407,49 @@ export class TranscriptionScreen {
       return;
     }
     const total = kept.reduce((s, r) => s + r.end - r.start, 0);
+    const replaced = !!this.replace;
     this.close();
     this.env.message(
-      `Vídeo inserido na timeline já cortado: ${kept.length} ${kept.length === 1 ? "trecho" : "trechos"}, ${fmtDuration(total)}${this.choices.captions ? ", com legenda" : ""}. Ctrl+Z desfaz.`,
+      `${replaced ? "Transcrição atualizada na timeline" : "Vídeo inserido na timeline já cortado"}: ${kept.length} ${kept.length === 1 ? "trecho" : "trechos"}, ${fmtDuration(total)}${this.choices.captions ? ", com legenda" : ""}. Ctrl+Z desfaz.`,
       "info",
     );
+  }
+
+  /** Rebuilds what the preview shows (the cut as it would land on the timeline, with its captions). */
+  private refreshPreview(): void {
+    const b = this.bundle;
+    if (!b) return;
+    const args = this.insertArgs();
+    const key = JSON.stringify([args.cuts, args.captions, args.style, this.store.project.format]);
+    if (key === this.previewKey) return;
+    this.previewKey = key;
+    const empty = structuredClone(this.store.project);
+    empty.clips = [];
+    empty.tracks = [];
+    empty.subtitles.items = [];
+    empty.subtitles.hidden = false;
+    delete empty.duration;
+    try {
+      this.preview = insertTranscribed(empty, { ...args, style: args.style ?? { animation: "none" }, at: 0 });
+    } catch {
+      this.preview = empty;
+    }
+    if (!args.captions) this.preview.subtitles.items = [];
+    this.layer.setProject(this.preview);
+    this.layoutStage();
+    this.onVideoTime();
+  }
+
+  /** Fits the subtitle layer over the video frame of the preview. */
+  private layoutStage(): void {
+    const r = this.stage.getBoundingClientRect();
+    if (r.width > 0) this.layer.layout(r.width, r.height);
+  }
+
+  /** Timeline time (of the cut, from 0) of a source time, or null inside a removed part. */
+  private cutTime(t: number): number | null {
+    const c = this.preview?.clips.find((c) => t >= c.in - 1e-3 && t < (c.out ?? Infinity));
+    return c ? c.start + (t - c.in) : null;
   }
 
   // ------------------------------------------------------------ views
@@ -479,82 +562,108 @@ export class TranscriptionScreen {
 
   private showReady(): void {
     const b = this.bundle!;
-    const a = b.analysis;
-    this.summary.replaceChildren();
-    if (b.analysisError) {
-      this.summary.append(
-        h("span", { class: "tr-warn" }, `A análise do Claude falhou: ${b.analysisError}`),
-        h("span", { class: "hint" }, " Você ainda pode cortar pausas e marcar cortes à mão."),
-      );
-    } else if (!a) {
-      this.summary.append(h("span", { class: "hint" }, "Sem análise do Claude ainda: corte pausas e marque cortes à mão, ou peça a análise ao lado."));
-    } else if (a.summary) {
-      this.summary.append(h("span", { title: a.summary }, a.summary));
-    }
-    const side = h(
-      "aside",
-      { class: "tr-side" },
-      this.video,
+    const frame = frameSize(this.store.project);
+    this.stage.style.aspectRatio = `${frame.width} / ${frame.height}`;
+    this.stage.classList.toggle("portrait", frame.height > frame.width);
+    const preview = h(
+      "div",
+      { class: "tr-preview" },
+      this.stage,
       h(
         "div",
-        { class: "row" },
-        h("button", { class: "btn sm btn-ico", onclick: () => this.playResult(), "data-tip": "Toca só o que fica, na sequência" }, inlineIcon("play", 13), "Ouvir resultado"),
-        iconButton("pause", "Pausar", () => this.video.pause(), { cls: "sm" }),
-      ),
-      h("p", { class: "hint" }, "Clique numa palavra para ouvir dali. Clique num corte para ligar/desligar. Arraste sobre as palavras (ou Shift + clique) e aperte X para criar um corte seu."),
-      h("h3", {}, "Claude"),
-      this.instructions,
-      h("button", { class: "btn sm", onclick: () => void this.reanalyze() }, a ? "Reanalisar com o Claude" : "Analisar com o Claude"),
-      h("h3", {}, "Transcrição"),
-      h(
-        "button",
-        {
-          class: "btn sm",
-          onclick: () => {
-            if (confirm("Transcrever este vídeo de novo? Usa créditos do ElevenLabs e refaz a análise.")) {
-              this.bundle = null;
-              void this.start(true);
-            }
-          },
-        },
-        "Transcrever de novo",
-      ),
-      h(
-        "button",
-        {
-          class: "btn sm",
-          onclick: () => void navigator.clipboard.writeText(cleanText(b.transcript, b.analysis, this.cuts())).then(() => this.env.message("Texto final copiado.", "info")),
-        },
-        "Copiar texto final",
+        { class: "tr-transport" },
+        iconButton("play", "Ouvir o resultado (só o que fica, na sequência)", () => this.playResult(), { cls: "sm primary tr-play-result", key: "Espaço" }),
+        iconButton("pause", "Pausar", () => this.video.pause(), { cls: "sm flat" }),
+        this.clock,
+        h("span", { class: "spacer" }),
+        this.counters,
       ),
     );
-    const pauseCtl = h(
-      "div",
-      { class: "tr-pause" },
-      h("label", { class: "toggle" }, this.pauseOn, "Cortar pausas maiores que"),
-      this.pauseMin,
-      h("span", {}, "s"),
-      this.pausePresets,
-    );
-    const top = h(
-      "div",
-      { class: "tr-top" },
-      this.summary,
-      h("div", { class: "tr-controls" }, this.counters, pauseCtl, this.cutSelBtn),
-    );
+    const side = h("aside", { class: "tr-side" }, preview, this.tabs, this.sideBody);
     const foot = h(
       "footer",
       { class: "tr-foot" },
-      h("label", { class: "toggle", title: "A legenda vai para a faixa de legendas (a linha de cima da timeline)" }, this.captions, "Gerar legenda com o texto final"),
+      h("span", { class: "hint" }, this.replace ? "Substitui o vídeo e a legenda desta transcrição na timeline, no mesmo ponto; o que vem depois se ajusta. Ctrl+Z desfaz." : "Entra no cursor da timeline, com a legenda ligada ao vídeo. Ctrl+Z desfaz."),
       h("span", { class: "spacer" }),
-      h("span", { class: "hint" }, "Entra no cursor da timeline; Ctrl+Z desfaz."),
       h("button", { class: "btn", onclick: () => this.close() }, "Fechar"),
       this.approve,
     );
+    this.approve.textContent = this.replace ? "Atualizar na timeline" : "Aprovar e inserir na timeline";
     this.strip.hidden = true;
-    this.body.replaceChildren(top, this.strip, h("div", { class: "tr-work" }, this.grid, side), foot);
+    this.body.replaceChildren(this.strip, h("div", { class: "tr-work" }, this.grid, side), foot);
     this.syncControls();
+    this.renderTabs();
     this.renderDiff();
+  }
+
+  private renderTabs(): void {
+    const label: Record<SideTab, string> = { cortes: "Cortes", legenda: "Legenda", claude: "Claude" };
+    this.tabs.replaceChildren(
+      ...(Object.keys(label) as SideTab[]).map((t) =>
+        h(
+          "button",
+          { class: `tr-tab${this.tab === t ? " on" : ""}`, role: "tab", "data-tab": t, "aria-selected": String(this.tab === t), onclick: () => ((this.tab = t), this.renderTabs()) },
+          label[t],
+        ),
+      ),
+    );
+    this.sideBody.replaceChildren(...this.tabBody());
+  }
+
+  private tabBody(): HTMLElement[] {
+    const b = this.bundle!;
+    const a = b.analysis;
+    if (this.tab === "cortes") {
+      return [
+        h(
+          "div",
+          { class: "tr-pause" },
+          h("label", { class: "toggle" }, this.pauseOn, "Cortar pausas maiores que"),
+          h("span", { class: "tr-pause-in" }, this.pauseMin, "s"),
+        ),
+        this.pausePresets,
+        h("div", { class: "row" }, this.cutSelBtn),
+        h("p", { class: "hint" }, "Clique numa palavra para ouvir dali. Clique num corte para ligar ou desligar. Arraste sobre as palavras (ou Shift + clique) e aperte X para cortar."),
+      ];
+    }
+    if (this.tab === "legenda") {
+      return [
+        h("label", { class: "toggle tr-cap-on" }, this.captions, "Gerar legenda com o texto final"),
+        this.choices.captions
+          ? captionStyleControls(this.captionStyle(), (patch) => {
+              this.change({ style: { ...(this.choices.style ?? {}), ...patch } });
+              this.renderTabs();
+            })
+          : h("p", { class: "hint" }, "Sem legenda: só o vídeo cortado vai para a timeline."),
+      ];
+    }
+    const summary = b.analysisError
+      ? h("p", { class: "tr-warn" }, `A análise do Claude falhou: ${b.analysisError}. Você ainda pode cortar pausas e marcar cortes à mão.`)
+      : a?.summary
+        ? h("p", { class: "tr-summary" }, a.summary)
+        : h("p", { class: "hint" }, "Sem análise do Claude ainda: peça abaixo.");
+    return [
+      summary,
+      this.instructions,
+      h("button", { class: "btn sm primary", onclick: () => void this.reanalyze() }, a ? "Pedir ajuste ao Claude" : "Analisar com o Claude"),
+      h("p", { class: "hint" }, "Peça em português o que quer mudar nos cortes, ex.: “mantenha a parte da pesquisa”, “corte as repetições do início”, “seja mais agressivo nas hesitações”. Fonte e animação da legenda ficam na aba Legenda."),
+      h("div", { class: "tr-more" },
+        h("button", { class: "btn sm", onclick: () => void navigator.clipboard.writeText(cleanText(b.transcript, b.analysis, this.cuts())).then(() => this.env.message("Texto final copiado.", "info")) }, "Copiar texto final"),
+        h(
+          "button",
+          {
+            class: "btn sm",
+            onclick: () => {
+              if (confirm("Transcrever este vídeo de novo? Usa créditos do ElevenLabs e refaz a análise.")) {
+                this.bundle = null;
+                void this.start(true);
+              }
+            },
+          },
+          "Transcrever de novo",
+        ),
+      ),
+    ];
   }
 
   /** Draws both panes (one grid: lines stay aligned and scroll together). */
@@ -655,9 +764,10 @@ export class TranscriptionScreen {
     const pauses = on.filter((c) => c.reason === "pausa").length;
     this.counters.replaceChildren(
       h("b", {}, `${fmtDuration(t.duration)} → ${fmtDuration(final)}`),
-      h("span", { class: "hint" }, ` · ${on.length} ${on.length === 1 ? "corte" : "cortes"}${pauses ? ` (${pauses} de pausa)` : ""}`),
+      h("span", { class: "hint", title: pauses ? `${pauses} de pausa` : "" }, ` · ${on.length} ${on.length === 1 ? "corte" : "cortes"}`),
     );
     this.cutSelBtn.disabled = !this.sel;
+    this.refreshPreview();
     this.onVideoTime();
   }
 
@@ -774,6 +884,11 @@ export class TranscriptionScreen {
         else this.video.pause();
       }
     }
+    // The cut's own clock and its captions, at this point of the video.
+    const ct = this.cutTime(t);
+    this.layer.update(ct ?? -1);
+    this.stage.classList.toggle("removed", ct === null && !!this.preview?.clips.length);
+    this.clock.textContent = ct === null ? "trecho cortado" : fmtDuration(ct);
     // Highlight the word being heard.
     const b = this.bundle;
     if (!b || !this.dlg) return;

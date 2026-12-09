@@ -104,6 +104,7 @@ export class PreviewHandles {
 
   private subtitleAt(clientX: number, clientY: number): number | null {
     for (const n of this.overlay.querySelectorAll<HTMLElement>(".subtitle")) {
+      if (n.style.visibility === "hidden") continue;
       const r = n.getBoundingClientRect();
       if (clientX >= r.left - 4 && clientX <= r.right + 4 && clientY >= r.top - 4 && clientY <= r.bottom + 4) return Number(n.dataset.index);
     }

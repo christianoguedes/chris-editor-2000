@@ -22,8 +22,9 @@ import { waveformCanvas } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
-  trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side,
+  trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip,
 } from "../../../src/core/edit.js";
+import { openMenu } from "./menu.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
@@ -40,6 +41,8 @@ export interface TimelineEnv {
   marks(): { in?: number; out?: number };
   /** A recurso (from the Recursos tab) dropped on the timeline. */
   dropRecurso(path: string, category: string, trackId: string | undefined, start: number): void;
+  /** Reopen the transcription screen of a clip that came from it ("Editar transcrição"). */
+  editTranscript(clipId: string): void;
 }
 
 export type Tool = "select" | "razor";
@@ -109,6 +112,7 @@ export class TimelineView {
       const sub = (e.target as HTMLElement).closest<HTMLElement>("[data-sub]");
       if (sub) this.env.editSubtitle(Number(sub.dataset.sub));
     });
+    this.content.addEventListener("contextmenu", (e) => this.onContextMenu(e));
     this.scroll.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
     this.scroll.addEventListener("scroll", () => {
       this.heads.scrollTop = this.scroll.scrollTop;
@@ -198,6 +202,61 @@ export class TimelineView {
       p = splitClip(p, this.store.media, c.id, t).project;
     }
     if (p !== this.store.project) this.store.apply(p);
+  }
+
+  /** Right click on a clip or a subtitle: its actions. */
+  private onContextMenu(e: MouseEvent): void {
+    const target = e.target as HTMLElement;
+    const clipEl = target.closest<HTMLElement>("[data-clip]");
+    const subEl = target.closest<HTMLElement>("[data-sub]");
+    if (!clipEl && !subEl) return;
+    e.preventDefault();
+    const p = this.store.project;
+    if (subEl) {
+      const index = Number(subEl.dataset.sub);
+      const it = p.subtitles.items[index];
+      if (!it) return;
+      this.store.select({ kind: "subtitle", index });
+      const owner = it.clip ? p.clips.find((c) => c.id === it.clip) : undefined;
+      openMenu(e.clientX, e.clientY, [
+        { label: "Editar texto", icon: "caption", run: () => this.env.editSubtitle(index) },
+        owner?.transcript ? { label: "Editar transcrição…", icon: "transcript", run: () => this.env.editTranscript(owner.id) } : "-",
+        owner ? { label: "Desvincular do vídeo", icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [owner.id])) } : "-",
+        "-",
+        { label: "Excluir legenda", icon: "trash", key: "Delete", danger: true, run: () => this.deleteSelected() },
+      ]);
+      return;
+    }
+    const id = clipEl!.dataset.clip!;
+    const c = p.clips.find((x) => x.id === id);
+    if (!c) return;
+    this.store.select({ kind: "clip", id });
+    const linked = hasLinkedCaptions(p, id);
+    const kind = this.store.media[c.asset]?.kind;
+    const t = this.env.time();
+    let len = 0;
+    try {
+      len = lengthOf(c, this.store.media, p.assets);
+    } catch {
+      /* unknown length */
+    }
+    const under = t > c.start + 1e-3 && t < c.start + len - 1e-3;
+    openMenu(e.clientX, e.clientY, [
+      c.transcript ? { label: "Editar transcrição…", icon: "transcript", run: () => this.env.editTranscript(id) } : "-",
+      linked ? { label: "Desvincular legenda", icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
+      "-",
+      kind !== "image"
+        ? {
+            label: c.audio.muted ? "Ativar o som" : "Silenciar",
+            icon: c.audio.muted ? "volume" : "mute",
+            run: () => this.store.apply(updateClip(this.store.project, id, { audio: { ...c.audio, muted: !c.audio.muted } })),
+          }
+        : "-",
+      { label: "Dividir no cursor", icon: "split", key: "Ctrl+K", disabled: !under, run: () => this.splitSelected() },
+      { label: "Duplicar", icon: "duplicate", key: "Ctrl+Shift+D", run: () => this.duplicateSelected() },
+      "-",
+      { label: linked ? "Excluir (com a legenda)" : "Excluir", icon: "trash", key: "Delete", danger: true, run: () => this.deleteSelected() },
+    ]);
   }
 
   deleteSelected(): void {
@@ -447,7 +506,7 @@ export class TimelineView {
     lane.dataset.lane = "subs";
     const sel = this.store.selection;
     p.subtitles.items.forEach((s, i) => {
-      const b = div(`tl-clip tl-sub${sel?.kind === "subtitle" && sel.index === i ? " sel" : ""}${p.subtitles.hidden ? " off" : ""}`);
+      const b = div(`tl-clip tl-sub${sel?.kind === "subtitle" && sel.index === i ? " sel" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
       b.dataset.sub = String(i);
       place(b, s.start, s.end, this.pps);
       b.title = `${s.text}\n${fmtRuler(s.start, 0.1)} → ${fmtRuler(s.end, 0.1)}\nDuplo clique para editar o texto`;
@@ -490,6 +549,11 @@ export class TimelineView {
         }
         const label = text(`${c.name ?? asset?.name ?? c.asset}${hfNote}`);
         if (hf) label.prepend(inlineIcon("motion", 12));
+        if (hasLinkedCaptions(p, c.id)) {
+          label.prepend(inlineIcon("link", 11));
+          b.classList.add("tl-linked");
+          b.title += "\nLegenda ligada a este vídeo (botão direito › Desvincular legenda)";
+        }
         b.append(div("tl-edge l"), label, div("tl-edge r"));
         if (sel?.kind === "clip" && sel.id === c.id) {
           for (const kt of keyframeTimes(c)) {

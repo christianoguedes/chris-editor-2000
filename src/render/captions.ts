@@ -1,9 +1,8 @@
 /**
  * Animated subtitles in the render: the composition from src/core/captions.ts,
  * rendered by the HyperFrames CLI to a WebM with transparency that the render
- * overlays on top of everything (instead of the ASS text). The final render
- * animates it; drafts and still frames get the phrases without motion, as the
- * editor shows them. Cached by content in .chris-cache/legendas/.
+ * overlays on top of everything (instead of the ASS text), animated exactly
+ * as the editor shows it. Cached by content in .chris-cache/legendas/.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";

@@ -6,7 +6,7 @@
  * keep that name. Everything else (media, .chris-cache, memoria.md, out/)
  * lives in the project file's folder, whatever the file is called.
  */
-import { ufcatCaptionStyle } from "./captions.js";
+import { defaultCaptionStyle } from "./captions.js";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -143,7 +143,7 @@ export function newProject(name: string, aspect: "9:16" | "16:9" = "9:16", fps =
     name,
     format: { aspect, fps },
     // New projects start with the UFCAT animated subtitles (word by word, made with HyperFrames on export).
-    subtitles: { style: ufcatCaptionStyle(aspect === "9:16" ? 1080 : 1920, aspect === "9:16" ? 1920 : 1080) },
+    subtitles: { style: defaultCaptionStyle(aspect === "9:16" ? 1080 : 1920, aspect === "9:16" ? 1920 : 1080) },
     tracks: [
       { id: "v1", name: "Base" },
       { id: "v2", name: "Meio" },

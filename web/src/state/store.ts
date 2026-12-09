@@ -15,6 +15,7 @@
  *   without a history step, and a change that only touches it emits "view".
  */
 import { parseProject, type EditorSelection, type EditorState, type Project } from "../../../src/schema/project.js";
+import { syncLinked } from "../../../src/core/edit.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { api, type SaveConflict } from "../api.js";
 import { contentJson as content, contentKey, stableJson } from "../../../src/core/content-key.js";
@@ -157,6 +158,8 @@ export class EditorStore {
 
   /** Commits a finished edit. Returns false (and keeps the old project) if it is invalid. */
   apply(next: Project): boolean {
+    // Captions linked to a clip follow it (move, trim, split, delete).
+    next = syncLinked(this.transientBase ?? this.project, next);
     const valid = this.validate(next);
     if (!valid) return false;
     this.past.push(this.transientBase ?? this.project);
@@ -173,7 +176,7 @@ export class EditorStore {
   /** Live update while dragging. */
   transient(next: Project): void {
     if (!this.transientBase) this.transientBase = this.project;
-    this.project = next;
+    this.project = syncLinked(this.transientBase, next);
     this.emit("transient");
   }
 

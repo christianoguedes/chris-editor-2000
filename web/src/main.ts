@@ -46,6 +46,10 @@ const timeline = new TimelineView($("timeline"), store, {
   timeline: () => engine.timeline,
   marks,
   dropRecurso: (path, category, trackId, start) => void useRecurso(store, recursosEnv, path, category as RecursoCategory, { trackId, start }),
+  editTranscript: (clipId) => {
+    const c = store.project.clips.find((x) => x.id === clipId);
+    if (c?.transcript) void transcription.open(c.asset, { replace: c.transcript });
+  },
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
 const inspector = new Inspector($("inspector"), store, {

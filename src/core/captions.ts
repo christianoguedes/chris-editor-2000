@@ -1,18 +1,19 @@
 /**
- * Animated subtitles ("palavra" animation) as a HyperFrames composition.
+ * Animated subtitles as a HyperFrames composition.
  *
- * The look follows the UFCAT pattern: the words of a short phrase pop in one
- * by one as they are said (opacity/y/scale with back.out), the word being said
- * gets the highlight color, and the phrase fades out after a short hold.
- * Phrases hold up to `wordsPerGroup` words / ~34 characters, never ending on
- * an article or preposition; they move up while a clip with role "tarja"
- * (the speaker's name bar) is on screen.
+ * Subtitles with word timings (from a transcription) are split into short
+ * phrases (up to `wordsPerGroup` words / what fits in one line, never ending
+ * on an article or preposition) animated word by word with one of the
+ * `CAPTION_ANIMATIONS`; subtitles without word timings stay static. Phrases
+ * move up while a clip with role "tarja" (the speaker's name bar) is on screen.
  *
- * The final render animates it (the HyperFrames CLI renders the composition
- * to a WebM with transparency, overlaid by ffmpeg). The editor's preview,
- * drafts and still frames show the same phrases standing still, with the
- * same CSS (`captionCss`) and placement (`captionPlacement`), so font, size
- * and position match the export exactly; only the motion is left out.
+ * One animation code (`CAPTION_RUNTIME`, plain JS) draws a phrase at any time
+ * t: the export runs it inside the composition (driven by a GSAP timeline
+ * that HyperFrames seeks frame by frame; the HyperFrames CLI renders it to a
+ * WebM with transparency, overlaid by ffmpeg) and the editor's preview runs
+ * the same code over the same markup (`captionBlocksHtml`), CSS
+ * (`captionCss`) and placement (`captionPlacement`), so what the editor shows
+ * is what the export gets.
  *
  * Runs in the browser too: no Node imports.
  */
@@ -39,7 +40,30 @@ export interface CaptionGroup {
   /** Position (output px) from the item, if it overrides the style. */
   x?: number;
   y?: number;
+  /** No word timings (not from a transcription): shown whole, without animation. */
+  static?: boolean;
 }
+
+export type CaptionAnimation = SubtitleStyle["animation"];
+export type CaptionParam = "highlightColor" | "boxColor" | "dimOpacity" | "emphasisScale";
+
+/** The animations offered, in menu order, with the settings each one uses. */
+export const CAPTION_ANIMATIONS: { id: Exclude<CaptionAnimation, "none">; label: string; hint: string; params: CaptionParam[] }[] = [
+  { id: "palavra", label: "Destaque", hint: "As palavras surgem com um pulo e a palavra falada ganha a cor de destaque.", params: ["highlightColor"] },
+  { id: "subir", label: "Surgir", hint: "Cada palavra aparece subindo suavemente, quando é falada.", params: [] },
+  { id: "maquina", label: "Máquina de escrever", hint: "As letras são digitadas no ritmo da fala.", params: [] },
+  { id: "negrito", label: "Negrito na fala", hint: "A frase aparece inteira e leve; cada palavra fica em negrito ao ser falada.", params: ["highlightColor", "dimOpacity"] },
+  { id: "karaoke", label: "Karaokê", hint: "A frase aparece apagada e vai se enchendo de cor conforme a fala.", params: ["highlightColor", "dimOpacity"] },
+  { id: "caixa", label: "Caixa na palavra", hint: "Uma caixa colorida acompanha a palavra que está sendo falada.", params: ["boxColor"] },
+  { id: "foco", label: "Palavra em foco", hint: "A frase aparece inteira e a palavra falada cresce na cor de destaque.", params: ["highlightColor", "emphasisScale"] },
+];
+
+export const CAPTION_PARAM_LABEL: Record<CaptionParam, string> = {
+  highlightColor: "Cor de destaque",
+  boxColor: "Cor da caixa",
+  dimOpacity: "Palavras por vir",
+  emphasisScale: "Tamanho da palavra falada",
+};
 
 const STOP = new Set(
   "a o as os um uma uns umas de da do das dos em na no nas nos e que para pra por com à ao aos se ou mas pela pelo pelas pelos the of to and in".split(" "),
@@ -109,11 +133,16 @@ export function captionGroups(project: Project): CaptionGroup[] {
   const out: CaptionGroup[] = [];
   for (const { it, index } of items) {
     const { words, timed } = itemWords(it);
+    if (!timed) {
+      // Not from a transcription: the whole subtitle, standing still.
+      out.push({ item: index, words, end: it.end, x: it.x, y: it.y, static: true });
+      continue;
+    }
     const gs = groupWords(words, s.wordsPerGroup, maxChars);
     gs.forEach((g, i) => {
       const lastEnd = g[g.length - 1].end;
       const next = i + 1 < gs.length ? gs[i + 1][0].start : Infinity;
-      const end = i + 1 < gs.length || timed ? Math.max(lastEnd + 0.05, Math.min(lastEnd + HOLD, next - 0.04)) : it.end;
+      const end = Math.max(lastEnd + 0.05, Math.min(lastEnd + HOLD, next - 0.04));
       out.push({ item: index, words: g, end, x: it.x, y: it.y });
     });
   }
@@ -173,8 +202,8 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** How much phrases move up while a tarja is on screen (UFCAT: from above y 1248 to above the bar at y 1010, in 1920). */
 export const TARJA_RAISE = 0.135;
 
-/** UFCAT look for a frame size (Work Sans, white with cinza noite outline, orange highlight, above y 1248 of 1920). */
-export function ufcatCaptionStyle(width: number, height: number): Partial<SubtitleStyle> {
+/** The default look ("Destaque") for a frame size (Work Sans, white with cinza noite outline, orange highlight, above y 1248 of 1920). */
+export function defaultCaptionStyle(width: number, height: number): Partial<SubtitleStyle> {
   return {
     fontFamily: "Work Sans",
     fontSize: Math.round(Math.min(width, height) * 0.07),
@@ -194,22 +223,151 @@ export function ufcatCaptionStyle(width: number, height: number): Partial<Subtit
   };
 }
 
+/** What the animation code needs to draw the phrases (JSON-safe). */
+export interface CaptionRuntimeData {
+  /** Animation of the timed phrases. */
+  a: CaptionAnimation;
+  /** Pixel scale (drafts). */
+  k: number;
+  base: string;
+  hl: string;
+  box: string;
+  dim: number;
+  zoom: number;
+  /** Prefix of the element ids (several layers in one page). */
+  p: string;
+  /** Phrases: when they disappear, static or not, and the [start, end] of each word. */
+  groups: { e: number; s: boolean; w: [number, number][] }[];
+}
+
+/**
+ * The animation code, as plain JavaScript source (so the very same code runs
+ * inside the export's composition and in the editor): `chrisCaptions(doc, data)`
+ * returns `draw(t)`, which sets the style of every phrase (#<p>g<i>) and word
+ * (#<p>g<i>w<j>, letters .c) for the time t, from scratch (seeking works both
+ * ways).
+ */
+export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
+  function cl(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+  function back(x) { var c = 2.4, c3 = c + 1; x = x - 1; return 1 + c3 * x * x * x + c * x * x; }
+  function out2(x) { return 1 - (1 - x) * (1 - x); }
+  function rgb(h) { var n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  function mix(a, b, m) {
+    if (m <= 0 || a === b) return a;
+    var A = rgb(a), B = rgb(b);
+    return "rgb(" + Math.round(A[0] + (B[0] - A[0]) * m) + "," + Math.round(A[1] + (B[1] - A[1]) * m) + "," + Math.round(A[2] + (B[2] - A[2]) * m) + ")";
+  }
+  function rgba(h, a) { var c = rgb(h); return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")"; }
+  var G = D.groups.map(function (g, i) {
+    return {
+      el: doc.getElementById(D.p + "g" + i),
+      ws: g.w.map(function (_, j) {
+        var el = doc.getElementById(D.p + "g" + i + "w" + j);
+        return { el: el, cs: el ? el.querySelectorAll(".c") : [] };
+      }),
+    };
+  });
+  return function draw(t) {
+    for (var i = 0; i < D.groups.length; i++) {
+      var g = D.groups[i], E = G[i];
+      if (!E.el) continue;
+      var s0 = g.w[0][0];
+      var on = t >= Math.max(0, s0 - 0.02) && t < g.e;
+      E.el.style.visibility = on ? "visible" : "hidden";
+      E.el.style.opacity = on ? String(g.s ? 1 : cl((g.e - t) / 0.12)) : "0";
+      if (!on) continue;
+      var a = g.s ? "none" : D.a;
+      for (var j = 0; j < g.w.length; j++) {
+        var x = E.ws[j];
+        if (!x.el) continue;
+        var w0 = g.w[j][0], w1 = g.w[j][1];
+        var nxt = j + 1 < g.w.length ? g.w[j + 1][0] : g.e;
+        var cur = t >= w0 && t < Math.max(nxt, w1);
+        var o = 1, y = 0, sc = 1, c = D.base, bg = "", fw = "", m, p, b;
+        if (a === "palavra") {
+          p = cl((t - w0) / 0.18); b = p > 0 ? back(p) : 0;
+          o = cl(b); y = 28 * D.k * (1 - b); sc = 0.8 + 0.2 * b;
+          m = t < w0 ? 0 : t < Math.max(w1, w0 + 0.14) ? cl((t - w0) / 0.06) : cl(1 - (t - Math.max(w1, w0 + 0.14)) / 0.14);
+          c = mix(D.base, D.hl, m);
+        } else if (a === "subir") {
+          p = out2(cl((t - w0) / 0.3)); o = p; y = 18 * D.k * (1 - p);
+        } else if (a === "negrito") {
+          o = t >= w0 ? 1 : D.dim; fw = t >= w0 ? "800" : "500";
+          c = cur ? D.hl : D.base;
+        } else if (a === "karaoke") {
+          o = t >= w0 ? 1 : D.dim;
+          c = mix(D.base, D.hl, cl((t - w0) / 0.08));
+        } else if (a === "caixa") {
+          m = cur ? cl((t - w0) / 0.08) : 0;
+          bg = m > 0 ? rgba(D.box, m) : "transparent";
+        } else if (a === "foco") {
+          m = cur ? cl((t - w0) / 0.1) : 0;
+          sc = 1 + (D.zoom - 1) * m; c = mix(D.base, D.hl, m);
+        }
+        var st = x.el.style;
+        st.opacity = String(o);
+        st.transform = y || sc !== 1 ? "translateY(" + y.toFixed(2) + "px) scale(" + sc.toFixed(4) + ")" : "";
+        st.color = c;
+        if (bg) st.backgroundColor = bg;
+        st.fontWeight = fw;
+        if (x.cs.length) {
+          var n = x.cs.length, shown = n;
+          if (a === "maquina") {
+            var dur = Math.max(0.05, Math.min(w1 - w0, n * 0.055));
+            shown = t < w0 ? 0 : Math.ceil(n * cl((t - w0) / dur));
+          }
+          for (var q = 0; q < n; q++) x.cs[q].style.visibility = q < shown ? "visible" : "hidden";
+        }
+      }
+    }
+  };
+}`;
+
+/** The runtime data of the phrases. */
+export function captionRuntimeData(project: Project, groups: CaptionGroup[], k = 1, prefix = "", animate = true): CaptionRuntimeData {
+  const s = project.subtitles.style;
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  return {
+    a: animate ? s.animation : "none",
+    k,
+    base: s.color,
+    hl: s.highlightColor,
+    box: s.boxColor,
+    dim: s.dimOpacity,
+    zoom: s.emphasisScale,
+    p: prefix,
+    groups: groups.map((g) => ({ e: r3(g.end), s: !!g.static, w: g.words.map((w) => [r3(w.start), r3(w.end)] as [number, number]) })),
+  };
+}
+
+/** Markup of the phrases (absolute blocks, ids for the runtime), shared by the composition and the editor. */
+export function captionBlocksHtml(project: Project, groups: CaptionGroup[], tarjas: { start: number; end: number }[], k = 1, prefix = ""): string {
+  const H = Math.round(frameSize(project).height * k);
+  const letters = project.subtitles.style.animation === "maquina";
+  return groups
+    .map((g, i) => {
+      const p = captionPlacement(project, g, tarjas, k);
+      const words = g.words
+        .map((w, j) => {
+          const inner = letters && !g.static ? [...w.text].map((ch) => `<span class="c">${esc(ch)}</span>`).join("") : esc(w.text);
+          return `<span class="w" id="${prefix}g${i}w${j}">${inner}</span>`;
+        })
+        .join(" ");
+      return `<div class="grp subtitle" id="${prefix}g${i}" data-index="${g.item}" style="left:${r3(p.left)}px;bottom:${r3(H - p.y)}px;visibility:hidden;opacity:0"><span class="line">${words}</span></div>`;
+    })
+    .join("\n");
+}
+
 /** The composition: a transparent W×H page with one GSAP timeline registered as window.__timelines.main. */
 export function captionsHtml(project: Project, o: CaptionsHtmlOptions): string {
-  const s = project.subtitles.style;
   const k = o.scale ?? 1;
   const full = frameSize(project);
   const W = Math.round(full.width * k);
   const H = Math.round(full.height * k);
   const groups = project.subtitles.hidden ? [] : captionGroups(project);
   const tarjas = o.tarjas ?? [];
-  const animate = o.animate ?? true;
-  const blocks = groups.map((g, i) => {
-    const p = captionPlacement(project, g, tarjas, k);
-    const words = g.words.map((w, j) => `<span class="w" id="g${i}w${j}">${esc(w.text)}</span>`).join(" ");
-    return `<div class="grp" id="g${i}" style="left:${r3(p.left)}px;bottom:${r3(H - p.y)}px"><span class="line">${words}</span></div>`;
-  });
-  const data = groups.map((g) => ({ e: r3(g.end), w: g.words.map((w) => [r3(w.start), r3(w.end)]) }));
+  const data = captionRuntimeData(project, groups, k, "", o.animate ?? true);
+  const dur = r3(Math.max(o.duration, 0.1));
   const faces = o.fonts
     .map((f) => `@font-face{font-family:"${css(f.family)}";src:url("${css(f.url)}");font-weight:${f.weight};font-style:${f.style};}`)
     .join("\n");
@@ -224,38 +382,21 @@ ${faces}
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:${W}px;height:${H}px;overflow:hidden;background:transparent}
 ${captionCss(project, k)}
-.grp{visibility:hidden;opacity:0}
 </style>
 </head>
 <body>
-<div id="root" data-composition-id="${CAPTIONS_COMPOSITION}" data-start="0" data-duration="${r3(Math.max(o.duration, 0.1))}" data-width="${W}" data-height="${H}" data-fps="${project.format.fps}">
-${blocks.join("\n")}
+<div id="root" data-composition-id="${CAPTIONS_COMPOSITION}" data-start="0" data-duration="${dur}" data-width="${W}" data-height="${H}" data-fps="${project.format.fps}">
+${captionBlocksHtml(project, groups, tarjas, k)}
 <script>
 (function(){
-  var ACCENT=${JSON.stringify(s.highlightColor)}, BASE=${JSON.stringify(s.color)}, ANIMATE=${animate};
-  var groups=${JSON.stringify(data)};
+  ${CAPTION_RUNTIME}
+  var draw=chrisCaptions(document, ${JSON.stringify(data)});
+  // HyperFrames seeks the timeline frame by frame (without events): the
+  // modifier runs on every render and draws the frame of that time.
+  var clock={t:0};
   var tl=gsap.timeline({paused:true});
-  if(ANIMATE) gsap.set(".w",{opacity:0,y:${r3(28 * k)},scale:0.8});
-  groups.forEach(function(g,i){
-    var grp="#g"+i, start=g.w[0][0];
-    if(!ANIMATE){
-      tl.set(grp,{visibility:"visible",opacity:1},start);
-      tl.set(grp,{opacity:0,visibility:"hidden"},g.e);
-      return;
-    }
-    tl.set(grp,{visibility:"visible",opacity:1},Math.max(0,start-0.02));
-    g.w.forEach(function(w,j){
-      var el="#g"+i+"w"+j;
-      tl.to(el,{opacity:1,y:0,scale:1,duration:0.18,ease:"back.out(2.4)"},w[0]);
-      if(ACCENT!==BASE){
-        tl.to(el,{color:ACCENT,duration:0.06},w[0]);
-        tl.to(el,{color:BASE,duration:0.14},Math.max(w[1],w[0]+0.14));
-      }
-    });
-    tl.to(grp,{opacity:0,duration:0.12,ease:"power2.in"},Math.max(start,g.e-0.12));
-    tl.set(grp,{opacity:0,visibility:"hidden"},g.e);
-  });
-  tl.set({},{},${r3(Math.max(o.duration, 0.1))});
+  tl.to(clock,{t:${dur},duration:${dur},ease:"none",modifiers:{t:function(v){draw(parseFloat(v));return v;}}},0);
+  draw(0);
   window.__timelines=window.__timelines||{};
   window.__timelines[${JSON.stringify(CAPTIONS_COMPOSITION)}]=tl;
 })();
@@ -283,7 +424,7 @@ export function captionCss(project: Project, k = 1, scope = ""): string {
   font-family:"${css(s.fontFamily)}",sans-serif;font-weight:${s.bold ? 800 : 500};font-style:${s.italic ? "italic" : "normal"};
   font-size:${r3(fs)}px;line-height:1.15;letter-spacing:${r3(-0.5 * k)}px;text-wrap:balance;white-space:normal}
 ${sc}.line{${box ? `background:${hexA(box, s.backgroundOpacity)};padding:${r3(fs * 0.12)}px ${r3(fs * 0.25)}px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:${r3(fs * 0.12)}px;` : ""}}
-${sc}.w{display:inline-block;color:${s.color};${ow > 0 ? `-webkit-text-stroke:${r3(ow * 2)}px ${s.outlineColor};paint-order:stroke fill;` : ""}text-shadow:${box ? "none" : shadow}}`;
+${sc}.w{display:inline-block;transform-origin:50% 70%;${s.animation === "caixa" ? `padding:0 ${r3(fs * 0.12)}px;margin:0 ${r3(-fs * 0.06)}px;border-radius:${r3(fs * 0.14)}px;` : ""}color:${s.color};${ow > 0 ? `-webkit-text-stroke:${r3(ow * 2)}px ${s.outlineColor};paint-order:stroke fill;` : ""}text-shadow:${box ? "none" : shadow}}`;
 }
 
 /** Left edge and baseline-box bottom (y, from the top) of a phrase, in frame pixels times `k`. */
@@ -311,5 +452,8 @@ export function tarjaSpans(clips: { start: number; end: number; clip: { role?: s
 
 /** True when the subtitles are drawn by this module (instead of the static ASS/HTML text). */
 export function animatedCaptions(project: Project): boolean {
-  return project.subtitles.style.animation === "palavra" && !project.subtitles.hidden && project.subtitles.items.length > 0;
+  return project.subtitles.style.animation !== "none" && !project.subtitles.hidden && project.subtitles.items.length > 0;
 }
+
+/** @deprecated old name of `defaultCaptionStyle`. */
+export const ufcatCaptionStyle = defaultCaptionStyle;

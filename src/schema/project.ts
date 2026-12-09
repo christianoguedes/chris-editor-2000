@@ -192,6 +192,11 @@ export const ClipSchema = z
     name: z.string().optional(),
     /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */
     role: z.enum(["tarja"]).optional(),
+    /**
+     * Id of the transcription insert this clip came from (every piece of one
+     * cut video shares it): "Editar transcrição" replaces them all.
+     */
+    transcript: id.optional(),
   })
   .describe("A piece of an asset placed on a track at a point in time.");
 
@@ -216,11 +221,26 @@ export const SubtitleStyleSchema = z
     maxWidth: z.number().positive().optional(),
     align: z.enum(["left", "center", "right"]).default("center"),
     /**
-     * "palavra": word by word, rendered with HyperFrames on export (words pop
-     * in, the word being said gets `highlightColor`). "none": static text.
+     * Animation of subtitles that carry word timings (from a transcription),
+     * rendered with HyperFrames on export and shown the same in the editor.
+     * Subtitles without word timings always stay static.
+     * - none: static text
+     * - palavra ("Destaque", the default): words pop in, the word being said gets `highlightColor`
+     * - subir ("Surgir"): words fade in from below, smoothly
+     * - maquina ("Máquina de escrever"): letters typed as they are said
+     * - negrito ("Negrito na fala"): the phrase shows light; each word turns bold when said
+     * - karaoke ("Karaokê"): the phrase shows dimmed; words fill with `highlightColor` as they are said
+     * - caixa ("Caixa na palavra"): a `boxColor` box behind the word being said
+     * - foco ("Palavra em foco"): the word being said grows (`emphasisScale`) in `highlightColor`
      */
-    animation: z.enum(["none", "palavra"]).default("none"),
+    animation: z.enum(["none", "palavra", "subir", "maquina", "negrito", "karaoke", "caixa", "foco"]).default("none"),
     highlightColor: hexColor.default("#FC831E"),
+    /** "caixa": color of the box behind the word being said. */
+    boxColor: hexColor.default("#FC831E"),
+    /** "negrito", "karaoke": opacity of the words not said yet (0–1). */
+    dimOpacity: z.number().min(0).max(1).default(0.45),
+    /** "foco": size of the word being said (1 = no change). */
+    emphasisScale: z.number().min(1).max(2.5).default(1.3),
     /** Animated subtitles: words shown together (a subtitle longer than this is split). */
     wordsPerGroup: z.number().int().min(1).max(12).default(5),
   })
@@ -240,6 +260,12 @@ export const SubtitleItemSchema = z.object({
   /** Per-item position override (output px). */
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
+  /**
+   * Id of the clip this caption belongs to (captions of a transcription): it
+   * moves, is cut and is deleted with the clip. Without it the caption is
+   * independent.
+   */
+  clip: id.optional(),
 });
 
 export const SubtitlesSchema = z
