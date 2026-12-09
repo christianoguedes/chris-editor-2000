@@ -264,4 +264,10 @@ jobs:
             echo
             echo '**Mac (Apple Silicon, M1 ou mais novo):** baixe o arquivo .dmg abaixo, abra e arraste o ChrisCut para Aplicativos. Ele não é assinado pela Apple: na primeira vez, clique com o botão direito no app → **Abrir** (no macOS 15 ou mais novo, se não aparecer a opção, vá em Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**). Se o macOS disser que o app "está danificado", rode no Terminal: `xattr -dr com.apple.quarantine /Applications/ChrisCut.app`.'
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" dist-release/*.exe dist-release/*.dmg --verify-tag --title "ChrisCut $v" --notes-file notes.md --latest
+          # A release made by hand on github.com (which also creates the tag) gets the installers and the notes.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist-release/*.exe dist-release/*.dmg --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "ChrisCut $v" --notes-file notes.md --draft=false --latest
+          else
+            gh release create "$GITHUB_REF_NAME" dist-release/*.exe dist-release/*.dmg --verify-tag --title "ChrisCut $v" --notes-file notes.md --latest
+          fi
