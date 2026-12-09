@@ -33,9 +33,12 @@ Uso: chriscut <comando> [opções]
         Mostra as informações de mídia de um arquivo (JSON).
   proxy <projeto.chris>
         Gera os proxies de preview (480p) de todos os vídeos do projeto.
-  render <projeto.chris> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp]
+  render <projeto.chris> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp] [--equilibrado] [--cpu]
         Renderiza. --draft usa os proxies em ~480p (rápido, para conferência).
         --from/--to renderizam só um trecho (em segundos).
+        --equilibrado usa só metade dos núcleos, com prioridade baixa (o computador
+        continua usável); o padrão é o máximo. --cpu codifica pelo processador em vez
+        da placa de vídeo (por padrão a placa é usada quando existe uma que funcione).
   snapshot <projeto.chris> <segundos> [-o quadro.png] [--draft]
         Salva um quadro do vídeo final naquele instante (para conferir a edição).
   plan <projeto.chris> [--draft]
@@ -84,6 +87,8 @@ async function main(argv: string[]): Promise<void> {
       output: { type: "string", short: "o" },
       out: { type: "string" },
       draft: { type: "boolean" },
+      equilibrado: { type: "boolean" },
+      cpu: { type: "boolean" },
       "keep-temp": { type: "boolean" },
       port: { type: "string" },
       host: { type: "string" },
@@ -206,12 +211,15 @@ async function main(argv: string[]): Promise<void> {
         output: o.output,
         draft: o.draft,
         keepTemp: o["keep-temp"],
+        performance: o.equilibrado ? "balanced" : "max",
+        acceleration: o.cpu ? "cpu" : "gpu",
         range: o.from || o.to ? { start: Number(o.from ?? 0), end: Number(o.to ?? Infinity) } : undefined,
         probeCache: new ProbeCache(),
         onProgress: (p, stage) => bar(p, stage),
       });
       process.stderr.write("\n");
       for (const w of r.warnings) console.log(`aviso: ${w}`);
+      if (r.encoder !== "libx264") console.log(`codificado pela placa de vídeo (${r.encoder})`);
       console.log(`✔ ${r.output}  (${r.width}x${r.height}, ${r.duration.toFixed(2)}s, em ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
       return;
     }

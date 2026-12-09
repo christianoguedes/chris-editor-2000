@@ -231,12 +231,45 @@ export interface ElevenLabsKeySummary {
   lastUsedAt?: number;
 }
 
+/** Graphics card or processor for video encoding (Configurações › Desempenho). */
+export type Acceleration = "gpu" | "cpu";
+/** How much of the computer a render may use: "max" (Máximo) or "balanced" (Equilibrado). */
+export type RenderPerformance = "max" | "balanced";
+
+/** GET /api/settings/acceleration: what this computer has. */
+export interface AccelerationView {
+  preference: Acceleration;
+  /** Hardware H.264 encoder that works here (null: none, the processor encodes). */
+  encoder: string | null;
+  /** E.g. "NVIDIA (NVENC)". */
+  label: string | null;
+  platform: string;
+}
+
+/** POST /api/render body. */
+export interface RenderRequest {
+  draft?: boolean;
+  /** Output file (absolute, or relative to the project folder). */
+  output?: string;
+  range?: { start: number; end: number };
+  performance?: RenderPerformance;
+}
+
+/** GET /api/render/defaults: default output files and the folder separator of this computer. */
+export interface RenderDefaults {
+  final: string;
+  draft: string;
+  sep: string;
+}
+
 export interface SettingsView {
   model: string;
   effort: ChatEffort;
   recursosDir: string;
   recursosDirIsDefault: boolean;
   proxySize: 480 | 720 | 1080;
+  /** Video encoding by the graphics card (when it has a usable one) or by the processor. */
+  acceleration: Acceleration;
   apiKey: {
     /** Where the chat's credential comes from. */
     source: "settings" | "env" | "none";

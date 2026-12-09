@@ -19,7 +19,8 @@
  *   GET  /api/jobs | /api/jobs/:id
  *   GET  /api/jobs/:id/output             the rendered file of a finished render job
  *   POST /api/jobs/:id/cancel
- *   POST /api/render         {output?, draft?, range?: {start, end}}
+ *   POST /api/render         {output?, draft?, range?: {start, end}, performance?: "max"|"balanced"}
+ *   GET  /api/render/defaults             default output files {final, draft, sep}
  *   POST /api/export/plan {options} | POST /api/export {dest, folderName?, options}   export the project (see export-project.ts)
  *   GET  /api/recursos                    reusable media folder (transições, logos, vinhetas, músicas)
  *   GET  /api/recursos/file?path=         a file from it (range support)
@@ -32,7 +33,7 @@
  *   GET  /api/chat                        chat state (items, model, effort, options)
  *   POST /api/chat           {text, context?}   send a message to Claude (answer arrives over WS)
  *   POST /api/chat/stop | /api/chat/config {model?, effort?} | DELETE /api/chat
- *   GET/PUT /api/settings · POST /api/settings/check-key
+ *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | DELETE /api/settings/elevenlabs-keys/:id
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
  *   GET  /api/transcripts | /api/transcripts/:assetId · POST /api/transcripts/:assetId {force?, language?}
@@ -84,7 +85,9 @@ import { registerAboutRoutes } from "./about.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
-import type { AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, SettingsView } from "./types.js";
+import type { AccelerationView, AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest, SettingsView } from "./types.js";
+import { accelerationStatus, isAcceleration, setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
+import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
 
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
@@ -135,6 +138,8 @@ export interface ServerOptions {
   aboutDir?: string;
   /** Quiet time (ms) before animations are rendered in the background (default IDLE_RENDER_MS). */
   idleRenderMs?: number;
+  /** Replaces the graphics card's test encode (tests: a fake GPU; see core/gpu.ts). */
+  encoderProbe?: EncoderProbe;
 }
 
 export interface RunningServer {
@@ -158,6 +163,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let watcher: FSWatcher | undefined;
   const settings = opts.settings ?? (await new UserSettings().load());
   setProxyShortSide(settings.value.proxySize);
+  setAcceleration(settings.value.acceleration);
+  if (opts.encoderProbe) setEncoderProbe(opts.encoderProbe);
   // Commands the agent's shell gets (hyperframes, node), and how HyperFrames renders run.
   const binDir = path.join(path.dirname(settings.file), "bin");
   await writeShims(binDir).catch(() => {});
@@ -171,6 +178,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
   settings.on((s) => {
     setProxyShortSide(s.proxySize);
+    setAcceleration(s.acceleration);
     if (recursosDirFor() !== recursos.dir) {
       recursos = new Recursos(recursosDirFor(), probes);
       catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
@@ -831,18 +839,34 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.json({ canceled: jobs.cancel(req.params.id) });
   });
 
-  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number } }): JobSummary {
+  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode }): JobSummary {
     const snap = lp;
     return jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
-      render(snap, { output: o.output, draft: o.draft, range: o.range, probeCache: probes, signal, onProgress: (f, stage) => progress(f, stage) }),
+      render(snap, {
+        output: o.output,
+        draft: o.draft,
+        range: o.range,
+        performance: o.performance,
+        probeCache: probes,
+        signal,
+        onProgress: (f, stage) => progress(f, stage),
+      }),
     );
   }
 
   app.post("/api/render", (req, res) => {
-    const r = req.body?.range;
+    const b = (req.body ?? {}) as RenderRequest;
+    const r = b.range;
     const range =
       r && Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start ? { start: Number(r.start), end: Number(r.end) } : undefined;
-    res.status(202).json(startRender({ draft: !!req.body?.draft, output: req.body?.output, range }));
+    const output = typeof b.output === "string" && b.output.trim() ? b.output.trim() : undefined;
+    if (b.performance !== undefined && !isPerformanceMode(b.performance)) return void res.status(400).json({ error: `desempenho desconhecido: ${String(b.performance)}` });
+    res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance }));
+  });
+
+  app.get("/api/render/defaults", (_req, res) => {
+    const d: RenderDefaults = { final: path.resolve(lp.dir, lp.project.render.output), draft: path.resolve(lp.dir, "out", "draft.mp4"), sep: path.sep };
+    res.json(d);
   });
 
   // Google Drive (export target and project import).
@@ -1000,6 +1024,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       recursosDir: recursos.dir,
       recursosDirIsDefault: !v.recursosDir && !opts.recursosDir,
       proxySize: v.proxySize,
+      acceleration: v.acceleration,
       apiKey: key ? { source: "settings", hint: `…${key.slice(-4)}` } : { source: process.env.ANTHROPIC_API_KEY ? "env" : "none" },
       agentAuth: v.agentAuth,
       models: CHAT_MODELS,
@@ -1015,6 +1040,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.json(settingsView());
   });
 
+  app.get(
+    "/api/settings/acceleration",
+    wrap(async (_req, res) => {
+      const st = await accelerationStatus();
+      const view: AccelerationView = { ...st, platform: process.platform };
+      res.json(view);
+    }),
+  );
+
   app.put(
     "/api/settings",
     wrap(async (req, res) => {
@@ -1026,6 +1060,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       if (typeof b.effort === "string") patch.effort = b.effort as SettingsPatch["effort"];
       if (typeof b.proxySize === "number") patch.proxySize = b.proxySize as SettingsPatch["proxySize"];
+      if (b.acceleration !== undefined) {
+        if (!isAcceleration(b.acceleration)) throw new HttpError(400, `opção de desempenho desconhecida: ${String(b.acceleration)}`);
+        patch.acceleration = b.acceleration;
+      }
       if (typeof b.recursosDir === "string") {
         const dir = b.recursosDir.trim();
         if (dir && !path.isAbsolute(dir)) throw new HttpError(400, "use o caminho completo da pasta (por exemplo D:\\Recursos)");
