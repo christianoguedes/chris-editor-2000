@@ -165,7 +165,7 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
     } catch (e) {
       const busy = /another render is running/i.test((e as Error).message);
       if (!busy || o.signal?.aborted || Date.now() > until) throw e;
-      await new Promise((res) => setTimeout(res, 1000));
+      await new Promise((res) => setTimeout(res, 3000));
       if (o.signal?.aborted) throw new Error("cancelado");
     }
   }
