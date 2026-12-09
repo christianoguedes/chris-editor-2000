@@ -158,8 +158,30 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
   // repo's vendor/ffmpeg); explicit paths are always used.
   if (path.isAbsolute(ffmpegPath())) env.HYPERFRAMES_FFMPEG_PATH = ffmpegPath();
   if (path.isAbsolute(ffprobePath())) env.HYPERFRAMES_FFPROBE_PATH = ffprobePath();
-  await new Promise<void>((resolve, reject) => {
-    const p = spawn(r.command, args, { cwd: dir, env, windowsHide: true });
+  // HyperFrames runs one render per user account at a time (--no-wait makes a
+  // second one fail at once): wait for the slot here, so a cancel still stops it.
+  const until = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      await runOnce(r.command, args, dir, env, tmp, o);
+      break;
+    } catch (e) {
+      const busy = /another render is running/i.test((e as Error).message);
+      if (!busy || o.signal?.aborted || Date.now() > until) throw e;
+      await new Promise((res) => setTimeout(res, 3000));
+      if (o.signal?.aborted) throw new Error("cancelado");
+    }
+  }
+  await rename(tmp, out);
+}
+
+/** Longest wait for another HyperFrames render to finish (ms). */
+const LOCK_WAIT_MS = 15 * 60_000;
+
+function runOnce(command: string, args: string[], dir: string, env: Record<string, string>, tmp: string, o: HyperframesRenderOptions): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    // Own process group (POSIX): a cancel must also stop the Chrome processes the CLI started.
+    const p = spawn(command, args, { cwd: dir, env, windowsHide: true, detached: process.platform !== "win32" });
     let log = "";
     const onData = (d: Buffer) => {
       const s = d.toString();
@@ -168,7 +190,7 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
     };
     p.stdout.on("data", onData);
     p.stderr.on("data", onData);
-    const abort = () => p.kill();
+    const abort = () => killTree(p.pid, () => p.kill("SIGKILL"));
     o.signal?.addEventListener("abort", abort, { once: true });
     p.on("error", (e) => reject(e));
     p.on("close", (code) => {
@@ -181,7 +203,31 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
     await rm(tmp, { force: true });
     throw e;
   });
-  await rename(tmp, out);
+}
+
+/**
+ * Stops a render at once, with every process it started (the idle renderer
+ * cancels it at the first interaction): the process group on macOS/Linux,
+ * `taskkill /T` on Windows; SIGKILL if it is still there after a moment.
+ */
+function killTree(pid: number | undefined, fallback: () => void): void {
+  if (!pid) return fallback();
+  try {
+    if (process.platform === "win32") {
+      spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }).on("error", fallback);
+      return;
+    }
+    process.kill(-pid, "SIGTERM");
+    setTimeout(() => {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }, 1500).unref();
+  } catch {
+    fallback();
+  }
 }
 
 /** The useful part of a failed render's output (its --json error envelope when present). */

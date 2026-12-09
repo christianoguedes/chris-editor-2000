@@ -4,16 +4,23 @@
  * It renders the project at the current time into a canvas, using the
  * proxies (and the original when paused, for detail). It knows nothing about
  * the UI; the UI calls play/pause/seek and listens to "time"/"state".
+ *
+ * HyperFrames animations: the WebM of the current version when it exists,
+ * otherwise live (LiveLayer, HTML-in-Canvas) when the browser supports it,
+ * otherwise the WebM once it is rendered (src/core/render-policy.ts).
  */
 import { placeClip } from "../../../src/core/layout.js";
 import { transformAt } from "../../../src/core/animation.js";
-import { opacityAt, resolveTimeline, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
+import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
+import { previewSource } from "../../../src/core/render-policy.js";
 import { frameSize, resolveKeyColor, type Project } from "../../../src/schema/project.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { Compositor, type DrawItem } from "./compositor.js";
 import { SoundPool } from "./sound-pool.js";
 import { SubtitleLayer } from "./subtitles.js";
-import { VideoPool } from "./video-pool.js";
+import { LOOKAHEAD, VideoPool } from "./video-pool.js";
+import { htmlInCanvasForm, LiveLayer, type LiveClip } from "./live-layer.js";
+import { reportActivity } from "../activity.js";
 
 export interface EngineEvents {
   time: number;
@@ -30,6 +37,14 @@ export class PreviewEngine {
   /** Sounds inside HyperFrames animations. */
   private sounds: SoundPool;
   private subs: SubtitleLayer;
+  /** Live animations (null: this browser has no HTML-in-Canvas). */
+  private live: LiveLayer | null = null;
+  /** The frame waits for the live captures of this tick (drawn in their paint event). */
+  private drawPending = false;
+  /** Show animations live even when their video is ready (tests, comparisons). */
+  preferLive = false;
+  /** Fixed capture resolution of live animations (null: about their size on the preview canvas). */
+  liveQuality: number | null = null;
   private images = new Map<string, HTMLImageElement>();
   private snapshot: ProjectSnapshot | null = null;
   private project: Project | null = null;
@@ -57,6 +72,11 @@ export class PreviewEngine {
     });
     this.sounds = new SoundPool(mediaHost);
     this.subs = new SubtitleLayer(overlay);
+    const form = htmlInCanvasForm();
+    if (form) {
+      this.live = new LiveLayer(form);
+      this.live.onFrame = () => this.flushDraw();
+    }
     this.raf = requestAnimationFrame(this.tick);
   }
 
@@ -73,6 +93,15 @@ export class PreviewEngine {
   }
   get fps(): number {
     return this.timeline?.fps ?? 30;
+  }
+  /** The browser can show animations live (HTML-in-Canvas). */
+  get liveSupported(): boolean {
+    return !!this.live;
+  }
+  /** Ids of the clips drawn live right now (debug, tests). */
+  get liveClips(): string[] {
+    const tl = this.timeline;
+    return tl ? tl.clips.filter((c) => this.isLive(c)).map((c) => c.clip.id) : [];
   }
   set hqWhenPaused(v: boolean) {
     this.pool.hqEnabled = v;
@@ -105,6 +134,7 @@ export class PreviewEngine {
       this.timeline = null;
       this.emit("error", (e as Error).message);
     }
+    this.subs.setFonts((s as { fonts?: string[] }).fonts ?? []);
     this.subs.setProject(s.project, this.timeline);
     this.preloadImages();
     this.relayout();
@@ -159,7 +189,9 @@ export class PreviewEngine {
     for (;;) {
       const tl = this.timeline;
       const imagesOk = [...this.images.values()].every((i) => i.complete);
-      if (tl && imagesOk && this.pool.settled(tl.clips, this._time, tl.fps)) {
+      const live = tl ? tl.clips.filter((c) => this.isLive(c)) : [];
+      const liveOk = live.every((c) => !c.visible || this._time < c.start || this._time >= c.end || this.live!.settled(c.clip.id, sourceTimeAt(c, this._time)));
+      if (tl && imagesOk && liveOk && this.pool.settled(tl.clips.filter((c) => !this.isLive(c)), this._time, tl.fps)) {
         // Two frames: one to upload the textures, one to be sure it was drawn.
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         return;
@@ -195,8 +227,8 @@ export class PreviewEngine {
     if (!c) return null;
     const src = this.sourceFor(c);
     if (!src) return null;
-    const w = src instanceof HTMLVideoElement ? src.videoWidth : src.naturalWidth;
-    const h = src instanceof HTMLVideoElement ? src.videoHeight : src.naturalHeight;
+    const w = src instanceof HTMLVideoElement ? src.videoWidth : src instanceof HTMLImageElement ? src.naturalWidth : src.width;
+    const h = src instanceof HTMLVideoElement ? src.videoHeight : src instanceof HTMLImageElement ? src.naturalHeight : src.height;
     if (!w || !h) return null;
     const cv = document.createElement("canvas");
     cv.width = w;
@@ -225,6 +257,8 @@ export class PreviewEngine {
     cancelAnimationFrame(this.raf);
     this.pool.destroy();
     this.sounds.destroy();
+    this.live?.destroy();
+    this.subs.destroy();
   }
 
   // ---------- internals ----------
@@ -291,12 +325,73 @@ export class PreviewEngine {
       this.emit("time", this._time);
     }
 
+    if (this._playing) reportActivity();
     const t = this._time;
-    this.pool.sync(tl.clips, t, this._playing, tl.fps);
+    const live = this.live ? tl.clips.filter((c) => this.isLive(c)) : [];
+    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps);
+    // The video just got ready: keep the live frame until the video shows this instant.
+    const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
+    if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));
     this.sounds.sync(tl.clips, t, this._playing);
-    this.compositor.draw(this.drawList(tl, t));
     this.subs.update(t);
+    // A paint that never came (hidden window): draw with what there is.
+    if (this.drawPending) this.flushDraw();
+    // Live captures arrive in this frame's paint event: draw then, so the
+    // animation and the video under it show the same instant.
+    if (this.live?.pending) this.drawPending = true;
+    else this.compositor.draw(this.drawList(tl, t));
   };
+
+  private flushDraw(): void {
+    if (!this.drawPending) return;
+    this.drawPending = false;
+    const tl = this.timeline;
+    if (tl && this.project) this.compositor.draw(this.drawList(tl, this._time));
+  }
+
+  /** True when the clip is an animation drawn live (no video of its current version, or preferLive). */
+  private isLive(c: ResolvedClip): boolean {
+    if (!this.live || c.asset.type !== "hyperframes") return false;
+    const hf = this.snapshot?.media[c.asset.id]?.hyperframes;
+    if (!hf?.live) return false;
+    const src = previewSource({
+      videoReady: hf.status === "ready",
+      liveSupported: true,
+      liveFailed: this.live.failed.has(`${c.clip.id}|${hf.live}`),
+      preferLive: this.preferLive,
+    });
+    return src === "live";
+  }
+
+  /** An animation whose video became ready while it was live, before the video shows the frame. */
+  private handingOver(c: ResolvedClip, t: number): boolean {
+    if (!this.live || c.asset.type !== "hyperframes" || this.isLive(c) || !this.live.frameFor(c.clip.id)) return false;
+    if (t < c.start || t >= c.end) return false;
+    return !this.pool.settled([c], t, this.fps);
+  }
+
+  /** The live clips on screen now or starting within LOOKAHEAD seconds. */
+  private liveSpecs(clips: ResolvedClip[], t: number): LiveClip[] {
+    const out: LiveClip[] = [];
+    const frame = { width: tl0(this.timeline).width, height: tl0(this.timeline).height };
+    // Preview canvas px per frame px: a composition is captured at about the size it has on screen.
+    const px = this.canvas.width / (frame.width || 1);
+    for (const c of clips) {
+      if (!c.visible) continue;
+      const active = t >= c.start && t < c.end;
+      if (!active && !(c.start > t && c.start - t <= LOOKAHEAD)) continue;
+      out.push({
+        clipId: c.clip.id,
+        url: this.snapshot!.media[c.asset.id].hyperframes!.live!,
+        width: c.source.width,
+        height: c.source.height,
+        active,
+        time: active ? sourceTimeAt(c, t) : c.srcIn,
+        scale: this.liveQuality ?? Math.min(1, ((px * placementAt(c, frame, Math.max(t, c.start)).width) / (c.source.width || 1)) * 1.1),
+      });
+    }
+    return out;
+  }
 
   private drawList(tl: ResolvedTimeline, t: number): DrawItem[] {
     const frame = { width: tl.width, height: tl.height };
@@ -307,7 +402,7 @@ export class PreviewEngine {
       if (!source) continue;
       const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;
       items.push({
-        key: c.source.kind === "image" ? `img:${c.asset.id}` : `clip:${c.clip.id}`,
+        key: c.source.kind === "image" ? `img:${c.asset.id}` : source instanceof HTMLCanvasElement ? `live:${c.clip.id}` : `clip:${c.clip.id}`,
         source,
         dynamic: c.source.kind !== "image",
         placement: placementAt(c, frame, t),
@@ -318,11 +413,12 @@ export class PreviewEngine {
     return items;
   }
 
-  private sourceFor(c: ResolvedClip): HTMLVideoElement | HTMLImageElement | null {
+  private sourceFor(c: ResolvedClip): HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | null {
     if (c.source.kind === "image") {
       const img = this.images.get(c.asset.id);
       return img?.complete && img.naturalWidth ? img : null;
     }
+    if (this.isLive(c) || this.handingOver(c, this._time)) return this.live!.frameFor(c.clip.id);
     return this.pool.frameFor(c.clip.id);
   }
 }
@@ -332,3 +428,5 @@ export function placementAt(c: ResolvedClip, frame: { width: number; height: num
   const p = placeClip({ width: c.source.width, height: c.source.height }, frame, transformAt(c.clip, t - c.clip.start));
   return { ...p, opacity: opacityAt(c, t) };
 }
+
+const tl0 = (tl: ResolvedTimeline | null) => tl ?? { width: 1080, height: 1920 };

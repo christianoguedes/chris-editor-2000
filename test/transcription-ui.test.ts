@@ -324,6 +324,18 @@ describe.skipIf(!implemented)("transcription screen", () => {
     await dlg().locator(".tr-said > .tr-w").nth(3).click();
     await page.waitForTimeout(400);
     await expect.poll(() => dlg().locator(".tr-stage-box .subtitle-layer .grp").evaluateAll((els) => els.filter((e) => (e as HTMLElement).style.visibility === "visible").length)).toBe(1);
+    // What shows is the export's real composition, animated with the chosen look (the DOM phrases stay transparent, for the mouse).
+    const frame = dlg().locator(".tr-stage-box .subtitle-layer.ghost iframe.captions-frame");
+    await expect.poll(() => frame.count()).toBe(1);
+    expect(await frame.evaluate((f) => (f as HTMLIFrameElement).srcdoc.includes('"a":"karaoke"'))).toBe(true);
+    await expect
+      .poll(() => frame.evaluate((f) => [...(f as HTMLIFrameElement).contentDocument!.querySelectorAll<HTMLElement>(".grp")].filter((e) => e.style.visibility === "visible").length))
+      .toBe(1);
+    // It moves with the video: the composition's timeline is at the cut's time.
+    const tlTime = () => frame.evaluate((f) => ((f as HTMLIFrameElement).contentWindow as unknown as { __timelines: Record<string, { time(): number }> }).__timelines.main.time());
+    const t1 = await tlTime();
+    await dlg().locator(".tr-said > .tr-w").nth(6).click();
+    await expect.poll(tlTime).not.toBe(t1);
     await dlg().locator(".tr-transport .ib[aria-label=Pausar]").click();
     await dlg().getByRole("button", { name: "Aprovar e inserir na timeline" }).click();
     await expect.poll(() => dlg().count()).toBe(0);

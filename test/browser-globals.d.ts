@@ -6,6 +6,9 @@ interface Window {
       play(): void;
       pause(): void;
       ready(): Promise<void>;
+      preferLive: boolean;
+      readonly liveSupported: boolean;
+      readonly liveClips: string[];
       timeline: { clips: { clip: { id: string } }[] } | null;
     };
     store: {

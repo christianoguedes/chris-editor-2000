@@ -430,7 +430,7 @@ export class TranscriptionScreen {
     empty.subtitles.hidden = false;
     delete empty.duration;
     try {
-      this.preview = insertTranscribed(empty, { ...args, style: args.style ?? { animation: "none" }, at: 0 });
+      this.preview = insertTranscribed(empty, { ...args, at: 0 });
     } catch {
       this.preview = empty;
     }

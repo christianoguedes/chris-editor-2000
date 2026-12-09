@@ -43,6 +43,8 @@ describe.skipIf(!canRun)("desktop app", () => {
     w = await app.firstWindow();
     await w.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 30000 });
     expect(await w.evaluate(() => typeof window.chrisDesktop?.pickFolder)).toBe("function");
+    // HTML-in-Canvas is on (CanvasDrawElement flag in Electron 45): animations play live in the preview.
+    expect(await w.evaluate(() => window.chrisCut.engine.liveSupported)).toBe(true);
     // Arquivo › Configurações… opens the settings dialog.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("menu", "settings"));
     await w.waitForSelector("dialog.settings");

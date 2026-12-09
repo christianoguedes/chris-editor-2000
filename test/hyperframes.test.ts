@@ -250,7 +250,9 @@ describe("HyperFrames in the editor (real renders)", () => {
     );
     await page.waitForFunction(() => document.fonts.check('800 76px "Work Sans"'));
     expect(await page.locator(".subtitle-layer .subtitle:visible").count()).toBe(1);
-    expect(await page.locator("iframe").count()).toBe(0);
+    // What shows is the export's own composition (an iframe over the preview); the DOM phrases stay transparent for the mouse.
+    await page.waitForSelector(".subtitle-layer.ghost iframe.captions-frame", { state: "attached" });
+    expect(await page.locator(".subtitle-layer iframe.captions-frame").count()).toBe(1);
     // Pixel comparison: the preview (scaled to the frame size) against the exported still frame.
     let shot = await page.locator("#preview").screenshot();
     for (let i = 0; i < 20; i++) {

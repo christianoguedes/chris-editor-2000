@@ -11,19 +11,29 @@
  * - smart wrapping ≈ text-wrap: balance, within maxWidth
  * - anchor = bottom of the block; x = center/left/right edge per `align`
  *
- * Animated subtitles are drawn with the export's own markup, CSS, placement
- * and animation code (src/core/captions.ts: `captionBlocksHtml`,
- * `captionCss`, `CAPTION_RUNTIME`), so the editor shows them moving exactly
- * as the exported video does.
+ * Animated subtitles are REAL: the layer shows the very composition the
+ * export renders (`captionsHtml` from src/core/captions.ts) in an iframe
+ * over the preview, seeked to the current time every frame. Captions are
+ * always the top layer of the export (overlaid on everything by ffmpeg), so
+ * an iframe on top of the canvas is the same picture, in every preview
+ * (main preview and transcription screen) and in any browser.
+ *
+ * Under the iframe the layer keeps the same phrases as plain DOM, made
+ * transparent (class "ghost"), drawn by the same animation code
+ * (`captionBlocksHtml`, `captionCss`, `CAPTION_RUNTIME`): they are what the
+ * mouse hits (drag to move, double click to edit) and what shows while a
+ * new version of the composition loads, so nothing blinks.
  */
 import {
   animatedCaptions,
   CAPTION_RUNTIME,
+  CAPTIONS_COMPOSITION,
   captionBlocksHtml,
   captionCss,
   captionFontFaces,
   captionGroups,
   captionRuntimeData,
+  captionsHtml,
   tarjaSpans,
   type CaptionRuntimeData,
 } from "../../../src/core/captions.js";
@@ -77,6 +87,76 @@ function rgba(hex: string, a: number): string {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
+type TimelineWindow = Window & { __timelines?: Record<string, { seek: (t: number, suppress?: boolean) => unknown }> };
+
+/** The export's captions composition in an iframe, seeked by the layer. */
+class CaptionsFrame {
+  readonly iframe: HTMLIFrameElement;
+  ready = false;
+  private tl: { seek: (t: number, suppress?: boolean) => unknown } | null = null;
+  private last = NaN;
+
+  constructor(
+    host: HTMLElement,
+    readonly html: string,
+    width: number,
+    height: number,
+    onReady: () => void,
+  ) {
+    const f = document.createElement("iframe");
+    f.className = "captions-frame";
+    f.setAttribute("aria-hidden", "true");
+    f.tabIndex = -1;
+    Object.assign(f.style, {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      width: `${width}px`,
+      height: `${height}px`,
+      border: "0",
+      background: "transparent",
+      pointerEvents: "none",
+      visibility: "hidden",
+      // A different color scheme than the page would give the iframe an opaque backdrop.
+      colorScheme: "light",
+    } as Partial<CSSStyleDeclaration>);
+    f.srcdoc = html;
+    f.addEventListener(
+      "load",
+      () => {
+        const doc = f.contentDocument;
+        void (doc?.fonts?.ready ?? Promise.resolve()).then(() => {
+          this.tl = (f.contentWindow as TimelineWindow | null)?.__timelines?.[CAPTIONS_COMPOSITION] ?? null;
+          if (!this.tl || !f.isConnected) return;
+          this.ready = true;
+          onReady();
+        });
+      },
+      { once: true },
+    );
+    this.iframe = f;
+    host.appendChild(f);
+  }
+
+  seek(t: number): void {
+    if (!this.tl || t === this.last) return;
+    this.last = t;
+    try {
+      this.tl.seek(Math.max(0, t), false);
+    } catch {
+      /* composition script error: the DOM phrases still show */
+    }
+  }
+
+  show(on: boolean): void {
+    this.iframe.style.visibility = on ? "visible" : "hidden";
+  }
+
+  dispose(): void {
+    this.iframe.remove();
+  }
+}
+
 export class SubtitleLayer {
   private box: HTMLDivElement;
   private nodes = new Map<SubtitleItem, HTMLDivElement>();
@@ -88,6 +168,11 @@ export class SubtitleLayer {
   /** Id prefix of this layer's phrases (the transcription screen has its own layer). */
   private readonly prefix = `pv${++layers}-`;
   private css: HTMLStyleElement;
+  /** The composition shown (and the next one, while it loads). */
+  private frame: CaptionsFrame | null = null;
+  private nextFrame: CaptionsFrame | null = null;
+  private fonts: { name: string; url: string }[] = [];
+  private time = -1;
 
   constructor(private readonly host: HTMLElement) {
     this.box = document.createElement("div");
@@ -103,6 +188,11 @@ export class SubtitleLayer {
     });
   }
 
+  /** The project's fonts (URLs /fonts/<file>), for the captions composition. */
+  setFonts(urls: string[]): void {
+    this.fonts = urls.map((url) => ({ name: decodeURIComponent(url.split("/").pop() ?? ""), url }));
+  }
+
   setProject(p: Project, tl?: ResolvedTimeline | null): void {
     this.project = p;
     this.lastKey = "";
@@ -114,7 +204,8 @@ export class SubtitleLayer {
     if (animatedCaptions(p)) {
       const groups = captionGroups(p);
       const tarjas = tl ? tarjaSpans(tl.clips) : [];
-      this.css.textContent = captionCss(p, 1, ".subtitle-layer");
+      // The DOM phrases go transparent while the real composition is shown (they stay for the mouse).
+      this.css.textContent = `${captionCss(p, 1, ".subtitle-layer")}\n.subtitle-layer.ghost .grp{opacity:0!important}`;
       const host = document.createElement("div");
       host.innerHTML = captionBlocksHtml(p, groups, tarjas, 1, this.prefix);
       this.box.appendChild(host);
@@ -122,9 +213,51 @@ export class SubtitleLayer {
       this.draw = captionRuntime()(document, captionRuntimeData(p, groups, 1, this.prefix));
       // Fonts that come with the editor (Work Sans); the project's own fonts are loaded by fonts.ts.
       loadBundledFaces(p.subtitles.style.fontFamily, () => (this.lastKey = ""));
+      this.loadComposition(p, tl ?? null, tarjas);
     } else {
       this.css.textContent = "";
+      this.dropFrames();
     }
+  }
+
+  /** The export's composition for this project (reloaded only when its HTML changes). */
+  private loadComposition(p: Project, tl: ResolvedTimeline | null, tarjas: { start: number; end: number }[]): void {
+    const { width, height } = frameSize(p);
+    const end = Math.max(tl?.duration ?? 0, ...p.subtitles.items.map((it) => it.end)) + 1;
+    const html = captionsHtml(p, {
+      duration: end,
+      tarjas,
+      gsapUrl: "/hf/_lib/gsap.min.js",
+      fonts: captionFontFaces(p.subtitles.style.fontFamily, "/assets/fonts/", this.fonts),
+    });
+    if (this.nextFrame?.html === html || (!this.nextFrame && this.frame?.html === html)) return;
+    this.nextFrame?.dispose();
+    // While the new version loads, the DOM phrases (already the new text) show instead.
+    this.frame?.show(false);
+    this.box.classList.remove("ghost");
+    const next = new CaptionsFrame(this.box, html, width, height, () => {
+      if (this.nextFrame !== next) return;
+      this.frame?.dispose();
+      this.frame = next;
+      this.nextFrame = null;
+      next.seek(this.time);
+      next.show(true);
+      this.box.classList.add("ghost");
+    });
+    this.nextFrame = next;
+  }
+
+  private dropFrames(): void {
+    this.frame?.dispose();
+    this.nextFrame?.dispose();
+    this.frame = this.nextFrame = null;
+    this.box.classList.remove("ghost");
+  }
+
+  destroy(): void {
+    this.dropFrames();
+    this.box.remove();
+    this.css.remove();
   }
 
   /** Positions the layer over the canvas (display size in CSS px). */
@@ -141,7 +274,14 @@ export class SubtitleLayer {
   update(t: number): void {
     const p = this.project;
     if (!p) return;
-    if (this.draw) return this.draw(t);
+    this.time = t;
+    if (this.draw) {
+      this.draw(t);
+      // Negative time: outside the cut (transcription screen), nothing shows.
+      this.frame?.show(t >= 0);
+      if (t >= 0) this.frame?.seek(t);
+      return;
+    }
     const subs = p.subtitles;
     const active = subs.hidden ? [] : subs.items.filter((s) => t >= s.start && t < s.end);
     const key = active.map((a) => subs.items.indexOf(a)).join(",");

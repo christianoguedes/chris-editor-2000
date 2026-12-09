@@ -15,8 +15,14 @@ export interface MediaSummary {
   url: string;
   /** Plays with transparency (HyperFrames animation). */
   alpha?: boolean;
-  /** HyperFrames animation: state of its render. */
-  hyperframes?: { status: "ready" | "rendering" | "error"; error?: string };
+  /**
+   * HyperFrames animation. status: "ready" = the WebM of the current version
+   * exists (the preview prefers it); "pending" = waiting for the editor to be
+   * idle; "rendering" = being rendered now; "error" = this version failed.
+   * `key` is the fingerprint of the folder, `live` the composition served for
+   * the live preview (same origin).
+   */
+  hyperframes?: { status: "ready" | "pending" | "rendering" | "error"; error?: string; key?: string; live?: string };
   /** HyperFrames animation: the sounds inside it (`url` serves each file), played by the preview's mixer. */
   sounds?: CompositionSound[];
 }
