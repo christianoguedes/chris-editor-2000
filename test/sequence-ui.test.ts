@@ -342,6 +342,51 @@ describe("sequence editor", () => {
     await poll(readHtml).toBe(TARJA);
   });
 
+  it("typing $titulo in a text makes it a variable; each clip of the project gets its own field in the inspector and the preview follows", async () => {
+    await openByDoubleClick("hf1");
+    await page.locator('.seq-el[data-el="cargo"]').click({ position: { x: 20, y: 8 } });
+    const ta = page.locator('.seq-insp textarea[data-focus="seqtext"]');
+    await expect.poll(() => ta.inputValue()).toBe("Reitora");
+    await ta.fill("$titulo");
+    await ta.press("Tab");
+    await settled();
+    // The element is bound and the variable declared with the text it showed as default.
+    await poll(readHtml).toContain('data-track-index="2" data-var-text="titulo">Reitora</p>');
+    expect(await readHtml()).toContain('{"id":"titulo","type":"string","label":"Titulo","default":"Reitora"}');
+    await poll(() => page.locator('.seq-el[data-el="cargo"] .var-badge').textContent()).toBe("$titulo");
+    await poll(() => page.locator(".seq-insp .var-badge").first().textContent()).toBe("$titulo");
+    expect(await page.locator('.seq-insp [data-act="unbind-var"]').count()).toBe(1);
+
+    // Back to the project: the clip's inspector lists the animation's variables.
+    await page.evaluate(() => window.chrisCut.sequence.close());
+    await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
+    await page.evaluate(() => window.chrisCut.seek(1.5));
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "hf1" }));
+    const field = page.locator('.insp [data-var="titulo"]');
+    await field.waitFor({ timeout: 15000 });
+    expect(await field.getAttribute("placeholder")).toBe("Reitora");
+    expect(await page.locator(".insp [data-var]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.var))).toEqual(["nome", "cargo", "titulo"]);
+    await field.click();
+    await page.keyboard.type("Pró-reitor");
+    // Live: the preview of this clip shows the new text while typing, without reloading its page.
+    const liveText = () =>
+      page.evaluate(
+        () =>
+          (window.chrisCut.engine as unknown as { live: { iframeFor(id: string): HTMLIFrameElement | null } }).live.iframeFor("hf1")?.contentDocument?.querySelector("#cargo")?.textContent ?? null,
+      );
+    await poll(liveText).toBe("Pró-reitor");
+    expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toContain("hf1");
+    // Saved in the clip (one undo step after the pause), the other clip untouched.
+    await poll(async () => (await projectFile()).clips.find((c) => c.id === "hf1")!.variables).toEqual({ titulo: "Pró-reitor" });
+    expect((await projectFile()).clips.find((c) => c.id === "hf2")!.variables).toBeUndefined();
+    await poll(() => page.locator('.insp [data-var-row="titulo"].custom').count()).toBe(1);
+    // Undo brings the default back (in the file and in the preview).
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await poll(async () => (await projectFile()).clips.find((c) => c.id === "hf1")!.variables).toBeUndefined();
+    await poll(liveText).toBe("Reitora");
+  });
+
   it("no page errors", () => {
     expect(errors).toEqual([]);
   });

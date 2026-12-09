@@ -216,6 +216,16 @@ export const ClipSchema = z
      * cut video shares it): "Editar transcrição" replaces them all.
      */
     transcript: id.optional(),
+    /**
+     * HyperFrames animations: this clip's values of the composition's declared
+     * variables (`data-composition-variables`), by variable id. Missing ids use
+     * the composition's default. Two clips of the same animation can show
+     * different texts, colors, etc.
+     */
+    variables: z
+      .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/), z.union([z.string(), z.number(), z.boolean()]))
+      .optional()
+      .describe("HyperFrames clips: values of the animation's declared variables (id → value); missing ids use the default"),
   })
   .describe("A piece of an asset placed on a track at a point in time.");
 
@@ -409,6 +419,9 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
     }
     if (asset?.type === "audio" && c.chromaKey) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "chromaKey"], message: "audio clips cannot have a chroma key" });
+    }
+    if (c.variables && asset && asset.type !== "hyperframes") {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "variables"], message: "only HyperFrames animation clips have variables" });
     }
   });
 

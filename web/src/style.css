@@ -1045,3 +1045,13 @@ body.seq-open #inspector > .insp:not(.seq-insp) { display: none; }
 .cm-editor .tok-invalid { color: var(--danger); }
 .cm-editor .tok-meta, .cm-editor .tok-documentMeta, .cm-editor .tok-processingInstruction { color: #7d8590; }
 .code-head, .code-notice, .code-foot { flex: none; }
+/* animation variables: inspector fields and the sequence badge */
+.f.var-row > textarea { flex: 1; width: 0; resize: vertical; min-height: 28px; }
+.f.var-row.custom > span:first-child { color: var(--text); }
+.f.var-row.custom > span:first-child::after { content: " •"; color: var(--accent); }
+.f.var-row .var-color { display: flex; gap: 6px; flex: 1; align-items: center; }
+.f.var-row .var-reset.off { opacity: .3; }
+.var-badge { display: inline-flex; align-items: center; padding: 0 4px; border-radius: 3px; background: #ffd59a; color: #3a2400; font: 600 10px/14px ui-monospace, Consolas, monospace; white-space: nowrap; }
+.seq-el .label .var-badge { margin-right: 2px; }
+.insp-head .var-badge { margin-left: 6px; vertical-align: 1px; }
+.seq-var-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }

@@ -18,6 +18,8 @@ import { BT709_TAGS, isHdrTransfer, toneMapFilters } from "./color.js";
 import { runFfmpeg } from "./ffmpeg.js";
 import { renderHyperframes } from "./hyperframes.js";
 import type { MediaInfo } from "./probe.js";
+import { valuesKey, type VariableValues } from "./hf-variables.js";
+
 
 export const PROXY_SHORT_SIDES = [480, 720, 1080] as const;
 export type ProxySize = (typeof PROXY_SHORT_SIDES)[number];
@@ -31,10 +33,17 @@ export function getProxyShortSide(): ProxySize {
 }
 export const CACHE_DIR = ".chris-cache";
 
-export function proxyPath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs" | "hyperframes">): string {
+/**
+ * Where the preview copy / render of a media file is cached. An animation
+ * rendered with a clip's own variable values (`variables`, already reduced
+ * to the values that differ from the defaults) gets its own file per set of
+ * values; without values it is the animation's shared render.
+ */
+export function proxyPath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs" | "hyperframes">, variables?: VariableValues): string {
   if (info.hyperframes) {
     const name = path.basename(path.dirname(info.hyperframes.entry)).slice(0, 40) || "animacao";
-    return path.join(projectDir, CACHE_DIR, "hyperframes", `${name}-${info.hyperframes.key}.webm`);
+    const vars = variables && Object.keys(variables).length ? `-v${valuesKey(variables)}` : "";
+    return path.join(projectDir, CACHE_DIR, "hyperframes", `${name}-${info.hyperframes.key}${vars}.webm`);
   }
   const hash = createHash("sha1")
     .update(`${info.path}|${info.size}|${Math.round(info.mtimeMs)}|v2|${proxyShortSide}`)
@@ -82,16 +91,18 @@ export async function ensureProxy(
   info: MediaInfo,
   onProgress?: (f: number) => void,
   signal?: AbortSignal,
+  /** Animations: a clip's custom variable values (see `customValues`). */
+  variables?: VariableValues,
 ): Promise<string | null> {
   if (info.kind !== "video") return null;
-  const out = proxyPath(projectDir, info);
+  const out = proxyPath(projectDir, info, info.hyperframes ? variables : undefined);
   if (existsSync(out)) {
     onProgress?.(1);
     return out;
   }
   if (info.hyperframes) {
     // Animations are rendered whole, at their own size, keeping the transparency.
-    await renderHyperframes(info.hyperframes.entry, out, { fps: info.fps, signal });
+    await renderHyperframes(info.hyperframes.entry, out, { fps: info.fps, signal, variables });
     onProgress?.(1);
     return out;
   }

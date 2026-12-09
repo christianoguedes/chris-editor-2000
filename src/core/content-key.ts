@@ -23,7 +23,11 @@ export function contentJson(p: object): string {
 
 /** 53-bit hash (cyrb53) of the content, as hex. */
 export function contentKey(p: object): string {
-  const s = contentJson(p);
+  return hashString(contentJson(p));
+}
+
+/** 53-bit hash (cyrb53) of a string, as hex (e.g. a clip's animation values in the render cache). */
+export function hashString(s: string): string {
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {

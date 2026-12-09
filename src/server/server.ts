@@ -375,6 +375,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               error: hfFailed(m) ? hfErrors.get(m.path)!.slice(m.hyperframes.key.length + 1) : undefined,
               key: m.hyperframes.key,
               live: `/hf/${encodeURIComponent(a.id)}/${encodeURIComponent(path.basename(m.hyperframes.entry))}?k=${m.hyperframes.key}`,
+              variables: m.hyperframes.variables,
             }
           : undefined,
       };
@@ -532,7 +533,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("X-Content-Type-Options", "nosniff");
       if (/\.html?$/i.test(file)) {
-        // Hook for per-clip values: ?vars={"nome":"Ana"} (clip `vars`, a later phase).
+        // A clip's values of the composition's variables: ?vars={"nome":"Ana"} (clip.variables; the preview changes them later without a reload).
         let variables: Record<string, unknown> | undefined;
         if (typeof req.query.vars === "string") {
           try {

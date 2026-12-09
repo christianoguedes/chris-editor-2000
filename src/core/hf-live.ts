@@ -6,8 +6,10 @@
  * - `resolveInside` keeps every request inside the animation's folder.
  * - `injectLive` adds to the composition's HTML what the editor needs: the
  *   page is muted (the composition's sound is the mixer's job), the per-clip
- *   variable values (`window.__hfVariables`, read by the HyperFrames runtime)
- *   and the HyperFrames runtime itself, the same one the render injects,
+ *   variable values (`window.__hfVariables`, read by the HyperFrames runtime;
+ *   `window.__chrisSetVariables` changes them later without a reload) and
+ *   the HyperFrames runtime itself, the same one the render injects,
+
  *   which registers the timelines and exposes `window.__player` (seek) and
  *   `window.__renderReady`.
  */
@@ -39,18 +41,39 @@ export function resolveInside(root: string, segments: string[]): string | null {
 export interface LiveInjectOptions {
   /** URL of the HyperFrames runtime (IIFE). */
   runtimeUrl: string;
-  /** Per-clip values of the composition's variables (hook for clip `vars`). */
+  /** A clip's values of the composition's variables (`clip.variables`), read by the runtime at start. */
   variables?: Record<string, unknown>;
 }
 
 const MUTE = `<script data-chris-live>(function(){var P=HTMLMediaElement.prototype,p=P.play;P.play=function(){this.muted=true;return p.apply(this,arguments)};
 document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll("audio,video").forEach(function(m){m.muted=true})});})();</script>`;
 
+/**
+ * `window.__chrisSetVariables(values)`: the preview changes a clip's values
+ * without reloading the page. Sets the values the runtime reads
+ * (`__hfVariables`), then re-applies the bindings of the top-level
+ * composition as the runtime does at start: `data-var-text` (first text
+ * node), `data-var-src` and the CSS custom properties `--id` on the root.
+ * Returns false when a script of the composition reads the values itself
+ * (getVariables): only a reload shows them then.
+ */
+const SET_VARIABLES = `<script data-chris-live>(function(){
+function own(){var s=document.querySelectorAll("script:not([data-chris-live])");for(var i=0;i<s.length;i++){if(!s[i].src&&/getVariables|__hfVariables/.test(s[i].textContent||""))return true}return false}
+function setText(e,t){if(!e.children.length){e.textContent=t;return}var done=false;for(var n=e.firstChild;n;n=n.nextSibling)if(n.nodeType===3){n.nodeValue=done?"":t;done=true}if(!done)e.insertBefore(document.createTextNode(t),e.firstChild)}
+window.__chrisSetVariables=function(v){if(own())return false;window.__hfVariables=v||{};
+var all=window.__hyperframes&&window.__hyperframes.getVariables?window.__hyperframes.getVariables():(v||{});
+var roots=document.querySelectorAll("[data-composition-id]"),root=null;for(var i=0;i<roots.length;i++){if(roots[i].hasAttribute("data-width")){root=roots[i];break}}root=root||roots[0];
+var mine=function(e){var c=e.closest("[data-composition-id]");return !root||!c||c===root};
+document.querySelectorAll("[data-var-text]").forEach(function(e){var k=e.getAttribute("data-var-text").trim();if(mine(e)&&all[k]!=null)setText(e,String(all[k]))});
+document.querySelectorAll("[data-var-src]").forEach(function(e){var k=e.getAttribute("data-var-src").trim();if(mine(e)&&typeof all[k]==="string"&&all[k])e.setAttribute("src",all[k])});
+[document.documentElement,root].forEach(function(el){if(!el)return;for(var k in all){var x=all[k];if(typeof x==="string"&&x!==""||typeof x==="number")el.style.setProperty("--"+k,String(x))}});
+return true}})();</script>`;
+
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
 /** The composition HTML as the live preview loads it. */
 export function injectLive(html: string, o: LiveInjectOptions): string {
-  let head = MUTE;
+  let head = MUTE + SET_VARIABLES;
   if (o.variables && Object.keys(o.variables).length) head += `<script data-chris-live>window.__hfVariables=${json(o.variables)};</script>`;
   const runtime = `<script data-chris-live src="${o.runtimeUrl.replace(/"/g, "&quot;")}"></script>`;
   // Already carries a runtime (e.g. a compiled composition): do not add a second one.

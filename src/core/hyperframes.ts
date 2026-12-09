@@ -12,7 +12,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+
 import { createRequire } from "node:module";
 import path from "node:path";
 import { ffmpegPath, ffprobePath } from "./ffmpeg.js";
@@ -128,6 +129,8 @@ export interface HyperframesRenderOptions {
   fps?: number;
   /** Render only this part (composition seconds). */
   range?: { start: number; end: number };
+  /** Values of the composition's variables (a clip's `variables`), merged over the declared defaults. */
+  variables?: Record<string, unknown>;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
 }
@@ -143,6 +146,12 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
   if (path.basename(entry).toLowerCase() !== "index.html") args.push("-c", path.relative(dir, entry).replace(/\\/g, "/"));
   if (o.fps) args.push("-f", String(o.fps));
   if (o.range) args.push("--start", String(o.range.start), "--end", String(o.range.end));
+  // Variables go in a JSON file next to the output (absolute path: the CLI runs in the composition's folder).
+  const varsFile = o.variables && Object.keys(o.variables).length ? `${tmp}.vars.json` : null;
+  if (varsFile) {
+    await writeFile(varsFile, JSON.stringify(o.variables), "utf8");
+    args.push("--variables-file", path.resolve(varsFile));
+  }
   const env = { ...r.env };
   // The editor queues its own renders; HyperFrames' per-user lock would make a
   // render fail (--no-wait) whenever another one (another window, a test) runs.
@@ -161,16 +170,20 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
   // HyperFrames runs one render per user account at a time (--no-wait makes a
   // second one fail at once): wait for the slot here, so a cancel still stops it.
   const until = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      await runOnce(r.command, args, dir, env, tmp, o);
-      break;
-    } catch (e) {
-      const busy = /another render is running/i.test((e as Error).message);
-      if (!busy || o.signal?.aborted || Date.now() > until) throw e;
-      await new Promise((res) => setTimeout(res, 3000));
-      if (o.signal?.aborted) throw new Error("cancelado");
+  try {
+    for (;;) {
+      try {
+        await runOnce(r.command, args, dir, env, tmp, o);
+        break;
+      } catch (e) {
+        const busy = /another render is running/i.test((e as Error).message);
+        if (!busy || o.signal?.aborted || Date.now() > until) throw e;
+        await new Promise((res) => setTimeout(res, 3000));
+        if (o.signal?.aborted) throw new Error("cancelado");
+      }
     }
+  } finally {
+    if (varsFile) await rm(varsFile, { force: true });
   }
   await rename(tmp, out);
 }

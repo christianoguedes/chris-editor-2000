@@ -5,7 +5,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
@@ -132,5 +133,89 @@ describe("preview matches the render", () => {
 
   it("no errors in the page", () => {
     expect(errors).toEqual([]);
+  });
+});
+
+/** An animation with a text and a color bound to variables (declared on the root). */
+const TITULO = `<!doctype html><html><head><meta charset="UTF-8"/><script src="gsap.min.js"></script>
+<style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transparent}
+#painel{position:absolute;left:60px;top:640px;width:960px;height:560px;background:var(--cor,#ffffff);border-radius:30px}
+#titulo{position:absolute;left:100px;top:760px;margin:0;font:900 260px/1 sans-serif;color:#101010;white-space:nowrap}</style></head>
+<body><div id="root" data-composition-id="titulo" data-start="0" data-duration="2" data-width="1080" data-height="1920"
+ data-composition-variables='[{"id":"titulo","type":"string","label":"Título","default":"OLÁ"},{"id":"cor","type":"color","label":"Cor","default":"#ffffff"}]'>
+<div id="painel"></div>
+<h1 id="titulo" data-var-text="titulo">OLÁ</h1>
+<script>window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.from("#painel",{x:-300,duration:0.3});tl.set({},{},2);window.__timelines["titulo"]=tl;</script>
+</div></body></html>`;
+
+describe("preview matches the render: animation variables per clip", () => {
+  let vdir: string;
+  let vsrv: RunningServer;
+  let vpage: Page;
+  let vrender: string;
+  const verrors: string[] = [];
+
+  beforeAll(async () => {
+    vdir = await freshDir("preview-vars");
+    const anim = path.join(vdir, "animacoes", "titulo");
+    await mkdir(anim, { recursive: true });
+    await copyFile(createRequire(import.meta.url).resolve("gsap/dist/gsap.min.js"), path.join(anim, "gsap.min.js"));
+    await writeFile(path.join(anim, "index.html"), TITULO);
+    const file = path.join(vdir, "Variaveis.chris");
+    // The same animation twice, each clip with its own text (and the second with its own color).
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        format: { aspect: "9:16", fps: 30, background: "#204060" },
+        assets: [{ id: "titulo", type: "hyperframes", path: "animacoes/titulo/index.html" }],
+        tracks: [{ id: "v1" }],
+        clips: [
+          { id: "a", asset: "titulo", track: "v1", start: 0, out: 1, variables: { titulo: "ABC" } },
+          { id: "b", asset: "titulo", track: "v1", start: 1, out: 1, in: 0, variables: { titulo: "WXYZ", cor: "#ffd000" } },
+        ],
+        render: { output: "out/variaveis.mp4" },
+      }),
+    );
+    vrender = (await render(await loadProject(file))).output;
+    vsrv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false });
+    vpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    vpage.on("pageerror", (e) => verrors.push(e.message));
+    await vpage.goto(vsrv.url);
+    await vpage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  }, 240_000);
+
+  afterAll(async () => {
+    await vpage?.close();
+    await vsrv?.close();
+  });
+
+  it("one render per set of values, cached by them", async () => {
+    const files = (await readdir(path.join(vdir, ".chris-cache", "hyperframes"))).filter((f) => f.endsWith(".webm"));
+    expect(files.filter((f) => /-v[0-9a-f]+\.webm$/.test(f))).toHaveLength(2);
+    // Every clip has its own values: no render with the defaults.
+    expect(files).toHaveLength(2);
+  });
+
+  it("each clip shows its own text live, and it matches the render", async () => {
+    for (const [t, name, text] of [[0.6, "a", "ABC"], [1.6, "b", "WXYZ"]] as const) {
+      await vpage.evaluate((t) => window.chrisCut.seek(t), t);
+      await vpage.evaluate(() => window.chrisCut.engine.ready());
+      expect(await vpage.evaluate(() => window.chrisCut.engine.liveClips)).toContain(name);
+      // The live page of this clip holds its own text.
+      const shown = await vpage.evaluate(
+        (id) => (window.chrisCut.engine as unknown as { live: { iframeFor(id: string): HTMLIFrameElement | null } }).live.iframeFor(id)?.contentDocument?.querySelector("#titulo")?.textContent,
+        name,
+      );
+      expect(shown).toBe(text);
+      const r = await comparePreview(vpage, vrender, t, path.join(vdir, `preview-var-${name}.png`));
+      console.log(`variables, clip ${name} (t=${t}): mean diff ${r.mean.toFixed(2)}, pixels off ${(r.bad * 100).toFixed(2)}%`);
+      expect(r.mean).toBeLessThan(6);
+      expect(r.bad).toBeLessThan(0.04);
+    }
+  });
+
+  it("no errors in the page", () => {
+    expect(verrors).toEqual([]);
   });
 });

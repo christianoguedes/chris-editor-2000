@@ -61,7 +61,19 @@ Para validar no editor de código, associe `*.chris` a JSON e ao schema (no VS C
 
 Um `<video>` com `muted` ou `data-has-audio="false"` fica mudo. Composições aninhadas (`data-composition-src`, ou um elemento interno com `data-composition-id` e `data-start`) deslocam e cortam o som delas pela janela do elemento que as hospeda. Por cima disso valem as configurações de som do **clipe** da animação (`audio.volume`, `audio.muted`, `audio.fadeIn/fadeOut`, keyframes de `volume`, dissolves e trilha muda), e aparar ou mover o clipe mantém a sincronia. A forma de onda do bloco é a mistura desses sons. Não entram: volume animado por GSAP, grupos/efeitos de áudio do HyperFrames e som gerado por script. No preview o volume de cada som fica limitado a 1 (como nos outros clipes); a exportação usa o ganho inteiro.
 
-Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou da aba Músicas: `credit` (texto do crédito pedido pela licença), `license` (ex.: `"CC BY 4.0"`) e `source` (página de origem). Não afetam o render; o botão "Créditos" junta os `credit` dos assets usados na edição.
+**Variáveis das animações (textos editáveis por clipe).** A composição declara as variáveis em `data-composition-variables` no elemento raiz (ou no `<html>`), uma lista JSON de `{id, type, label, default}`, e as liga com `data-var-text="id"` (o texto do elemento; deixe dentro o texto padrão), `data-var-src="id"` (imagem/vídeo) ou `var(--id)` no CSS. Tipos: `string`, `number` (`min`, `max`, `step`), `color`, `boolean` e `enum` (`options: [{value, label}]`). Ids: letras, números, `_` e `-`, começando com letra. Exemplo:
+
+```html
+<div id="root" data-composition-id="tarja" data-width="1080" data-height="1920" data-duration="5"
+     data-composition-variables='[{"id":"nome","type":"string","label":"Nome","default":"Ana Souza"}]'>
+  <h1 data-var-text="nome">Ana Souza</h1>
+</div>
+```
+
+Cada clipe da animação dá os seus valores em `clips[].variables` (`{"nome": "João Lima"}`); o que falta usa o `default`. No editor: na sequência (duplo clique no clipe), digitar `$nome` num texto, ou "Tornar variável", liga o texto à variável `nome` (declarada como string com o texto que estava ali como padrão); "Remover variável" volta ao texto fixo. Na timeline do projeto, o inspetor do clipe mostra a seção **Textos / Variáveis** com um campo por variável (o padrão aparece apagado; o botão ao lado volta ao padrão). O preview mostra cada clipe com os seus valores ao vivo, enquanto se digita. O render em segundo plano (`.chris-cache/hyperframes/`) é um por animação, com os padrões: um clipe com valores próprios aparece sempre ao vivo no preview e, na exportação, é renderizado com os seus valores (`--variables-file` do HyperFrames) num arquivo próprio por conjunto de valores (`<animação>-<versão>-v<valores>.webm`), reaproveitado enquanto os valores e a pasta não mudam.
+
+Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou da aba Músicas:
+ `credit` (texto do crédito pedido pela licença), `license` (ex.: `"CC BY 4.0"`) e `source` (página de origem). Não afetam o render; o botão "Créditos" junta os `credit` dos assets usados na edição.
 
 ### `tracks`: camadas
 
@@ -93,7 +105,8 @@ Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou d
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // opcional
   "audio": { "volume": 1, "muted": false, "fadeIn": 0.5, "fadeOut": 1 },  // fades do som: opcionais
   "role": "tarja",           // opcional: tarja de nome (as legendas animadas sobem enquanto ela aparece)
-  "transcript": "tr1"        // opcional: inserção da transcrição de onde o clipe veio (todos os pedaços do mesmo vídeo cortado têm o mesmo id)
+  "transcript": "tr1",       // opcional: inserção da transcrição de onde o clipe veio (todos os pedaços do mesmo vídeo cortado têm o mesmo id)
+  "variables": { "nome": "João Lima" } // opcional, só animações HyperFrames: valores das variáveis da animação neste clipe
 }
 ```
 
@@ -102,6 +115,7 @@ Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou d
 - Vários clipes podem usar o mesmo asset, por exemplo vários cortes do mesmo vídeo bruto.
 - Pedir mais tempo do que o arquivo tem gera um aviso, e o clipe é encurtado.
 - `transcript`: "Editar transcrição" (botão direito no clipe) reabre a tela da transcrição e, ao aprovar, troca todos os clipes com esse id e as legendas vinculadas, começando no mesmo lugar; o que vinha depois é empurrado (ou puxado) pela diferença de duração.
+- `variables`: só em clipes de animação HyperFrames. Os valores, por id, das variáveis que a animação declara (veja "Variáveis das animações" acima); string, número ou true/false. O id que falta usa o padrão da animação. É assim que dois clipes da mesma tarja mostram nomes diferentes.
 
 ### `audio`: som do clipe
 

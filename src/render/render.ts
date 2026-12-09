@@ -13,6 +13,8 @@ const DRAFT_SHORT_SIDE = 480;
 import { buildRenderPlan, shiftSubtitles, type RenderPlan } from "./plan.js";
 import { animatedCaptions, tarjaSpans } from "../core/captions.js";
 import { ensureCaptionsVideo } from "./captions.js";
+import { customValues } from "../core/hf-variables.js";
+
 
 export interface RenderOptions {
   /** Output file. Default: project.render.output (or out/draft.mp4 for drafts). */
@@ -53,7 +55,10 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     opts.output ?? (opts.still ? "out/frame.png" : opts.draft ? "out/draft.mp4" : lp.project.render.output),
   );
   const inputs = new Map<string, string>();
-  const videoAssets = [...new Set(timeline.clips.map((c) => c.asset.id))];
+  // Animation clips with their own variable values render separately (below);
+  // an animation whose clips all have their own values needs no shared render.
+  const clipVars = new Map(timeline.clips.map((c) => [c.clip.id, media.get(c.asset.id)?.hyperframes ? customValues(c.clip.variables, media.get(c.asset.id)!.hyperframes!.variables) : undefined]));
+  const videoAssets = [...new Set(timeline.clips.filter((c) => !clipVars.get(c.clip.id)).map((c) => c.asset.id))];
 
   for (const [i, id] of videoAssets.entries()) {
     const info = media.get(id)!;
@@ -69,6 +74,18 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
         )) ?? file;
     }
     inputs.set(id, file);
+  }
+
+  // Animation clips with their own variable values: one render per set of values (cached by them).
+  const clipInputs = new Map<string, string>();
+  for (const c of timeline.clips) {
+    const info = media.get(c.asset.id);
+    const vars = clipVars.get(c.clip.id);
+    if (!info || !vars) continue;
+
+    opts.onProgress?.(0, "animações");
+    const file = await ensureProxy(lp.dir, info, undefined, opts.signal, vars);
+    if (file) clipInputs.set(c.clip.id, file);
   }
 
   // Animated subtitles: rendered by HyperFrames for exactly the rendered part.
@@ -98,7 +115,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   // Unique per render: two renders of the same project can start in the same millisecond.
   const workDir = path.join(lp.dir, CACHE_DIR, `render-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}`);
   const plan = buildRenderPlan(lp.project, timeline, {
-    inputFor: (id) => inputs.get(id) ?? assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
+    inputFor: (id, clipId) => (clipId && clipInputs.get(clipId)) || inputs.get(id) || assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
     output,
     outputScale: opts.draft ? DRAFT_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1,
     proxyInputs: opts.draft,

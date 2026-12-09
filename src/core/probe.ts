@@ -5,6 +5,7 @@ import path from "node:path";
 import { compositionAudio, resolveSounds, type CompositionSound } from "./composition-audio.js";
 import { runFfprobe } from "./ffmpeg.js";
 import { compositionEntry, compositionFingerprint, isHyperframesPath, parseComposition } from "./hyperframes.js";
+import { declaredVariables, type VariableDecl } from "./hf-variables.js";
 
 export interface MediaInfo {
   path: string;
@@ -31,7 +32,8 @@ export interface MediaInfo {
   size: number;
   mtimeMs: number;
   /** HyperFrames composition: rendered to a WebM with alpha (its "proxy"), used by preview and render. */
-  hyperframes?: { entry: string; key: string };
+  /** HyperFrames animation: composition file, folder fingerprint and declared variables. */
+  hyperframes?: { entry: string; key: string; variables?: VariableDecl[] };
   /** The playable file has transparency (VP9 alpha): decode with libvpx-vp9. */
   alpha?: boolean;
   /** HyperFrames animation: its sounds (`file`: absolute path of the media file). */
@@ -76,6 +78,7 @@ async function probeComposition(file: string): Promise<MediaInfo> {
   const c = parseComposition(html);
   const fp = await compositionFingerprint(entry);
   const sounds = await compositionSounds(entry, html, c.duration);
+  const decls = declaredVariables(html);
   return {
     path: entry,
     kind: "video",
@@ -90,7 +93,7 @@ async function probeComposition(file: string): Promise<MediaInfo> {
     vfr: false,
     size: fp.size,
     mtimeMs: fp.mtimeMs,
-    hyperframes: { entry, key: fp.key },
+    hyperframes: { entry, key: fp.key, ...(decls.length ? { variables: decls } : {}) },
     alpha: true,
     ...(sounds.length ? { sounds } : {}),
   };

@@ -101,7 +101,27 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<Cal
 
 const div = (cls: string) => h("div", { class: cls });
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** A text typed as `$nome`: the element becomes the variable "nome". */
+const VAR_TYPED = /^\s*\$([A-Za-z_][A-Za-z0-9_-]*)\s*$/;
+
+/** A variable id from a text ("Nome do reitor" → "nome_do_reitor"), not among `taken`. */
+function uniqueVarId(from: string, taken: string[]): string {
+  let base = from
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 24)
+    .replace(/_+$/, "");
+  if (!/^[a-z_]/.test(base)) base = base ? `t_${base}` : "texto";
+  let id = base;
+  for (let i = 2; taken.includes(id); i++) id = `${base}_${i}`;
+  return id;
+}
+
 function fmtRuler(t: number, step: number): string {
+
   const m = Math.floor(t / 60);
   const s = t - m * 60;
   const ss = step < 1 ? s.toFixed(1) : String(Math.round(s));
@@ -897,6 +917,7 @@ export class SequenceEditor {
     const icon = { visual: "motion", audio: "audio", video: "video", composition: "motion" }[e.kind];
     label.append(inlineIcon(icon, 11));
     if (ro) label.append(inlineIcon("lock", 11, LOCK_TIP));
+    if (e.variable) label.append(h("span", { class: "var-badge", "data-tip": `Variável: cada clipe do projeto pode ter o seu valor` }, `$${e.variable}`));
     label.append(` ${e.label ?? (e.text ? `“${e.text}”` : e.id)}`);
     b.append(label);
     if (e.timed && !ro) b.append(div("tl-edge l"), div("tl-edge r"));
@@ -1146,7 +1167,7 @@ export class SequenceEditor {
         h("div", { class: "sub" }, `animação HyperFrames · ${c.width}×${c.height} · ${r3(this.duration)} s · ${this.cur?.file ?? ""}`),
       ),
     ];
-    if (m.variables.length) out.push(section(["Variáveis", "Valores padrão declarados em data-composition-variables. Valem para todos os clipes que usam esta animação."], ...m.variables.map((v) => this.variableRow(v))));
+    if (m.variables.length) out.push(section(["Variáveis", "Valores padrão declarados em data-composition-variables. Cada clipe desta animação no projeto pode ter os seus valores (inspetor do projeto, Textos / Variáveis). Para criar uma, digite $nome num texto."], ...m.variables.map((v) => this.variableRow(v))));
     if (m.warnings.length) out.push(section("Avisos", ...m.warnings.map((w) => h("p", { class: "hint" }, w))));
     out.push(
       section(
@@ -1184,7 +1205,8 @@ export class SequenceEditor {
     const head = h(
       "div",
       { class: "insp-head" },
-      h("div", { class: "title" }, e.label ?? (e.text ? `“${e.text}”` : e.id)),
+      h("div", { class: "title" }, e.label ?? (e.text ? `“${e.text}”` : e.id), e.variable ? h("span", { class: "var-badge" }, `$${e.variable}`) : null),
+
       h("div", { class: "sub" }, `${kindLabel} · ${e.selector}${e.src ? ` · ${e.src}` : ""}`),
     );
     const out: HTMLElement[] = [head];
@@ -1248,14 +1270,7 @@ export class SequenceEditor {
         ),
       );
     }
-    if (e.text !== undefined) {
-      const ta = h("textarea", { rows: 2, "data-focus": "seqtext" });
-      ta.value = e.text;
-      ta.addEventListener("change", () => {
-        if (ta.value !== e.text) void this.run([{ op: "text", element: e.id, text: ta.value }], "Texto");
-      });
-      out.push(section("Texto", ta));
-    }
+    if (e.text !== undefined || e.variable) out.push(this.textSection(e));
     const ro = e.tweens.filter((t) => !t.editable);
     if (ro.length || e.cssAnimations.length)
       out.push(
@@ -1267,6 +1282,56 @@ export class SequenceEditor {
         ),
       );
     return out;
+  }
+
+  /**
+   * The text of an element. Typing `$nome` turns it into the variable "nome"
+   * (each clip of the project can then give its own text, in the main
+   * inspector); a variable's text is its default value.
+   */
+  private textSection(e: SequenceElement): HTMLElement {
+    const m = this.model!;
+    const decl = e.variable ? m.variables.find((v) => v.id === e.variable) : undefined;
+    const shown = decl && decl.default !== undefined ? String(decl.default) : (e.text ?? "");
+    const ta = h("textarea", { rows: 2, "data-focus": "seqtext", placeholder: "Digite $nome para virar variável" });
+    ta.value = shown;
+    ta.addEventListener("change", () => {
+      const v = ta.value;
+      if (v === shown) return;
+      const name = v.match(VAR_TYPED)?.[1];
+      if (name) {
+        if (name !== e.variable) void this.run([{ op: "bind-variable", element: e.id, id: name }], `Variável $${name}`);
+        else ta.value = shown;
+        return;
+      }
+      if (e.variable) {
+        // The default of the variable and the fallback text in the element stay the same.
+        const ops: SequenceOp[] = decl ? [{ op: "variable", id: e.variable, value: v }] : [];
+        if (e.text !== undefined) ops.push({ op: "text", element: e.id, text: v });
+        void this.run(ops, `Variável $${e.variable}`);
+      } else void this.run([{ op: "text", element: e.id, text: v }], "Texto");
+    });
+    const actions = h("div", { class: "seq-var-actions" });
+    if (e.variable) {
+      actions.append(
+        h("button", { class: "btn sm", "data-act": "unbind-var", onclick: () => void this.run([{ op: "unbind-variable", element: e.id }], "Remover variável") }, "Remover variável"),
+      );
+    } else {
+      actions.append(
+        h(
+          "button",
+          { class: "btn sm", "data-act": "bind-var", "data-tip": "Cada clipe desta animação no projeto poderá ter o seu próprio texto aqui", onclick: () => {
+            const id = uniqueVarId(e.label ?? e.text ?? e.id, m.variables.map((x) => x.id));
+            void this.run([{ op: "bind-variable", element: e.id, id }], `Variável $${id}`);
+          } },
+          "Tornar variável",
+        ),
+      );
+    }
+    const title: string | [string, string] = e.variable
+      ? [`Texto · variável $${e.variable}`, "O texto aqui é o valor padrão. Na timeline do projeto, selecione um clipe desta animação para trocar o texto só nele (inspetor, Textos / Variáveis)."]
+      : ["Texto", "Digite $nome (ou use Tornar variável) para que cada clipe desta animação no projeto possa ter o seu próprio texto."];
+    return section(title, ta, actions);
   }
 
   /** Stopwatch and ◆ for a property row (the same buttons as the project inspector). */

@@ -530,6 +530,21 @@
             "minLength": 1,
             "maxLength": 64,
             "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "variables": {
+            "description": "HyperFrames clips: values of the animation's declared variables (id → value); missing ids use the default",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+            },
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
           }
         },
         "required": [

@@ -12,6 +12,9 @@ import { captionsHtml, ufcatCaptionStyle } from "../src/core/captions.js";
 import { applySequenceOp, readSequence, SequenceEditError, type SequenceModel, type SequenceOp } from "../src/core/hf-edit.js";
 import { parseComposition, renderHyperframes } from "../src/core/hyperframes.js";
 import { parseProject } from "../src/schema/project.js";
+import { setClipVariable } from "../src/core/edit.js";
+import { injectLive } from "../src/core/hf-live.js";
+import { coerceValue, customValues, declaredVariables, parseDeclarations, valuesKey } from "../src/core/hf-variables.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { CAIXA, TARJA } from "./fixtures/hf-sequences.js";
 import { freshDir, near, pixelAt } from "./helpers.js";
@@ -269,6 +272,67 @@ describe("sequence: edits change only what they need", () => {
   });
 });
 
+describe("sequence: text variables ($nome)", () => {
+  it("binding a text to a declared variable only adds data-var-text; the fallback text stays", () => {
+    const out = apply(TARJA, { op: "bind-variable", element: "nome", id: "nome" });
+    expect(out).toBe(edited(TARJA, ['data-track-index="1">Ana Souza', 'data-track-index="1" data-var-text="nome">Ana Souza']));
+    const m = readSequence(out);
+    expect(el(m, "nome")).toMatchObject({ variable: "nome", text: "Ana Souza" });
+    expect(m.variables).toHaveLength(2);
+  });
+
+  it("a new variable is declared as a string whose default is the text shown, appended to the list as written", () => {
+    const out = apply(TARJA, { op: "bind-variable", element: "cargo", id: "funcao_atual" });
+    expect(out).toBe(
+      edited(
+        TARJA,
+        ['data-track-index="2">Reitora', 'data-track-index="2" data-var-text="funcao_atual">Reitora'],
+        ['"default":"Reitora"}]', '"default":"Reitora"},{"id":"funcao_atual","type":"string","label":"Funcao atual","default":"Reitora"}]'],
+      ),
+    );
+    const m = readSequence(out);
+    expect(m.variables.at(-1)).toEqual({ id: "funcao_atual", type: "string", label: "Funcao atual", default: "Reitora" });
+    // Undo: back to static text, the unused declaration goes away.
+    const back = apply(out, { op: "unbind-variable", element: "cargo" });
+    expect(back).toBe(TARJA);
+  });
+
+  it("without declarations: the attribute is created on the root; a label is kept; an element without id gets one written", () => {
+    const html = CAIXA.replace('<div id="box"></div>', '<div id="box"></div><p class="t" data-start="0">Olá "mundo" d\'água</p>');
+    const t = readSequence(html).elements.find((e) => e.tag === "p")!;
+    const out = apply(html, { op: "bind-variable", element: t.id, id: "titulo", label: "Título" });
+    const m = readSequence(out);
+    expect(m.variables).toEqual([{ id: "titulo", type: "string", label: "Título", default: 'Olá "mundo" d\'água' }]);
+    const bound = m.elements.find((e) => e.variable === "titulo")!;
+    expect(bound).toMatchObject({ id: t.id, text: 'Olá "mundo" d\'água' });
+    expect(out).toContain(`data-composition-variables='[{"id":"titulo","type":"string","label":"Título","default":"Olá \\"mundo\\" d&#39;água"}]'`);
+    // Removing it brings the original back.
+    const back = apply(out, { op: "unbind-variable", element: t.id });
+    expect(back).toBe(html.replace('<p class="t" data-start="0">', `<p class="t" data-start="0" data-hf-id="${t.id}">`));
+  });
+
+  it("texts the AI bound already show as variables; unbinding writes the default as the static text", () => {
+    const html = TARJA.replace('data-track-index="2">Reitora', 'data-track-index="2" data-var-text="cargo">Cargo aqui');
+    expect(el(readSequence(html), "cargo").variable).toBe("cargo");
+    const back = apply(html, { op: "unbind-variable", element: "cargo" });
+    // The default ("Reitora") is what it showed; the declaration is gone (nothing else uses it).
+    expect(el(readSequence(back), "cargo")).toMatchObject({ text: "Reitora" });
+    expect(el(readSequence(back), "cargo").variable).toBeUndefined();
+    expect(readSequence(back).variables.map((v) => v.id)).toEqual(["nome"]);
+  });
+
+  it("a declaration still used elsewhere (CSS var) is kept; invalid names and non-text variables are refused", () => {
+    const html = TARJA.replace('data-track-index="2">Reitora', 'data-track-index="2" data-var-text="cargo">Reitora').replace("color: #fc831e; }", "color: #fc831e; --x: var(--cargo); }");
+    expect(readSequence(apply(html, { op: "unbind-variable", element: "cargo" })).variables.map((v) => v.id)).toEqual(["nome", "cargo"]);
+    rejects(TARJA, { op: "bind-variable", element: "nome", id: "1abc" }, /nome de variável inválido/);
+    rejects(TARJA, { op: "bind-variable", element: "nome", id: "a b" }, /nome de variável inválido/);
+    rejects(TARJA, { op: "unbind-variable", element: "nome" }, /não é uma variável/);
+    const num = TARJA.replace('"label":"Cargo","default":"Reitora"}', '"label":"Cargo","default":"Reitora"},{"id":"n","type":"number","label":"N","default":2}');
+    rejects(num, { op: "bind-variable", element: "nome", id: "n" }, /não é de texto/);
+  });
+});
+
+
 describe("sequence: server", () => {
   let srv: RunningServer;
   let dir: string;
@@ -340,5 +404,60 @@ describe("sequence: the edit renders as expected (HyperFrames CLI)", () => {
     expect(near(await pixelAt(path.join(dir, "antes.webm"), 0, 750, 450), red)).toBe(false);
     expect(near(await pixelAt(path.join(dir, "depois.webm"), 0, 750, 450), red)).toBe(true);
     expect(near(await pixelAt(path.join(dir, "depois.webm"), 0, 250, 450), red)).toBe(false);
+  });
+});
+
+describe("animation variables per clip (pure)", () => {
+  const decls = declaredVariables(TARJA);
+
+  it("reads the declarations from the root (or <html>), with entities and a > inside the JSON", () => {
+    expect(decls).toEqual([
+      { id: "nome", type: "string", label: "Nome", default: "Ana Souza" },
+      { id: "cargo", type: "string", label: "Cargo", default: "Reitora" },
+    ]);
+    const onHtml = `<!doctype html><html data-composition-variables="[{&quot;id&quot;:&quot;n&quot;,&quot;type&quot;:&quot;number&quot;,&quot;default&quot;:2,&quot;min&quot;:0}]"><body><!-- <div data-composition-id="x" data-composition-variables='[]'> --><div data-composition-id="m" data-width="10" data-height="10"></div></body></html>`;
+    expect(declaredVariables(onHtml)).toEqual([{ id: "n", type: "number", default: 2, min: 0 }]);
+    expect(declaredVariables(`<div data-composition-id="m" data-width="1" data-height="1" data-composition-variables='[{"id":"t","type":"enum","default":"a","options":[{"value":"a","label":"A > B"},{"value":"b"}]}]'></div>`)).toEqual([
+      { id: "t", type: "enum", default: "a", options: [{ value: "a", label: "A > B" }, { value: "b", label: undefined }] },
+    ]);
+    expect(declaredVariables(CAIXA)).toEqual([]);
+    expect(parseDeclarations("not json")).toEqual([]);
+  });
+
+  it("custom values: only declared ids, of their type, different from the default; stable key", () => {
+    expect(customValues(undefined, decls)).toBeUndefined();
+    expect(customValues({ nome: "Ana Souza" }, decls)).toBeUndefined();
+    expect(customValues({ nome: "João", outro: "x" }, decls)).toEqual({ nome: "João" });
+    expect(customValues({ nome: "João", outro: "x" })).toEqual({ nome: "João", outro: "x" });
+    expect(coerceValue({ type: "number" }, "2,5")).toBe(2.5);
+    expect(coerceValue({ type: "boolean" }, "x")).toBeNull();
+    expect(coerceValue({ type: "enum", options: [{ value: "a" }] }, "b")).toBeNull();
+    expect(valuesKey({ a: "1", b: 2 })).toBe(valuesKey(JSON.parse('{"b":2,"a":"1"}')));
+    expect(valuesKey({ a: "1" })).not.toBe(valuesKey({ a: "2" }));
+  });
+
+  it("clip values in the project: setClipVariable, schema check", () => {
+    const p = parseProject({
+      assets: [{ id: "t", type: "hyperframes", path: "a/index.html" }, { id: "v", type: "video", path: "v.mp4" }],
+      tracks: [{ id: "v1" }],
+      clips: [{ id: "c", asset: "t", track: "v1", start: 0, out: 2 }],
+    });
+    const a = setClipVariable(p, "c", "nome", "João");
+    expect(a.clips[0].variables).toEqual({ nome: "João" });
+    expect(p.clips[0].variables).toBeUndefined();
+    const b = setClipVariable(setClipVariable(a, "c", "n", 3), "c", "nome", undefined);
+    expect(b.clips[0].variables).toEqual({ n: 3 });
+    expect(setClipVariable(b, "c", "n", undefined).clips[0]).not.toHaveProperty("variables");
+    expect(parseProject(JSON.parse(JSON.stringify(b))).clips[0].variables).toEqual({ n: 3 });
+    const bad = (clip: object) => () => parseProject({ ...JSON.parse(JSON.stringify(p)), clips: [{ ...p.clips[0], ...clip }] });
+    expect(bad({ variables: { "1x": "a" } })).toThrow();
+    expect(bad({ variables: { a: { b: 1 } } })).toThrow();
+    expect(bad({ asset: "v", variables: { a: "x" } })).toThrow(/only HyperFrames/);
+  });
+
+  it("the live page can change its values without a reload", () => {
+    const out = injectLive(TARJA, { runtimeUrl: "/r.js", variables: { nome: "João" } });
+    expect(out).toContain("window.__chrisSetVariables=");
+    expect(out).toContain('window.__hfVariables={"nome":"João"}');
   });
 });
