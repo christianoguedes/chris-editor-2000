@@ -1,7 +1,8 @@
 /**
  * User settings (⚙): how Claude Code signs in (account or API key; the key is
  * saved apart, never sent back), default model and effort (used by the chat),
- * recursos folder and preview quality. The key check and Claude Code are
+ * recursos folder, preview quality and the graphics card or processor for
+ * encoding (with a fake GPU). The key check and Claude Code are
  * faked: no call to the real API or CLI.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -13,7 +14,8 @@ import { makeSample } from "../examples/make-sample.js";
 import { getProxyShortSide } from "../src/core/proxy.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
-import type { SettingsView } from "../src/server/types.js";
+import type { AccelerationView, SettingsView } from "../src/server/types.js";
+import { chooseEncoder, getAcceleration, setAcceleration, setEncoderProbe } from "../src/core/gpu.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
 
@@ -40,6 +42,7 @@ beforeAll(async () => {
     settings,
     agentQuery: agent.query,
     agentAuthStatus: async () => loginState,
+    encoderProbe: async (e) => e === "h264_nvenc",
     keyCheck: async (key) => {
       if (key !== GOOD) throw new Error("Chave inválida.");
     },
@@ -56,12 +59,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   await srv?.close();
+  setEncoderProbe();
+  setAcceleration("gpu");
 });
 
 describe("settings", () => {
   it("starts with defaults and no key", async () => {
     const s = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
-    expect(s).toMatchObject({ model: "claude-sonnet-5-5", effort: "medium", proxySize: 720, apiKey: { source: "none" }, agentAuth: "subscription" });
+    expect(s).toMatchObject({ model: "claude-sonnet-5-5", effort: "medium", proxySize: 720, acceleration: "gpu", apiKey: { source: "none" }, agentAuth: "subscription" });
     expect(getProxyShortSide()).toBe(720);
   });
 
@@ -70,7 +75,7 @@ describe("settings", () => {
     await expect.poll(() => page.locator(".set-acct").textContent()).toContain("não está conectado");
     expect(await page.locator("dialog.settings button:has-text('Entrar com a conta Claude')").count()).toBe(1);
     expect(await page.locator("dialog.settings input[type=password][placeholder^=sk-ant]").isVisible()).toBe(false);
-    await page.selectOption("dialog.settings select >> nth=0", "apiKey");
+    await page.selectOption("dialog.settings select.set-auth", "apiKey");
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).agentAuth).toBe("apiKey");
     await expect.poll(() => page.locator("dialog.settings input[type=password][placeholder^=sk-ant]").isVisible()).toBe(true);
   });
@@ -90,9 +95,9 @@ describe("settings", () => {
   });
 
   it("default model and effort go to the settings file and to the chat", async () => {
-    await page.selectOption("dialog.settings select >> nth=1", "claude-sonnet-5-5");
+    await page.selectOption("dialog.settings select.set-model", "claude-sonnet-5-5");
     await expect.poll(() => page.locator(".set-status").textContent()).toContain("Modelo padrão salvo");
-    await page.selectOption("dialog.settings select >> nth=2", "high");
+    await page.selectOption("dialog.settings select.set-effort", "high");
     await expect.poll(async () => JSON.parse(await readFile(settings.file, "utf8"))).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
     // The file is written before the open conversation is reconfigured: wait for the chat itself.
     await expect.poll(async () => (await (await fetch(srv.url + "/api/chat")).json()) as { model: string; effort: string }).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
@@ -111,15 +116,45 @@ describe("settings", () => {
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).recursosDir).toBe(rec);
     await fetch(srv.url + "/api/recursos"); // the category folders are created when listed
     expect(existsSync(path.join(rec, "Logos"))).toBe(true);
-    await page.selectOption("dialog.settings select >> nth=3", "480");
+    await page.selectOption("dialog.settings select.set-proxy", "480");
     await expect.poll(() => getProxyShortSide()).toBe(480);
     const s = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
     expect(s).toMatchObject({ recursosDir: rec, recursosDirIsDefault: false, proxySize: 480 });
   });
 
+  it("layout: a menu of sections beside one scrolling page", async () => {
+    const nav = page.locator("dialog.settings .set-nav-item[data-sec]");
+    expect(await nav.allTextContents()).toEqual(["Geral", "Desempenho", "Claude", "Memórias", "Transcrição", "Google Drive"]);
+    expect(await page.locator("dialog.settings .set-nav-about").textContent()).toBe("Sobre o ChrisCut");
+    await page.click('dialog.settings .set-nav-item[data-sec="drive"]');
+    await expect.poll(() => page.locator('dialog.settings .set-nav-item.on').getAttribute("data-sec")).toBe("drive");
+    await expect.poll(() => page.locator("#set-drive").isVisible()).toBe(true);
+    await page.click('dialog.settings .set-nav-item[data-sec="desempenho"]');
+    await expect.poll(() => page.locator('dialog.settings .set-nav-item.on').getAttribute("data-sec")).toBe("desempenho");
+  });
+
+  it("Desempenho: graphics card (what was found) or processor", async () => {
+    // The fake GPU of this test (encoderProbe) is an NVIDIA one.
+    const det = page.locator("dialog.settings .set-detect");
+    await expect.poll(() => det.textContent()).toBe("Placa de vídeo: NVIDIA (NVENC).");
+    const view = (await (await fetch(srv.url + "/api/settings/acceleration")).json()) as AccelerationView;
+    expect(view).toMatchObject({ preference: "gpu", encoder: "h264_nvenc", label: "NVIDIA (NVENC)" });
+    expect(await page.locator('dialog.settings .set-choice[data-accel="gpu"]').getAttribute("class")).toContain("on");
+    expect(await page.locator("dialog.settings").textContent()).toContain("O preview do editor sempre usa a placa de vídeo (WebGL)");
+    await page.click('dialog.settings .set-choice[data-accel="cpu"]');
+    await expect.poll(async () => JSON.parse(await readFile(settings.file, "utf8")).acceleration).toBe("cpu");
+    expect(getAcceleration()).toBe("cpu");
+    expect(await chooseEncoder()).toBe("libx264");
+    await expect.poll(() => det.textContent()).toContain("não usada: você escolheu o processador");
+    expect(await page.locator('dialog.settings .set-choice[data-accel="cpu"]').getAttribute("class")).toContain("on");
+    // A bad value is refused.
+    const bad = await fetch(srv.url + "/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ acceleration: "quantum" }) });
+    expect(bad.status).toBe(400);
+  });
+
   it("survives a restart", async () => {
     const again = await new UserSettings(settings.file).load();
-    expect(again.value).toMatchObject({ model: "claude-sonnet-5-5", effort: "high", proxySize: 480, agentAuth: "apiKey" });
+    expect(again.value).toMatchObject({ model: "claude-sonnet-5-5", effort: "high", proxySize: 480, agentAuth: "apiKey", acceleration: "cpu" });
     expect(again.apiKey).toBe(GOOD);
   });
 
@@ -130,7 +165,7 @@ describe("settings", () => {
   });
 
   it("back to the Claude account: the key is not passed to Claude Code; a signed-in account is shown", async () => {
-    await page.selectOption("dialog.settings select >> nth=0", "subscription");
+    await page.selectOption("dialog.settings select.set-auth", "subscription");
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).agentAuth).toBe("subscription");
     loginState = { loggedIn: true, email: "pessoa@exemplo.com" };
     await page.click("dialog.settings header button");

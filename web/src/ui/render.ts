@@ -1,0 +1,349 @@
+/**
+ * "Renderizar" dialog: quality (HQ from the originals, or a quick draft from
+ * the preview copies), what to render (the whole timeline or the part between
+ * the in/out marks), where to save it, and how much of the computer to use
+ * (Máximo, the default, or Equilibrado). The render runs as a server job
+ * (POST /api/render): its progress shows here and in the jobs list; when it
+ * is done the video can be opened (and, in the desktop app, shown in its folder).
+ * The last choices are remembered in this browser.
+ */
+import type { JobSummary, RenderDefaults, RenderPerformance } from "../../../src/server/types.js";
+import { api } from "../api.js";
+import { desktop } from "../desktop.js";
+import { h } from "./dom.js";
+import { pickFolder } from "./filebrowser.js";
+import { iconButton, inlineIcon } from "./icons.js";
+
+export type RenderQuality = "hq" | "draft";
+export interface RenderChoices {
+  quality: RenderQuality;
+  /** "marks": only between the in/out marks (when set). */
+  part: "all" | "marks";
+  performance: RenderPerformance;
+}
+
+const STORE_KEY = "chrisCut.render";
+/** Short side of draft renders (src/render/render.ts). */
+const DRAFT_SHORT_SIDE = 480;
+const DEFAULTS: RenderChoices = { quality: "hq", part: "all", performance: "max" };
+
+/** The choices of the last render (this browser). */
+export function lastRenderChoices(): RenderChoices {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}") as Partial<RenderChoices>;
+    return {
+      quality: v.quality === "draft" ? "draft" : "hq",
+      part: v.part === "marks" ? "marks" : "all",
+      performance: v.performance === "balanced" ? "balanced" : "max",
+    };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+function saveChoices(c: RenderChoices): void {
+  localStorage.setItem(STORE_KEY, JSON.stringify(c));
+}
+
+export interface RenderEnv {
+  message(text: string, kind?: "error" | "warn" | "info"): void;
+  /** Saves pending edits before rendering. */
+  flush(): Promise<void>;
+  /** In/out marks of the timeline. */
+  marks(): { in?: number; out?: number };
+  /** The edit as the preview has it (null while loading). */
+  timeline(): { width: number; height: number; fps: number; duration: number } | null;
+  /** A job started here (shown in the jobs list too). */
+  started(job: JobSummary): void;
+}
+
+const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+function fmtDur(t: number): string {
+  const s = Math.max(0, Math.round(t));
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return `${hh ? `${hh}:` : ""}${String(mm).padStart(hh ? 2 : 1, "0")}:${String(ss).padStart(2, "0")}`;
+}
+const fmtFps = (f: number) => (Number.isInteger(f) ? String(f) : f.toFixed(2).replace(/0+$/, ""));
+
+/** The part to render for these marks (undefined: everything). */
+export function marksRange(m: { in?: number; out?: number }, duration: number): { start: number; end: number } | undefined {
+  if (m.in === undefined && m.out === undefined) return undefined;
+  const start = m.in ?? 0;
+  const end = m.out ?? duration;
+  return end > start ? { start, end } : undefined;
+}
+
+export class RenderDialog {
+  private dlg: HTMLDialogElement | null = null;
+  private choices: RenderChoices = lastRenderChoices();
+  private defaults: RenderDefaults | null = null;
+  private jobId = "";
+  private running = false;
+  /** The file name was typed by the user: changing the quality keeps it. */
+  private nameEdited = false;
+
+  private folder = h("input", { type: "text", class: "rd-folder", spellcheck: false });
+  private name = h("input", { type: "text", class: "rd-name", spellcheck: false });
+  private summary = h("div", { class: "rd-summary" });
+  private progress = h("div", { class: "rd-progress", hidden: true });
+  private result = h("div", { class: "rd-result", hidden: true });
+  private go = h("button", { class: "btn primary rd-start" }, inlineIcon("render", 16), h("span", {}, "Renderizar"));
+  private cancelBtn = h("button", { class: "btn rd-cancel" }, "Cancelar");
+  private qualityBox = h("div", { class: "rd-choices", role: "radiogroup", "aria-label": "Qualidade" });
+  private perfBox = h("div", { class: "rd-choices", role: "radiogroup", "aria-label": "Desempenho" });
+  private partBox = h("div", { class: "rd-part" });
+
+  constructor(private readonly env: RenderEnv) {
+    this.go.onclick = () => void this.start();
+    this.cancelBtn.onclick = () => {
+      if (this.running) void api.cancel(this.jobId);
+      else this.close();
+    };
+    this.name.oninput = () => (this.nameEdited = true);
+  }
+
+  get isOpen(): boolean {
+    return !!this.dlg;
+  }
+
+  async open(): Promise<void> {
+    if (this.dlg) return;
+    await this.env.flush().catch(() => {});
+    this.choices = lastRenderChoices();
+    this.jobId = "";
+    this.running = false;
+    this.nameEdited = false;
+    this.progress.hidden = true;
+    this.result.hidden = true;
+    this.go.hidden = false;
+    this.go.disabled = false;
+    this.cancelBtn.textContent = "Cancelar";
+
+    const choose = h("button", { class: "btn sm", onclick: () => void this.chooseFolder() }, inlineIcon("folder", 14), " Escolher…");
+    const dlg = h(
+      "dialog",
+      { class: "renderizar" },
+      h(
+        "header",
+        {},
+        h("span", { class: "rd-head-ico" }, inlineIcon("render", 18)),
+        h("h2", {}, "Renderizar"),
+        iconButton("close", "Fechar (o render continua na lista de tarefas)", () => this.close(), { cls: "flat", key: "Esc", label: "Fechar" }),
+      ),
+      h(
+        "div",
+        { class: "body" },
+        h("div", { class: "rd-label" }, "Qualidade"),
+        this.qualityBox,
+        h("div", { class: "rd-label" }, "O que renderizar"),
+        this.partBox,
+        h("div", { class: "rd-label" }, "Arquivo"),
+        h("div", { class: "set-row" }, h("span", {}, "Salvar em"), h("div", { class: "set-field" }, this.folder, choose)),
+        h("div", { class: "set-row" }, h("span", {}, "Nome do arquivo"), h("div", { class: "set-field" }, this.name)),
+        h("div", { class: "rd-label" }, "Desempenho"),
+        this.perfBox,
+        this.summary,
+        this.progress,
+        this.result,
+      ),
+      h("footer", {}, h("span", { class: "spacer" }), this.cancelBtn, this.go),
+    );
+    dlg.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      this.close();
+    });
+    dlg.addEventListener("close", () => {
+      dlg.remove();
+      if (this.dlg === dlg) this.dlg = null;
+    });
+    this.dlg = dlg;
+    this.renderChoices();
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    try {
+      this.defaults = await api.renderDefaults();
+      this.setDefaultOutput();
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+    }
+    this.go.focus();
+  }
+
+  close(): void {
+    this.dlg?.close();
+  }
+
+  /** Ctrl+Shift+M: a draft render at once, with the last performance choice. */
+  async quickDraft(): Promise<void> {
+    try {
+      await this.env.flush();
+      const tl = this.env.timeline();
+      const range = marksRange(this.env.marks(), tl?.duration ?? 0);
+      this.env.started(await api.render({ draft: true, range, performance: lastRenderChoices().performance }));
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+    }
+  }
+
+  /** Job events from the server (WebSocket). */
+  onJob(job: JobSummary): void {
+    if (!this.dlg || job.id !== this.jobId) return;
+    const pct = Math.round(job.progress * 100);
+    if (job.status === "running" || job.status === "queued") {
+      const stage =
+        job.status === "queued" ? "Na fila…" : job.stage === "proxies" ? "Preparando as cópias" : job.stage === "legendas" ? "Legendas animadas" : "Renderizando";
+      this.progress.hidden = false;
+      this.progress.replaceChildren(
+        h("div", { class: "rd-stage" }, h("span", {}, stage), h("b", {}, `${pct}%`)),
+        h("div", { class: "bar-bg" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })),
+      );
+      return;
+    }
+    this.progress.hidden = true;
+    this.running = false;
+    this.setBusy(false);
+    this.cancelBtn.textContent = "Fechar";
+    this.result.hidden = false;
+    if (job.status === "done") {
+      this.go.disabled = false;
+      const r = job.result as { output: string; warnings?: string[]; encoder?: string; width?: number; height?: number; duration?: number };
+      const open = h("a", { class: "btn sm primary rd-open", href: api.outputUrl(job.id), target: "_blank", rel: "noreferrer" }, inlineIcon("play", 14), " Abrir vídeo");
+      const where = desktop
+        ? h("button", { class: "btn sm rd-show", onclick: () => void desktop!.showInFolder(r.output) }, inlineIcon("folder", 14), " Mostrar na pasta")
+        : h("button", { class: "btn sm rd-copy", onclick: () => void navigator.clipboard?.writeText(r.output).then(() => this.env.message("Caminho copiado.", "info")) }, "Copiar caminho");
+      const how = r.encoder && r.encoder !== "libx264" ? " · placa de vídeo" : r.encoder ? " · processador" : "";
+      this.result.className = "rd-result ok";
+      this.result.replaceChildren(
+        h("div", { class: "rd-done" }, inlineIcon("check", 16), h("b", {}, "Pronto!"), h("span", { class: "hint" }, `${r.width ?? ""}×${r.height ?? ""} · ${fmtDur(r.duration ?? 0)}${how}`)),
+        // The end of a long path is what matters: cut at the start (LRM keeps the extension in place).
+        h("div", { class: "rd-path", title: r.output }, `\u200E${r.output}\u200E`),
+        h("div", { class: "set-field" }, open, where),
+        ...(r.warnings ?? []).map((w) => h("p", { class: "tr-warn" }, inlineIcon("warning", 13), w)),
+      );
+    } else {
+      this.jobId = "";
+      this.go.disabled = false;
+      this.result.className = "rd-result error";
+      this.result.textContent = job.status === "canceled" ? "Render cancelado." : `Erro: ${job.error ?? "falhou"}`;
+    }
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  private setChoice(patch: Partial<RenderChoices>): void {
+    const q = this.choices.quality;
+    this.choices = { ...this.choices, ...patch };
+    saveChoices(this.choices);
+    if (patch.quality && patch.quality !== q && !this.nameEdited) this.setDefaultOutput();
+    this.renderChoices();
+  }
+
+  private setDefaultOutput(): void {
+    const d = this.defaults;
+    if (!d) return;
+    const full = this.choices.quality === "draft" ? d.draft : d.final;
+    const i = full.lastIndexOf(d.sep);
+    this.folder.value = full.slice(0, i);
+    this.name.value = full.slice(i + 1);
+  }
+
+  private card(group: string, value: string, on: boolean, ico: string, title: string, text: string, pick: () => void): HTMLElement {
+    const input = h("input", { type: "radio", name: group, value, checked: on });
+    input.onchange = () => input.checked && pick();
+    return h(
+      "label",
+      { class: `rd-choice${on ? " on" : ""}`, "data-value": value },
+      input,
+      h("span", { class: "rd-choice-ico" }, inlineIcon(ico, 22)),
+      h("span", { class: "rd-choice-text" }, h("b", {}, title), h("span", {}, text)),
+    );
+  }
+
+  private renderChoices(): void {
+    const c = this.choices;
+    this.qualityBox.replaceChildren(
+      this.card("rd-quality", "hq", c.quality === "hq", "render", "Alta qualidade (HQ)", "A partir dos arquivos originais, na resolução do projeto. Para entregar.", () => this.setChoice({ quality: "hq" })),
+      this.card("rd-quality", "draft", c.quality === "draft", "draft", "Rascunho", `Rápido, ~${DRAFT_SHORT_SIDE}p, a partir das cópias do preview. Para conferir a edição.`, () =>
+        this.setChoice({ quality: "draft" }),
+      ),
+    );
+    this.perfBox.replaceChildren(
+      this.card("rd-perf", "max", c.performance === "max", "gauge", "Máximo", "Usa o computador inteiro: termina o mais rápido possível.", () => this.setChoice({ performance: "max" })),
+      this.card("rd-perf", "balanced", c.performance === "balanced", "balance", "Equilibrado", "Metade do processador e prioridade baixa: dá para continuar usando o computador.", () =>
+        this.setChoice({ performance: "balanced" }),
+      ),
+    );
+    const tl = this.env.timeline();
+    const dur = tl?.duration ?? 0;
+    const marks = marksRange(this.env.marks(), dur);
+    const part = marks && c.part === "marks" ? "marks" : "all";
+    const radio = (value: "all" | "marks", label: string, detail: string, disabled = false) => {
+      const input = h("input", { type: "radio", name: "rd-part", value, checked: part === value, disabled });
+      input.onchange = () => input.checked && this.setChoice({ part: value });
+      return h("label", { class: `rd-part-opt${disabled ? " disabled" : ""}`, "data-value": value }, input, h("span", {}, label), h("span", { class: "rd-part-detail" }, detail));
+    };
+    this.partBox.replaceChildren(
+      radio("all", "Toda a timeline", fmtDur(dur)),
+      radio("marks", "Entre as marcas de entrada e saída", marks ? `${fmtDur(marks.start)} → ${fmtDur(marks.end)} (${fmtDur(marks.end - marks.start)})` : "marque com I e O na timeline", !marks),
+    );
+    // Summary: what will come out.
+    if (!tl) {
+      this.summary.textContent = "";
+      return;
+    }
+    const k = c.quality === "draft" ? DRAFT_SHORT_SIDE / Math.min(tl.width, tl.height) : 1;
+    const w = even(tl.width * k);
+    const hgt = even(tl.height * k);
+    const len = part === "marks" && marks ? marks.end - marks.start : dur;
+    this.summary.replaceChildren(
+      inlineIcon("video", 14),
+      h("span", {}, `${w}×${hgt}`),
+      h("span", { class: "sep" }, "·"),
+      h("span", {}, `${fmtFps(tl.fps)} fps`),
+      h("span", { class: "sep" }, "·"),
+      h("span", {}, fmtDur(len)),
+      h("span", { class: "sep" }, "·"),
+      h("span", {}, c.quality === "draft" ? "rascunho" : "originais"),
+      h("span", { class: "sep" }, "·"),
+      h("span", {}, c.performance === "balanced" ? "equilibrado" : "máximo"),
+    );
+  }
+
+  private setBusy(busy: boolean): void {
+    for (const el of this.dlg?.querySelectorAll<HTMLInputElement | HTMLButtonElement>(".body input, .body button") ?? []) el.disabled = busy;
+    this.go.disabled = busy;
+    if (!busy) this.renderChoices();
+  }
+
+  private async chooseFolder(): Promise<void> {
+    const p = await pickFolder({ title: "Onde salvar o vídeo", ok: "Escolher esta pasta", start: this.folder.value });
+    if (p) this.folder.value = p;
+  }
+
+  private async start(): Promise<void> {
+    const folder = this.folder.value.trim();
+    let name = this.name.value.trim();
+    if (!folder || !name) return this.env.message("Escolha a pasta e o nome do arquivo.", "error");
+    if (!/\.[a-z0-9]{2,4}$/i.test(name)) name += this.choices.quality === "hq" && this.defaults?.final.toLowerCase().endsWith(".mov") ? ".mov" : ".mp4";
+    const sep = this.defaults?.sep ?? (folder.includes("\\") ? "\\" : "/");
+    const output = folder.endsWith(sep) ? folder + name : folder + sep + name;
+    const tl = this.env.timeline();
+    const marks = marksRange(this.env.marks(), tl?.duration ?? 0);
+    const range = this.choices.part === "marks" ? marks : undefined;
+    try {
+      await this.env.flush();
+      const job = await api.render({ draft: this.choices.quality === "draft", output, range, performance: this.choices.performance });
+      this.jobId = job.id;
+      this.running = true;
+      this.result.hidden = true;
+      this.setBusy(true);
+      this.cancelBtn.textContent = "Cancelar render";
+      this.cancelBtn.disabled = false;
+      this.env.started(job);
+      this.onJob(job);
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+    }
+  }
+}

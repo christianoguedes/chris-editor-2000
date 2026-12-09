@@ -115,10 +115,11 @@ export async function withH264Encoder<T>(
   } catch (e) {
     if (enc === "libx264" || o.signal?.aborted) throw e;
     const value = await encode("libx264");
+    // The line of ffmpeg's error that says what went wrong (not the stream mapping around it).
     const why = (e as Error).message
       .split("\n")
       .map((l) => l.trim())
-      .find((l) => l && !/exited with code/.test(l));
+      .find((l) => !/exited with code/.test(l) && /error|unknown|cannot|can't|failed|not (found|supported|available)|no (device|capable)|unsupported|invalid/i.test(l));
     return {
       value,
       encoder: "libx264",

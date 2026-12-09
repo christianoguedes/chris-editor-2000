@@ -197,5 +197,5 @@ describe("graphics card (GPU) or processor (CPU)", () => {
     expect(r.performance).toBe("balanced");
     if (r.encoder === "libx264") expect(r.warnings.join("\n")).toMatch(/placa de vídeo \(NVIDIA \(NVENC\)\) falhou/);
     else expect(r.encoder).toBe("h264_nvenc"); // a machine with a working NVIDIA card
-  });
+  }, 300_000); // lower priority ("Equilibrado"): slow on a busy test machine
 });

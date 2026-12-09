@@ -18,6 +18,7 @@ import { openSettings, settingsAgentStatus, settingsMemoryChanged } from "./ui/s
 import { openAbout } from "./ui/about.js";
 import { TranscriptionScreen } from "./ui/transcription.js";
 import { ExportDialog } from "./ui/export.js";
+import { RenderDialog } from "./ui/render.js";
 import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
@@ -434,7 +435,8 @@ window.addEventListener("keydown", (e) => {
     } else if (code === "KeyX") timeline.cutSelected();
     else if (code === "KeyV") timeline.paste();
     else if (code === "KeyS") void store.flush();
-    else if (code === "KeyM") void startRender(e.shiftKey);
+    else if (code === "KeyM" && e.shiftKey) void renderDialog.quickDraft();
+    else if (code === "KeyM") void renderDialog.open();
     else if (e.key === ".") focusChat();
     else return;
   } else if (e.altKey) {
@@ -491,6 +493,7 @@ desktop?.onMenu((cmd) => {
   if (cmd === "settings") $("settings").click();
   else if (cmd === "about") $("about").click();
   else if (cmd === "export-project") void exportDialog.open();
+  else if (cmd === "render") void renderDialog.open();
   else if (cmd === "drive-import") $("driveImport").click();
   else if (cmd === "shortcuts") toggleShortcutsHelp();
 });
@@ -514,18 +517,15 @@ $("driveImport").onclick = () =>
     },
   });
 
-$("renderDraft").onclick = () => void startRender(true);
-$("renderFinal").onclick = () => void startRender(false);
-async function startRender(draft: boolean): Promise<void> {
-  try {
-    await store.flush();
-    const m = marks();
-    const range = m.in !== undefined || m.out !== undefined ? { start: m.in ?? 0, end: m.out ?? engine.duration } : undefined;
-    showJob(await api.render(draft, range));
-  } catch (e) {
-    showMessage((e as Error).message, "error");
-  }
-}
+// Renderizar: the dialog (quality, part, file, performance); Ctrl+Shift+M renders a draft at once.
+const renderDialog = new RenderDialog({
+  message: showMessage,
+  flush: () => store.flush(),
+  marks,
+  timeline: () => (engine.timeline ? { width: engine.timeline.width, height: engine.timeline.height, fps: engine.timeline.fps, duration: engine.timeline.duration } : null),
+  started: (job) => showJob(job),
+});
+$("render").onclick = () => void renderDialog.open();
 
 // ---------- jobs ----------
 
@@ -584,6 +584,7 @@ connectEvents(
       showJob(ev.job);
       transcription.onJob(ev.job);
       exportDialog.onJob(ev.job);
+      renderDialog.onJob(ev.job);
     } else if (ev.type === "transcript") {
       loadTranscripts();
       transcription.onTranscript(ev.assetId);

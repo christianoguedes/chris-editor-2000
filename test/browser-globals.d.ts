@@ -19,6 +19,7 @@ interface Window {
       redo(): void;
       saveState: string;
       flush(): Promise<void>;
+      setView(v: { in?: number; out?: number }): void;
     };
     transcription: { onJob(job: import("../src/server/types.js").JobSummary): void };
     sequence: {

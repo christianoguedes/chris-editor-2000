@@ -26,7 +26,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
   {
     title: "Marcas",
     items: [
-      ["I / O", "Marcar entrada / saída (o render usa só o trecho marcado)"],
+      ["I / O", "Marcar entrada / saída (o render pode usar só o trecho marcado)"],
       ["Shift + I / O", "Ir para a entrada / saída"],
       ["Ctrl + Shift + X", "Limpar entrada e saída"],
     ],
@@ -83,7 +83,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["Alt + roda do mouse", "Altura das trilhas (onda do som maior)"],
       ["\\", "Ajustar a timeline ao projeto"],
       ["Ctrl + S", "Salvar agora"],
-      ["Ctrl + M", "Render final (Ctrl + Shift + M: rascunho)"],
+      ["Ctrl + M", "Renderizar… (Ctrl + Shift + M: rascunho rápido, direto)"],
       ["Ctrl + .", "Ir para o chat"],
       ["? ", "Esta lista de atalhos"],
       ["Esc", "Cancelar / limpar seleção"],

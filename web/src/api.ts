@@ -15,6 +15,9 @@ import type {
   MemoryView,
   AboutView,
   LicensesView,
+  AccelerationView,
+  RenderDefaults,
+  RenderRequest,
 } from "../../src/server/types.js";
 import type { TranscriptBundle } from "../../src/core/transcript.js";
 
@@ -56,7 +59,8 @@ export const api = {
   project: () => req<ProjectSnapshot & { fonts: string[] }>("GET", "/api/project"),
   /** `base`: content key of the version this edit started from (see core/content-key.ts). */
   saveProject: (p: ProjectInput, base?: string) => req<ProjectSnapshot>("PUT", "/api/project", p, base ? { "x-chris-base": base } : {}),
-  render: (draft: boolean, range?: { start: number; end: number }) => req<JobSummary>("POST", "/api/render", { draft, range }),
+  render: (r: RenderRequest) => req<JobSummary>("POST", "/api/render", r),
+  renderDefaults: () => req<RenderDefaults>("GET", "/api/render/defaults"),
   jobs: () => req<JobSummary[]>("GET", "/api/jobs"),
   cancel: (id: string) => req<{ canceled: boolean }>("POST", `/api/jobs/${id}/cancel`),
   outputUrl: (id: string) => `/api/jobs/${id}/output`,
@@ -85,9 +89,10 @@ export const api = {
   catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
   openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
   settings: () => req<SettingsView>("GET", "/api/settings"),
+  acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth">> & { apiKey?: string | null }) =>
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth" | "acceleration">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
   removeElevenLabsKey: (id: string) => req<SettingsView>("DELETE", `/api/settings/elevenlabs-keys/${encodeURIComponent(id)}`),
