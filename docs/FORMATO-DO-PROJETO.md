@@ -45,7 +45,21 @@ Para validar no editor de código, associe `*.chris` a JSON e ao schema (no VS C
 
 `type`: `"video"`, `"image"` (PNG/JPG; a transparência do PNG é respeitada), `"audio"` ou `"hyperframes"`.
 
-**Animações HyperFrames** (`"type": "hyperframes"`): `path` aponta para a composição HTML, normalmente o `index.html` de uma pasta de animação (ex.: `animacoes/tarja/index.html`). O elemento raiz da composição precisa de `data-composition-id`, `data-width`, `data-height` e `data-duration`, e a timeline GSAP fica registrada em `window.__timelines`. O editor renderiza a animação sozinho com o HyperFrames (WebM com fundo transparente, em `.chris-cache/hyperframes/`) e a usa no preview e no render como um vídeo sem áudio. Editar qualquer arquivo da pasta faz o render de novo. Fundo transparente: não pinte o `body`.
+**Animações HyperFrames** (`"type": "hyperframes"`): `path` aponta para a composição HTML, normalmente o `index.html` de uma pasta de animação (ex.: `animacoes/tarja/index.html`). O elemento raiz da composição precisa de `data-composition-id`, `data-width`, `data-height` e `data-duration`, e a timeline GSAP fica registrada em `window.__timelines`. O editor renderiza a animação sozinho com o HyperFrames (WebM com fundo transparente, em `.chris-cache/hyperframes/`) e a usa no preview e no render como um vídeo com fundo transparente. Editar qualquer arquivo da pasta faz o render de novo. Fundo transparente: não pinte o `body`.
+
+**Som das animações.** Os `<audio>` e os `<video>` com som de dentro da composição tocam no preview e entram na exportação: o editor lê o HTML e toca cada arquivo como uma fonte de áudio do clipe da animação (não usa o som do WebM renderizado). Atributos, com as mesmas regras do HyperFrames:
+
+| Atributo | O que faz |
+|---|---|
+| `src` (ou um `<source src>` dentro) | arquivo **dentro da pasta da animação**, caminho relativo (arquivos fora da pasta ou na internet são ignorados) |
+| `data-start` | início, em segundos da composição (padrão 0); também aceita o id de outro elemento (`"titulo"`, `"titulo + 0.5"`: depois que ele termina) |
+| `data-duration` ou `data-end` | quanto toca; sem eles, até o fim do arquivo (com `loop`, até o fim da composição) |
+| `data-playback-start` (ou `data-media-start`) | segundos pulados no começo do arquivo |
+| `data-volume` | ganho: 1 = original, até +12 dB (≈ 3,98) |
+| `data-fade-in`, `data-fade-out` | fades lineares em segundos (diminuem juntos quando não cabem) |
+| `data-playback-rate`, `loop` | velocidade e repetição |
+
+Um `<video>` com `muted` ou `data-has-audio="false"` fica mudo. Composições aninhadas (`data-composition-src`, ou um elemento interno com `data-composition-id` e `data-start`) deslocam e cortam o som delas pela janela do elemento que as hospeda. Por cima disso valem as configurações de som do **clipe** da animação (`audio.volume`, `audio.muted`, `audio.fadeIn/fadeOut`, keyframes de `volume`, dissolves e trilha muda), e aparar ou mover o clipe mantém a sincronia. A forma de onda do bloco é a mistura desses sons. Não entram: volume animado por GSAP, grupos/efeitos de áudio do HyperFrames e som gerado por script. No preview o volume de cada som fica limitado a 1 (como nos outros clipes); a exportação usa o ganho inteiro.
 
 Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou da aba Músicas: `credit` (texto do crédito pedido pela licença), `license` (ex.: `"CC BY 4.0"`) e `source` (página de origem). Não afetam o render; o botão "Créditos" junta os `credit` dos assets usados na edição.
 

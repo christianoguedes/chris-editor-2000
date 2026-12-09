@@ -1,11 +1,13 @@
 /**
  * Audio waveforms for the timeline: the loudest sample of each 1/50 s, 0..255,
- * cached in <project>/.chris-cache/waveforms/.
+ * cached in <project>/.chris-cache/waveforms/. A HyperFrames animation's
+ * waveform is the mix of the sounds inside it, in composition time.
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { clampedFades } from "./composition-audio.js";
 import { runFfmpeg } from "./ffmpeg.js";
 import type { MediaInfo } from "./probe.js";
 import { CACHE_DIR } from "./proxy.js";
@@ -20,8 +22,9 @@ export interface Waveform {
   peaks: string;
 }
 
-function cachePath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs">): string {
-  const hash = createHash("sha1").update(`${info.path}|${info.size}|${Math.round(info.mtimeMs)}|w1`).digest("hex").slice(0, 16);
+function cachePath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs" | "hyperframes">): string {
+  const hf = info.hyperframes ? `|hf${info.hyperframes.key}` : "";
+  const hash = createHash("sha1").update(`${info.path}|${info.size}|${Math.round(info.mtimeMs)}|w1${hf}`).digest("hex").slice(0, 16);
   return path.join(projectDir, CACHE_DIR, "waveforms", `${hash}.json`);
 }
 
@@ -44,7 +47,7 @@ async function compute(info: MediaInfo, file: string): Promise<Waveform> {
   await mkdir(path.dirname(file), { recursive: true });
   const raw = `${file}.${process.pid}.raw`;
   try {
-    await runFfmpeg(["-y", "-i", info.path, "-map", "0:a:0", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-c:a", "pcm_s16le", raw]);
+    await runFfmpeg(info.hyperframes ? compositionMixArgs(info, raw) : ["-y", "-i", info.path, "-map", "0:a:0", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-c:a", "pcm_s16le", raw]);
     const pcm = await readFile(raw);
     const per = SAMPLE_RATE / WAVEFORM_RATE;
     const n = Math.ceil(pcm.length / 2 / per);
@@ -62,4 +65,27 @@ async function compute(info: MediaInfo, file: string): Promise<Waveform> {
   } finally {
     await rm(raw, { force: true });
   }
+}
+
+/** ffmpeg arguments that mix an animation's sounds (volume, fades, start) into one mono track of the composition's length. */
+function compositionMixArgs(info: MediaInfo, raw: string): string[] {
+  const n = (x: number) => Number(x.toFixed(6)).toString();
+  const inputs: string[] = [];
+  const graph: string[] = [];
+  const sounds = info.sounds ?? [];
+  sounds.forEach((s, i) => {
+    inputs.push(...(s.loop ? ["-stream_loop", "-1"] : []), "-ss", n(s.mediaStart), "-t", n(s.duration * s.rate), "-i", s.file);
+    const { fadeIn, fadeOut } = clampedFades(s);
+    const parts = [`[${i}:a]asetpts=PTS-STARTPTS`, `aresample=${SAMPLE_RATE}`, "aformat=sample_fmts=fltp:channel_layouts=mono"];
+    if (s.rate !== 1) parts.push(`atempo=${n(Math.max(0.5, Math.min(2, s.rate)))}`);
+    parts.push(`volume=${n(s.volume)}`);
+    if (fadeIn > 0) parts.push(`afade=t=in:st=0:d=${n(fadeIn)}`);
+    if (fadeOut > 0) parts.push(`afade=t=out:st=${n(Math.max(0, s.duration - fadeOut))}:d=${n(fadeOut)}`);
+    const ms = Math.round(s.start * 1000);
+    if (ms > 0) parts.push(`adelay=delays=${ms}:all=1`);
+    graph.push(`${parts.join(",")}[s${i}]`);
+  });
+  graph.push(`anullsrc=r=${SAMPLE_RATE}:cl=mono,atrim=duration=${n(info.duration)},aformat=sample_fmts=fltp[sil]`);
+  graph.push(`[sil]${sounds.map((_, i) => `[s${i}]`).join("")}amix=inputs=${sounds.length + 1}:duration=first:dropout_transition=0:normalize=0[out]`);
+  return ["-y", ...inputs, "-filter_complex", graph.join(";"), "-map", "[out]", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-c:a", "pcm_s16le", raw];
 }

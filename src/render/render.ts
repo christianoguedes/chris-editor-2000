@@ -108,6 +108,10 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     range: opts.range,
     still: opts.still,
     captionsVideo,
+    soundInput: (id, i) => {
+      const s = media.get(id)?.sounds?.[i];
+      return s && existsSync(s.file) ? s.file : undefined;
+    },
   });
   return { plan, workDir, output };
 }

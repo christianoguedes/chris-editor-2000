@@ -561,7 +561,7 @@ export class TimelineView {
         const sound = !!m?.hasAudio && kind !== "image";
         if (sound) {
           const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
-          const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}`, c.in, len, len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
+          const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len, len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
           if (wave) b.appendChild(wave);
           b.append(...this.soundOverlay(c, len, waveH));
           if (c.audio.muted) b.classList.add("muted");

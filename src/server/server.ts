@@ -14,6 +14,7 @@
  *   POST /api/chat/attach?name=  raw bytes copy a file attached to a chat message to <project>/anexos
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
  *   GET  /media/:assetId?variant=proxy|original
+ *   GET  /media/:assetId/sound/:index        a sound inside a HyperFrames animation
  *   GET  /fonts/:file                     fonts from <project>/fonts (used by the preview)
  *   GET  /api/jobs | /api/jobs/:id
  *   GET  /api/jobs/:id/output             the rendered file of a finished render job
@@ -258,6 +259,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // An animation's URL changes with each render, so the preview reloads it.
         url: `/media/${encodeURIComponent(a.id)}${m.hyperframes ? `?hf=${m.hyperframes.key}` : ""}`,
         alpha: m.alpha,
+        sounds: m.sounds?.map(({ file: _file, ...s }, i) => ({
+          ...s,
+          url: `/media/${encodeURIComponent(a.id)}/sound/${i}?hf=${m.hyperframes?.key ?? ""}`,
+        })),
         hyperframes: m.hyperframes
           ? hasProxy(lp.dir, m)
             ? { status: "ready" }
@@ -637,6 +642,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       res.setHeader("Cache-Control", "no-cache");
       res.sendFile(file, { dotfiles: "allow", acceptRanges: true });
+    }),
+  );
+
+  // A sound of an animation: only files the server found inside the animation's folder (by index, never by path).
+  app.get(
+    "/media/:assetId/sound/:index",
+    wrap(async (req, res) => {
+      const s = media.get(String(req.params.assetId))?.sounds?.[Number(req.params.index)];
+      if (!s || !existsSync(s.file)) throw new HttpError(404, "som não encontrado");
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(s.file, { dotfiles: "allow", acceptRanges: true });
     }),
   );
 

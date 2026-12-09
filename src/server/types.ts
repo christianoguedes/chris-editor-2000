@@ -1,4 +1,5 @@
 /** Shapes exchanged between the server and the browser UI. No Node imports. */
+import type { CompositionSound } from "../core/composition-audio.js";
 import type { Project } from "../schema/project.js";
 
 export interface MediaSummary {
@@ -16,6 +17,8 @@ export interface MediaSummary {
   alpha?: boolean;
   /** HyperFrames animation: state of its render. */
   hyperframes?: { status: "ready" | "rendering" | "error"; error?: string };
+  /** HyperFrames animation: the sounds inside it (`url` serves each file), played by the preview's mixer. */
+  sounds?: CompositionSound[];
 }
 
 export interface TimelineSummary {

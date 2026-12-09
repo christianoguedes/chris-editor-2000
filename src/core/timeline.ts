@@ -5,6 +5,7 @@
  */
 import { clipDuration, frameSize, type Asset, type Clip, type Project } from "../schema/project.js";
 import { hasKeyframes, valueAt } from "./animation.js";
+import type { CompositionSound } from "./composition-audio.js";
 
 /** The subset of MediaInfo the timeline needs (keeps this module browser-safe). */
 export interface SourceInfo {
@@ -21,6 +22,8 @@ export interface SourceInfo {
   alpha?: boolean;
   /** YUV matrix of a video source (render: untagged video is treated as BT.709, like the browser). */
   colorSpace?: string;
+  /** HyperFrames animation: the sounds inside the composition, played by the editor's mixer (composition time). */
+  sounds?: CompositionSound[];
 }
 
 /** A linear 0→1 (in) or 1→0 (out) ramp, in timeline seconds. */
