@@ -44,7 +44,6 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Chat com o Claude Code dentro do editor (age no seu computador, pede permissão para apagar), com escolha de modelo e esforço | ✅ |
 | Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
 | Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline, com o som delas | ✅ |
-| Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline | ✅ |
 | Abrir uma animação como sequência (duplo clique, como o aninhamento do Premiere): camadas, keyframes, inspector e preview ao vivo, gravando no HTML | ✅ (primeira versão) |
 | Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
