@@ -253,6 +253,15 @@ export class PreviewEngine {
     return `#${hex(R)}${hex(G)}${hex(B)}`.toUpperCase();
   }
 
+  /**
+   * Silences the animations' sounds of the main preview (an open sequence
+   * plays the composition's own sounds instead): their elements are released.
+   */
+  suspendSounds(on: boolean): void {
+    this.soundsSuspended = on;
+  }
+  private soundsSuspended = false;
+
   destroy(): void {
     cancelAnimationFrame(this.raf);
     this.pool.destroy();
@@ -332,7 +341,7 @@ export class PreviewEngine {
     // The video just got ready: keep the live frame until the video shows this instant.
     const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
     if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));
-    this.sounds.sync(tl.clips, t, this._playing);
+    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing);
     this.subs.update(t);
     // A paint that never came (hidden window): draw with what there is.
     if (this.drawPending) this.flushDraw();

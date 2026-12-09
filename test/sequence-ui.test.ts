@@ -156,6 +156,57 @@ describe("sequence editor", () => {
     expect(await liveValue("#nome", "y")).toBeCloseTo(0, 3);
   });
 
+  it("the sequence plays the composition's sounds on its own clock (iframe muted); edits are heard at once; closing stops them", async () => {
+    // The main preview has the same whoosh (clip hf1, at timeline 0.4 s = composition 0.6 s): it must not play twice.
+    await page.evaluate(() => window.chrisCut.seek(0.4));
+    await openByDoubleClick("hf1");
+    const sound = 'audio[data-sound^="tarja#"]';
+    const el = () =>
+      page.evaluate((sel) => {
+        const a = [...document.querySelectorAll<HTMLAudioElement>(sel)];
+        return a.map((x) => ({ key: x.dataset.sound, src: x.getAttribute("src"), t: x.currentTime, paused: x.paused, volume: x.volume }));
+      }, sound);
+    // Composition 0.7 s (the clip starts at 0.2 s, but the sequence clock is the composition's): 0.7 s into whoosh.mp3.
+    await page.evaluate(() => window.chrisCut.sequence.seek(0.7));
+    await poll(async () => (await el()).length).toBe(1);
+    const [a] = await el();
+    expect(a.key).toBe("tarja#0");
+    expect(a.src).toBe("/hf/tarja/whoosh.mp3");
+    expect(a.paused).toBe(true);
+    expect(a.volume).toBeCloseTo(0.8, 3);
+    await poll(async () => (await el())[0].t).toBeCloseTo(0.7, 1);
+    // Only the sequence's elements: the main preview's sound pool is released while it is open.
+    expect(await page.locator('audio[data-sound^="hf1#"], audio[data-sound^="hf2#"]').count()).toBe(0);
+    // The live page stays muted.
+    expect(
+      await page.evaluate(() =>
+        [...(document.querySelector<HTMLIFrameElement>(".live-comp")!.contentDocument!.querySelectorAll("audio"))].every((m) => m.muted),
+      ),
+    ).toBe(true);
+    // Playing: it plays from there.
+    await page.evaluate(() => window.chrisCut.sequence.seek(0.2));
+    await page.evaluate(() => window.chrisCut.sequence.play());
+    await poll(async () => (await el())[0]?.paused).toBe(false);
+    await poll(async () => (await el())[0]?.t ?? 0).toBeGreaterThan(0.3);
+    await page.evaluate(() => window.chrisCut.sequence.stopPlayback());
+    await poll(async () => (await el())[0]?.paused).toBe(true);
+    // A volume edit (media op): the element follows as soon as the model changes.
+    await page.evaluate(() => window.chrisCut.sequence.seek(0.7));
+    await page.evaluate(() => window.chrisCut.sequence.run([{ op: "media", element: "whoosh", volume: 0.4 }], "Volume"));
+    await poll(readHtml).toContain('data-volume="0.4"');
+    await poll(async () => (await el())[0]?.volume ?? -1).toBeCloseTo(0.4, 3);
+    // Moved later (timing op): at 0.7 s it is 0.2 s into the file.
+    await settled();
+    await page.evaluate(() => window.chrisCut.sequence.run([{ op: "timing", element: "whoosh", start: 0.5 }], "Mover"));
+    await poll(async () => (await el())[0]?.t ?? -1).toBeCloseTo(0.2, 1);
+    await settled();
+    // Closing stops and removes it.
+    await page.evaluate(() => window.chrisCut.sequence.close());
+    expect(await page.locator(sound).count()).toBe(0);
+    // Back in the project, the main preview's sounds come back.
+    await poll(() => page.locator('audio[data-sound^="hf1#"]').count()).toBe(1);
+  });
+
   it("dragging an element changes data-start in the file; Ctrl+Z restores the file", async () => {
     await openByDoubleClick("hf1");
     // The <audio> (0–1.2 s) half a second later.
