@@ -111,6 +111,7 @@ const PATHS: Record<string, string> = {
   upload: `<path d="M12 15.5v-11M7.5 9 12 4.5 16.5 9"/><path d="M4.5 19.5h15"/>`,
   dot: `<circle cx="12" cy="12" r="3" fill="currentColor"/>`,
   plus: `<path d="M12 5.5v13M5.5 12h13"/>`,
+  code: `<path d="m8.5 7.5-5 4.5 5 4.5M15.5 7.5l5 4.5-5 4.5M13.6 4.5l-3.2 15"/>`,
 };
 
 export const ICON_NAMES = Object.keys(PATHS);

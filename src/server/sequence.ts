@@ -14,6 +14,16 @@
  * (temp file + rename) and serialized per file; the client keeps
  * {file, before, after} for undo.
  *
+ * Code editor (web/src/ui/code-editor.ts): the text files of the animation's
+ * folder, strictly inside it (no `..`, absolute paths, dot files or symlinks
+ * that lead out), up to 1 MB each:
+ *
+ *   GET /api/sequence/:assetId/files               → {entry, files: [{path, size}]} (the entry first)
+ *   GET /api/sequence/:assetId/file?path=          → {path, hash, text}
+ *   PUT /api/sequence/:assetId/file  {path, hash, text} → {path, hash}; 409 {error, hash, text} when the
+ *        file changed since `hash` (the entry HTML is saved with PUT /api/sequence/:assetId instead,
+ *        so it joins the sequence's undo history and is checked as a composition)
+ *
  *   POST /api/sequence/:assetId/separate          → {path, name}: copies the animation folder
  *        (`<pasta>-2`, `-3`…) for "Separar este clipe"; the client adds the asset and
  *        repoints the clip (one undo step in the project)
@@ -27,7 +37,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Express, NextFunction, Request, Response } from "express";
@@ -38,6 +48,12 @@ import { ensureWaveform } from "../core/waveform.js";
 import { assetPath, portablePath, type LoadedProject } from "../core/project-io.js";
 
 const require = createRequire(import.meta.url);
+
+/** Files the code editor opens (text only). */
+const TEXT_FILE = /\.(html?|css|m?js|json|svg|md|txt)$/i;
+/** Largest file the code editor reads or writes. */
+export const CODE_FILE_MAX = 1024 * 1024;
+const LIST_MAX = 300;
 
 /** The HyperFrames runtime script, from the same pinned package as the CLI. */
 export function hyperframesRuntimePath(): string {
@@ -136,6 +152,99 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     if (!inside || inside.startsWith("..") || path.isAbsolute(inside) || parts.some((p) => p.startsWith("."))) throw new RouteError(404, "arquivo não encontrado");
     return file;
   };
+
+  /** Folder of the animation (null when the entry sits in the project folder itself: only the entry is editable). */
+  const codeRoot = (assetId: string): { root: string; entry: string; own: boolean } => {
+    const entry = fileOf(assetId, undefined);
+    const root = path.dirname(entry);
+    return { root, entry, own: path.resolve(root) !== path.resolve(ctx.project().dir) };
+  };
+  const relOf = (root: string, file: string) => path.relative(root, file).split(path.sep).join("/");
+
+  /**
+   * A text file of the animation for the code editor: `rel` is relative to the
+   * animation's folder ("/" or "\\"); never outside it, not even through a symlink.
+   */
+  const codeFile = async (assetId: string, rel: unknown): Promise<{ file: string; path: string }> => {
+    const { root, entry, own } = codeRoot(assetId);
+    if (typeof rel !== "string" || !rel.trim()) throw new RouteError(400, "falta `path`");
+    const parts = rel.split(/[\\/]+/);
+    if (path.isAbsolute(rel) || /^[a-z]:/i.test(rel) || parts.some((p) => !p || p === "." || p === ".." || p.startsWith(".") || p.includes("\0")))
+      throw new RouteError(400, "caminho inválido: só arquivos dentro da pasta da animação");
+    if (!TEXT_FILE.test(rel)) throw new RouteError(400, "só arquivos de texto (.html, .css, .js, .json, .svg, .md, .txt)");
+    const file = path.resolve(root, ...parts);
+    const inside = path.relative(root, file);
+    if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) throw new RouteError(400, "caminho inválido: só arquivos dentro da pasta da animação");
+    if (!own && path.resolve(file) !== path.resolve(entry)) throw new RouteError(403, "a animação não está numa pasta própria: só o HTML dela pode ser editado");
+    let real: string;
+    try {
+      real = await realpath(file);
+    } catch {
+      throw new RouteError(404, "arquivo não encontrado");
+    }
+    const realInside = path.relative(await realpath(root), real);
+    if (!realInside || realInside.startsWith("..") || path.isAbsolute(realInside)) throw new RouteError(400, "caminho inválido: o arquivo aponta para fora da pasta da animação");
+    const st = await stat(real);
+    if (!st.isFile()) throw new RouteError(404, "arquivo não encontrado");
+    if (st.size > CODE_FILE_MAX) throw new RouteError(413, "arquivo grande demais para o editor de código (máximo 1 MB)");
+    return { file, path: relOf(root, file) };
+  };
+
+  app.get(
+    "/api/sequence/:assetId/files",
+    wrap(async (req, res) => {
+      const { root, entry, own } = codeRoot(String(req.params.assetId));
+      const files: { path: string; size: number }[] = [];
+      const walk = async (dir: string, depth: number): Promise<void> => {
+        const list = await readdir(dir, { withFileTypes: true }).catch(() => []);
+        list.sort((a, b) => a.name.localeCompare(b.name));
+        for (const d of list) {
+          if (files.length >= LIST_MAX) return;
+          // Dot files, dependencies and links (which could lead out of the folder) stay out.
+          if (d.name.startsWith(".") || d.name === "node_modules" || d.isSymbolicLink()) continue;
+          const full = path.join(dir, d.name);
+          if (d.isDirectory()) {
+            if (depth < 4) await walk(full, depth + 1);
+          } else if (d.isFile() && TEXT_FILE.test(d.name)) {
+            const st = await lstat(full).catch(() => null);
+            if (st && st.size <= CODE_FILE_MAX) files.push({ path: relOf(root, full), size: st.size });
+          }
+        }
+      };
+      if (own) await walk(root, 0);
+      const entryRel = relOf(root, entry);
+      const rest = files.filter((f) => f.path !== entryRel);
+      const size = existsSync(entry) ? (await stat(entry)).size : 0;
+      res.json({ entry: entryRel, files: [{ path: entryRel, size }, ...rest] });
+    }),
+  );
+
+  app.get(
+    "/api/sequence/:assetId/file",
+    wrap(async (req, res) => {
+      const f = await codeFile(String(req.params.assetId), req.query.path);
+      const text = await read(f.file);
+      res.set("cache-control", "no-cache").json({ path: f.path, hash: sequenceHash(text), text });
+    }),
+  );
+
+  app.put(
+    "/api/sequence/:assetId/file",
+    wrap(async (req, res) => {
+      const f = await codeFile(String(req.params.assetId), req.body?.path);
+      const text = req.body?.text;
+      if (typeof text !== "string") throw new RouteError(400, "falta `text`");
+      if (Buffer.byteLength(text, "utf8") > CODE_FILE_MAX) throw new RouteError(413, "arquivo grande demais para o editor de código (máximo 1 MB)");
+      const result = await serial(f.file, async () => {
+        const current = await read(f.file);
+        const hash = sequenceHash(current);
+        if (req.body?.hash !== hash) throw new RouteError(409, "o arquivo foi alterado por outro programa", { hash, text: current });
+        if (text !== current) await writeAtomic(f.file, text);
+        return { hash: sequenceHash(text) };
+      });
+      res.json({ path: f.path, ...result });
+    }),
+  );
 
   // Waveform of a sound inside the composition (an <audio>/<video> src), for the sequence timeline.
   app.get(
