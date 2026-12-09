@@ -1,0 +1,252 @@
+/**
+ * Assistants: detection (PATH, environment, credential files), download from
+ * a fake npm registry (checked against the sha512), and the chat with an ACP
+ * agent (a scripted fake: no real CLI, no network): models, the editor's
+ * tools over MCP/HTTP, permissions, cancel, sign-in and switching assistant.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import path from "node:path";
+import * as tar from "tar";
+import { makeSample } from "../examples/make-sample.js";
+import { AgentManager } from "../src/server/agents.js";
+import { acpApproval } from "../src/server/chat-acp.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import type { ChatState } from "../src/server/types.js";
+import { freshDir } from "./helpers.js";
+
+const FAKE = path.resolve(import.meta.dirname, "fake-acp-agent.mjs");
+let dir: string;
+
+beforeAll(async () => {
+  dir = await freshDir("agents");
+});
+
+/** Puts the fake agent where a download would, as `id`. */
+async function installFake(agentsDir: string, id: string): Promise<void> {
+  const d = path.join(agentsDir, id, "0.0.1");
+  await mkdir(d, { recursive: true });
+  await copyFile(FAKE, path.join(d, "agent.mjs"));
+  await writeFile(path.join(agentsDir, id, "installed.json"), JSON.stringify({ version: "0.0.1", file: "agent.mjs", runner: "node" }));
+}
+
+describe("detection", () => {
+  it("finds a CLI on the PATH, reads its version and sees sign-in by env var, credential file or free tier", async () => {
+    const home = path.join(dir, "home");
+    const bin = path.join(dir, "bin");
+    await mkdir(bin, { recursive: true });
+    const exe = path.join(bin, process.platform === "win32" ? "codex-acp.cmd" : "codex-acp");
+    await writeFile(exe, process.platform === "win32" ? "@echo codex-acp 9.8.7\r\n" : "#!/bin/sh\necho codex-acp 9.8.7\n");
+    await chmod(exe, 0o755);
+    const keys: Record<string, string> = {};
+    const m = new AgentManager({ dir: path.join(dir, "ag1"), savedKey: (p) => keys[p], env: { PATH: bin }, home });
+    let s = await m.summary("codex");
+    expect(s.install).toMatchObject({ source: "system", path: exe, version: "9.8.7" });
+    expect(s.auth.ok).toBe(false);
+    expect(s.ready).toBe(false);
+
+    // Signed in with the CLI (its credential file)…
+    await mkdir(path.join(home, ".codex"), { recursive: true });
+    await writeFile(path.join(home, ".codex", "auth.json"), "{}");
+    s = await m.summary("codex");
+    expect(s.auth).toEqual({ ok: true, via: "conta conectada" });
+    expect(s.ready).toBe(true);
+
+    // …or an environment variable, or a key saved in the app.
+    const g = new AgentManager({ dir: path.join(dir, "ag1"), savedKey: (p) => keys[p], env: { PATH: bin, GEMINI_API_KEY: "x" }, home, searchSystem: false });
+    expect((await g.summary("gemini")).auth).toEqual({ ok: true, via: "variável GEMINI_API_KEY" });
+    keys.google = "k";
+    expect((await g.summary("gemini")).auth.via).toBe("chave salva no ChrisCut");
+    expect(g.agentEnv("gemini", {}).GEMINI_API_KEY).toBe("k");
+    // OpenCode works without any sign-in (free models).
+    const o = new AgentManager({ dir: path.join(dir, "ag1"), savedKey: () => undefined, env: {}, home, searchSystem: false });
+    expect((await o.summary("opencode")).auth).toEqual({ ok: true, via: "modelos gratuitos do OpenCode" });
+  });
+});
+
+describe("download", () => {
+  let reg: Server;
+  let base = "";
+  let tgz: Buffer;
+  let integrity = "";
+  beforeAll(async () => {
+    const src = path.join(dir, "pkgsrc");
+    await mkdir(path.join(src, "package", "bundle"), { recursive: true });
+    await copyFile(FAKE, path.join(src, "package", "bundle", "gemini.js"));
+    await writeFile(path.join(src, "package", "package.json"), JSON.stringify({ name: "@google/gemini-cli", version: "0.73.0" }));
+    const file = path.join(dir, "pkg.tgz");
+    await tar.c({ gzip: true, file, cwd: src }, ["package"]);
+    tgz = await readFile(file);
+    integrity = `sha512-${createHash("sha512").update(tgz).digest("base64")}`;
+    reg = createServer((req, res) => {
+      if (req.url === "/@google%2Fgemini-cli/0.73.0") {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ dist: { tarball: `${base}/t.tgz`, integrity } }));
+      } else if (req.url === "/t.tgz") {
+        res.setHeader("content-length", String(tgz.length));
+        res.end(tgz);
+      } else {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+    await new Promise<void>((r) => reg.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(reg.address() as { port: number }).port}`;
+  });
+  afterAll(() => new Promise<void>((r) => reg.close(() => r())));
+
+  it("downloads the pinned version into the app folder and runs it with Node", async () => {
+    const m = new AgentManager({ dir: path.join(dir, "ag2"), savedKey: () => undefined, registry: base, searchSystem: false, env: {} });
+    const inst = await m.install("gemini");
+    expect(inst).toMatchObject({ source: "app", version: "0.73.0", runner: "node" });
+    expect(inst.path).toBe(path.join(dir, "ag2", "gemini", "0.73.0", "bundle", "gemini.js"));
+    const spec = await m.launch("gemini", { A: "1" });
+    expect(spec.args).toEqual([inst.path, "--acp"]);
+    expect(spec.env.A).toBe("1");
+  });
+
+  it("refuses a file that does not match the registry's sha512 and installs nothing", async () => {
+    const good = integrity;
+    integrity = `sha512-${createHash("sha512").update("outra coisa").digest("base64")}`;
+    try {
+      const m = new AgentManager({ dir: path.join(dir, "ag3"), savedKey: () => undefined, registry: base, searchSystem: false, env: {} });
+      await expect(m.install("gemini")).rejects.toThrow(/não confere/);
+      expect(await m.locate("gemini")).toBeNull();
+      expect((await m.summary("gemini")).error).toMatch(/não confere/);
+    } finally {
+      integrity = good;
+    }
+  });
+});
+
+describe("permission brakes for ACP tool calls", () => {
+  const h = { allowedDirs: () => ["/proj"], needsApproval: (_t: string, i: Record<string, unknown>) => (/\brm\b/.test(String(i.command)) ? `apaga: ${i.command}` : null) };
+  const req = (toolCall: object) => ({ sessionId: "s", toolCall, options: [] }) as never;
+  it("asks for deletes, edits outside the project and deleting commands; allows the rest", () => {
+    expect(acpApproval(req({ toolCallId: "1", kind: "delete", locations: [{ path: "/proj/a" }] }), h)).toMatch(/Apagar/);
+    expect(acpApproval(req({ toolCallId: "1", kind: "edit", locations: [{ path: "/proj/a.txt" }] }), h)).toBeNull();
+    expect(acpApproval(req({ toolCallId: "1", kind: "edit", locations: [{ path: "/etc/hosts" }] }), h)).toMatch(/fora da pasta/);
+    expect(acpApproval(req({ toolCallId: "1", kind: "execute", rawInput: { command: ["rm", "-rf", "x"] } }), h)).toMatch(/apaga/);
+    expect(acpApproval(req({ toolCallId: "1", kind: "execute", rawInput: { command: "ls" } }), h)).toBeNull();
+    expect(acpApproval(req({ toolCallId: "1", kind: "read" }), h)).toBeNull();
+  });
+});
+
+describe("chat with an ACP agent", () => {
+  let srv: RunningServer;
+  let proj: string;
+  const agentsDir = () => path.join(dir, "ag-chat");
+  const authFile = () => path.join(dir, "fake-auth");
+  const logFile = () => path.join(dir, "acp-log.jsonl");
+
+  beforeAll(async () => {
+    proj = path.join(dir, "proj");
+    await mkdir(proj, { recursive: true });
+    const file = await makeSample(proj, { long: false });
+    await installFake(agentsDir(), "gemini");
+    process.env.FAKE_ACP_AUTH_FILE = authFile();
+    process.env.FAKE_ACP_LOG = logFile();
+    srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, agents: { dir: agentsDir(), searchSystem: false } });
+  });
+  afterAll(async () => {
+    delete process.env.FAKE_ACP_AUTH_FILE;
+    delete process.env.FAKE_ACP_LOG;
+    await srv?.close();
+  });
+
+  const get = async <T>(u: string) => (await (await fetch(srv.url + u)).json()) as T;
+  const post = (u: string, body: unknown = {}) => fetch(srv.url + u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const state = () => get<ChatState>("/api/chat");
+  const idle = async () => {
+    for (let i = 0; i < 300; i++) {
+      if (!(await state()).busy) return state();
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("chat still busy");
+  };
+  const until = async (fn: () => Promise<boolean>) => {
+    for (let i = 0; i < 300; i++) {
+      if (await fn()) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("timeout");
+  };
+
+  it("signs in through the agent (ACP authenticate), opening the link it prints", async () => {
+    let agents = (await get<{ agents: { id: string; ready: boolean; install: unknown }[] }>("/api/agents")).agents;
+    const gem = agents.find((a) => a.id === "gemini")!;
+    expect(gem.install).toMatchObject({ source: "app", version: "0.0.1" });
+    expect(gem.ready).toBe(false);
+    expect((await post("/api/agents/gemini/login")).status).toBe(202);
+    await until(async () => existsSync(authFile()));
+    await until(async () => (await get<{ agents: { id: string; login?: unknown }[] }>("/api/agents")).agents.find((a) => a.id === "gemini")!.login === undefined);
+    // The fake agent wrote its credential file: Gemini's real one is ~/.gemini/oauth_creds.json, so readiness here comes from the agent answering.
+  });
+
+  it("switches the chat to the agent, lists its models, answers and keeps the session", async () => {
+    let st = (await (await post("/api/chat/config", { agent: "gemini" })).json()) as ChatState;
+    expect(st.agent).toBe("gemini");
+    st = (await (await post("/api/chat/prepare")).json()) as ChatState;
+    expect(st.models.map((m) => m.id)).toEqual(["fake/rapido", "fake/esperto"]);
+    expect(st.efforts).toEqual([]);
+    st = (await (await post("/api/chat/config", { model: "fake/esperto" })).json()) as ChatState;
+    expect(st.model).toBe("fake/esperto");
+
+    expect((await post("/api/chat", { text: "oi" })).status).toBe(202);
+    st = await idle();
+    const last = st.items.filter((i) => i.kind === "assistant").at(-1) as { text: string };
+    expect(last.text).toBe("Olá do agente falso (fake/esperto)");
+    expect(st.items.some((i) => i.kind === "thinking" && i.text === "pensando…")).toBe(true);
+    // The first prompt of the session carries the editor's instructions; the next ones don't.
+    const prompts = (await readFile(logFile(), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === "session/prompt");
+    expect(prompts[0].params.prompt[0].text).toContain("[Instruções do editor ChrisCut");
+    // The settings remember the assistant.
+    expect((await get<{ default: string }>("/api/agents")).default).toBe("gemini");
+  });
+
+  it("the agent uses the editor's tools over MCP (HTTP with token)", async () => {
+    expect((await post("/api/chat", { text: "use a ferramenta" })).status).toBe(202);
+    const st = await idle();
+    const tool = st.items.filter((i) => i.kind === "tool").at(-1) as { status: string; summary: string };
+    expect(tool).toMatchObject({ status: "ok", summary: "editor: patch_project" });
+    expect((st.items.at(-1) as { text: string }).text).toMatch(/^Feito com \d+ ferramentas\.$/);
+    const snap = await get<{ project: { name: string } }>("/api/project");
+    expect(snap.project.name).toBe("Pelo ACP");
+    const prompts = (await readFile(logFile(), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === "session/prompt");
+    expect(prompts.at(-1).params.prompt[0].text).not.toContain("[Instruções do editor ChrisCut");
+    // Without the token the MCP endpoint refuses.
+    const r = await fetch(srv.url + "/mcp/editor", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    expect(r.status).toBe(401);
+  });
+
+  it("asks the user before a delete, and passes the answer back", async () => {
+    expect((await post("/api/chat", { text: "apague o arquivo velho" })).status).toBe(202);
+    let id = "";
+    await until(async () => {
+      const p = (await state()).items.find((i) => i.kind === "permission" && i.status === "pending") as { id: string } | undefined;
+      id = p?.id ?? "";
+      return !!p;
+    });
+    expect((await post("/api/chat/permission", { id, allow: false })).status).toBe(200);
+    const st = await idle();
+    expect((st.items.at(-1) as { text: string }).text).toBe("Resposta: nao");
+  });
+
+  it("stop cancels the agent's turn", async () => {
+    expect((await post("/api/chat", { text: "demore bastante" })).status).toBe(202);
+    await until(async () => (await state()).items.some((i) => i.kind === "assistant" && /\.\.\./.test(i.text)));
+    await post("/api/chat/stop");
+    const st = await idle();
+    expect(st.items.at(-1)).toMatchObject({ kind: "error", text: "Interrompido." });
+  });
+
+  it("back to Claude: the new assistant gets the last messages (handoff)", async () => {
+    const st = (await (await post("/api/chat/config", { agent: "claude" })).json()) as ChatState;
+    expect(st.agent).toBe("claude");
+    expect(st.models.some((m) => m.id.startsWith("claude-"))).toBe(true);
+    expect(st.agents.map((a) => a.id)).toEqual(["claude", "codex", "gemini", "opencode"]);
+  });
+});

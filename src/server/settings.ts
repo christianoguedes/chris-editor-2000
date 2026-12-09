@@ -47,6 +47,12 @@ export const SettingsSchema = z.object({
   googleClientId: z.string().optional(),
   /** Google Picker: number of the Google Cloud project (app id). */
   googleAppId: z.string().optional(),
+  /** The first-run setup (onboarding) was finished or skipped. */
+  onboarded: z.boolean().default(false),
+  /** Assistant used by the chat: Claude Code (Agent SDK) or an ACP agent. */
+  agent: z.enum(["claude", "codex", "gemini", "opencode"]).default("claude"),
+  /** Last model chosen for each ACP agent (ids as the agent reports them). */
+  agentModels: z.record(z.string(), z.string()).default({}),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };
@@ -120,7 +126,37 @@ export class UserSettings {
     private readonly secrets: SecretStore = fileSecretStore(path.join(path.dirname(file), "anthropic-key")),
     private readonly elevenSecrets: SecretStore = fileSecretStore(path.join(path.dirname(file), "elevenlabs-keys")),
     private readonly googleStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "google-drive")),
+    private readonly agentKeysStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "agent-keys")),
   ) {}
+
+  /** API keys of the other assistants (OpenAI, Google…), by provider. */
+  private agentKeyMap: Record<string, string> = {};
+  private agentKeysWrite: Promise<unknown> = Promise.resolve();
+
+  /** Saved API key of a provider ("openai", "google", "openrouter"…), or undefined. */
+  agentKey(provider: string): string | undefined {
+    return this.agentKeyMap[provider];
+  }
+
+  /** Providers with a saved key. */
+  agentKeyProviders(): string[] {
+    return Object.keys(this.agentKeyMap);
+  }
+
+  /** Saves (or with null/"" removes) the API key of a provider. */
+  async setAgentKey(provider: string, key: string | null): Promise<void> {
+    if (!/^[a-z0-9-]{2,30}$/.test(provider)) throw new Error(`fornecedor desconhecido: ${provider}`);
+    const k = key?.trim() || null;
+    if (k && /\s/.test(k)) throw new Error("a chave não pode ter espaços");
+    const next = { ...this.agentKeyMap };
+    if (k) next[provider] = k;
+    else delete next[provider];
+    this.agentKeyMap = next;
+    const value = Object.keys(next).length ? JSON.stringify(next) : null;
+    const run = this.agentKeysWrite.then(() => this.agentKeysStore.set(value));
+    this.agentKeysWrite = run.catch(() => {});
+    await run;
+  }
 
   private google: GoogleSecrets = {};
   private googleWrite: Promise<unknown> = Promise.resolve();
@@ -171,6 +207,13 @@ export class UserSettings {
       for (const k of ["clientSecret", "refreshToken", "email", "pickerApiKey"] as const) if (typeof g[k] === "string" && g[k]) this.google[k] = g[k] as string;
     } catch {
       this.google = {};
+    }
+    try {
+      const raw = await this.agentKeysStore.get();
+      const m = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      this.agentKeyMap = Object.fromEntries(Object.entries(m).filter((e): e is [string, string] => typeof e[1] === "string" && !!e[1]));
+    } catch {
+      this.agentKeyMap = {};
     }
     return this;
   }

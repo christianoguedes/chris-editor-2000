@@ -430,7 +430,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     await loadState();
-    settings = await new UserSettings(undefined, osSecretStore("anthropic-key"), osSecretStore("elevenlabs-keys"), osSecretStore("google-drive")).load();
+    settings = await new UserSettings(undefined, osSecretStore("anthropic-key"), osSecretStore("elevenlabs-keys"), osSecretStore("google-drive"), osSecretStore("agent-keys")).load();
     registerIpc();
     win = createWindow();
     win.on("closed", () => (win = null));

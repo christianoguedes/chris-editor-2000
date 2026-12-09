@@ -36,6 +36,12 @@ import { CACHE_DIR } from "../core/proxy.js";
 import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion, type TranscriptBundle } from "../core/transcript.js";
 import { ProjectValidationError, type Project } from "../schema/project.js";
 import { memoryForPrompt, type MemoryFiles } from "./memory.js";
+import { randomBytes } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { AGENT_IDS, type AgentId, type AgentManager } from "./agents.js";
+import { openAcpSession, runAcpTurn, setAcpModel, type AcpSessionState } from "./chat-acp.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -125,6 +131,10 @@ export interface AgentRuntime {
   executable?: () => string | undefined;
   /** Environment of the CLI process (PATH with ffmpeg and hyperframes, API key when chosen…). */
   env?: () => Record<string, string>;
+  /** The assistants (Claude Code binary, ACP agents). */
+  agents?: AgentManager;
+  /** Base URL of the editor's server: the editor's tools are served at <url>/mcp/editor for ACP agents. */
+  serverUrl?: () => string | undefined;
 }
 
 // ------------------------------------------------------------------ tools
@@ -595,6 +605,26 @@ interface Saved {
   items: ChatItem[];
   /** Claude Code session, resumed on the next message. */
   sessionId?: string;
+  /** Assistant of the conversation (default claude). */
+  agent?: AgentId;
+  /** ACP sessions and chosen models, by agent. */
+  acp?: Partial<Record<AgentId, { sessionId?: string; model?: string }>>;
+  /** Index of the first item the current assistant has not seen (after a switch). */
+  handoffFrom?: number;
+}
+
+/** The last messages of the conversation, for an assistant that joins it (switch of assistant). */
+export function handoffText(items: ChatItem[], from: number, agentName: (id: string) => string): string {
+  const lines: string[] = [];
+  for (const it of items.slice(0, from).slice(-16)) {
+    if (it.kind === "user") lines.push(`Pessoa: ${it.text.slice(0, 800)}`);
+    else if (it.kind === "assistant" && it.text.trim()) lines.push(`Assistente: ${it.text.slice(0, 800)}`);
+    else if (it.kind === "tool") lines.push(`(ferramenta: ${it.summary.slice(0, 120)})`);
+  }
+  void agentName;
+  return lines.length
+    ? `[Esta conversa começou com outro assistente. Últimas mensagens, para você continuar de onde parou (o estado atual do projeto está no arquivo; releia se precisar):\n${lines.join("\n")}]\n\n`
+    : "";
 }
 
 export class ChatSession {
@@ -608,12 +638,18 @@ export class ChatSession {
   /** Permission requests waiting for the user. */
   private pending = new Map<string, (allow: boolean) => void>();
   private nextPermission = 1;
+  private agent: AgentId = "claude";
+  private acpSaved: Partial<Record<AgentId, { sessionId?: string; model?: string }>> = {};
+  private acp: AcpSessionState | null = null;
+  private handoffFrom: number | undefined;
+  /** Token of the editor's MCP server over HTTP (ACP agents). */
+  readonly mcpToken = randomBytes(24).toString("hex");
 
   constructor(
     private readonly host: ChatHost,
     private readonly runtime: AgentRuntime = {},
     /** Model and effort for conversations without a saved choice (user settings). */
-    private readonly defaults: () => { model: string; effort: ChatEffort } = () => ({ model: CHAT_MODELS[0].id, effort: "medium" }),
+    private readonly defaults: () => { model: string; effort: ChatEffort; agent?: AgentId } = () => ({ model: CHAT_MODELS[0].id, effort: "medium" }),
   ) {
     // "At the cursor": the time sent with the message, unless the saved playhead moved since
     // (project.editor.playhead is written by the page with a delay, so right after a seek it is stale).
@@ -637,13 +673,22 @@ export class ChatSession {
     this.loaded = true;
     this.items = [];
     this.sessionId = undefined;
+    this.closeAcp();
+    this.acpSaved = {};
+    this.handoffFrom = undefined;
     const d = this.defaults();
+    this.agent = d.agent && AGENT_IDS.includes(d.agent) ? d.agent : "claude";
     if (CHAT_MODELS.some((m) => m.id === d.model)) this.model = d.model;
     if (CHAT_EFFORTS.some((e) => e.id === d.effort)) this.effort = d.effort;
     try {
       const s = JSON.parse(await readFile(this.file, "utf8")) as Saved | { version: 1; items: ChatItem[]; model: string; effort: ChatEffort };
       this.items = s.items ?? [];
-      if (s.version === 2) this.sessionId = s.sessionId;
+      if (s.version === 2) {
+        this.sessionId = s.sessionId;
+        if (s.agent && AGENT_IDS.includes(s.agent)) this.agent = s.agent;
+        this.acpSaved = s.acp ?? {};
+        this.handoffFrom = s.handoffFrom;
+      }
       if (CHAT_MODELS.some((m) => m.id === s.model)) this.model = s.model;
       if (CHAT_EFFORTS.some((e) => e.id === s.effort)) this.effort = s.effort;
       // A request left open when the editor closed cannot be answered anymore.
@@ -654,21 +699,114 @@ export class ChatSession {
   }
 
   private async save(): Promise<void> {
-    const s: Saved = { version: 2, model: this.model, effort: this.effort, items: this.items, sessionId: this.sessionId };
+    if (this.acp) this.acpSaved[this.acp.agent] = { ...this.acpSaved[this.acp.agent], sessionId: this.acp.sessionId };
+    const s: Saved = { version: 2, model: this.model, effort: this.effort, items: this.items, sessionId: this.sessionId, agent: this.agent, acp: this.acpSaved, handoffFrom: this.handoffFrom };
     await mkdir(path.dirname(this.file), { recursive: true });
     await writeFile(this.file, JSON.stringify(s), "utf8");
   }
 
   async state(): Promise<ChatState> {
     if (!this.loaded) await this.load();
-    return { items: this.items, busy: !!this.abort, model: this.model, effort: this.effort, models: CHAT_MODELS, efforts: CHAT_EFFORTS };
+    const agents = this.runtime.agents
+      ? (await this.runtime.agents.list()).map((a) => ({ id: a.id, name: a.name, vendor: a.vendor, ready: a.ready }))
+      : [{ id: "claude", name: "Claude", vendor: "Anthropic", ready: true }];
+    if (this.agent === "claude")
+      return { items: this.items, busy: !!this.abort, model: this.model, effort: this.effort, models: CHAT_MODELS, efforts: CHAT_EFFORTS, agent: this.agent, agents };
+    const acp = this.acp?.agent === this.agent ? this.acp : null;
+    const model = this.acpSaved[this.agent]?.model ?? acp?.currentModel ?? "";
+    const models = acp?.models.length ? acp.models : model ? [{ id: model, label: model, note: "" }] : [];
+    return { items: this.items, busy: !!this.abort, model, effort: this.effort, models, efforts: [], agent: this.agent, agents };
   }
 
-  async configure(o: { model?: string; effort?: string }): Promise<ChatState> {
+  /** Starts the ACP agent ahead of the first message (to learn its models). */
+  async prepare(): Promise<ChatState> {
     if (!this.loaded) await this.load();
+    if (this.agent !== "claude" && !this.abort) {
+      try {
+        await this.ensureAcp();
+      } catch {
+        /* reported on send */
+      }
+    }
+    return this.state();
+  }
+
+  private closeAcp(): void {
+    this.acp?.conn.close();
+    this.acp = null;
+  }
+
+  private async ensureAcp(): Promise<AcpSessionState> {
+    if (this.acp && this.acp.agent === this.agent && this.acp.conn.alive) return this.acp;
+    this.closeAcp();
+    const agents = this.runtime.agents;
+    if (!agents) throw new Error("assistentes indisponíveis");
+    const st = await openAcpSession(this.acpHost(), this.acpSaved[this.agent] ?? {});
+    this.acp = st;
+    this.acpSaved[this.agent] = { ...this.acpSaved[this.agent], sessionId: st.sessionId };
+    await this.save().catch(() => {});
+    return st;
+  }
+
+  private acpHost() {
+    const base = this.runtime.serverUrl?.();
+    return {
+      agents: this.runtime.agents!,
+      agent: this.agent,
+      cwd: this.host.dir(),
+      env: this.runtime.env?.() ?? {},
+      mcp: base ? { url: `${base}/mcp/editor`, token: this.mcpToken } : undefined,
+      push: (it: ChatItem) => this.push(it),
+      update: (i: number, it: ChatItem) => this.update(i, it),
+      append: (i: number, d: string) => this.append(i, d),
+      item: (i: number) => this.items[i],
+      ask: (summary: string) => this.askUser(summary),
+      needsApproval: (toolName: string, input: Record<string, unknown>) => needsApproval(toolName, input, this.allowedDirs()),
+      allowedDirs: () => this.allowedDirs(),
+    };
+  }
+
+  private allowedDirs(): string[] {
+    const mf = this.host.memoryFiles();
+    return [this.host.dir(), ...this.host.extraDirs(), mf.global, mf.project];
+  }
+
+  /** A permission item in the panel; resolves with the user's answer. */
+  private async askUser(summary: string, signal?: AbortSignal): Promise<boolean> {
+    const id = String(this.nextPermission++);
+    const idx = this.push({ kind: "permission", id, summary, status: "pending" });
+    const allow = await new Promise<boolean>((resolve) => {
+      this.pending.set(id, resolve);
+      const s = signal ?? this.abort?.signal;
+      s?.addEventListener("abort", () => resolve(false), { once: true });
+    });
+    this.pending.delete(id);
+    this.update(idx, { kind: "permission", id, summary, status: allow ? "allowed" : "denied" });
+    void this.save().catch(() => {});
+    return allow;
+  }
+
+  async configure(o: { model?: string; effort?: string; agent?: string }): Promise<ChatState> {
+    if (!this.loaded) await this.load();
+    if (o.agent !== undefined && o.agent !== this.agent) {
+      if (this.abort) throw new Error("espere a resposta terminar para trocar de assistente");
+      if (!AGENT_IDS.includes(o.agent as AgentId)) throw new Error(`assistente desconhecido: ${o.agent}`);
+      this.closeAcp();
+      this.agent = o.agent as AgentId;
+      // The new assistant has not seen the conversation so far.
+      if (this.items.length) this.handoffFrom = this.items.length;
+      // Claude's own session would resume without the other assistant's part: start a new one.
+      if (this.agent === "claude") this.sessionId = undefined;
+      else delete this.acpSaved[this.agent]?.sessionId;
+    }
     if (o.model !== undefined) {
-      if (!CHAT_MODELS.some((m) => m.id === o.model)) throw new Error(`modelo desconhecido: ${o.model}`);
-      this.model = o.model;
+      if (this.agent === "claude") {
+        if (!CHAT_MODELS.some((m) => m.id === o.model)) throw new Error(`modelo desconhecido: ${o.model}`);
+        this.model = o.model;
+      } else {
+        this.acpSaved[this.agent] = { ...this.acpSaved[this.agent], model: o.model };
+        if (this.acp?.agent === this.agent && !this.abort) await setAcpModel(this.acp, o.model).catch(() => {});
+      }
     }
     if (o.effort !== undefined) {
       if (!CHAT_EFFORTS.some((e) => e.id === o.effort)) throw new Error(`esforço desconhecido: ${o.effort}`);
@@ -684,8 +822,17 @@ export class ChatSession {
     this.stop();
     this.items = [];
     this.sessionId = undefined;
+    this.closeAcp();
+    for (const v of Object.values(this.acpSaved)) if (v) delete v.sessionId;
+    this.handoffFrom = undefined;
     await this.save();
     this.host.emit({ op: "state", state: await this.state() });
+  }
+
+  /** The server closes: stops the turn and the agent process. */
+  dispose(): void {
+    this.stop();
+    this.closeAcp();
   }
 
   stop(): void {
@@ -696,6 +843,7 @@ export class ChatSession {
   /** Another project was opened: its own conversation. */
   async reopen(): Promise<void> {
     this.stop();
+    this.closeAcp();
     await this.load();
     this.host.emit({ op: "state", state: await this.state() });
   }
@@ -735,6 +883,28 @@ export class ChatSession {
     }
   }
 
+  /**
+   * The editor's tools over MCP (Streamable HTTP, stateless) for ACP agents:
+   * POST /mcp/editor with the session's token.
+   */
+  async handleMcp(req: IncomingMessage & { body?: unknown }, res: ServerResponse): Promise<void> {
+    if (req.headers.authorization !== `Bearer ${this.mcpToken}`) {
+      res.statusCode = 401;
+      res.end();
+      return;
+    }
+    const server = new McpServer({ name: EDITOR_SERVER, version: "1.0.0" });
+    for (const [name, def] of Object.entries(this.tools))
+      server.registerTool(name, { description: def.description, inputSchema: def.shape }, async (args: Record<string, unknown>) => (await this.callTool(name, args)) as never);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  }
+
   private mcpServer() {
     return createSdkMcpServer({
       name: EDITOR_SERVER,
@@ -772,13 +942,27 @@ export class ChatSession {
   /** Sends a message and runs the agent to the end of its turn. */
   async send(userText: string, context?: ChatContext, files: string[] = []): Promise<void> {
     if (!this.loaded) await this.load();
-    if (this.abort) throw new Error("o Claude ainda está respondendo");
+    if (this.abort) throw new Error("o assistente ainda está respondendo");
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
     this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}) });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       const memory = await this.host.readMemory();
+      const attachedNote = files.length
+        ? `[Arquivos que a pessoa anexou a esta mensagem, na pasta do projeto (leia com a ferramenta de leitura de arquivos; imagens e PDFs também):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
+        : "";
+      const handoff = this.handoffFrom !== undefined ? handoffText(this.items, this.handoffFrom, (id) => id) : "";
+      if (this.agent !== "claude") {
+        const st = await this.ensureAcp();
+        const intro = st.fresh ? `[Instruções do editor ChrisCut, valem para toda a conversa]\n${systemPrompt(this.host, memory)}\n\n` : "";
+        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + contextBlock(this.host, context) + attachedNote + userText, abort.signal);
+        this.handoffFrom = undefined;
+        if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: "O assistente parou no limite desta rodada. Peça para continuar se precisar." });
+        else if (stop === "refusal") this.push({ kind: "error", text: "O assistente recusou este pedido." });
+        else if (stop === "cancelled" || abort.signal.aborted) this.push({ kind: "error", text: "Interrompido." });
+        return;
+      }
       const options: Options = {
         cwd: this.host.dir(),
         additionalDirectories: this.host.extraDirs(),
@@ -803,7 +987,8 @@ export class ChatSession {
       const attached = files.length
         ? `[Arquivos que a pessoa anexou a esta mensagem, na pasta do projeto (leia com a ferramenta Read; imagens e PDFs também):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
-      await this.consume(run({ prompt: contextBlock(this.host, context) + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) }), abort.signal);
+      await this.consume(run({ prompt: handoff + contextBlock(this.host, context) + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) }), abort.signal);
+      this.handoffFrom = undefined;
     } catch (e) {
       if (abort.signal.aborted) this.push({ kind: "error", text: "Interrompido." });
       else this.push({ kind: "error", text: friendlyError(e, this.stderr) });

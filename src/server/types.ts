@@ -173,6 +173,10 @@ export interface ChatState {
   effort: ChatEffort;
   models: ChatModelOption[];
   efforts: { id: ChatEffort; label: string }[];
+  /** Assistant of the conversation (claude, codex, gemini, opencode). */
+  agent: string;
+  /** Assistants the user can pick (ready: installed and signed in). */
+  agents: { id: string; name: string; vendor: string; ready: boolean }[];
 }
 
 /** What the UI tells the model about the editor with each message. */
@@ -214,6 +218,7 @@ export type ServerEvent =
   | { type: "chat"; event: ChatEvent }
   | { type: "recursos" }
   | { type: "agent"; status: AgentStatus }
+  | { type: "agents" }
   | { type: "memory" }
   /** Google Drive connection changed (GET /api/drive/status to read it). */
   | { type: "drive" }

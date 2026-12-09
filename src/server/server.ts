@@ -32,7 +32,8 @@
  *   POST /api/catalog/download {id}       save a track into Recursos/Músicas
  *   GET  /api/chat                        chat state (items, model, effort, options)
  *   POST /api/chat           {text, context?}   send a message to Claude (answer arrives over WS)
- *   POST /api/chat/stop | /api/chat/config {model?, effort?} | DELETE /api/chat
+ *   POST /api/chat/stop | /api/chat/config {model?, effort?, agent?} | /api/chat/prepare | DELETE /api/chat
+ *   GET  /api/agents · POST /api/agents/:id/install | /login … (agents-routes.ts) · POST /mcp/editor (editor tools for ACP agents)
  *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | DELETE /api/settings/elevenlabs-keys/:id
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
@@ -67,7 +68,7 @@ import { placeRecurso } from "../core/place-recurso.js";
 import { addClip, addTrack } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
 import { CHAT_EFFORTS, CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
-import { agentEnv, authStatus, bundledClaudeExecutable, hyperframesCli, LoginFlow, logout, nodeRuntime, writeShims } from "./claude-code.js";
+import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
 import { isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
@@ -82,10 +83,12 @@ import { APP_VERSION } from "./version.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
 import { registerAboutRoutes } from "./about.js";
+import { AgentManager, type AgentManagerOptions } from "./agents.js";
+import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
-import type { AccelerationView, AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest, SettingsView } from "./types.js";
+import type { AccelerationView, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest, SettingsView } from "./types.js";
 import { accelerationStatus, isAcceleration, setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
 
@@ -106,6 +109,8 @@ export interface ServerOptions {
   agentQuery?: AgentQuery;
   /** Replaces the Claude Code sign-in check (tests). */
   agentAuthStatus?: () => Promise<{ loggedIn: boolean; authMethod?: string; email?: string; error?: string }>;
+  /** Assistants: overrides for tests (fake registry, no system search…). */
+  agents?: Partial<AgentManagerOptions>;
   /** Opens a URL in the user's browser (desktop app: the sign-in page). */
   openExternal?: (url: string) => void;
   /** PNG of the editor window, for the agent's screenshots (desktop app). */
@@ -170,6 +175,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   await writeShims(binDir).catch(() => {});
   const browserPath = opts.hyperframesBrowser ?? process.env.HYPERFRAMES_BROWSER_PATH;
   const envFor = () => agentEnv({ binDir, browserPath, apiKey: settings.value.agentAuth === "apiKey" ? settings.apiKey : null });
+  const agents = new AgentManager({
+    dir: path.join(path.dirname(settings.file), "agentes"),
+    savedKey: (p) => (p === "anthropic" ? (settings.apiKey ?? undefined) : settings.agentKey(p)),
+    ...opts.agents,
+  });
+  await agents.locate("claude");
+  /** Claude Code: the downloaded or installed one (in development, the SDK's own package as a fallback). */
+  const claudeExe = () => agents.claudeExecutable() ?? bundledClaudeExecutable();
   setHyperframesRunner({ command: nodeRuntime().command, args: [hyperframesCli()], env: { ...envFor(), ...nodeRuntime().env } });
   /** HyperFrames renders that failed (entry → message), shown on the clip. */
   const hfErrors = new Map<string, string>();
@@ -1164,7 +1177,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     settings,
     jobs,
     fetch: elevenFetch,
-    agent: { query: opts.agentQuery, executable: () => bundledClaudeExecutable(), env: envFor },
+    agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
     emit: (ev) => broadcast(ev),
   });
   registerTranscriptRoutes(app, transcripts);
@@ -1285,11 +1298,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
     {
       query: opts.agentQuery,
-      executable: () => bundledClaudeExecutable(),
+      executable: claudeExe,
       env: envFor,
+      agents,
+      serverUrl: () => serverUrl,
     },
     () => settings.value,
   );
+  let serverUrl: string | undefined;
+  // The editor's tools for ACP agents (MCP over HTTP, with the chat's token).
+  app.all("/mcp/editor", (req, res, next) => {
+    chat.handleMcp(req, res).catch(next);
+  });
   // After a turn the agent may have edited animation files or the memories.
   let wasBusy = false;
   const onChat = (busy: boolean) => {
@@ -1312,54 +1332,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
-  // ---------- Claude Code sign-in ----------
+  // ---------- assistants and Claude Code sign-in ----------
 
-  const login = new LoginFlow();
-  async function agentStatus(): Promise<AgentStatus> {
-    const st = opts.agentAuthStatus ? await opts.agentAuthStatus() : await authStatus(bundledClaudeExecutable(), envFor());
-    return { ...st, agentAuth: settings.value.agentAuth, login: login.current };
-  }
-  login.on("state", () => void agentStatus().then((status) => broadcast({ type: "agent", status })));
-  app.get(
-    "/api/agent",
-    wrap(async (_req, res) => {
-      res.json(await agentStatus());
-    }),
-  );
-  app.post(
-    "/api/agent/login",
-    wrap(async (_req, res) => {
-      login.start(bundledClaudeExecutable(), envFor(), opts.openExternal);
-      res.json(await agentStatus());
-    }),
-  );
-  app.post(
-    "/api/agent/login/code",
-    wrap(async (req, res) => {
-      const code = String(req.body?.code ?? "").trim();
-      if (!code) throw new HttpError(400, "cole o código mostrado no navegador");
-      try {
-        login.sendCode(code);
-      } catch (e) {
-        throw new HttpError(409, (e as Error).message);
-      }
-      res.json({ ok: true });
-    }),
-  );
-  app.post(
-    "/api/agent/login/cancel",
-    wrap(async (_req, res) => {
-      login.cancel();
-      res.json(await agentStatus());
-    }),
-  );
-  app.post(
-    "/api/agent/logout",
-    wrap(async (_req, res) => {
-      await logout(bundledClaudeExecutable(), envFor());
-      res.json(await agentStatus());
-    }),
-  );
+  const agentRoutes = registerAgentRoutes(app, {
+    agents,
+    settings,
+    env: envFor,
+    openExternal: opts.openExternal,
+    claudeStatus: opts.agentAuthStatus,
+    onClaudeStatus: (status) => broadcast({ type: "agent", status }),
+  });
+  agents.onChange(() => broadcast({ type: "agents" }));
 
   // ---------- the agent's memories ----------
 
@@ -1422,6 +1405,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.status(201).json({ path: path.relative(lp.dir, file).split(path.sep).join("/"), name: path.basename(file), size: (await stat(file)).size });
     }),
   );
+  app.post(
+    "/api/chat/prepare",
+    wrap(async (_req, res) => {
+      res.json(await chat.prepare());
+    }),
+  );
   app.post("/api/chat/stop", (_req, res) => {
     chat.stop();
     res.json({ ok: true });
@@ -1430,7 +1419,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     "/api/chat/config",
     wrap(async (req, res) => {
       try {
-        res.json(await chat.configure({ model: req.body?.model, effort: req.body?.effort }));
+        const st = await chat.configure({ model: req.body?.model, effort: req.body?.effort, agent: req.body?.agent });
+        if (req.body?.agent && req.body.agent !== settings.value.agent) await settings.update({ agent: req.body.agent });
+        res.json(st);
       } catch (e) {
         throw new HttpError(400, (e as Error).message);
       }
@@ -1472,6 +1463,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
   const url = `http://${host}:${actualPort}`;
+  serverUrl = url;
   if (opts.log !== false) console.log(`ChrisCut servindo ${lp.file}\n→ ${url}`);
 
   return {
@@ -1483,8 +1475,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearTimeout(hfWatchTimer);
       for (const w of hfWatchers.values()) w.close();
       driveSvc.auth.cancel();
-      login.cancel();
-      chat.stop();
+      agentRoutes.close();
+      chat.dispose();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);
       for (const c of wss.clients) c.terminate();
