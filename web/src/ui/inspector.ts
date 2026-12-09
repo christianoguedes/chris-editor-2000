@@ -408,8 +408,19 @@ export class Inspector {
       this.varTimer = undefined;
       this.store.commit();
     };
+    // The panel is not redrawn while a field has the focus: mark the row here.
+    const mark = (id: string, custom: boolean) => {
+      const row = this.root.querySelector<HTMLElement>(`[data-var-row="${id}"]`);
+      row?.classList.toggle("custom", custom);
+      const btn = row?.querySelector<HTMLButtonElement>(".var-reset");
+      if (btn) {
+        btn.disabled = !custom;
+        btn.classList.toggle("off", !custom);
+      }
+    };
     const live = (id: string, v: VariableValue | undefined, settle = 700) => {
       this.store.transient(setClipVariable(this.store.project, c.id, id, v));
+      mark(id, v !== undefined);
       clearTimeout(this.varTimer);
       this.varTimer = setTimeout(commit, settle);
     };

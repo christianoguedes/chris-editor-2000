@@ -12,6 +12,9 @@ import { captionsHtml, ufcatCaptionStyle } from "../src/core/captions.js";
 import { applySequenceOp, readSequence, SequenceEditError, type SequenceModel, type SequenceOp } from "../src/core/hf-edit.js";
 import { parseComposition, renderHyperframes } from "../src/core/hyperframes.js";
 import { parseProject } from "../src/schema/project.js";
+import { setClipVariable } from "../src/core/edit.js";
+import { injectLive } from "../src/core/hf-live.js";
+import { coerceValue, customValues, declaredVariables, parseDeclarations, valuesKey } from "../src/core/hf-variables.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { CAIXA, TARJA } from "./fixtures/hf-sequences.js";
 import { freshDir, near, pixelAt } from "./helpers.js";
@@ -401,5 +404,60 @@ describe("sequence: the edit renders as expected (HyperFrames CLI)", () => {
     expect(near(await pixelAt(path.join(dir, "antes.webm"), 0, 750, 450), red)).toBe(false);
     expect(near(await pixelAt(path.join(dir, "depois.webm"), 0, 750, 450), red)).toBe(true);
     expect(near(await pixelAt(path.join(dir, "depois.webm"), 0, 250, 450), red)).toBe(false);
+  });
+});
+
+describe("animation variables per clip (pure)", () => {
+  const decls = declaredVariables(TARJA);
+
+  it("reads the declarations from the root (or <html>), with entities and a > inside the JSON", () => {
+    expect(decls).toEqual([
+      { id: "nome", type: "string", label: "Nome", default: "Ana Souza" },
+      { id: "cargo", type: "string", label: "Cargo", default: "Reitora" },
+    ]);
+    const onHtml = `<!doctype html><html data-composition-variables="[{&quot;id&quot;:&quot;n&quot;,&quot;type&quot;:&quot;number&quot;,&quot;default&quot;:2,&quot;min&quot;:0}]"><body><!-- <div data-composition-id="x" data-composition-variables='[]'> --><div data-composition-id="m" data-width="10" data-height="10"></div></body></html>`;
+    expect(declaredVariables(onHtml)).toEqual([{ id: "n", type: "number", default: 2, min: 0 }]);
+    expect(declaredVariables(`<div data-composition-id="m" data-width="1" data-height="1" data-composition-variables='[{"id":"t","type":"enum","default":"a","options":[{"value":"a","label":"A > B"},{"value":"b"}]}]'></div>`)).toEqual([
+      { id: "t", type: "enum", default: "a", options: [{ value: "a", label: "A > B" }, { value: "b", label: undefined }] },
+    ]);
+    expect(declaredVariables(CAIXA)).toEqual([]);
+    expect(parseDeclarations("not json")).toEqual([]);
+  });
+
+  it("custom values: only declared ids, of their type, different from the default; stable key", () => {
+    expect(customValues(undefined, decls)).toBeUndefined();
+    expect(customValues({ nome: "Ana Souza" }, decls)).toBeUndefined();
+    expect(customValues({ nome: "João", outro: "x" }, decls)).toEqual({ nome: "João" });
+    expect(customValues({ nome: "João", outro: "x" })).toEqual({ nome: "João", outro: "x" });
+    expect(coerceValue({ type: "number" }, "2,5")).toBe(2.5);
+    expect(coerceValue({ type: "boolean" }, "x")).toBeNull();
+    expect(coerceValue({ type: "enum", options: [{ value: "a" }] }, "b")).toBeNull();
+    expect(valuesKey({ a: "1", b: 2 })).toBe(valuesKey(JSON.parse('{"b":2,"a":"1"}')));
+    expect(valuesKey({ a: "1" })).not.toBe(valuesKey({ a: "2" }));
+  });
+
+  it("clip values in the project: setClipVariable, schema check", () => {
+    const p = parseProject({
+      assets: [{ id: "t", type: "hyperframes", path: "a/index.html" }, { id: "v", type: "video", path: "v.mp4" }],
+      tracks: [{ id: "v1" }],
+      clips: [{ id: "c", asset: "t", track: "v1", start: 0, out: 2 }],
+    });
+    const a = setClipVariable(p, "c", "nome", "João");
+    expect(a.clips[0].variables).toEqual({ nome: "João" });
+    expect(p.clips[0].variables).toBeUndefined();
+    const b = setClipVariable(setClipVariable(a, "c", "n", 3), "c", "nome", undefined);
+    expect(b.clips[0].variables).toEqual({ n: 3 });
+    expect(setClipVariable(b, "c", "n", undefined).clips[0]).not.toHaveProperty("variables");
+    expect(parseProject(JSON.parse(JSON.stringify(b))).clips[0].variables).toEqual({ n: 3 });
+    const bad = (clip: object) => () => parseProject({ ...JSON.parse(JSON.stringify(p)), clips: [{ ...p.clips[0], ...clip }] });
+    expect(bad({ variables: { "1x": "a" } })).toThrow();
+    expect(bad({ variables: { a: { b: 1 } } })).toThrow();
+    expect(bad({ asset: "v", variables: { a: "x" } })).toThrow(/only HyperFrames/);
+  });
+
+  it("the live page can change its values without a reload", () => {
+    const out = injectLive(TARJA, { runtimeUrl: "/r.js", variables: { nome: "João" } });
+    expect(out).toContain("window.__chrisSetVariables=");
+    expect(out).toContain('window.__hfVariables={"nome":"João"}');
   });
 });
