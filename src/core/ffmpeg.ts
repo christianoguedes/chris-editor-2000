@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { lowerPriority } from "./performance.js";
 
 const exe = process.platform === "win32" ? ".exe" : "";
 /** Homebrew's bin folders: Apple Silicon first, then Intel. */
@@ -50,12 +51,15 @@ export interface RunOptions {
   onProgress?: (fraction: number) => void;
   totalSeconds?: number;
   signal?: AbortSignal;
+  /** Lower OS priority for the process (render performance "Equilibrado"). */
+  lowPriority?: boolean;
 }
 
 /** Runs a binary and returns stdout. Rejects with the tail of stderr on failure. */
 export function run(bin: string, args: string[], opts: RunOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd: opts.cwd, windowsHide: true, signal: opts.signal });
+    if (opts.lowPriority) lowerPriority(child.pid);
     let stdout = "";
     let stderr = "";
     let progressBuf = "";

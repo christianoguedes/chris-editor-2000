@@ -22,6 +22,7 @@ import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type Resol
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
 import { buildAss } from "./ass.js";
+import { h264OutputArgs, type H264Encoder } from "../core/encoders.js";
 
 export interface PlanOptions {
   /** Absolute path of the media file to read for each asset id (original or proxy). */
@@ -48,6 +49,10 @@ export interface PlanOptions {
   captionsVideo?: string;
   /** Absolute path of sound `index` of an animation asset (its `sounds`); undefined leaves it out with a warning. */
   soundInput?: (assetId: string, index: number) => string | undefined;
+  /** H.264 encoder (default libx264; a graphics card's, see core/gpu.ts). ProRes ignores it. */
+  encoder?: H264Encoder;
+  /** Limit ffmpeg's threads (render performance "Equilibrado"). Default: ffmpeg decides (all cores). */
+  threads?: number;
 }
 
 export interface RenderPlan {
@@ -214,7 +219,9 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   const codec =
     q.videoCodec === "prores"
       ? ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"]
-      : ["-c:v", "libx264", "-preset", q.preset, "-crf", String(q.crf), "-pix_fmt", "yuv420p", "-profile:v", "high"];
+      : h264OutputArgs(opts.encoder ?? "libx264", { crf: q.crf, preset: q.preset });
+  const threads = opts.threads ? ["-threads", String(opts.threads)] : [];
+  const globalThreads = opts.threads ? ["-filter_complex_threads", String(opts.threads)] : [];
   const audioCodec = q.videoCodec === "prores" ? ["-c:a", "pcm_s16le"] : ["-c:a", "aac", "-b:a", q.audioBitrate];
 
   // Tag the output as BT.709 so players decode it the same way the preview does.
@@ -222,13 +229,15 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   const script = opts.filterScriptArgs ?? ["-/filter_complex", "graph.txt"];
 
   const args = opts.still
-    ? [...inputs, ...script, "-map", "[vout]", "-frames:v", "1", "-update", "1", opts.output]
+    ? [...globalThreads, ...inputs, ...script, "-map", "[vout]", "-frames:v", "1", "-update", "1", opts.output]
     : [
+        ...globalThreads,
         ...inputs,
         ...script,
         "-map", "[vout]",
         "-map", "[aout]",
         ...codec,
+        ...threads,
         ...colorTags,
         "-r", f(fps),
         ...audioCodec,

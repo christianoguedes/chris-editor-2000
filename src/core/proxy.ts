@@ -15,8 +15,11 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters } from "./color.js";
+import { h264CodecArgs, encoderPixFmt, type H264Encoder } from "./encoders.js";
 import { runFfmpeg } from "./ffmpeg.js";
+import { withH264Encoder, type Acceleration } from "./gpu.js";
 import { renderHyperframes } from "./hyperframes.js";
+import { encoderThreadArgs, ffmpegGlobalThreadArgs, type PerformanceMode } from "./performance.js";
 import type { MediaInfo } from "./probe.js";
 
 export const PROXY_SHORT_SIDES = [480, 720, 1080] as const;
@@ -55,19 +58,29 @@ export function proxyFps(info: Pick<MediaInfo, "fps">): number {
   return Math.abs(near - fps) / near < 0.03 ? near : Math.min(120, Math.max(1, Math.round(fps)));
 }
 
-export function proxyArgs(input: string, output: string, info: MediaInfo, shortSide: number = proxyShortSide): string[] {
+export interface ProxyEncodeOptions {
+  /** H.264 encoder (default libx264). */
+  encoder?: H264Encoder;
+  performance?: PerformanceMode;
+}
+
+export function proxyArgs(input: string, output: string, info: MediaInfo, shortSide: number = proxyShortSide, o: ProxyEncodeOptions = {}): string[] {
+  const enc = o.encoder ?? "libx264";
   const s = shortSide;
   const scale = `scale=w='if(gte(iw,ih),-2,min(${s},iw))':h='if(gte(iw,ih),min(${s},ih),-2)':flags=bilinear`;
   const fps = proxyFps(info);
   const rate = Number.isInteger(fps) ? String(fps) : `${Math.round(fps * 1001)}/1001`;
   const tone = isHdrTransfer(info.transfer) ? `${toneMapFilters(info.transfer)},` : "";
   return [
+    ...ffmpegGlobalThreadArgs(o.performance, false),
     "-i", input,
     "-map", "0:v:0",
     ...(info.hasAudio ? ["-map", "0:a:0"] : []),
     "-vf", `${tone}fps=${rate},${scale},format=yuv420p${tone ? `,${BT709_TAGS}` : ""}`,
+    "-pix_fmt", encoderPixFmt(enc),
     ...(tone ? ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"] : []),
-    "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+    ...h264CodecArgs(enc, { crf: 26, preset: "veryfast" }),
+    ...encoderThreadArgs(o.performance),
     "-g", "10", "-keyint_min", "10", "-sc_threshold", "0", "-bf", "0",
     ...(info.hasAudio ? ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "128k", "-ac", "2"] : []),
     "-movflags", "+faststart",
@@ -76,12 +89,21 @@ export function proxyArgs(input: string, output: string, info: MediaInfo, shortS
   ];
 }
 
+export interface EnsureProxyOptions {
+  performance?: PerformanceMode;
+  /** Default: the user's choice (setAcceleration). */
+  acceleration?: Acceleration;
+  /** The graphics card failed and the processor made the proxy. */
+  onWarning?: (message: string) => void;
+}
+
 /** Creates the proxy if missing. Returns its path (or null for non-video media). */
 export async function ensureProxy(
   projectDir: string,
   info: MediaInfo,
   onProgress?: (f: number) => void,
   signal?: AbortSignal,
+  o: EnsureProxyOptions = {},
 ): Promise<string | null> {
   if (info.kind !== "video") return null;
   const out = proxyPath(projectDir, info);
@@ -91,14 +113,22 @@ export async function ensureProxy(
   }
   if (info.hyperframes) {
     // Animations are rendered whole, at their own size, keeping the transparency.
-    await renderHyperframes(info.hyperframes.entry, out, { fps: info.fps, signal });
+    await renderHyperframes(info.hyperframes.entry, out, { fps: info.fps, signal, performance: o.performance, acceleration: o.acceleration });
     onProgress?.(1);
     return out;
   }
   await mkdir(path.dirname(out), { recursive: true });
   const tmp = out.replace(/\.mp4$/, `.part-${process.pid}.mp4`);
   try {
-    await runFfmpeg(proxyArgs(info.path, tmp, info), { onProgress, totalSeconds: info.duration, signal });
+    const r = await withH264Encoder({ acceleration: o.acceleration, signal }, (encoder) =>
+      runFfmpeg(proxyArgs(info.path, tmp, info, proxyShortSide, { encoder, performance: o.performance }), {
+        onProgress,
+        totalSeconds: info.duration,
+        signal,
+        lowPriority: o.performance === "balanced",
+      }),
+    );
+    if (r.warning) o.onWarning?.(`proxy de ${path.basename(info.path)}: ${r.warning}`);
     await rename(tmp, out);
   } catch (e) {
     await rm(tmp, { force: true });

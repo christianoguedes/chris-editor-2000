@@ -7,6 +7,9 @@ import { filterScriptArgs, runFfmpeg, ffmpegPath, shellQuote } from "../core/ffm
 import { assetPath, resolveLoaded, type LoadedProject } from "../core/project-io.js";
 import type { ProbeCache } from "../core/probe.js";
 import { CACHE_DIR, ensureProxy } from "../core/proxy.js";
+import type { H264Encoder } from "../core/encoders.js";
+import { chooseEncoder, withH264Encoder, type Acceleration } from "../core/gpu.js";
+import { ffmpegThreads, type PerformanceMode } from "../core/performance.js";
 
 /** Short side of draft renders (px). */
 const DRAFT_SHORT_SIDE = 480;
@@ -31,6 +34,16 @@ export interface RenderOptions {
   range?: { start: number; end: number };
   /** Single image of the frame at range.start (output: .png or .jpg). */
   still?: boolean;
+  /**
+   * "max" (default): every core, normal priority. "balanced": about half the
+   * cores and a lower priority for ffmpeg and HyperFrames, so the computer
+   * stays usable.
+   */
+  performance?: PerformanceMode;
+  /** Graphics card or processor for encoding. Default: the user's choice (core/gpu.ts). */
+  acceleration?: Acceleration;
+  /** Forces an H.264 encoder (tests); a hardware one still falls back to libx264. */
+  encoder?: H264Encoder;
 }
 
 export interface RenderResult {
@@ -42,6 +55,9 @@ export interface RenderResult {
   /** Copy-pasteable command (run from `workDir`). */
   command: string;
   workDir: string;
+  /** H.264 encoder that made the video (libx264 = processor). */
+  encoder: H264Encoder;
+  performance: PerformanceMode;
 }
 
 export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {}) {
@@ -53,6 +69,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     opts.output ?? (opts.still ? "out/frame.png" : opts.draft ? "out/draft.mp4" : lp.project.render.output),
   );
   const inputs = new Map<string, string>();
+  const warnings: string[] = [];
+  const perf = { performance: opts.performance, acceleration: opts.acceleration };
   const videoAssets = [...new Set(timeline.clips.map((c) => c.asset.id))];
 
   for (const [i, id] of videoAssets.entries()) {
@@ -66,6 +84,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
           info,
           (p) => opts.onProgress?.((i + p) / videoAssets.length, "proxies"),
           opts.signal,
+          { ...perf, onWarning: (w) => warnings.push(w) },
         )) ?? file;
     }
     inputs.set(id, file);
@@ -90,6 +109,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
         animate: true,
         tarjas: tarjaSpans(timeline.clips),
         signal: opts.signal,
+        ...perf,
       });
     }
   }
@@ -97,45 +117,71 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   const fontsDir = path.join(lp.dir, "fonts");
   // Unique per render: two renders of the same project can start in the same millisecond.
   const workDir = path.join(lp.dir, CACHE_DIR, `render-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}`);
-  const plan = buildRenderPlan(lp.project, timeline, {
-    inputFor: (id) => inputs.get(id) ?? assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
-    output,
-    outputScale: opts.draft ? DRAFT_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1,
-    proxyInputs: opts.draft,
-    quality: opts.draft ? { videoCodec: "h264", crf: 28, preset: "veryfast", audioBitrate: "128k" } : undefined,
-    fontsDir: existsSync(fontsDir) ? path.relative(workDir, fontsDir) : undefined,
-    filterScriptArgs: await filterScriptArgs("graph.txt"),
-    range: opts.range,
-    still: opts.still,
-    captionsVideo,
-    soundInput: (id, i) => {
-      const s = media.get(id)?.sounds?.[i];
-      return s && existsSync(s.file) ? s.file : undefined;
-    },
-  });
-  return { plan, workDir, output };
+  const encoder = opts.encoder ?? (opts.still ? "libx264" : await chooseEncoder(opts.acceleration));
+  const scriptArgs = await filterScriptArgs("graph.txt");
+  const planFor = (enc: H264Encoder): RenderPlan => {
+    const plan = buildRenderPlan(lp.project, timeline, {
+      inputFor: (id) => inputs.get(id) ?? assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
+      output,
+      outputScale: opts.draft ? DRAFT_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1,
+      proxyInputs: opts.draft,
+      quality: opts.draft ? { videoCodec: "h264", crf: 28, preset: "veryfast", audioBitrate: "128k" } : undefined,
+      fontsDir: existsSync(fontsDir) ? path.relative(workDir, fontsDir) : undefined,
+      filterScriptArgs: scriptArgs,
+      range: opts.range,
+      still: opts.still,
+      captionsVideo,
+      soundInput: (id, i) => {
+        const s = media.get(id)?.sounds?.[i];
+        return s && existsSync(s.file) ? s.file : undefined;
+      },
+      encoder: enc,
+      threads: ffmpegThreads(opts.performance),
+    });
+    plan.warnings.push(...warnings);
+    return plan;
+  };
+  return { plan: planFor(encoder), planFor, encoder, workDir, output };
 }
 
 export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promise<RenderResult> {
-  const { plan, workDir, output } = await prepareRender(lp, opts);
+  const { plan, planFor, encoder, workDir, output } = await prepareRender(lp, opts);
   await mkdir(workDir, { recursive: true });
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(path.join(workDir, "graph.txt"), plan.filterGraph, "utf8");
   if (plan.ass) await writeFile(path.join(workDir, "subs.ass"), plan.ass, "utf8");
   for (const [name, text] of Object.entries(plan.files)) await writeFile(path.join(workDir, name), text, "utf8");
 
-  const command = commandLine(plan);
+  // ProRes and still images never use the graphics card.
+  const h264 = !opts.still && (opts.draft || lp.project.render.videoCodec === "h264");
+  let used = plan;
+  let r;
   try {
-    await runFfmpeg(plan.args, {
-      cwd: workDir,
-      totalSeconds: plan.duration,
-      onProgress: (p) => opts.onProgress?.(p, "render"),
-      signal: opts.signal,
+    r = await withH264Encoder({ encoder: h264 ? encoder : "libx264", signal: opts.signal }, async (enc) => {
+      used = enc === encoder ? plan : planFor(enc);
+      await runFfmpeg(used.args, {
+        cwd: workDir,
+        totalSeconds: used.duration,
+        onProgress: (p) => opts.onProgress?.(p, "render"),
+        signal: opts.signal,
+        lowPriority: opts.performance === "balanced",
+      });
     });
   } finally {
     if (!opts.keepTemp) await rm(workDir, { recursive: true, force: true });
   }
-  return { output, duration: plan.duration, width: plan.width, height: plan.height, warnings: plan.warnings, command, workDir };
+  const warnings = r.warning ? [...used.warnings, r.warning] : used.warnings;
+  return {
+    output,
+    duration: used.duration,
+    width: used.width,
+    height: used.height,
+    warnings,
+    command: commandLine(used),
+    workDir,
+    encoder: h264 ? r.encoder : "libx264",
+    performance: opts.performance ?? "max",
+  };
 }
 
 export function commandLine(plan: RenderPlan): string {
