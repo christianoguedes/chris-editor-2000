@@ -150,7 +150,7 @@ describe("HyperFrames in the editor (real renders)", () => {
 </div></body></html>`,
     );
     srv = await startServer({ projectFile: file, port: 0, log: false, agentQuery: agent.query });
-    browser = await chromium.launch();
+    browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
     page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));

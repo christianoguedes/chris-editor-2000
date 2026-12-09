@@ -92,7 +92,7 @@ beforeAll(async () => {
   await writeFile(file, JSON.stringify(p, null, 2));
   // No background render of the animation: the sequence is live (and renders would make other test files wait).
   srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false });
-  browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement", "--autoplay-policy=no-user-gesture-required"] });
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => void d.accept());

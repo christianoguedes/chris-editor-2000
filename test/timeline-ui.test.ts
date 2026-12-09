@@ -65,7 +65,7 @@ beforeAll(async () => {
     if (jobs.every((j) => j.status === "done")) break;
     await new Promise((r) => setTimeout(r, 200));
   }
-  browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement", "--autoplay-policy=no-user-gesture-required"] });
   page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

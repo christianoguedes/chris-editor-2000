@@ -29,7 +29,7 @@ beforeAll(async () => {
   await copyFile(path.join(projDir, "media", "broll.mp4"), path.join(projDir, "out", "render.mp4"));
   await writeFile(path.join(projDir, "memoria.md"), "# Memória do projeto\n");
   srv = await startServer({ projectFile: file, port: 0, log: false });
-  browser = await chromium.launch();
+  browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
   page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0);

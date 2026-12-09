@@ -295,7 +295,7 @@ describe("animation with sound (real render, server and preview)", () => {
   });
 
   it("the preview plays the sound as a source of the clip, in step with the clock", async () => {
-    browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+    browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement", "--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage({ viewport: { width: 1300, height: 800 } });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));

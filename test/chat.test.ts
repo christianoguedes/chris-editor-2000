@@ -35,7 +35,7 @@ beforeAll(async () => {
     agentQuery: agent.query,
     agentAuthStatus: async () => ({ loggedIn, authMethod: "claude.ai" }),
   });
-  browser = await chromium.launch();
+  browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
   page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

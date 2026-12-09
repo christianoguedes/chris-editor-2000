@@ -21,7 +21,7 @@ beforeAll(async () => {
   generate({ outDir: out });
   const file = await makeSample(path.join(dir, "projeto"), { long: false });
   srv = await startServer({ projectFile: file, port: 0, log: false, aboutDir: out });
-  browser = await chromium.launch();
+  browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(srv.url);

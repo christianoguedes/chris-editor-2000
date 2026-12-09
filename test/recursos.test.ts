@@ -195,7 +195,7 @@ describe("recursos and músicas in the editor", () => {
     const file = await makeSample(pdir, { long: false });
     rec = path.join(dir, "Recursos");
     srv = await startServer({ projectFile: file, port: 0, log: false, recursosDir: rec, catalogFetch: fakeFetch as never, agentQuery: agent.query });
-    browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+    browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement", "--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

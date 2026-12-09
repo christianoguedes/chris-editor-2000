@@ -123,7 +123,7 @@ describe("animated render and preview", () => {
       if (jobs.every((j) => j.status === "done")) break;
       await new Promise((r) => setTimeout(r, 200));
     }
-    browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+    browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement", "--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(srv.url);

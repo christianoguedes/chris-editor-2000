@@ -44,7 +44,7 @@ beforeAll(async () => {
       if (key !== GOOD) throw new Error("Chave inválida.");
     },
   });
-  browser = await chromium.launch();
+  browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
   page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => void d.accept());

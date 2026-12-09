@@ -38,7 +38,7 @@ beforeAll(async () => {
     googleFetch: fake.fetch as never,
     drive: { chunkSize: 256 * 1024, backoffMs: 1, importDir: path.join(dir, "importados"), buildConfigFiles: [] },
   });
-  browser = await chromium.launch();
+  browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   // Nothing reaches Google: the consent page and the Picker script are stubbed.
   await context.route("https://accounts.google.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<p>consentimento (falso)</p>" }));
