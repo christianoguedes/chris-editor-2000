@@ -111,7 +111,13 @@ export const api = {
   agentLogout: () => req<AgentStatus>("POST", "/api/agent/logout", {}),
   memory: () => req<MemoryView>("GET", "/api/memory"),
   saveMemory: (m: { global?: string; project?: string }) => req<MemoryView>("PUT", "/api/memory", m),
-  chatSend: (text: string, context: ChatContext) => req<{ ok: true }>("POST", "/api/chat", { text, context }),
+  chatSend: (text: string, context: ChatContext, files: string[] = []) => req<{ ok: true }>("POST", "/api/chat", { text, context, files }),
+  chatAttach: async (file: File): Promise<{ path: string; name: string; size: number }> => {
+    const r = await fetch(`/api/chat/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
+    return data;
+  },
   chatStop: () => req<{ ok: true }>("POST", "/api/chat/stop", {}),
   chatConfig: (o: { model?: string; effort?: string }) => req<ChatState>("POST", "/api/chat/config", o),
   chatReset: () => req<{ ok: true }>("DELETE", "/api/chat"),

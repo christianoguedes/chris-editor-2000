@@ -11,6 +11,7 @@
  *   POST /api/project/open   {file}       open another project (.chris, legacy project.json, or its folder)
  *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
  *   POST /api/upload?name=   raw bytes    copy an uploaded file to <project>/media and import it
+ *   POST /api/chat/attach?name=  raw bytes copy a file attached to a chat message to <project>/anexos
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
  *   GET  /media/:assetId?variant=proxy|original
  *   GET  /fonts/:file                     fonts from <project>/fonts (used by the preview)
@@ -1179,8 +1180,31 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const text = String(req.body?.text ?? "").trim();
       if (!text) throw new HttpError(400, "mensagem vazia");
       if ((await chat.state()).busy) throw new HttpError(409, "o Claude ainda está respondendo");
-      void chat.send(text, req.body?.context).catch((e: Error) => broadcast({ type: "error", message: e.message }));
+      const files = Array.isArray(req.body?.files) ? (req.body.files as unknown[]).filter((f): f is string => typeof f === "string" && !f.includes("..")).slice(0, 20) : [];
+      void chat.send(text, req.body?.context, files).catch((e: Error) => broadcast({ type: "error", message: e.message }));
       res.status(202).json({ ok: true });
+    }),
+  );
+  /** A file the person attaches to a chat message: copied to <project>/anexos/ for the agent to read. */
+  app.post(
+    "/api/chat/attach",
+    wrap(async (req, res) => {
+      const raw = String(req.query.name ?? "");
+      const name = path.basename(raw).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120);
+      if (!name || name.startsWith(".")) throw new HttpError(400, `nome de arquivo inválido: ${raw}`);
+      const dir = path.join(lp.dir, "anexos");
+      await mkdir(dir, { recursive: true });
+      let file = path.join(dir, name);
+      for (let i = 2; existsSync(file); i++) file = path.join(dir, `${path.parse(name).name}_${i}${path.extname(name)}`);
+      const tmp = `${file}.upload`;
+      try {
+        await pipeline(req, createWriteStream(tmp));
+        await rename(tmp, file);
+      } catch (e) {
+        await rm(tmp, { force: true });
+        throw e;
+      }
+      res.status(201).json({ path: path.relative(lp.dir, file).split(path.sep).join("/"), name: path.basename(file), size: (await stat(file)).size });
     }),
   );
   app.post("/api/chat/stop", (_req, res) => {

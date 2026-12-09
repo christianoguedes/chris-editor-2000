@@ -133,7 +133,7 @@ export interface CatalogResult {
 
 /** One entry of the chat as the UI shows it. */
 export type ChatItem =
-  | { kind: "user"; text: string; at: number }
+  | { kind: "user"; text: string; at: number; /** Files the person attached (paths relative to the project folder). */ files?: string[] }
   | { kind: "assistant"; text: string }
   | { kind: "thinking"; text: string }
   | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; detail?: string; image?: string }

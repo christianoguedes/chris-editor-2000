@@ -33,7 +33,7 @@ export interface SecretStore {
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const satisfies readonly ChatEffort[];
 
 export const SettingsSchema = z.object({
-  model: z.string().min(1).default("claude-opus-5-5"),
+  model: z.string().min(1).default("claude-sonnet-5-5"),
   effort: z.enum(EFFORTS).default("medium"),
   /** Folder of reusable media; unset = Documents/ChrisCut/Recursos. */
   recursosDir: z.string().optional(),

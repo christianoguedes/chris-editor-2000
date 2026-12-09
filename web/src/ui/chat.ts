@@ -6,7 +6,7 @@
  * the agent's permission requests (deleting files, changing things outside
  * the project).
  */
-import { inlineIcon } from "./icons.js";
+import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { AgentStatus, ChatContext, ChatEvent, ChatItem, ChatState } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { h } from "./dom.js";
@@ -19,10 +19,15 @@ export interface ChatEnv {
 export class ChatPanel {
   private root = h("div", { class: "chat" });
   private list = h("div", { class: "chat-list" });
-  private input = h("textarea", { rows: 3, placeholder: "Peça uma edição… (Enter envia, Shift+Enter quebra a linha)" });
-  private send = h("button", { class: "btn primary sm chat-send" }, "Enviar");
-  private model = h("select", { class: "chat-model", title: "Modelo" });
-  private effort = h("select", { class: "chat-effort", title: "Esforço: quanto o modelo pensa antes de agir (mais esforço = mais lento e mais caro)" });
+  private input = h("textarea", { rows: 2, placeholder: "Peça uma edição ao Claude…" });
+  private send = iconButton("send", "Enviar", () => void (this.state?.busy ? api.chatStop() : this.submit()), { cls: "primary chat-send", key: "Enter" });
+  private model = h("select", { class: "chat-model", "data-tip": "Modelo" });
+  private effort = h("select", { class: "chat-effort", "data-tip": "Esforço: quanto o modelo pensa antes de agir (mais esforço = mais lento e mais caro)" });
+  private files = h("input", { type: "file", multiple: true, hidden: true });
+  private chips = h("div", { class: "chat-files", hidden: true });
+  /** Files attached to the next message (uploaded to <project>/anexos). */
+  private attached: { path: string; name: string }[] = [];
+  private uploading = 0;
   private state: ChatState | null = null;
   private els: HTMLElement[] = [];
   /** "Sign in" notice when Claude Code is not connected to an account. */
@@ -32,15 +37,9 @@ export class ChatPanel {
     const head = h(
       "div",
       { class: "chat-head" },
-      h("b", {}, "Claude Code"),
+      h("span", { class: "chat-title" }, inlineIcon("spark", 15), "Claude"),
       h("div", { class: "spacer" }),
-      h("button", { class: "btn sm", title: "Começar uma conversa nova (apaga esta)", onclick: () => void this.reset() }, "Nova conversa"),
-    );
-    const opts = h(
-      "div",
-      { class: "chat-opts" },
-      h("label", {}, h("span", {}, "Modelo"), this.model),
-      h("label", {}, h("span", {}, "Esforço"), this.effort),
+      iconButton("newChat", "Nova conversa (apaga esta)", () => void this.reset(), { cls: "sm flat" }),
     );
     this.model.addEventListener("change", () => void this.configure({ model: this.model.value }));
     this.effort.addEventListener("change", () => void this.configure({ effort: this.effort.value }));
@@ -50,11 +49,97 @@ export class ChatPanel {
         void this.submit();
       } else if (e.key === "Escape") this.input.blur();
     });
-    this.send.onclick = () => void (this.state?.busy ? api.chatStop() : this.submit());
-    const foot = h("div", { class: "chat-foot" }, this.input, this.send);
-    this.root.append(head, opts, this.loginNote, this.list, foot);
+    this.input.addEventListener("input", () => this.autosize());
+    this.input.addEventListener("paste", (e) => {
+      const list = [...(e.clipboardData?.files ?? [])];
+      if (list.length) {
+        e.preventDefault();
+        void this.attach(list);
+      }
+    });
+    this.files.addEventListener("change", () => {
+      void this.attach([...(this.files.files ?? [])]);
+      this.files.value = "";
+    });
+    const composer = h(
+      "div",
+      { class: "chat-composer" },
+      this.chips,
+      this.input,
+      h(
+        "div",
+        { class: "chat-bar" },
+        iconButton("attach", "Anexar arquivos (ou arraste para cá)", () => this.files.click(), { cls: "sm flat chat-attach" }),
+        this.model,
+        this.effort,
+        h("span", { class: "spacer" }),
+        this.send,
+      ),
+      this.files,
+    );
+    // Drop files anywhere on the panel.
+    this.root.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      this.root.classList.add("drop");
+    });
+    this.root.addEventListener("dragleave", (e) => {
+      if (!this.root.contains(e.relatedTarget as Node)) this.root.classList.remove("drop");
+    });
+    this.root.addEventListener("drop", (e) => {
+      this.root.classList.remove("drop");
+      const list = [...(e.dataTransfer?.files ?? [])];
+      if (!list.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void this.attach(list);
+    });
+    this.root.append(head, this.loginNote, this.list, composer);
     host.appendChild(this.root);
     void this.load();
+  }
+
+  private autosize(): void {
+    this.input.style.height = "auto";
+    this.input.style.height = `${Math.min(200, this.input.scrollHeight)}px`;
+  }
+
+  /** Uploads files to the project's anexos/ folder; they go with the next message. */
+  private async attach(list: File[]): Promise<void> {
+    for (const f of list) {
+      this.uploading++;
+      this.renderChips();
+      try {
+        const r = await api.chatAttach(f);
+        this.attached.push({ path: r.path, name: r.name });
+      } catch (e) {
+        this.env.message(`Anexo ${f.name}: ${(e as Error).message}`, "error");
+      } finally {
+        this.uploading--;
+        this.renderChips();
+      }
+    }
+    this.input.focus();
+  }
+
+  private renderChips(): void {
+    this.chips.hidden = !this.attached.length && !this.uploading;
+    this.chips.replaceChildren(
+      ...this.attached.map((f, i) =>
+        h(
+          "span",
+          { class: "chat-file", title: f.path },
+          inlineIcon(/\.(png|jpe?g|gif|webp)$/i.test(f.name) ? "image" : /\.(mp4|mov|webm|mkv)$/i.test(f.name) ? "video" : "transcript", 13),
+          h("span", { class: "n" }, f.name),
+          iconButton("close", "Tirar o anexo", () => {
+            this.attached.splice(i, 1);
+            this.renderChips();
+          }, { cls: "sm flat" }),
+        ),
+      ),
+      this.uploading ? h("span", { class: "chat-file up" }, "Enviando…") : "",
+    );
+    this.send.disabled = this.uploading > 0;
   }
 
   focus(): void {
@@ -122,7 +207,7 @@ export class ChatPanel {
       h("p", {}, "Exemplos:"),
       ...[
         "Cria uma tarja com meu nome, Christiano Guedes, Editor, aparecendo aqui por 4 segundos",
-        "Deixa as legendas animadas palavra por palavra no estilo UFCAT",
+        "Deixa as legendas da transcrição com a animação Karaokê",
         "Coloca um cross dissolve de 0,5 s entre todos os cortes da trilha de baixo",
         "Confere se o logo está cobrindo alguma legenda",
       ].map((t) => h("button", { class: "chat-example", onclick: () => ((this.input.value = t), this.input.focus()) }, t)),
@@ -147,17 +232,21 @@ export class ChatPanel {
   private updateBusy(): void {
     const busy = !!this.state?.busy;
     this.root.classList.toggle("busy", busy);
-    this.send.textContent = busy ? "Parar" : "Enviar";
-    this.send.classList.toggle("primary", !busy);
-    this.send.title = busy ? "Interromper o Claude" : "Enviar (Enter)";
+    setIcon(this.send, busy ? "stop" : "send");
+    this.send.dataset.tip = busy ? "Interromper o Claude" : "Enviar";
+    this.send.setAttribute("aria-label", busy ? "Parar" : "Enviar");
   }
 
   private async submit(): Promise<void> {
     const text = this.input.value.trim();
-    if (!text || this.state?.busy) return;
+    if ((!text && !this.attached.length) || this.state?.busy || this.uploading) return;
+    const files = this.attached.map((f) => f.path);
     this.input.value = "";
+    this.autosize();
+    this.attached = [];
+    this.renderChips();
     try {
-      await api.chatSend(text, this.env.context());
+      await api.chatSend(text || "Veja os arquivos anexados.", this.env.context(), files);
     } catch (e) {
       this.input.value = text;
       this.env.message(`Chat: ${(e as Error).message}`, "error");
@@ -181,7 +270,12 @@ export class ChatPanel {
 function itemEl(item: ChatItem): HTMLElement {
   switch (item.kind) {
     case "user":
-      return h("div", { class: "msg user" }, item.text);
+      return h(
+        "div",
+        { class: "msg user" },
+        item.text,
+        item.files?.length ? h("div", { class: "msg-files" }, ...item.files.map((f) => h("span", { class: "chat-file" }, inlineIcon("attach", 12), f.split("/").pop()!))) : null,
+      );
     case "assistant": {
       const d = h("div", { class: "msg assistant" });
       d.innerHTML = markdown(item.text);

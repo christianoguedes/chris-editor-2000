@@ -260,7 +260,7 @@ describe("chat in the editor", () => {
     expect(await page.locator(".msg.user").count()).toBe(users);
     expect(existsSync(path.join(dir, ".chris-cache", "chat.json"))).toBe(true);
     page.once("dialog", (d) => void d.accept());
-    await page.click("text=Nova conversa");
+    await page.click(".chat-head .ib[data-icon=newChat]");
     await expect.poll(() => page.locator(".msg").count()).toBe(0);
     expect((await chatState()).items).toEqual([]);
   });

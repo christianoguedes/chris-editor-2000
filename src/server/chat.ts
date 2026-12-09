@@ -50,8 +50,8 @@ import type {
 } from "./types.js";
 
 export const CHAT_MODELS: ChatModelOption[] = [
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5", note: "padrão: o melhor equilíbrio para editar" },
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", note: "mais rápido" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", note: "padrão: rápido e bom para editar" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5", note: "mais cuidadoso nos pedidos difíceis" },
   { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", note: "o mais rápido, para pedidos simples" },
   { id: "claude-fable-5-2", label: "Claude Fable 5.2", note: "o mais capaz" },
 ];
@@ -743,12 +743,12 @@ export class ChatSession {
   }
 
   /** Sends a message and runs the agent to the end of its turn. */
-  async send(userText: string, context?: ChatContext): Promise<void> {
+  async send(userText: string, context?: ChatContext, files: string[] = []): Promise<void> {
     if (!this.loaded) await this.load();
     if (this.abort) throw new Error("o Claude ainda está respondendo");
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
-    this.push({ kind: "user", text: userText, at: Date.now() });
+    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}) });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       const memory = await this.host.readMemory();
@@ -773,7 +773,10 @@ export class ChatSession {
       };
       this.stderr = "";
       const run = this.runtime.query ?? ((p) => sdkQuery(p));
-      await this.consume(run({ prompt: contextBlock(this.host, context) + userText, options }, { callTool: (n, i) => this.callTool(n, i) }), abort.signal);
+      const attached = files.length
+        ? `[Arquivos que a pessoa anexou a esta mensagem, na pasta do projeto (leia com a ferramenta Read; imagens e PDFs também):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
+        : "";
+      await this.consume(run({ prompt: contextBlock(this.host, context) + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) }), abort.signal);
     } catch (e) {
       if (abort.signal.aborted) this.push({ kind: "error", text: "Interrompido." });
       else this.push({ kind: "error", text: friendlyError(e, this.stderr) });
