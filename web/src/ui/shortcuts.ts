@@ -73,6 +73,10 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["Delete", "Remover o keyframe selecionado"],
       ["[ / ]", "Keyframe anterior / próximo do elemento selecionado"],
       ["Espaço, J / K / L, ← / →, Home / End", "Reprodução da sequência, como na timeline"],
+      ["E", "Mostrar / esconder o código da animação (editor ao lado do preview)"],
+      ["Ctrl + S (no código)", "Salvar o arquivo (o HTML principal entra no Ctrl+Z do projeto)"],
+      ["Ctrl + F (no código)", "Procurar e substituir no arquivo"],
+      ["Ctrl + Z / Ctrl + Shift + Z (no código)", "Desfazer / refazer a digitação"],
     ],
   },
   {

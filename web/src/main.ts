@@ -400,7 +400,7 @@ document.addEventListener(
   (e) => {
     const t = e.target as Element | null;
     // Only the areas that never take the focus themselves: elsewhere the browser moves it as usual.
-    if (!t || t.closest(EDITABLE) || !t.closest("#timeline, #stage, .transport")) return;
+    if (!t || t.closest(EDITABLE) || t.closest(".code-pane") || !t.closest("#timeline, #stage, .transport")) return;
     const a = document.activeElement as HTMLElement | null;
     if (a && a !== document.body && (a.matches(EDITABLE) || a.matches("button, input"))) a.blur();
   },

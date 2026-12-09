@@ -39,6 +39,7 @@ import { compositionAudio, resolveSounds, soundGainAt, soundSourceTime, type Com
 import { LiveComposition } from "../engine/live-composition.js";
 import { SoundPool, type PoolSound } from "../engine/sound-pool.js";
 import type { EditorStore, ExternalStep } from "../state/store.js";
+import { CodeEditor, type CodeSaveResult } from "./code-editor.js";
 import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { prow, scrubInput, section, type ScrubOptions } from "./inspector.js";
@@ -144,6 +145,8 @@ export class SequenceEditor {
   private soundRefs: { text: string; refs: CompositionSoundRef[] } | null = null;
   private soundFrame = 0;
   private insp = h("div", { class: "insp seq-insp" });
+  /** "Código": the animation's files in a code editor next to the preview (ui/code-editor.ts). */
+  readonly code: CodeEditor;
 
   constructor(
     private readonly store: EditorStore,
@@ -166,7 +169,16 @@ export class SequenceEditor {
     hosts.timeline.appendChild(this.root);
     hosts.stage.appendChild(this.stage);
     hosts.inspector.appendChild(this.insp);
-    new ResizeObserver(() => this.isOpen && this.fitFrame()).observe(hosts.stage);
+    this.code = new CodeEditor(hosts.stage, {
+      assetId: () => this.assetId,
+      entry: () => this.cur,
+      saveEntry: (text, base) => this.saveText(text, base),
+      reloadLive: () => this.cur && void this.live.load(this.liveUrl(), this.cur.text, this.time),
+      pushStep: (step) => this.store.pushExternal(step),
+      message: (text, kind) => this.env.message(text, kind),
+    });
+    // The preview area itself (it narrows when the code panel opens).
+    new ResizeObserver(() => this.isOpen && this.fitFrame()).observe(this.stage);
     new ResizeObserver(() => this.isOpen && this.renderTimeline()).observe(this.scroll);
 
     this.content.addEventListener("pointerdown", (e) => this.onPointerDown(e));
@@ -261,12 +273,14 @@ export class SequenceEditor {
     this.render();
     clearInterval(this.pollTimer);
     this.pollTimer = setInterval(() => void this.poll(), POLL_MS);
+    this.code.opened(asset.id);
     if (!wasOpen) this.env.changed(true);
     return true;
   }
 
   close(): void {
-    if (!this.isOpen) return;
+    if (!this.isOpen || !this.code.confirmDiscard()) return;
+    this.code.closed();
     this.stopPlayback();
     this.cancelDrag();
     clearInterval(this.pollTimer);
@@ -440,6 +454,11 @@ export class SequenceEditor {
     const code = e.code;
     if (mod) {
       // Undo/redo, save and the chat work as usual; nothing else may touch the hidden project timeline.
+      if (code === "KeyS" && this.code.dirty) {
+        e.preventDefault();
+        void this.code.save();
+        return true;
+      }
       if (["KeyZ", "KeyY", "KeyS", "Period"].includes(code)) return false;
       e.preventDefault();
       return true;
@@ -458,6 +477,7 @@ export class SequenceEditor {
     else if (k === "=" || k === "+") this.zoom(1.25);
     else if (k === "-" || k === "_") this.zoom(0.8);
     else if (k === "\\") this.zoomFit();
+    else if (code === "KeyE") this.code.toggle();
     else if (k === "Delete" || k === "Backspace") this.deleteSelected();
     else if (k === "Escape") {
       if (this.drag) this.cancelDrag();
@@ -549,6 +569,30 @@ export class SequenceEditor {
     }
   }
 
+  /** Writes the whole HTML (the code editor's save) if the file is still `base`: one undo step. */
+  saveText(text: string, base: { hash: string; text: string }): Promise<CodeSaveResult> {
+    const job = this.queue.then(async (): Promise<CodeSaveResult> => {
+      if (!this.cur || !this.assetId) return { ok: false, error: "a sequência foi fechada" };
+      const assetId = this.assetId;
+      const file = this.cur.file;
+      this.busy++;
+      try {
+        const r = await call<{ hash: string; model: SequenceModel; text?: string }>("PUT", `/api/sequence/${encodeURIComponent(assetId)}`, { hash: base.hash, text });
+        if (r.status === 409) return { ok: false, conflict: { hash: r.data.hash, text: r.data.text ?? "" } };
+        if (!r.ok) return { ok: false, error: r.data.error ?? `HTTP ${r.status}` };
+        if (text !== base.text) this.pushStep(assetId, file, base.text, text, base.hash, r.data.hash, "Editar código");
+        if (this.assetId === assetId) this.adopt({ file, hash: r.data.hash, text, model: r.data.model });
+        return { ok: true, hash: r.data.hash };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      } finally {
+        this.busy--;
+      }
+    });
+    this.queue = job.catch(() => {});
+    return job;
+  }
+
   /** One undo step {file, before, after}, replayed with PUT if the file is still what we left. */
   private pushStep(assetId: string, file: string, before: string, after: string, hashBefore: string, hashAfter: string, label: string): void {
     let hb = hashBefore;
@@ -595,6 +639,7 @@ export class SequenceEditor {
     if (changed && next.text) {
       this.live.apply(next.text, this.time);
       this.soundText = next.text;
+      this.code.entryChanged(next);
     }
     this.render();
   }
@@ -685,6 +730,7 @@ export class SequenceEditor {
       h("nav", { class: "seq-crumbs", "aria-label": "Navegação" }, back, h("span", { class: "seq-sep" }, "›"), h("span", { class: "seq-name" }, icon, this.name())),
       h("span", { class: "seq-file", title: this.cur?.file ?? "" }, this.cur?.file ?? ""),
       div("tb-spacer"),
+      this.code.button(),
       iconButton("zoomOut", "Diminuir zoom", () => this.zoom(0.8), { cls: "tb-i flat", key: "−" }),
       iconButton("fit", "Mostrar a animação inteira", () => this.zoomFit(), { cls: "tb-i flat", key: "\\" }),
       iconButton("zoomIn", "Aumentar zoom", () => this.zoom(1.25), { cls: "tb-i flat", key: "=" }),
@@ -1038,9 +1084,9 @@ export class SequenceEditor {
   private fitFrame(): void {
     const m = this.model;
     if (!m) return;
-    const r = this.hosts.stage.getBoundingClientRect();
+    const r = this.stage.getBoundingClientRect();
     const { width, height } = m.composition;
-    const s = Math.max(0.05, Math.min((r.width - 24) / width, (r.height - 24) / height));
+    const s = Math.max(0.05, Math.min(r.width / width, r.height / height));
     this.frameBox.style.width = `${width * s}px`;
     this.frameBox.style.height = `${height * s}px`;
     const f = this.live.iframe;
