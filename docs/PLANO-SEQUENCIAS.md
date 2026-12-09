@@ -15,7 +15,7 @@ Para chegar lá, recomendo:
 3. **O preview da sequência roda ao vivo, sem render.** A animação abre num iframe do mesmo servidor, e nosso relógio controla a timeline GSAP dela (`window.__timelines`), como faz o player do HyperFrames.
 4. **A timeline principal também roda ao vivo, sem render.** Isso usa o **HTML-in-Canvas**, um recurso do próprio Chromium que "fotografa" um pedaço de HTML para dentro do canvas. O iframe vira uma textura WebGL no nosso compositor, como se fosse um quadro de vídeo. Assim posição, escala, opacidade, dissolve, chroma e ordem das camadas continuam funcionando.
    - No nosso Electron 45 o recurso já existe, mas desligado; liga com uma linha (`enable-blink-features=CanvasDrawElement`). Testado: funciona (seção 7.5). A partir do Chromium 157 (Electron 46+) vem ligado.
-   - O render passa a ser feito só para a exportação (e, opcionalmente, quando o app estiver ocioso), nunca mais esperando por ele para ver.
+   - O render passa a ser feito **quando o app está ocioso**. Com o vídeo pronto e em dia, o preview usa o vídeo; enquanto não está, usa o motor ao vivo. Ninguém espera render para ver.
 5. **Começar por três provas de conceito pequenas** antes de investir na interface: desempenho do HTML-in-Canvas, escrita que preserva o código e edição ao vivo.
 
 ## 2. Como é hoje
@@ -184,7 +184,7 @@ Serve como **ponte temporária**, não como solução final.
 **Recomendação: C como motor principal e A como reserva.**
 
 - A **opção C** integra de verdade com o que já existe. O compositor trata a animação como trata um vídeo, então posição, escala, keyframes, opacidade, dissolve, chroma, máscara de camadas e "Ver no contexto" funcionam sem código especial.
-- A **opção A** continua para dois casos: a exportação (o ffmpeg precisa de um vídeo) e uma animação pesada demais para rodar ao vivo (ou com um defeito de captura conhecido).
+- A **opção A** continua: o vídeo renderizado é usado no preview sempre que estiver em dia (é o mais leve de tocar), na exportação (o ffmpeg precisa de um vídeo) e para uma animação pesada demais ao vivo. As duas fontes mostram a mesma imagem, então a troca não aparece.
 - A **opção B** só vale se a C falhar na prova de conceito.
 - A **opção D** só vale se for preciso funcionar no Electron 45 sem a flag. Não recomendo.
 
@@ -218,11 +218,16 @@ Serve como **ponte temporária**, não como solução final.
 
 ### 7.4 O que muda no render (opção A, que continua existindo)
 
-Medido aqui (4 núcleos, sem placa de vídeo): uma tarja de 5 s em 1080p leva **14 s** para renderizar. Em rascunho (`-q draft`) leva 12 s, porque o tempo é gasto capturando os quadros no Chrome, não codificando. Durante o render, o HyperFrames abre processos do Chrome que ocupam a CPU, então **renderizar em segundo plano deixa a edição mais pesada**, não mais leve.
+Medido aqui (4 núcleos, sem placa de vídeo): uma tarja de 5 s em 1080p leva **14 s** para renderizar. Em rascunho (`-q draft`) leva 12 s, porque o tempo é gasto capturando os quadros no Chrome, não codificando. Durante o render, o HyperFrames abre processos do Chrome que ocupam a CPU, então renderizar enquanto se edita deixa a edição mais pesada. Por isso o render só roda com o app ocioso.
 
-- **Render só para exportar.** O preview usa o motor ao vivo, então ninguém espera render para ver.
-- **Pré-render quando ocioso (opcional).** Com o app parado por alguns segundos (sem tocar e sem editar), renderiza com um só processo e cancela ao primeiro toque. A exportação já encontra os vídeos prontos.
-- **Reserva por animação.** Se uma animação não couber no tempo de quadro ao vivo, aquela animação passa a usar o vídeo renderizado e mostra a versão anterior até o novo ficar pronto.
+**Regra decidida pelo usuário:**
+
+- **Render quando ocioso.** Com o app parado por alguns segundos (sem tocar e sem editar), o editor renderiza as animações que estão sem vídeo em dia. Usa um só processo e pausa ao primeiro toque, para não pesar na edição; retoma quando o app volta a ficar parado.
+- **Vídeo em dia tem preferência no preview.** O vídeo é o mais leve de tocar. Enquanto não existe, ou se ficou velho, o preview mostra a animação **ao vivo**, sem esperar.
+- **Qualquer mudança descarta o render.** Mudou qualquer arquivo da pasta da animação (HTML, CSS, imagem, fonte) ou os campos do clipe (`vars`): o vídeo antigo deixa de ser usado na hora, o preview passa para o ao vivo no mesmo quadro e um novo render entra na fila do ocioso. A chave do render é a impressão digital da pasta mais os campos do clipe, então cada combinação de campos tem o seu vídeo.
+- **Dentro da sequência, sempre ao vivo**, porque é onde se edita.
+- **Exportação.** Se ainda faltar algum vídeo, a exportação renderiza o que falta antes de começar.
+- **Reserva por animação.** Uma animação pesada demais ao vivo mostra o vídeo antigo, avisando que está desatualizado, até o novo ficar pronto.
 - **Render por trecho** (`--start/--end`). Possível, mas frágil: uma propriedade alterada continua valendo até o fim. **Fica para depois.**
 
 ### 7.5 Teste rápido no nosso Electron 45 (dez/2026)
@@ -260,7 +265,7 @@ Esforço: **P** ≈ 1 a 3 dias, **M** ≈ 1 semana, **G** ≈ 2 semanas ou mais 
 | Fase | Entrega | Esforço | Pronto quando |
 |---|---|---|---|
 | **0. Provas de conceito** | Três PoCs descartáveis (abaixo) | P | Desempenho, fidelidade e round-trip medidos; decisão de seguir |
-| **1. Motor ao vivo na timeline principal** | Flag no Electron 45; servir composições no mesmo endereço; camada HTML-in-Canvas no compositor com reserva no WebM; render só na exportação (pré-render quando ocioso); qualidade do preview; som das composições pelo nosso mixer | M | Uma edição do Claude no HTML aparece na timeline em menos de 1 s, sem render, com som |
+| **1. Motor ao vivo na timeline principal** | Flag no Electron 45; servir composições no mesmo endereço; camada HTML-in-Canvas no compositor com reserva no WebM; render quando ocioso, vídeo em dia com preferência e ao vivo enquanto não está, mudança descarta o render; qualidade do preview; som das composições pelo nosso mixer | M | Uma edição do Claude no HTML aparece na timeline em menos de 1 s, sem render, com som |
 | **2. Sequência somente leitura** | Duplo clique, trilha de navegação, timeline interna (elementos, tweens, keyframes), preview sincronizado, "Ver no contexto" | M | Navegar e tocar qualquer animação nossa |
 | **3. Edição** | Mover e aparar elementos e tweens; keyframes pelo inspector; textos e variáveis; preview ao vivo no arraste; gravação que preserva o código; desfazer único; detecção de conflito; lint | G | Ajustar a entrada da tarja sem abrir código; diff do HTML mínimo |
 | **4. Instâncias** | `vars` por clipe no JSON (preview e render); "Tornar única"; composições aninhadas; duração da sequência acompanhando o clipe | M | Duas tarjas com nomes diferentes a partir do mesmo HTML |
@@ -293,7 +298,8 @@ Bônus da Fase 1: as **legendas animadas** também são composições HyperFrame
 
 1. **Editar a sequência muda todas as instâncias** (como no Premiere), com "Tornar única" para separar. Você concorda?
 2. ~~Flag no Electron 45 ou esperar o 46?~~ **Decidido pelo teste:** flag no Electron 45 agora; o Electron 46 entra como atualização normal.
-3. **Interface própria** (recomendado) ou **Studio do HyperFrames embutido** como ponte enquanto a nossa não fica pronta?
+3. ~~Interface própria ou Studio embutido?~~ **Decidido: interface própria.**
+5. ~~Quando renderizar?~~ **Decidido:** quando ocioso; vídeo em dia tem preferência no preview; qualquer mudança descarta o render e o preview fica ao vivo até o novo (seção 7.4).
 4. ~~Áudio fora da primeira versão?~~ **Entra na Fase 1**, pelo nosso mixer (seção 6.2).
 
 ## 11. Fontes
