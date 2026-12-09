@@ -70,7 +70,7 @@ O render só acontece na exportação. É exatamente esse fluxo que proponho rep
 ### 4.2 Regras de instância (igual ao nest do Premiere)
 
 - Editar a sequência **muda todas as instâncias** que usam aquele HTML.
-- **"Tornar única"** copia a pasta da animação (`animacoes/tarja` → `animacoes/tarja-2`), cria um asset novo e repõe só aquele clipe. Faz parte da lista de ações sugerida ao abrir uma sequência usada em mais de um lugar.
+- **"Separar este clipe"** copia a pasta da animação (`animacoes/tarja` → `animacoes/tarja-2`), cria um asset novo e repõe só aquele clipe. Faz parte da lista de ações sugerida ao abrir uma sequência usada em mais de um lugar.
 - **Valores por instância sem copiar a pasta:** usamos as variáveis do HyperFrames (`data-composition-variables`). O mesmo HTML de tarja serve para "Ana Souza" e para "João Lima". O nome fica no clipe do JSON e vai para o render via `--variables` e para o preview via `data-variable-values`.
 - **Duração:** se a sequência ficar mais longa ou mais curta, o clipe que usava a duração inteira acompanha. Um clipe cortado mantém o corte, como no Premiere.
 
@@ -119,7 +119,7 @@ O somente leitura aparece na timeline da sequência com um cadeado e a dica "Pe�
 
 - Uma única pilha de desfazer para o projeto, como no Premiere. Os passos de HTML entram nela como `{arquivo, antes, depois}`.
 - Ctrl+Z regrava o "antes" **se o arquivo ainda for igual ao "depois"**. Se outra coisa mexeu no arquivo nesse meio-tempo, o editor avisa e não sobrescreve.
-- Copiar a pasta ("Tornar única") também entra na pilha.
+- Copiar a pasta ("Separar este clipe") também entra na pilha.
 
 ### 5.5 Edições de fora (Claude, VS Code)
 
@@ -268,7 +268,7 @@ Esforço: **P** ≈ 1 a 3 dias, **M** ≈ 1 semana, **G** ≈ 2 semanas ou mais 
 | **1. Motor ao vivo na timeline principal** | Flag no Electron 45; servir composições no mesmo endereço; camada HTML-in-Canvas no compositor com reserva no WebM; render quando ocioso, vídeo em dia com preferência e ao vivo enquanto não está, mudança descarta o render; qualidade do preview; som das composições pelo nosso mixer | M | Uma edição do Claude no HTML aparece na timeline em menos de 1 s, sem render, com som |
 | **2. Sequência somente leitura** | Duplo clique, trilha de navegação, timeline interna (elementos, tweens, keyframes), preview sincronizado, "Ver no contexto" | M | Navegar e tocar qualquer animação nossa |
 | **3. Edição** | Mover e aparar elementos e tweens; keyframes pelo inspector; textos e variáveis; preview ao vivo no arraste; gravação que preserva o código; desfazer único; detecção de conflito; lint | G | Ajustar a entrada da tarja sem abrir código; diff do HTML mínimo |
-| **4. Instâncias** | `vars` por clipe no JSON (preview e render); "Tornar única"; composições aninhadas; duração da sequência acompanhando o clipe | M | Duas tarjas com nomes diferentes a partir do mesmo HTML |
+| **4. Instâncias** | `vars` por clipe no JSON (preview e render); "Separar este clipe"; composições aninhadas; duração da sequência acompanhando o clipe | M | Duas tarjas com nomes diferentes a partir do mesmo HTML |
 | **5. Claude na sequência** | Contexto do chat com a sequência aberta, o elemento selecionado e o tempo local; ajuste do prompt | P | "Faz o título entrar mais devagar" altera o tween certo |
 | **6. Testes, documentação, versão** | Testes de round-trip, de pixel (ao vivo × render), de interface; Playwright novo; FORMATO, ARQUITETURA e README | M | Suíte verde local e no CI |
 | **Trilha paralela: Electron 46** | Atualizar quando sair a versão estável (recurso ligado por padrão) | P a M | Instaladores funcionando, camada ao vivo sem flag |
@@ -296,7 +296,7 @@ Bônus da Fase 1: as **legendas animadas** também são composições HyperFrame
 
 ## 10. Decisões para você
 
-1. **Editar a sequência muda todas as instâncias** (como no Premiere), com "Tornar única" para separar. Você concorda?
+1. ~~Instâncias?~~ **Decidido: A.** Editar a sequência muda todas as cópias; o botão **"Separar este clipe"** (antes "Separar este clipe") faz uma cópia só para aquele clipe.
 2. ~~Flag no Electron 45 ou esperar o 46?~~ **Decidido pelo teste:** flag no Electron 45 agora; o Electron 46 entra como atualização normal.
 3. ~~Interface própria ou Studio embutido?~~ **Decidido: interface própria.**
 5. ~~Quando renderizar?~~ **Decidido:** quando ocioso; vídeo em dia tem preferência no preview; qualquer mudança descarta o render e o preview fica ao vivo até o novo (seção 7.4).
@@ -310,3 +310,10 @@ Bônus da Fase 1: as **legendas animadas** também são composições HyperFrame
 - Anúncio do Chrome: <https://developer.chrome.com/blog/html-in-canvas>
 - Compatibilidade: <https://github.com/mdn/browser-compat-data/pull/30938> e <https://html-in-canvas.dev/docs/browser-support/>
 - Chrome 157: <https://dev.to/leobaniak/html-in-canvas-ships-in-chrome-157-and-the-canvas-finally-holds-real-markup-1kcl>
+
+## 12. Decisões do usuário (dez/2026)
+
+- **Som das animações habilitado.** A IA pode gerar animações com som. Na sequência, cada elemento aparece na sua camada (`data-track-index`), **inclusive o áudio**, com forma de onda.
+- **Toda edição na sequência vira HTML:** posição, dimensões, rotação, opacidade, tempo (início/duração), camada, dissolve (fade de entrada/saída como tween de opacidade), volume e fades do áudio. Com tween no elemento, a edição vira keyframe GSAP no instante do cursor; sem tween, vira o valor base do elemento.
+- **CSS que o editor não entende** fica só para a IA (aparece como somente leitura).
+- **Legendas sem regra especial:** as legendas animadas aparecem reais, com o motor ao vivo, em todos os previews, inclusive a tela de transcrição (que hoje mostra a legenda sem animação).
