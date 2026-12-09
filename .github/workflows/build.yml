@@ -100,6 +100,9 @@ jobs:
           if (-not (Test-Path node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe)) { throw "claude.exe não foi instalado" }
           & node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe --version
           node node_modules\hyperframes\bin\hyperframes.mjs --version
+      # "Sobre o ChrisCut": the build in npm ci ran before the ffmpeg download; list it too.
+      - name: Licenças de terceiros
+        run: npm run licenses
       - name: Gerar o instalador
         run: npx electron-builder --win --x64 --publish never
       - uses: actions/upload-artifact@v4
@@ -178,6 +181,9 @@ jobs:
           [ -x "$c" ] || { echo "::error::o Claude Code (darwin-arm64) não foi instalado"; exit 1; }
           "$c" --version
           node node_modules/hyperframes/bin/hyperframes.mjs --version
+      # "Sobre o ChrisCut": the build in npm ci ran before the ffmpeg download; list it too.
+      - name: Licenças de terceiros
+        run: npm run licenses
       - name: Gerar o app e o .dmg
         run: npx electron-builder --mac --arm64 --publish never
       - name: Conferir o app (assinatura ad-hoc, ffmpeg, Claude Code)
@@ -193,6 +199,7 @@ jobs:
           [ -x "$c" ] || fail "o Claude Code não está no app"
           "$c" --version
           [ -f "$res/app/node_modules/hyperframes/bin/hyperframes.mjs" ] || fail "o HyperFrames não está no app"
+          [ -f "$res/app/dist/licenses.json" ] && [ -f "$res/app/dist/THIRD-PARTY-NOTICES.txt" ] || fail "as licenças de terceiros não estão no app"
           # Every Mach-O binary in the app must have a valid signature (Apple Silicon refuses to run it otherwise).
           n=0
           while IFS= read -r -d '' f; do

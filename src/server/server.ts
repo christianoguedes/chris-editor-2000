@@ -75,6 +75,7 @@ import { checkApiKey, defaultSettingsDir, UserSettings, type SettingsPatch } fro
 import { APP_VERSION } from "./version.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
+import { registerAboutRoutes } from "./about.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
 import type { AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, SettingsView } from "./types.js";
@@ -116,6 +117,8 @@ export interface ServerOptions {
   keyCheck?: (key: string, model: string) => Promise<void>;
   /** Running inside the desktop app. */
   desktop?: boolean;
+  /** Folder with licenses.json and THIRD-PARTY-NOTICES.txt (default: dist/, see scripts/licenses.mjs). */
+  aboutDir?: string;
 }
 
 export interface RunningServer {
@@ -677,6 +680,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   driveSvc.auth.on("change", () => broadcast({ type: "drive" }));
   registerDriveRoutes(app, driveSvc, { jobs });
   registerExportRoutes(app, { project: () => lp, probes, jobs, drive: driveSvc });
+  registerAboutRoutes(app, opts.aboutDir);
 
   // ---------- recursos and music catalog ----------
 

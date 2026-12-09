@@ -245,3 +245,33 @@ export interface SettingsView {
   /** Running inside the desktop app. */
   desktop: boolean;
 }
+
+/** GET /api/about: "Sobre o ChrisCut". */
+export interface AboutView {
+  name: string;
+  version: string;
+  author: string;
+  repository: string;
+  /** The generated license list (licenses.json) exists; served by GET /api/about/licenses. */
+  licenses: boolean;
+  /** Full license texts (THIRD-PARTY-NOTICES.txt), served by GET /api/about/notices. */
+  notices: boolean;
+}
+
+/** One item of the license list (scripts/licenses.mjs). */
+export interface LicenseItem {
+  name: string;
+  version: string;
+  license: string;
+  url: string;
+  note?: string;
+}
+
+/** GET /api/about/licenses: third-party software that ships with the app. */
+export interface LicensesView {
+  app: { name: string; productName: string; version: string };
+  /** Bundled software that is not (only) an npm dependency: Electron/Chromium, ffmpeg, fonts… */
+  components: LicenseItem[];
+  /** npm packages shipped in the app (production dependencies and theirs). */
+  packages: LicenseItem[];
+}

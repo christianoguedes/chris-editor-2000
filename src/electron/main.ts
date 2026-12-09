@@ -327,6 +327,7 @@ function buildMenu(): void {
         { label: "Atalhos de teclado", enabled: inProject, click: () => send("shortcuts") },
         { label: "Documentação", click: () => void shell.openExternal("https://github.com/christianoguedes/chriscut#readme") },
         { type: "separator" },
+        { label: "Sobre o ChrisCut…", enabled: inProject, click: () => send("about") },
         { label: `Versão ${app.getVersion()}`, enabled: false },
       ],
     },
@@ -338,10 +339,23 @@ function buildMenu(): void {
     // The first menu on macOS is the app's: Configurações and Sair live there.
     const file = template[0].submenu as MenuItemConstructorOptions[];
     file.splice(file.length - 4, 4);
+    // Ajuda › Sobre moves to the app menu, like on every Mac app.
+    const help = template[template.length - 1].submenu as MenuItemConstructorOptions[];
+    help.splice(
+      help.findIndex((i) => i.label === "Sobre o ChrisCut…"),
+      1,
+    );
+    app.setAboutPanelOptions({
+      applicationName: "ChrisCut",
+      applicationVersion: app.getVersion(),
+      copyright: "Christiano Guedes",
+      credits: "https://github.com/christianoguedes/chris-editor-2000",
+    });
     template.unshift({
       label: app.name,
       submenu: [
-        { role: "about", label: "Sobre o ChrisCut" },
+        // In a project: the editor's dialog (author, repository, licenses); on the start screen, the native panel.
+        inProject ? { label: "Sobre o ChrisCut", click: () => send("about") } : { role: "about", label: "Sobre o ChrisCut" },
         { type: "separator" },
         { label: "Configurações…", accelerator: "Cmd+,", enabled: inProject, click: () => send("settings") },
         { type: "separator" },

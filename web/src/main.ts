@@ -14,6 +14,7 @@ import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { openSettings, settingsAgentStatus, settingsMemoryChanged } from "./ui/settings.js";
+import { openAbout } from "./ui/about.js";
 import { TranscriptionScreen } from "./ui/transcription.js";
 import { ExportDialog } from "./ui/export.js";
 import { notifyDrive, openDriveImport } from "./ui/drive.js";
@@ -448,9 +449,11 @@ window.addEventListener("keydown", (e) => {
 });
 $("help").onclick = () => toggleShortcutsHelp();
 $("settings").onclick = () => void openSettings(showMessage, () => void chat.load());
-// Desktop app menu (Arquivo › Configurações, Ajuda › Atalhos).
+$("about").onclick = () => void openAbout(showMessage);
+// Desktop app menu (Arquivo › Configurações, Ajuda › Atalhos, Ajuda › Sobre).
 desktop?.onMenu((cmd) => {
   if (cmd === "settings") $("settings").click();
+  else if (cmd === "about") $("about").click();
   else if (cmd === "export-project") void exportDialog.open();
   else if (cmd === "drive-import") $("driveImport").click();
   else if (cmd === "shortcuts") toggleShortcutsHelp();

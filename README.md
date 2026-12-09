@@ -356,6 +356,12 @@ O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferê
 
 Ficam em `%APPDATA%\ChrisCut\settings.json` (no Mac, `~/Library/Application Support/ChrisCut/`); a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows ou pelo Chaves do macOS), e a memória permanente em `memoria.md`, na mesma pasta.
 
+### Sobre o ChrisCut
+
+O botão ⓘ no topo (ou **Ajuda → Sobre o ChrisCut** no Windows, **ChrisCut → Sobre o ChrisCut** no Mac, ou o link no rodapé das Configurações) mostra a versão, o autor (Christiano Guedes), o [repositório](https://github.com/christianoguedes/chris-editor-2000) e as **licenças de código aberto** de tudo que vem com o app: Electron/Chromium, ffmpeg (builds GPL), HyperFrames, GSAP, a fonte Work Sans e cada pacote npm de produção, com busca. Os textos completos das licenças podem ser abertos ou baixados (`THIRD-PARTY-NOTICES.txt`).
+
+A lista não é escrita à mão: `scripts/licenses.mjs` (rodado pelo `npm run build`, ou sozinho com `npm run licenses`) lê o `package-lock.json` e o `node_modules` e grava `dist/licenses.json` e `dist/THIRD-PARTY-NOTICES.txt`, que vão no instalador. Rode depois do `npm run ffmpeg:win`/`ffmpeg:mac` para incluir a versão e a licença do ffmpeg baixado.
+
 ### App para desenvolvimento
 
 ```powershell

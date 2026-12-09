@@ -12,7 +12,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && vite build && node scripts/google-oauth-config.mjs",
+    "build": "tsc -p tsconfig.build.json && vite build && node scripts/google-oauth-config.mjs && node scripts/licenses.mjs",
+    "licenses": "node scripts/licenses.mjs",
     "prepare": "npm run build",
     "dev": "tsx src/cli/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json",

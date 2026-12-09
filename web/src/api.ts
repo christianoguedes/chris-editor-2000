@@ -13,6 +13,8 @@ import type {
   SettingsView,
   AgentStatus,
   MemoryView,
+  AboutView,
+  LicensesView,
 } from "../../src/server/types.js";
 import type { TranscriptBundle } from "../../src/core/transcript.js";
 
@@ -83,6 +85,8 @@ export const api = {
   catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
   openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
   settings: () => req<SettingsView>("GET", "/api/settings"),
+  about: () => req<AboutView>("GET", "/api/about"),
+  licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
   saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),

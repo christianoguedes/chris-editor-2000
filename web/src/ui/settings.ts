@@ -11,6 +11,7 @@ import { api } from "../api.js";
 import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
 import { driveSettingsSection } from "./drive.js";
+import { openAbout } from "./about.js";
 
 const KEY_HELP = "https://console.anthropic.com/settings/keys";
 const ELEVEN_HELP = "https://elevenlabs.io/app/settings/api-keys";
@@ -375,7 +376,12 @@ export async function openSettings(
       h("h3", { id: "set-drive" }, "Google Drive"),
       driveSettingsSection(showStatus),
       status,
-      h("p", { class: "set-foot" }, `ChrisCut ${s.version} · configurações em ${s.settingsFile}`),
+      h(
+        "p",
+        { class: "set-foot" },
+        `ChrisCut ${s.version} · configurações em ${s.settingsFile} · `,
+        h("button", { type: "button", class: "linkish", onclick: () => (dlg.close(), void openAbout(message)) }, "Sobre o ChrisCut"),
+      ),
     ),
   );
   keyRows.append(

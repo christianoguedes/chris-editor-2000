@@ -582,6 +582,43 @@ dialog.settings .hint { margin: 0; }
 .set-status.ok { color: #7fd38a; }
 .set-status.error { color: #ff8a80; white-space: pre-wrap; }
 .set-foot { font-size: 11px; color: var(--muted); margin: 6px 0 0; word-break: break-all; }
+.set-foot .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
+.set-foot .linkish:hover { text-decoration: underline; }
+
+/* ---------- about ---------- */
+dialog.about { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; width: min(640px, 94vw); max-height: 90vh; padding: 0; }
+dialog.about[open] { display: flex; flex-direction: column; }
+dialog.about::backdrop { background: #0008; }
+dialog.about header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+dialog.about h2 { margin: 0; font-size: 15px; }
+dialog.about h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 10px 0 0; }
+dialog.about .body { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: hidden; }
+dialog.about .hint { margin: 0; }
+dialog.about a { color: var(--accent); text-decoration: none; }
+dialog.about a:hover { text-decoration: underline; }
+dialog.about a.btn { color: var(--text); display: inline-flex; align-items: center; gap: 5px; }
+dialog.about a.btn:hover { text-decoration: none; }
+dialog.about input[type=search] { width: 100%; }
+.about-head { display: flex; gap: 14px; align-items: center; }
+.about-head img { border-radius: 12px; flex: none; }
+.about-name { font-size: 18px; font-weight: 700; display: flex; align-items: baseline; gap: 8px; }
+.about-version { font-size: 12px; font-weight: 400; color: var(--muted); }
+.about-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 4px 0 0; font-size: 12px; }
+.about-meta dt { color: var(--muted); }
+.about-meta dd { margin: 0; }
+.about-actions { display: flex; gap: 6px; }
+.about-list { overflow: auto; min-height: 120px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.about-list > .hint { padding: 8px 10px; }
+.about-group h4 { position: sticky; top: 0; margin: 0; padding: 5px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); background: var(--panel-2); display: flex; justify-content: space-between; }
+.about-count { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.about-group ul { list-style: none; margin: 0; padding: 0; }
+.about-lic { display: grid; grid-template-columns: 1fr minmax(0, 40%); gap: 0 10px; padding: 3px 10px; font-size: 12px; border-bottom: 1px solid #ffffff08; }
+.about-lic[hidden] { display: none; }
+.about-lic-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about-lic-ver { color: var(--muted); margin-left: 6px; }
+.about-lic-type { color: #c9ced6; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about-lic-note { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
+.about-empty { padding: 6px 10px; font-size: 12px; color: var(--muted); }
 
 /* Claude Code: permission requests, sign-in notice, memories */
 .msg.permission { border: 1px solid #c98a2b; background: #3a2c14; border-radius: 8px; padding: 8px 10px; }
