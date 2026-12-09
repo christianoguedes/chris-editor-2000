@@ -3,6 +3,7 @@
  * listing them. The dispatch itself lives in main.ts; this table is what the
  * help panel (?) shows, so keep both in sync.
  */
+import { icon } from "./icons.js";
 export interface ShortcutGroup {
   title: string;
   items: [keys: string, what: string][];
@@ -100,7 +101,7 @@ export function toggleShortcutsHelp(): void {
           .map(([k, w]) => `<dt>${k.split(" + ").map((x) => `<kbd>${x}</kbd>`).join("+")}</dt><dd>${w}</dd>`)
           .join("")}</dl></section>`,
     ).join("");
-    d.innerHTML = `<header><h2>Atalhos de teclado</h2><button class="icon x" title="Fechar (Esc)">✕</button></header><div class="grid">${groups}</div>`;
+    d.innerHTML = `<header><h2>Atalhos de teclado</h2><button class="ib flat x" data-tip="Fechar" data-key="Esc" aria-label="Fechar">${icon("close")}</button></header><div class="grid">${groups}</div>`;
     d.querySelector<HTMLButtonElement>(".x")!.onclick = () => d!.close();
     d.addEventListener("click", (e) => e.target === d && d!.close());
     document.body.appendChild(d);

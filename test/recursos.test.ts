@@ -215,7 +215,8 @@ describe("recursos and músicas in the editor", () => {
   it("creates the category folders", async () => {
     await page.click('#leftTabs button[data-tab="recursos"]');
     await page.waitForSelector(".rec-cat");
-    expect(await page.locator(".rec-cat-head .rec-toggle").allTextContents()).toEqual(["▾ Transições", "▾ Logos", "▾ Vinhetas", "▾ Músicas"]);
+    expect(await page.locator(".rec-cat-head .rec-toggle").allTextContents()).toEqual(["Transições", "Logos", "Vinhetas", "Músicas"]);
+    expect(await page.locator('.rec-cat-head .rec-toggle[aria-expanded="true"]').count()).toBe(4);
     for (const f of ["Transições", "Logos", "Vinhetas", "Músicas"]) expect(existsSync(path.join(rec, f))).toBe(true);
   });
 
@@ -229,7 +230,7 @@ describe("recursos and músicas in the editor", () => {
     await page.locator(".mus-row .mus-play").first().click();
     await page.waitForFunction(() => !document.querySelector<HTMLElement>(".mus-player")!.hidden && /0:0[1-9]/.test(document.querySelector(".mus-player .time")!.textContent ?? ""), null, { timeout: 15000 });
     expect(existsSync(path.join(rec, "Músicas", "Corporate Rise - Kevin MacLeod.mp3"))).toBe(false);
-    await page.click(".mus-player .hb");
+    await page.click(".mus-player .mus-stop");
 
     await page.locator(".mus-row", { hasText: "Corporate Rise" }).locator("text=Baixar e usar").click();
     await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((t) => t.name === "Música"), null, { timeout: 20000 });

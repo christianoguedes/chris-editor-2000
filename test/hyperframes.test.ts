@@ -180,7 +180,7 @@ describe("HyperFrames in the editor (real renders)", () => {
     // The block shows on the timeline (rendering, then ready).
     await page.waitForSelector(`[data-clip="${clip.id}"]`);
     await expect.poll(async () => (await snap()).media[asset.id].hyperframes?.status, { timeout: 120000, interval: 500 }).toBe("ready");
-    await expect.poll(() => page.locator(`[data-clip="${clip.id}"]`).textContent()).toContain("✦ Caixa");
+    await expect.poll(() => page.locator(`[data-clip="${clip.id}"]`).textContent()).toContain("Caixa");
 
     // The agent sees it described in the moment.
     agent.script.push([{ text: "ok" }]);

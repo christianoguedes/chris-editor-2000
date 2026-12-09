@@ -189,7 +189,7 @@ describe("ElevenLabs keys and starting a transcription", () => {
     expect(await set.locator(".set-eleven-key").nth(1).locator(".err").textContent()).toBe("sem créditos");
 
     // Reorder: the second goes up.
-    await set.locator(".set-eleven-key").nth(1).getByTitle(/Subir/).click();
+    await set.locator(".set-eleven-key").nth(1).locator("[aria-label^=Subir]").click();
     await expect.poll(() => set.locator(".set-eleven-key").nth(0).textContent()).toContain("…2222");
     expect(keys.map((k) => k.hint)).toEqual(["…2222", "…1111"]);
 
@@ -205,7 +205,7 @@ describe("ElevenLabs keys and starting a transcription", () => {
     expect(keys.map((k) => k.hint)).toEqual(["…1111"]);
 
     // Closing settings goes back to the screen, which now starts the transcription.
-    await set.locator("header .icon").click();
+    await set.locator("header .ib[aria-label=Fechar]").click();
     await expect.poll(() => started.length).toBe(1);
     expect(started[0]).toEqual({ assetId: "broll", body: { force: false } });
     await expect.poll(() => dlg.locator(".tr-stage").textContent()).toBe("Extraindo o áudio");
@@ -220,7 +220,7 @@ describe("ElevenLabs keys and starting a transcription", () => {
       window.chrisCut.transcription.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "error", progress: 0.42, error: "Todas as chaves estão sem crédito.", createdAt: 0 }),
     );
     expect(await dlg.locator(".tr-error").textContent()).toBe("Todas as chaves estão sem crédito.");
-    await dlg.locator("header .icon").click();
+    await dlg.locator("header .ib[aria-label=Fechar]").click();
     expect(errors).toEqual([]);
   });
 });
@@ -231,7 +231,8 @@ describe.skipIf(!implemented)("transcription screen", () => {
   const count = (s: string, word: string) => s.split(/\s+/).filter((x) => x.replace(/[.,]/g, "").toLowerCase() === word).length;
 
   it("shows the diff, toggles cuts, changes the pause rule and makes manual cuts", async () => {
-    expect(await libItem("bruto").locator(".meta").textContent()).toContain("📝");
+    expect(await libItem("bruto").locator(".meta").textContent()).toContain("transcrito");
+    expect(await libItem("bruto").locator(".meta .ii").count()).toBeGreaterThan(0);
     await libItem("bruto").hover();
     await libItem("bruto").locator('[data-act="transcribe"]').click();
     await dlg().locator(".tr-grid .tr-said").first().waitFor();
@@ -285,7 +286,7 @@ describe.skipIf(!implemented)("transcription screen", () => {
     if (SHOT) await page.screenshot({ path: SHOT });
 
     // Choices are remembered per asset.
-    await dlg().locator("header .icon").click();
+    await dlg().locator("header .ib[aria-label=Fechar]").click();
     await libItem("bruto").hover();
     await libItem("bruto").locator('[data-act="transcribe"]').click();
     await dlg().locator(".tr-grid .tr-said").first().waitFor();

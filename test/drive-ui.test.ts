@@ -71,7 +71,7 @@ describe("Google Drive UI", () => {
     expect(r.status).toBe(200);
     await consent.close();
     await expect.poll(() => dlg.locator(".drive-acct").textContent(), { timeout: 10_000 }).toContain(`Conectado como ${fake.email}`);
-    await dlg.locator("header .icon").click();
+    await dlg.locator("header .ib[aria-label=Fechar]").click();
   });
 
   it("exports to a new folder in Drive", async () => {
@@ -122,7 +122,7 @@ describe("Google Drive UI", () => {
     await picker.close();
     await dlg.locator("footer .btn", { hasText: "Voltar" }).click();
     await dlg.locator(".drive-project").first().waitFor();
-    await dlg.locator("header .icon").click();
+    await dlg.locator("header .ib[aria-label=Fechar]").click();
     await expect.poll(() => page.locator("dialog.drive-import").count()).toBe(0);
   });
 

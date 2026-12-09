@@ -8,6 +8,7 @@
  * The choices of each asset (toggled cuts, manual cuts, pause rule, captions)
  * are kept in localStorage: `project.editor` has a fixed schema.
  */
+import { iconButton, inlineIcon } from "./icons.js";
 import {
   cleanText,
   insertTranscribed,
@@ -113,7 +114,7 @@ export class TranscriptionScreen {
   private summary = h("div", { class: "tr-summary" });
   private counters = h("div", { class: "tr-counters" });
   private strip = h("div", { class: "tr-strip", hidden: true });
-  private cutSelBtn = h("button", { class: "btn sm", disabled: true, title: "Cortar as palavras selecionadas (X ou Delete)" }, "✂ Cortar seleção");
+  private cutSelBtn = h("button", { class: "btn sm btn-ico", disabled: true, "data-tip": "Cortar as palavras selecionadas", "data-key": "X ou Delete" }, inlineIcon("razor", 13), "Cortar seleção");
   private pauseOn = h("input", { type: "checkbox" });
   private pauseMin = h("input", { type: "number", min: String(PAUSE_MIN), step: "0.1", class: "tr-pause-n" });
   private pausePresets = h("div", { class: "seg tr-presets" });
@@ -377,7 +378,7 @@ export class TranscriptionScreen {
     const dlg = h(
       "dialog",
       { class: "transcricao" },
-      h("header", {}, this.title, h("span", { class: "spacer" }), h("button", { class: "icon", title: "Fechar (Esc)", onclick: () => this.close() }, "✕")),
+      h("header", {}, this.title, h("span", { class: "spacer" }), iconButton("close", "Fechar", () => this.close(), { cls: "flat", key: "Esc" })),
       this.body,
     );
     dlg.addEventListener("close", () => {
@@ -443,7 +444,7 @@ export class TranscriptionScreen {
         running ? h("div", { class: "bar-bg" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })) : "",
         running
           ? h("button", { class: "btn sm", onclick: () => void api.cancel(job.id) }, "Cancelar")
-          : h("button", { class: "icon", onclick: () => (this.strip.hidden = true) }, "✕"),
+          : iconButton("close", "Fechar", () => (this.strip.hidden = true), { cls: "sm flat" }),
       );
       if (job.status === "done") void this.reload();
       return;
@@ -497,8 +498,8 @@ export class TranscriptionScreen {
       h(
         "div",
         { class: "row" },
-        h("button", { class: "btn sm", onclick: () => this.playResult(), title: "Toca só o que fica, na sequência" }, "▶ Ouvir resultado"),
-        h("button", { class: "btn sm", onclick: () => this.video.pause() }, "❚❚"),
+        h("button", { class: "btn sm btn-ico", onclick: () => this.playResult(), "data-tip": "Toca só o que fica, na sequência" }, inlineIcon("play", 13), "Ouvir resultado"),
+        iconButton("pause", "Pausar", () => this.video.pause(), { cls: "sm" }),
       ),
       h("p", { class: "hint" }, "Clique numa palavra para ouvir dali. Clique num corte para ligar/desligar. Arraste sobre as palavras (ou Shift + clique) e aperte X para criar um corte seu."),
       h("h3", {}, "Claude"),
@@ -586,7 +587,8 @@ export class TranscriptionScreen {
           "data-cut": cut?.id,
           title: cut ? (cut.enabled ? "Pausa cortada (clique para manter)" : "Pausa mantida (clique para cortar)") : "Pausa",
         },
-        `⏸ ${fmtS(gap)}`,
+        inlineIcon("pause", 11),
+        fmtS(gap),
       );
 
     const rows: HTMLElement[] = [h("div", { class: "tr-h" }), h("div", { class: "tr-h" }, "O que foi dito"), h("div", { class: "tr-h" }, "Texto final")];
@@ -607,7 +609,7 @@ export class TranscriptionScreen {
               "data-cut": cut.id,
               title: `${REASON_LABEL[cut.reason]}${cut.note ? `: ${cut.note}` : ""}\n${manual ? "Clique para remover este corte" : cut.enabled ? "Clique para manter estas palavras" : "Clique para cortar"}`,
             },
-            h("span", { class: `tr-chip r-${cut.reason}` }, manual ? `${REASON_LABEL[cut.reason]} ✕` : REASON_LABEL[cut.reason]),
+            h("span", { class: `tr-chip r-${cut.reason}` }, REASON_LABEL[cut.reason], manual ? inlineIcon("close", 11) : ""),
           );
           left.append(el);
           open = { cut, el };

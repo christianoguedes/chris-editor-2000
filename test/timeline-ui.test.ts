@@ -319,6 +319,33 @@ describe("tracks", () => {
   });
 });
 
+describe("keyboard focus", () => {
+  it("after typing in a field, a click on the timeline gives Space back to play", async () => {
+    const field = page.locator("#inspector input[type=text]").first();
+    await field.click();
+    const before = await field.inputValue();
+    await page.locator('[data-clip="c1"]').click({ position: { x: 20, y: 10 } });
+    await page.keyboard.press(" ");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.state().playing)).toBe(true);
+    await page.keyboard.press(" ");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.state().playing)).toBe(false);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.chrisCut.store.select(null));
+    expect(await page.locator("#inspector input[type=text]").first().inputValue()).toBe(before);
+
+    // A clicked toolbar button doesn't take Space as another click.
+    await page.click("#chatToggle");
+    const open = await page.evaluate(() => document.body.classList.contains("chat-open"));
+    await page.locator('[data-clip="c1"]').click({ position: { x: 20, y: 10 } });
+    await page.focus("#chatToggle");
+    await page.keyboard.press(" ");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.state().playing)).toBe(true);
+    expect(await page.evaluate(() => document.body.classList.contains("chat-open"))).toBe(open);
+    await page.keyboard.press(" ");
+    await page.click("#chatToggle");
+  });
+});
+
 it("no errors in the page", () => {
   expect(errors).toEqual([]);
 });

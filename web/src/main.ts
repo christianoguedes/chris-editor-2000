@@ -1,4 +1,6 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
+import { applyIcons, icon, setIcon } from "./ui/icons.js";
+import { installTooltips } from "./ui/tooltip.js";
 import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
 import { loadProjectFonts } from "./fonts.js";
@@ -22,6 +24,8 @@ import { ANIMATABLE } from "../../src/schema/project.js";
 import type { JobSummary } from "../../src/server/types.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+applyIcons();
+installTooltips();
 
 const store = new EditorStore();
 store.onConflict = () =>
@@ -109,10 +113,11 @@ function setPanelCollapsed(side: "left" | "right", collapsed: boolean): void {
   document.body.classList.toggle(`${side}-collapsed`, collapsed);
   localStorage.setItem(`chrisCut.${side}Collapsed`, collapsed ? "1" : "0");
   const b = $(`${side}Collapse`);
-  const open = side === "left" ? "»" : "«";
-  const close = side === "left" ? "«" : "»";
-  b.textContent = collapsed ? open : close;
-  b.title = collapsed ? "Mostrar o painel" : "Recolher o painel";
+  const open = side === "left" ? "nextFrame" : "prevFrame";
+  const close = side === "left" ? "prevFrame" : "nextFrame";
+  setIcon(b, collapsed ? open : close);
+  b.dataset.tip = collapsed ? "Mostrar o painel" : "Recolher o painel";
+  b.setAttribute("aria-label", b.dataset.tip);
   b.setAttribute("aria-expanded", String(!collapsed));
   fit();
 }
@@ -232,7 +237,7 @@ engine.on("time", (t) => {
   savePlayhead();
 });
 engine.on("state", ({ playing }) => {
-  $("play").textContent = playing ? "❚❚" : "▶";
+  setIcon($("play"), playing ? "pause" : "play");
   savePlayhead();
 });
 engine.on("timeline", () => ($("duration").textContent = fmtTime(engine.duration, engine.fps)));
@@ -320,7 +325,7 @@ function toggleKeyframesAtPlayhead(): void {
   if (!c || !tl) return;
   const props = ANIMATABLE.filter((p) => c.keyframes?.[p]?.length);
   if (!props.length) {
-    showMessage("Ative a animação (⏱) de uma propriedade no inspetor para criar keyframes.", "info");
+    showMessage("Ative a animação (o cronômetro) de uma propriedade no inspetor para criar keyframes.", "info");
     return;
   }
   let p = store.project;
@@ -347,11 +352,29 @@ function setMark(which: "in" | "out"): void {
   timeline.render();
 }
 
+// A click outside the text fields gives the keyboard back to the editing shortcuts:
+// the timeline and the preview don't take the focus, so the last field used would keep
+// it (and Space would type there instead of playing).
+const EDITABLE = "input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), textarea, select, [contenteditable]";
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    const t = e.target as Element | null;
+    // Only the areas that never take the focus themselves: elsewhere the browser moves it as usual.
+    if (!t || t.closest(EDITABLE) || !t.closest("#timeline, #stage, .transport")) return;
+    const a = document.activeElement as HTMLElement | null;
+    if (a && a !== document.body && (a.matches(EDITABLE) || a.matches("button, input"))) a.blur();
+  },
+  true,
+);
+
 window.addEventListener("keydown", (e) => {
   // Transcription screen: X / Delete cut the selected words, Space plays its preview, Esc clears the selection.
   if (transcription.handleKey(e)) return;
   const el = e.target as HTMLElement;
-  if (el.closest("input, textarea, select, [contenteditable], dialog")) return;
+  if (el.closest(`${EDITABLE}, dialog`)) return;
+  // A focused button or checkbox would also take Space / Enter as a click.
+  if ((e.key === " " || e.key === "Enter") && el.closest("button, input, label")) e.preventDefault();
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   const code = e.code;
@@ -487,7 +510,7 @@ function showJob(job: JobSummary): void {
     body = `<div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div>`;
   }
   el.innerHTML = `<div class="row"><b>${title}</b><span>${job.status === "running" ? `${stage} ${pct}%` : statusLabel(job.status)}</span>
-    <button class="x" title="${job.status === "running" || job.status === "queued" ? "Cancelar" : "Fechar"}">✕</button></div>${body}`;
+    <button class="x ib sm flat" data-tip="${job.status === "running" || job.status === "queued" ? "Cancelar" : "Fechar"}" aria-label="${job.status === "running" || job.status === "queued" ? "Cancelar" : "Fechar"}">${icon("close")}</button></div>${body}`;
   el.querySelector<HTMLButtonElement>(".x")!.onclick = () => {
     if (job.status === "running" || job.status === "queued") void api.cancel(job.id);
     else {

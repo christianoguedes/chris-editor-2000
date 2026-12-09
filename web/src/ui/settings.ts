@@ -5,6 +5,7 @@
  * recursos folder, the preview quality and the ElevenLabs keys used to
  * transcribe videos.
  */
+import { iconButton } from "./icons.js";
 import type { AgentStatus, SettingsView } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { desktop } from "../desktop.js";
@@ -287,8 +288,8 @@ export async function openSettings(
             k.lastUsedAt ? h("span", { class: "used" }, `usada ${fmtWhen(k.lastUsedAt)}`) : null,
             result,
           ),
-          h("button", { class: "icon", title: "Subir (tentar antes)", disabled: i === 0, onclick: () => void move(-1) }, "↑"),
-          h("button", { class: "icon", title: "Descer (tentar depois)", disabled: i === keys.length - 1, onclick: () => void move(1) }, "↓"),
+          iconButton("up", "Subir (tentar antes)", () => void move(-1), { cls: "sm flat", disabled: i === 0 }),
+          iconButton("down", "Descer (tentar depois)", () => void move(1), { cls: "sm flat", disabled: i === keys.length - 1 }),
           h("button", { class: "btn sm", onclick: async () => {
             result.className = "set-eleven-result";
             result.textContent = "testando…";
@@ -334,7 +335,7 @@ export async function openSettings(
   const dlg = h(
     "dialog",
     { class: "settings" },
-    h("header", {}, h("h2", {}, "Configurações"), h("button", { class: "icon", title: "Fechar", onclick: () => dlg.close() }, "✕")),
+    h("header", {}, h("h2", {}, "Configurações"), iconButton("close", "Fechar", () => dlg.close(), { cls: "flat", key: "Esc" })),
     h(
       "div",
       { class: "body" },

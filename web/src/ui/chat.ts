@@ -6,6 +6,7 @@
  * the agent's permission requests (deleting files, changing things outside
  * the project).
  */
+import { inlineIcon } from "./icons.js";
 import type { AgentStatus, ChatContext, ChatEvent, ChatItem, ChatState } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { h } from "./dom.js";
@@ -195,7 +196,7 @@ function itemEl(item: ChatItem): HTMLElement {
       return h(
         "div",
         { class: `msg tool ${item.status}` },
-        h("span", { class: "ico" }, item.status === "running" ? "⏳" : item.status === "ok" ? "✓" : "✕"),
+        h("span", { class: "ico" }, inlineIcon(item.status === "running" ? "refresh" : item.status === "ok" ? "check" : "close", 14)),
         h("span", {}, item.summary),
         item.detail ? h("div", { class: "detail" }, item.detail) : null,
         item.image ? h("img", { src: item.image, alt: item.summary }) : null,

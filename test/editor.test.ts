@@ -168,16 +168,16 @@ describe("timeline editing", () => {
   });
 
   it("adds a track, hides it, deletes it", async () => {
-    await page.click("text=+ Trilha");
+    await page.click(".tl-toolbar .add-track");
     let p = await project();
     expect(p.tracks.length).toBe(4);
     const id = p.tracks[3].id;
     await page.locator(".tl-head").nth(2).hover(); // first track row (topmost = new track)
-    await page.locator(".tl-head").nth(2).locator('button[title="Ocultar trilha"]').click();
+    await page.locator(".tl-head").nth(2).locator('button[aria-label="Ocultar trilha"]').click();
     p = await project();
     expect(p.tracks.find((t) => t.id === id)!.hidden).toBe(true);
     await page.locator(".tl-head").nth(2).hover();
-    await page.locator(".tl-head").nth(2).locator('button[title="Excluir trilha"]').click();
+    await page.locator(".tl-head").nth(2).locator('button[aria-label="Excluir trilha"]').click();
     expect((await project()).tracks.length).toBe(3);
   });
 });
@@ -287,7 +287,7 @@ describe("subtitles", () => {
 
 describe("media library", () => {
   it("imports a file in place through the file browser", async () => {
-    await page.click("text=+ Importar…");
+    await page.click("text=Importar…");
     await page.locator(".fs-row.dir", { hasText: "media" }).click();
     await page.locator(".fs-row.file", { hasText: "broll.mp4" }).click();
     await page.locator(".fsdlg button", { hasText: "Importar" }).last().click();

@@ -8,6 +8,7 @@
  *  - Dropping files from Windows Explorer onto the panel uploads a copy into
  *    <project>/media (the browser cannot reveal a dropped file's path).
  */
+import { iconButton, inlineIcon } from "./icons.js";
 import { addClip, addTrack } from "../../../src/core/edit.js";
 import type { Project } from "../../../src/schema/project.js";
 import { api } from "../api.js";
@@ -22,7 +23,7 @@ export interface LibraryEnv {
   transcribe(assetId: string): void;
 }
 
-const ICON = { video: "🎬", image: "🖼", audio: "🎵" } as const;
+const ICON = { video: "video", image: "image", audio: "audio" } as const;
 
 export class Library {
   private root = h("div", { class: "lib" });
@@ -45,11 +46,12 @@ export class Library {
       h(
         "button",
         {
-          class: "btn sm",
+          class: "btn sm btn-ico",
           onclick: () => void this.openBrowser(),
-          title: "Adicionar arquivos deste computador (sem copiar)",
+          "data-tip": "Adicionar arquivos deste computador (sem copiar)",
         },
-        "+ Importar…",
+        inlineIcon("plus", 13),
+        "Importar…",
       ),
     );
     this.root.append(
@@ -105,16 +107,15 @@ export class Library {
       ...p.assets.map((a) => {
         const m = this.store.media[a.id];
         const kind = m?.kind ?? a.type;
-        const meta = m
-          ? [
-              kind !== "audio" ? `${m.width}×${m.height}` : "",
-              m.duration ? fmtDuration(m.duration) : "",
-              kind === "video" ? (m.proxyReady ? "proxy ✓" : "proxy…") : "",
-              this.transcribed.has(a.id) ? "📝 transcrito" : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : "arquivo não encontrado";
+        const meta: (string | Node)[] = [];
+        if (m) {
+          const parts: (string | Node)[][] = [];
+          if (kind !== "audio") parts.push([`${m.width}×${m.height}`]);
+          if (m.duration) parts.push([fmtDuration(m.duration)]);
+          if (kind === "video") parts.push(m.proxyReady ? [inlineIcon("check", 12), "proxy"] : ["proxy…"]);
+          if (this.transcribed.has(a.id)) parts.push([inlineIcon("transcript", 12), "transcrito"]);
+          parts.forEach((pt, i) => meta.push(...(i ? [" · "] : []), ...pt));
+        } else meta.push("arquivo não encontrado");
         const item = h(
           "div",
           {
@@ -122,49 +123,30 @@ export class Library {
             draggable: "true",
             title: `${a.path}\nArraste para a timeline`,
           },
-          h("span", { class: "ico" }, ICON[kind]),
+          h("span", { class: "ico" }, inlineIcon(ICON[kind], 20)),
           h(
             "div",
             { class: "txt" },
             h("div", { class: "name" }, a.name ?? a.id),
-            h("div", { class: "meta" }, meta),
+            h("div", { class: "meta" }, ...meta),
           ),
           h(
             "div",
             { class: "acts" },
             m && kind !== "image"
-              ? h(
-                  "button",
-                  {
-                    class: "hb",
-                    "data-act": "transcribe",
-                    title: this.transcribed.has(a.id) ? "Abrir a transcrição (cortes de erros, pausas…)" : "Transcrever (e sugerir cortes de erros, pausas…)",
-                    onclick: () => this.env.transcribe(a.id),
-                  },
-                  "📝",
+              ? iconButton(
+                  "transcript",
+                  this.transcribed.has(a.id) ? "Abrir a transcrição (cortes de erros, pausas…)" : "Transcrever (e sugerir cortes de erros, pausas…)",
+                  () => this.env.transcribe(a.id),
+                  { cls: "sm flat", label: "Transcrever", data: { act: "transcribe" } },
                 )
               : null,
-            h(
-              "button",
-              {
-                class: "hb",
-                title: "Inserir no cursor, numa trilha nova",
-                onclick: () => this.insert(a.id),
-              },
-              "＋",
-            ),
-            h(
-              "button",
-              {
-                class: "hb",
-                title: used.has(a.id)
-                  ? "Em uso na timeline"
-                  : "Remover do projeto (o arquivo não é apagado)",
-                disabled: used.has(a.id),
-                onclick: () => this.remove(a.id),
-              },
-              "✕",
-            ),
+            iconButton("plus", "Inserir no cursor, numa trilha nova", () => this.insert(a.id), { cls: "sm flat" }),
+            iconButton("close", used.has(a.id) ? "Em uso na timeline" : "Remover do projeto (o arquivo não é apagado)", () => this.remove(a.id), {
+              cls: "sm flat",
+              disabled: used.has(a.id),
+              label: "Remover do projeto",
+            }),
           ),
         );
         item.addEventListener("dragstart", (e) => {
@@ -236,7 +218,7 @@ export class Library {
     const dlg = h(
       "dialog",
       { class: "credits" },
-      h("header", {}, h("h2", {}, "Créditos"), h("button", { class: "icon", onclick: () => dlg.close() }, "✕")),
+      h("header", {}, h("h2", {}, "Créditos"), iconButton("close", "Fechar", () => dlg.close(), { cls: "flat" })),
       h(
         "div",
         { class: "body" },

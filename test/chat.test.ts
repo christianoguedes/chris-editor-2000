@@ -241,7 +241,7 @@ describe("chat in the editor", () => {
     page.once("dialog", (d) => void d.accept());
     await page.locator("dialog.settings .set-mem").nth(1).locator("button:has-text('Limpar')").click();
     await expect.poll(() => existsSync(path.join(dir, "memoria.md"))).toBe(false);
-    await page.click("dialog.settings header .icon");
+    await page.click("dialog.settings header .ib[aria-label=Fechar]");
   });
 
   it("when Claude Code is not signed in, the panel offers to sign in", async () => {

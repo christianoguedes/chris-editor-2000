@@ -7,6 +7,7 @@
  * The server works out the plan (POST /api/export/plan) on every change and
  * runs the export as a job (POST /api/export).
  */
+import { iconButton, inlineIcon } from "./icons.js";
 import type { ExportOptions, ExportPlanSummary, ExportResult } from "../../../src/core/export-plan.js";
 import type { JobSummary } from "../../../src/server/types.js";
 import { desktop } from "../desktop.js";
@@ -122,7 +123,7 @@ export class ExportDialog {
     const dlg = h(
       "dialog",
       { class: "exportar" },
-      h("header", {}, h("h2", {}, "Exportar projeto"), h("button", { class: "icon", title: "Fechar (Esc)", onclick: () => this.close() }, "✕")),
+      h("header", {}, h("h2", {}, "Exportar projeto"), iconButton("close", "Fechar", () => this.close(), { cls: "flat", key: "Esc" })),
       h(
         "div",
         { class: "body" },
@@ -322,7 +323,7 @@ export class ExportDialog {
     );
     this.total.textContent = `${plan.estimated ? "~" : ""}${fmtBytes(plan.totalBytes)} · ${files(plan.files.length + 1)}${o.zip ? " em um .zip" : ""}`;
     this.total.title = plan.estimated ? "Tamanho estimado (os trechos ainda vão ser recodificados)" : "";
-    this.warnings.replaceChildren(...plan.warnings.map((w) => h("p", { class: "tr-warn" }, `⚠ ${w}`)));
+    this.warnings.replaceChildren(...plan.warnings.map((w) => h("p", { class: "tr-warn" }, inlineIcon("warning", 13), w)));
     this.go.disabled = this.running;
   }
 
