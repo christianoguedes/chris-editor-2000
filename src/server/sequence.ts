@@ -21,10 +21,8 @@
  * Live compositions (same origin as the editor, so the editor can drive the
  * GSAP timeline and, later, the HTML-in-Canvas engine can paint it):
  *
- *   GET /hf/:assetId/<file>   files of the animation's folder; an .html gets the
- *                             HyperFrames runtime injected (window.__player, clip
- *                             windows, media sync), like `hyperframes preview` does
- *   GET /hf-runtime.js        that runtime, from the pinned `hyperframes` package
+ *   GET /hf/:assetId/<file>   served by server.ts (src/core/hf-live.ts), with the
+ *                             HyperFrames runtime injected
  *   GET /api/sequence/:assetId/waveform?src=   peaks of a sound inside the composition
  */
 import { createHash } from "node:crypto";
@@ -147,24 +145,6 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       if (!existsSync(file)) throw new RouteError(404, "arquivo não encontrado");
       const info = await probes.get(file);
       res.set("cache-control", "no-cache").json(await ensureWaveform(ctx.project().dir, info));
-    }),
-  );
-
-  app.get("/hf-runtime.js", (_req, res) => {
-    res.type("application/javascript").sendFile(hyperframesRuntimePath(), { dotfiles: "allow", headers: { "cache-control": "no-cache" } });
-  });
-
-  app.get(
-    "/hf/:assetId/*file",
-    wrap(async (req, res) => {
-      const file = folderFile(String(req.params.assetId), ([] as string[]).concat((req.params as Record<string, string | string[]>).file ?? []));
-      if (/\.html?$/i.test(file)) {
-        const text = await read(file);
-        res.set("cache-control", "no-store").type("html").send(withRuntime(text));
-        return;
-      }
-      if (!existsSync(file)) throw new RouteError(404, "arquivo não encontrado");
-      res.sendFile(file, { dotfiles: "allow", headers: { "cache-control": "no-cache" } });
     }),
   );
 
