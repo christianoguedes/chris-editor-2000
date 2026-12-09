@@ -1,0 +1,287 @@
+/**
+ * Sequence editor (docs/PLANO-SEQUENCIAS.md): a HyperFrames animation opened
+ * from the timeline like a nested sequence in Premiere, driven like a person
+ * would in headless Chrome. Every edit must end up in the animation's HTML,
+ * be one step of the project's undo history and show in the live preview.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { makeSample } from "../examples/make-sample.js";
+import { ffmpegPath, run } from "../src/core/ffmpeg.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import type { Project } from "../src/schema/project.js";
+import { TARJA } from "./fixtures/hf-sequences.js";
+import { freshDir } from "./helpers.js";
+
+const require = createRequire(import.meta.url);
+let srv: RunningServer;
+let browser: Browser;
+let page: Page;
+let dir: string;
+let file: string;
+let html: string;
+const errors: string[] = [];
+
+const readHtml = () => readFile(html, "utf8");
+const projectFile = async (): Promise<Project> => JSON.parse(await readFile(file, "utf8"));
+const seqState = () => page.evaluate(() => window.chrisCut.sequence.state);
+/** Value GSAP has in the live preview for a property of an element. */
+const liveValue = (selector: string, prop: string) =>
+  page.evaluate(
+    ([s, p]) => {
+      const w = document.querySelector<HTMLIFrameElement>(".live-comp")!.contentWindow as unknown as { gsap: { getProperty(el: Element, p: string): unknown }; document: Document };
+      return Number.parseFloat(String(w.gsap.getProperty(w.document.querySelector(s)!, p)));
+    },
+    [selector, prop] as const,
+  );
+async function box(selector: string) {
+  for (let i = 0; i < 60; i++) {
+    const b = await page.locator(selector).first().boundingBox({ timeout: 1000 }).catch(() => null);
+    if (b && b.width > 0) return b;
+    await page.waitForTimeout(50);
+  }
+  throw new Error(`no box for ${selector}`);
+}
+async function drag(from: { x: number; y: number }, to: { x: number; y: number }, steps = 8) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+  await page.mouse.up();
+}
+/** Opens the sequence of a clip with a double click on it in the main timeline. */
+async function openByDoubleClick(clipId: string) {
+  const b = await box(`[data-clip="${clipId}"]`);
+  await page.mouse.dblclick(b.x + 12, b.y + b.height / 2);
+  await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
+  await page.waitForSelector(".tl.seq .seq-el");
+  // The live page is up (HyperFrames runtime started).
+  await page.waitForFunction(() => !!(document.querySelector<HTMLIFrameElement>(".live-comp")?.contentWindow as unknown as { __player?: unknown })?.__player);
+}
+/** Waits until the sequence has no edit in flight and the file has this hash. */
+const settled = () => page.waitForFunction(() => window.chrisCut.sequence.state.hash !== "" && !(window.chrisCut.sequence as unknown as { busy: number }).busy);
+
+beforeAll(async () => {
+  dir = await freshDir("sequence-ui");
+  file = await makeSample(dir, { long: false });
+  const anim = path.join(dir, "animacoes", "tarja");
+  await mkdir(anim, { recursive: true });
+  await copyFile(require.resolve("gsap/dist/gsap.min.js"), path.join(anim, "gsap.min.js"));
+  html = path.join(anim, "index.html");
+  await writeFile(html, TARJA);
+  await run(ffmpegPath(), ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=880:duration=1.2", path.join(anim, "whoosh.mp3")]);
+  const p = await projectFile();
+  p.assets.push({ id: "tarja", type: "hyperframes", path: "animacoes/tarja/index.html", name: "tarja" });
+  p.tracks.push({ id: "v4", name: "Tarja", hidden: false, muted: false, locked: false });
+  // The same animation in two places: the first clip skips its first 0.2 s.
+  p.clips.push({ id: "hf1", asset: "tarja", track: "v4", start: 0, in: 0.2, out: 3.2 } as Project["clips"][number]);
+  p.clips.push({ id: "hf2", asset: "tarja", track: "v4", start: 3.3, in: 0, out: 0.7 } as Project["clips"][number]);
+  await writeFile(file, JSON.stringify(p, null, 2));
+  // No background render of the animation: the sequence is live (and renders would make other test files wait).
+  srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false });
+  browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => void d.accept());
+  await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+  await page.goto(srv.url);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForSelector('[data-clip="hf1"]');
+  await page.waitForTimeout(300);
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+});
+
+beforeEach(async () => {
+  // Back to the project with the original animation.
+  await page.evaluate(() => window.chrisCut.sequence.close());
+  if ((await readHtml()) !== TARJA) await writeFile(html, TARJA);
+});
+
+describe("sequence editor", () => {
+  it("double click on an animation opens it as a sequence: lanes, elements (with the sound), tweens, locks, trimmed part", async () => {
+    await openByDoubleClick("hf1");
+    expect(await seqState()).toMatchObject({ assetId: "tarja", clipId: "hf1" });
+    await expect.poll(() => page.locator(".seq-crumbs").textContent()).toMatch(/Projeto\s*›\s*tarja/);
+    // One lane per data-track-index (3 = the sound, highest first), then the elements without timing of their own.
+    const lanes = await page.locator(".tl.seq [data-lane]").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.lane));
+    expect(lanes).toEqual(["3", "2", "1", "0", "inner"]);
+    expect(await page.locator('[data-lane="3"] .seq-el.seq-audio[data-el="whoosh"]').count()).toBe(1);
+    expect(await page.locator('[data-lane="1"] .seq-el[data-el="nome"]').count()).toBe(1);
+    // The waveform of the <audio> arrives from the server.
+    await page.waitForSelector('[data-el="whoosh"] canvas.tl-wave', { timeout: 15000 });
+    // Tweens with keyframe diamonds; the loop exit is read-only with the lock tip.
+    expect(await page.locator('[data-el="cargo"] ~ .seq-tween .seq-kf').count()).toBeGreaterThanOrEqual(2);
+    const ro = page.locator('[data-lane="1"] .seq-tween.ro').first();
+    expect(await ro.getAttribute("title")).toContain("Peça ao Claude ou edite o código");
+    // The clip uses the animation from 0.2 s: the part before is shaded.
+    expect(await page.locator(".seq-trimmed.before").count()).toBe(1);
+    // The project timeline is hidden; the live preview replaces the main one.
+    expect(await page.locator(".timeline > .tl:not(.seq)").isVisible()).toBe(false);
+    expect(await page.locator(".live-comp").isVisible()).toBe(true);
+    // Esc goes back to the project.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
+    expect(await page.locator(".timeline > .tl:not(.seq)").isVisible()).toBe(true);
+  });
+
+  it("the clip menu opens the sequence too; seeking moves the live page", async () => {
+    const b = await box('[data-clip="hf1"]');
+    await page.mouse.click(b.x + 12, b.y + b.height / 2, { button: "right" });
+    await page.locator(".ctx-item", { hasText: "Abrir sequência" }).click();
+    await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
+    await page.waitForFunction(() => !!(document.querySelector<HTMLIFrameElement>(".live-comp")?.contentWindow as unknown as { __player?: unknown })?.__player);
+    await page.evaluate(() => window.chrisCut.sequence.seek(0.55));
+    // #nome rises from y 40 (0.3 → 0.8 s, power2.out): halfway it is between 0 and 40.
+    const y = await liveValue("#nome", "y");
+    expect(y).toBeGreaterThan(0);
+    expect(y).toBeLessThan(40);
+    await page.evaluate(() => window.chrisCut.sequence.seek(2));
+    expect(await liveValue("#nome", "y")).toBeCloseTo(0, 3);
+  });
+
+  it("dragging an element changes data-start in the file; Ctrl+Z restores the file", async () => {
+    await openByDoubleClick("hf1");
+    // The <audio> (0–1.2 s) half a second later.
+    const b = await box('.seq-el[data-el="whoosh"]');
+    const pps = b.width / 1.2;
+    const at = { x: b.x + b.width * 0.5, y: b.y + b.height / 2 };
+    await drag(at, { x: at.x + pps * 0.5, y: at.y });
+    await expect.poll(readHtml).toContain('<audio id="whoosh" src="whoosh.mp3" data-start="0.5" data-duration="1.2" data-track-index="3"');
+    await settled();
+    await page.keyboard.press("Control+z");
+    await expect.poll(readHtml).toBe(TARJA);
+    await settled();
+    await page.keyboard.press("Control+y");
+    await expect.poll(readHtml).toContain('id="whoosh" src="whoosh.mp3" data-start="0.5"');
+    await settled();
+    await page.keyboard.press("Control+z");
+    await expect.poll(readHtml).toBe(TARJA);
+  });
+
+  it("an edit the HTML cannot take shows the Portuguese reason and leaves the file alone", async () => {
+    await openByDoubleClick("hf1");
+    // #cargo's exit is generated in a loop: moving it would leave that animation behind.
+    const b = await box('.seq-el[data-el="cargo"]');
+    const pps = b.width / 4.2;
+    const at = { x: b.x + b.width * 0.3, y: b.y + b.height / 2 };
+    await drag(at, { x: at.x + pps * 0.5, y: at.y });
+    await expect.poll(() => page.locator("#message").textContent()).toContain("somente leitura");
+    expect(await readHtml()).toBe(TARJA);
+    // The block goes back to where the file says.
+    await expect.poll(async () => Math.round((await box('.seq-el[data-el="cargo"]')).x)).toBe(Math.round(b.x));
+  });
+
+  it("dragging an element to another lane changes data-track-index", async () => {
+    await openByDoubleClick("hf1");
+    const b = await box('.seq-el[data-el="cargo"]');
+    const lane0 = await box('[data-lane="0"]');
+    await drag({ x: b.x + b.width * 0.3, y: b.y + b.height / 2 }, { x: b.x + b.width * 0.3, y: lane0.y + 12 });
+    await expect.poll(readHtml).toContain('id="cargo" class="clip" data-start="0.5" data-duration="4.2" data-track-index="0"');
+    await settled();
+    await page.keyboard.press("Control+z");
+    await expect.poll(readHtml).toBe(TARJA);
+  });
+
+  it("the inspector X writes the HTML; dragging it updates the live page before the file (PoC 3); undo restores", async () => {
+    await openByDoubleClick("hf1");
+    await page.evaluate(() => window.chrisCut.sequence.seek(1));
+    await page.locator('.seq-el[data-el="nome"]').click({ position: { x: 30, y: 8 } });
+    const x = page.locator('.seq-insp [data-prop="xy"] .sc-in').first();
+    await x.waitFor();
+    // Live drag: the preview follows, the file is not written until the release.
+    const xb = (await x.boundingBox())!;
+    await page.mouse.move(xb.x + 5, xb.y + xb.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(xb.x + 5 + i * 5, xb.y + xb.height / 2);
+    await expect.poll(() => liveValue("#nome", "x")).toBe(30);
+    expect(await readHtml()).toBe(TARJA);
+    await page.mouse.up();
+    // #nome has no x animation: the value becomes its base (gsap.set before the timeline).
+    await expect.poll(readHtml).toMatch(/gsap\.set\("#nome", \{ ?x: ?30 ?\}\);/);
+    await settled();
+    expect(await liveValue("#nome", "x")).toBe(30);
+    // Typing works too.
+    await x.click();
+    await x.fill("25");
+    await x.press("Enter");
+    await expect.poll(readHtml).toMatch(/gsap\.set\("#nome", \{ ?x: ?25 ?\}\);/);
+    await settled();
+    await page.keyboard.press("Control+z");
+    await expect.poll(readHtml).toMatch(/x: ?30/);
+    await settled();
+    await page.keyboard.press("Control+z");
+    await expect.poll(readHtml).toBe(TARJA);
+    await expect.poll(() => liveValue("#nome", "x")).toBe(0);
+  });
+
+  it("dragging a keyframe moves it in the file", async () => {
+    await openByDoubleClick("hf1");
+    // #cargo keyframes at 0.5 and 1 s: move the second to 1.5 s.
+    const kfs = page.locator('[data-el="cargo"] ~ .seq-tween .seq-kf');
+    const k2 = await kfs.nth(1).boundingBox();
+    const cb = await box('.seq-el[data-el="cargo"]');
+    const pps = cb.width / 4.2;
+    await drag({ x: k2!.x + k2!.width / 2, y: k2!.y + k2!.height / 2 }, { x: k2!.x + k2!.width / 2 + pps * 0.5, y: k2!.y + k2!.height / 2 });
+    await expect.poll(readHtml).toContain('duration: 1 }, 0.5);');
+    await settled();
+    await page.keyboard.press("Control+z");
+    await expect.poll(readHtml).toBe(TARJA);
+  });
+
+  it("double click on a caption does NOT open a sequence (it edits the text)", async () => {
+    const b = await box('[data-sub="0"]');
+    await page.mouse.dblclick(b.x + Math.min(20, b.width / 2), b.y + b.height / 2);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.chrisCut.sequence.isOpen)).toBe(false);
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.focus)).toBe("subtext");
+    await page.locator("body").click({ position: { x: 700, y: 20 } });
+  });
+
+  it("an animation used twice shows the bar; Separar este clipe copies it and repoints only that clip (undoable)", async () => {
+    await openByDoubleClick("hf1");
+    const bar = page.locator(".seq-shared");
+    await expect.poll(() => bar.textContent()).toContain("Esta animação aparece em 2 lugares; as mudanças valem para todos.");
+    await bar.locator("button", { hasText: "Separar este clipe" }).click();
+    await page.waitForFunction(() => window.chrisCut.sequence.state.assetId !== "tarja");
+    expect(existsSync(path.join(dir, "animacoes", "tarja-2", "index.html"))).toBe(true);
+    await page.waitForFunction(() => window.chrisCut.state().saveState === "saved");
+    const p = await projectFile();
+    const hf1 = p.clips.find((c) => c.id === "hf1")!;
+    expect(hf1.asset).not.toBe("tarja");
+    expect(p.assets.find((a) => a.id === hf1.asset)).toMatchObject({ type: "hyperframes", path: path.join("animacoes", "tarja-2", "index.html").split(path.sep).join("/") });
+    expect(p.clips.find((c) => c.id === "hf2")!.asset).toBe("tarja");
+    expect(await bar.isVisible()).toBe(false);
+    // Editing the copy leaves the original alone.
+    await page.evaluate(() => window.chrisCut.sequence.close());
+    await page.keyboard.press("Control+z");
+    await page.waitForFunction(() => window.chrisCut.store.project.clips.find((c) => c.id === "hf1")!.asset === "tarja");
+  });
+
+  it("an edit of the file outside the editor reloads the open sequence", async () => {
+    await openByDoubleClick("hf1");
+    await writeFile(html, TARJA.replace('data-start="0.5" data-duration="4.2"', 'data-start="2" data-duration="2.7"'));
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector<HTMLElement>('.seq-el[data-el="cargo"]');
+        return !!el && el.title.includes("2s → 4.7s");
+      },
+      null,
+      { timeout: 10000 },
+    );
+    // It is one undo step ("Alteração externa").
+    await settled();
+    await page.keyboard.press("Control+z");
+    await expect.poll(readHtml).toBe(TARJA);
+  });
+
+  it("no page errors", () => {
+    expect(errors).toEqual([]);
+  });
+});

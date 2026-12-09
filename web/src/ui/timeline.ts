@@ -44,6 +44,8 @@ export interface TimelineEnv {
   dropRecurso(path: string, category: string, trackId: string | undefined, start: number): void;
   /** Reopen the transcription screen of a clip that came from it ("Editar transcrição"). */
   editTranscript(clipId: string): void;
+  /** Open an animation clip as a sequence (double click, "Abrir sequência"). */
+  openSequence(clipId: string): void;
 }
 
 export type Tool = "select" | "razor";
@@ -113,10 +115,8 @@ export class TimelineView {
     this.content.addEventListener("pointermove", (e) => this.onPointerMove(e));
     this.content.addEventListener("pointerup", () => this.onPointerUp());
     this.content.addEventListener("pointercancel", () => this.onPointerUp());
-    this.content.addEventListener("dblclick", (e) => {
-      const sub = (e.target as HTMLElement).closest<HTMLElement>("[data-sub]");
-      if (sub) this.env.editSubtitle(Number(sub.dataset.sub));
-    });
+    // Double click: detected on pointerdown (the first click re-renders the timeline, so the
+    // browser's dblclick would land on the lanes, not on the clip).
     this.content.addEventListener("contextmenu", (e) => this.onContextMenu(e));
     this.scroll.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
     this.scroll.addEventListener("scroll", () => {
@@ -248,6 +248,7 @@ export class TimelineView {
     }
     const under = t > c.start + 1e-3 && t < c.start + len - 1e-3;
     openMenu(e.clientX, e.clientY, [
+      p.assets.find((a) => a.id === c.asset)?.type === "hyperframes" ? { label: "Abrir sequência", icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
       c.transcript ? { label: "Editar transcrição…", icon: "transcript", run: () => this.env.editTranscript(id) } : "-",
       linked ? { label: "Desvincular legenda", icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
@@ -765,9 +766,41 @@ export class TimelineView {
     return null;
   }
 
+  /** The last press on a clip or subtitle, to tell a double click. */
+  private lastPress: { key: string; at: number; x: number; y: number } | null = null;
+
+  /**
+   * Double click on a subtitle edits its text; on an animation clip it opens the
+   * sequence. Captions are subtitles: they never open a sequence.
+   */
+  private doubleClick(e: PointerEvent, target: HTMLElement): boolean {
+    const sub = target.closest<HTMLElement>("[data-sub]");
+    const clipEl = sub ? null : target.closest<HTMLElement>("[data-clip]");
+    const key = sub ? `s:${sub.dataset.sub}` : clipEl ? `c:${clipEl.dataset.clip}` : "";
+    const last = this.lastPress;
+    const now = performance.now();
+    this.lastPress = key ? { key, at: now, x: e.clientX, y: e.clientY } : null;
+    if (!key || !last || last.key !== key || now - last.at > 450 || Math.hypot(e.clientX - last.x, e.clientY - last.y) > 6) return false;
+    this.lastPress = null;
+    if (sub) {
+      this.env.editSubtitle(Number(sub.dataset.sub));
+      return true;
+    }
+    const c = this.store.project.clips.find((x) => x.id === clipEl!.dataset.clip);
+    if (c && this.store.project.assets.find((a) => a.id === c.asset)?.type === "hyperframes") {
+      this.env.openSequence(c.id);
+      return true;
+    }
+    return false;
+  }
+
   private onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
+    if (this.tool === "select" && !e.altKey && this.doubleClick(e, target)) {
+      e.preventDefault();
+      return;
+    }
     const kfEl = target.closest<HTMLElement>("[data-kf]");
     if (kfEl) {
       this.env.seek(Number(kfEl.dataset.kf));

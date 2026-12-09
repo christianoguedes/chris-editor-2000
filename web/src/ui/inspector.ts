@@ -28,6 +28,92 @@ export interface InspectorEnv {
   dragDissolve(e: PointerEvent): void;
 }
 
+export interface ScrubOptions {
+  step?: number;
+  min?: number;
+  max?: number;
+  /** Shown value = value × scale (e.g. 100 for percent). */
+  scale?: number;
+  digits?: number;
+  suffix?: string;
+  tip?: string;
+  perPx?: number;
+}
+
+/**
+ * A number changed like in Premiere: drag it sideways (Shift = 10×, Alt = fine),
+ * click to type, ↑/↓ to step. `drag` runs live while dragging and `dragEnd` on
+ * release; typing and the arrows call `set`. Values given to the handlers are
+ * unscaled. Also used by the sequence inspector (ui/sequence.ts).
+ */
+export function scrubInput(value: number, on: { drag(v: number): void; dragEnd(): void; set(v: number): void }, o: ScrubOptions = {}): HTMLElement {
+  const k = o.scale ?? 1;
+  const digits = o.digits ?? 0;
+  const step = o.step ?? 1;
+  const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
+  const fmt = (v: number) => (Math.round(v * 10 ** digits) / 10 ** digits).toLocaleString("pt-BR", { maximumFractionDigits: digits, useGrouping: false });
+  const parse = (t: string) => Number(t.replace(",", ".").replace(/[^\d.+-]/g, ""));
+  const input = h("input", { type: "text", inputMode: "decimal", class: "sc-in", value: fmt(value * k), spellcheck: false });
+  if (o.tip) input.dataset.tip = o.tip;
+  input.addEventListener("pointerdown", (e: PointerEvent) => {
+    if (document.activeElement === input || e.button !== 0) return;
+    e.preventDefault();
+    const x0 = e.clientX;
+    const v0 = parse(input.value);
+    let dragged = false;
+    document.body.classList.add("scrubbing");
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0;
+      if (!dragged && Math.abs(dx) < 3) return;
+      dragged = true;
+      const mul = ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1;
+      const v = clamp(v0 + Math.round(dx * (o.perPx ?? 1)) * step * mul);
+      input.value = fmt(v);
+      on.drag(v / k);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("scrubbing");
+      if (dragged) on.dragEnd();
+      else {
+        input.focus();
+        input.select();
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  });
+  input.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "Enter") input.blur();
+    else if (e.key === "Escape") {
+      input.value = fmt(value * k);
+      input.blur();
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const v = clamp(parse(input.value) + (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
+      input.value = fmt(v);
+      on.set(v / k);
+    }
+  });
+  input.addEventListener("change", () => {
+    const v = parse(input.value);
+    if (input.value.trim() !== "" && Number.isFinite(v)) on.set(clamp(v) / k);
+  });
+  return h("span", { class: "sc" }, input, o.suffix ? h("em", {}, o.suffix) : null);
+}
+
+/** A property row: label, values, then (for animatable ones) the keyframe buttons. */
+export function prow(label: string, ...vals: (HTMLElement | null)[]): HTMLElement {
+  return h("div", { class: "f prow" }, h("span", {}, label), h("div", { class: "vals" }, ...vals));
+}
+
+/** A section; a title given as [title, tip] gets a small ⓘ whose tooltip explains it. */
+export function section(title: string | [string, string], ...children: (HTMLElement | null)[]): HTMLElement {
+  const head = typeof title === "string" ? h("h3", {}, title) : h("h3", {}, title[0], info(title[1]));
+  return h("section", {}, head, ...children);
+}
+
 const FONTS = ["Inter", "Arial", "Helvetica", "Roboto", "Montserrat", "Open Sans", "Poppins", "Segoe UI", "Verdana", "Impact"];
 
 export class Inspector {
@@ -136,76 +222,26 @@ export class Inspector {
    * A value you change like in Premiere: drag it sideways (Shift = 10×, Alt = fine),
    * click to type, ↑/↓ to step. Live while dragging, one undo step on release.
    */
-  private scrub(
-    value: number,
-    set: (v: number) => Project,
-    o: { step?: number; min?: number; max?: number; scale?: number; digits?: number; suffix?: string; tip?: string; perPx?: number } = {},
-  ): HTMLElement {
-    const k = o.scale ?? 1;
-    const digits = o.digits ?? 0;
-    const step = o.step ?? 1;
-    const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
-    const fmt = (v: number) => (Math.round(v * 10 ** digits) / 10 ** digits).toLocaleString("pt-BR", { maximumFractionDigits: digits, useGrouping: false });
-    const parse = (t: string) => Number(t.replace(",", ".").replace(/[^\d.+-]/g, ""));
-    const input = h("input", { type: "text", inputMode: "decimal", class: "sc-in", value: fmt(value * k), spellcheck: false });
-    if (o.tip) input.dataset.tip = o.tip;
-    input.addEventListener("pointerdown", (e: PointerEvent) => {
-      if (document.activeElement === input || e.button !== 0) return;
-      e.preventDefault();
-      const x0 = e.clientX;
-      const v0 = parse(input.value);
-      let dragged = false;
-      document.body.classList.add("scrubbing");
-      const move = (ev: PointerEvent) => {
-        const dx = ev.clientX - x0;
-        if (!dragged && Math.abs(dx) < 3) return;
-        dragged = true;
-        const mul = ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1;
-        const v = clamp(v0 + Math.round(dx * (o.perPx ?? 1)) * step * mul);
-        input.value = fmt(v);
-        this.store.transient(set(v / k));
-      };
-      const up = () => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        document.body.classList.remove("scrubbing");
-        if (dragged) this.store.commit();
-        else {
-          input.focus();
-          input.select();
-        }
-      };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-    });
-    input.addEventListener("keydown", (e: KeyboardEvent) => {
-      if (e.key === "Enter") input.blur();
-      else if (e.key === "Escape") {
-        input.value = fmt(value * k);
-        input.blur();
-      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        e.preventDefault();
-        const v = clamp(parse(input.value) + (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
-        input.value = fmt(v);
-        this.apply(set(v / k));
-      }
-    });
-    input.addEventListener("change", () => {
-      const v = parse(input.value);
-      if (input.value.trim() !== "" && Number.isFinite(v)) this.apply(set(clamp(v) / k));
-    });
-    return h("span", { class: "sc" }, input, o.suffix ? h("em", {}, o.suffix) : null);
+  private scrub(value: number, set: (v: number) => Project, o: ScrubOptions = {}): HTMLElement {
+    return scrubInput(
+      value,
+      {
+        drag: (v) => this.store.transient(set(v)),
+        dragEnd: () => this.store.commit(),
+        set: (v) => this.apply(set(v)),
+      },
+      o,
+    );
   }
 
   /** A property row: label, values, then (for animatable ones) the keyframe buttons. */
   private prow(label: string, ...vals: (HTMLElement | null)[]): HTMLElement {
-    return h("div", { class: "f prow" }, h("span", {}, label), h("div", { class: "vals" }, ...vals));
+    return prow(label, ...vals);
   }
 
   /** A section; a title given as [title, tip] gets a small ⓘ whose tooltip explains it. */
   private section(title: string | [string, string], ...children: (HTMLElement | null)[]): HTMLElement {
-    const head = typeof title === "string" ? h("h3", {}, title) : h("h3", {}, title[0], info(title[1]));
-    return h("section", {}, head, ...children);
+    return section(title, ...children);
   }
 
   private color(label: string, value: string, set: (v: string) => Project): HTMLElement {

@@ -19,6 +19,7 @@ import { ExportDialog } from "./ui/export.js";
 import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
+import { SequenceEditor } from "./ui/sequence.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { KEYFRAME_PROPS as ANIMATABLE } from "../../src/schema/project.js";
 import type { JobSummary } from "../../src/server/types.js";
@@ -50,6 +51,7 @@ const timeline = new TimelineView($("timeline"), store, {
     const c = store.project.clips.find((x) => x.id === clipId);
     if (c?.transcript) void transcription.open(c.asset, { replace: c.transcript });
   },
+  openSequence: (clipId) => void openSequence(clipId),
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
 const inspector = new Inspector($("inspector"), store, {
@@ -67,6 +69,30 @@ const inspector = new Inspector($("inspector"), store, {
   },
   dragDissolve: (e) => timeline.beginDissolveDrag(e),
 });
+// Sequence editor: an animation clip opened in the timeline area (double click).
+const sequence = new SequenceEditor(store, { timeline: $("timeline"), stage: $("stage"), inspector: $("inspector") }, {
+  message: (text, kind) => showMessage(text, kind ?? "error"),
+  changed: (open) => {
+    setIcon($("play"), "play");
+    if (!open) {
+      $("time").textContent = fmtTime(engine.time, engine.fps);
+      $("duration").textContent = fmtTime(engine.duration, engine.fps);
+      timeline.render();
+      inspector.render(true);
+    }
+  },
+  showTime: (t, duration, fps) => {
+    $("time").textContent = fmtTime(t, fps);
+    $("duration").textContent = fmtTime(duration, fps);
+  },
+  playState: (playing) => setIcon($("play"), playing ? "pause" : "play"),
+});
+async function openSequence(clipId: string): Promise<void> {
+  stop();
+  await store.flush().catch(() => {});
+  await sequence.open(clipId);
+}
+
 const transcription = new TranscriptionScreen(store, {
   time: () => engine.time,
   pauseMain: () => stop(),
@@ -159,6 +185,9 @@ store.on((reason) => {
     case "view":
       applyView();
       break;
+    case "history":
+      updateHeader();
+      break;
   }
   const fonts = store.snapshot?.fonts ?? [];
   if (fonts.join() !== fontsLoaded) {
@@ -199,7 +228,7 @@ function updateHeader(): void {
   $("projectName").textContent = p.name ?? store.snapshot.file;
   document.title = `${p.name ?? "projeto"} — ChrisCut`;
   for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.aspect === p.format.aspect);
-  $("duration").textContent = fmtTime(engine.duration, engine.fps);
+  if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
   const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? `Arquivos não encontrados: ${store.snapshot.missing.join(", ")}` : ""].filter(Boolean);
@@ -235,16 +264,16 @@ $("message").onclick = () => hideMessage("user");
 
 engine.on("error", (msg) => showMessage(msg, "error"));
 engine.on("time", (t) => {
-  $("time").textContent = fmtTime(t, engine.fps);
+  if (!sequence.isOpen) $("time").textContent = fmtTime(t, engine.fps);
   timeline.setTime(t, engine.playing || shuttleRate !== 0);
   inspector.onTime();
   savePlayhead();
 });
 engine.on("state", ({ playing }) => {
-  setIcon($("play"), playing ? "pause" : "play");
+  if (!sequence.isOpen) setIcon($("play"), playing ? "pause" : "play");
   savePlayhead();
 });
-engine.on("timeline", () => ($("duration").textContent = fmtTime(engine.duration, engine.fps)));
+engine.on("timeline", () => !sequence.isOpen && ($("duration").textContent = fmtTime(engine.duration, engine.fps)));
 
 // ---------- layout ----------
 
@@ -256,11 +285,12 @@ new ResizeObserver(fit).observe($("stage"));
 
 // ---------- controls ----------
 
-$("play").onclick = () => engine.toggle();
-$("prevFrame").onclick = () => engine.step(-1);
-$("nextFrame").onclick = () => engine.step(1);
-$("toStart").onclick = () => seek(0);
-$("toEnd").onclick = () => seek(engine.duration);
+// The transport drives the sequence while one is open.
+$("play").onclick = () => (sequence.isOpen ? sequence.toggle() : engine.toggle());
+$("prevFrame").onclick = () => (sequence.isOpen ? sequence.step(-1) : engine.step(-1));
+$("nextFrame").onclick = () => (sequence.isOpen ? sequence.step(1) : engine.step(1));
+$("toStart").onclick = () => (sequence.isOpen ? sequence.seek(0) : seek(0));
+$("toEnd").onclick = () => (sequence.isOpen ? sequence.seek(Infinity) : seek(engine.duration));
 $("undo").onclick = () => store.undo();
 $("redo").onclick = () => store.redo();
 $<HTMLInputElement>("hq").onchange = (e) => {
@@ -377,6 +407,8 @@ window.addEventListener("keydown", (e) => {
   if (transcription.handleKey(e)) return;
   const el = e.target as HTMLElement;
   if (el.closest(`${EDITABLE}, dialog`)) return;
+  // A sequence is open: its own playback, keyframes and Esc (back to the project).
+  if (sequence.handleKey(e)) return;
   // A focused button or checkbox would also take Space / Enter as a click.
   if ((e.key === " " || e.key === "Enter") && el.closest("button, input, label")) e.preventDefault();
   const mod = e.ctrlKey || e.metaKey;
@@ -597,6 +629,7 @@ declare global {
       store: EditorStore;
       booted: Promise<void>;
       transcription: TranscriptionScreen;
+      sequence: SequenceEditor;
       seek: (t: number) => Promise<void>;
       state: () => { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
     };
@@ -607,6 +640,7 @@ window.chrisCut = {
   store,
   booted,
   transcription,
+  sequence,
   seek: async (t) => {
     await booted;
     engine.pause();
