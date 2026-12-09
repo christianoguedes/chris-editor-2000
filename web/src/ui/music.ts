@@ -3,6 +3,7 @@
  * downloading (streamed through the local server), then download one track
  * into Recursos/Músicas, and optionally put it in the edit.
  */
+import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { CatalogProvider, CatalogQuery, CatalogResult, CatalogTrack } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
@@ -169,7 +170,7 @@ export class MusicPanel {
     return h(
       "div",
       { class: `mus-row${player.key === key ? " current" : ""}`, "data-id": t.id },
-      h("button", { class: "mus-play", "data-key": key, title: "Ouvir antes de baixar", onclick: () => player.toggle(key, api.catalogPreviewUrl(t.id), `${t.title} — ${t.artist}`) }, player.playing(key) ? "❚❚" : "▶"),
+      iconButton(player.playing(key) ? "pause" : "play", "Ouvir antes de baixar", () => player.toggle(key, api.catalogPreviewUrl(t.id), `${t.title} — ${t.artist}`), { cls: "mus-play", data: { key } }),
       h(
         "div",
         { class: "txt" },
@@ -184,7 +185,9 @@ export class MusicPanel {
         t.downloaded
           ? h("button", { class: "btn sm primary", disabled: busy, title: "Já está nos recursos: colocar no vídeo como trilha de fundo", onclick: () => void this.use(t) }, busy ? "…" : "Usar")
           : h("button", { class: "btn sm", disabled: busy, title: "Baixar para Recursos/Músicas e colocar no vídeo", onclick: () => void this.download(t, true) }, busy ? "Baixando…" : "Baixar e usar"),
-        t.downloaded ? h("span", { class: "ok", title: t.downloaded }, "✓ baixada") : h("button", { class: "hb", disabled: busy, title: "Só baixar (fica em Recursos/Músicas)", onclick: () => void this.download(t, false) }, "⬇"),
+        t.downloaded
+          ? h("span", { class: "ok", "data-tip": t.downloaded }, inlineIcon("check", 13), "baixada")
+          : iconButton("download", "Só baixar (fica em Recursos/Músicas)", () => void this.download(t, false), { cls: "sm flat", disabled: busy }),
       ),
     );
   }
@@ -214,7 +217,7 @@ export class MusicPanel {
 
   private updatePlayer(): void {
     for (const b of this.list.querySelectorAll<HTMLButtonElement>("button.mus-play")) {
-      b.textContent = player.playing(b.dataset.key!) ? "❚❚" : "▶";
+      setIcon(b, player.playing(b.dataset.key!) ? "pause" : "play");
       b.closest(".mus-row")?.classList.toggle("current", player.key === b.dataset.key);
     }
     const a = player.audio;
@@ -232,12 +235,12 @@ export class MusicPanel {
         if (Number.isFinite(a.duration)) a.currentTime = (Number(seek!.value) / 1000) * a.duration;
       });
       this.bar.replaceChildren(
-        h("button", { class: "mus-play big", onclick: () => (a.paused ? void a.play().catch(() => {}) : a.pause()) }),
+        iconButton("play", "Tocar / pausar", () => (a.paused ? void a.play().catch(() => {}) : a.pause()), { cls: "mus-play big" }),
         h("div", { class: "pl" }, h("div", { class: "t" }), seek, h("div", { class: "time" })),
-        h("button", { class: "hb", title: "Parar", onclick: () => player.stop() }, "■"),
+        iconButton("stop", "Parar", () => player.stop(), { cls: "sm flat mus-stop" }),
       );
     }
-    this.bar.querySelector(".mus-play.big")!.textContent = a.paused ? "▶" : "❚❚";
+    setIcon(this.bar.querySelector<HTMLElement>(".mus-play.big")!, a.paused ? "play" : "pause");
     this.bar.querySelector(".t")!.textContent = player.title + (!a.paused && a.readyState < 3 ? " (carregando…)" : "");
     this.bar.querySelector(".time")!.textContent = `${fmtDuration(a.currentTime)} / ${dur ? fmtDuration(dur) : "--:--"}`;
     if (document.activeElement !== seek && dur) seek.value = String(Math.round((a.currentTime / dur) * 1000));

@@ -1,5 +1,5 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
-import { applyIcons, setIcon } from "./ui/icons.js";
+import { applyIcons, icon, setIcon } from "./ui/icons.js";
 import { installTooltips } from "./ui/tooltip.js";
 import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
@@ -113,10 +113,11 @@ function setPanelCollapsed(side: "left" | "right", collapsed: boolean): void {
   document.body.classList.toggle(`${side}-collapsed`, collapsed);
   localStorage.setItem(`chrisCut.${side}Collapsed`, collapsed ? "1" : "0");
   const b = $(`${side}Collapse`);
-  const open = side === "left" ? "»" : "«";
-  const close = side === "left" ? "«" : "»";
-  b.textContent = collapsed ? open : close;
-  b.title = collapsed ? "Mostrar o painel" : "Recolher o painel";
+  const open = side === "left" ? "nextFrame" : "prevFrame";
+  const close = side === "left" ? "prevFrame" : "nextFrame";
+  setIcon(b, collapsed ? open : close);
+  b.dataset.tip = collapsed ? "Mostrar o painel" : "Recolher o painel";
+  b.setAttribute("aria-label", b.dataset.tip);
   b.setAttribute("aria-expanded", String(!collapsed));
   fit();
 }
@@ -324,7 +325,7 @@ function toggleKeyframesAtPlayhead(): void {
   if (!c || !tl) return;
   const props = ANIMATABLE.filter((p) => c.keyframes?.[p]?.length);
   if (!props.length) {
-    showMessage("Ative a animação (⏱) de uma propriedade no inspetor para criar keyframes.", "info");
+    showMessage("Ative a animação (o cronômetro) de uma propriedade no inspetor para criar keyframes.", "info");
     return;
   }
   let p = store.project;
@@ -359,7 +360,8 @@ document.addEventListener(
   "pointerdown",
   (e) => {
     const t = e.target as Element | null;
-    if (!t || t.closest(EDITABLE) || t.closest("dialog")) return;
+    // Only the areas that never take the focus themselves: elsewhere the browser moves it as usual.
+    if (!t || t.closest(EDITABLE) || !t.closest("#timeline, #stage, .transport")) return;
     const a = document.activeElement as HTMLElement | null;
     if (a && a !== document.body && (a.matches(EDITABLE) || a.matches("button, input"))) a.blur();
   },
@@ -508,7 +510,7 @@ function showJob(job: JobSummary): void {
     body = `<div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div>`;
   }
   el.innerHTML = `<div class="row"><b>${title}</b><span>${job.status === "running" ? `${stage} ${pct}%` : statusLabel(job.status)}</span>
-    <button class="x" title="${job.status === "running" || job.status === "queued" ? "Cancelar" : "Fechar"}">✕</button></div>${body}`;
+    <button class="x ib sm flat" data-tip="${job.status === "running" || job.status === "queued" ? "Cancelar" : "Fechar"}" aria-label="${job.status === "running" || job.status === "queued" ? "Cancelar" : "Fechar"}">${icon("close")}</button></div>${body}`;
   el.querySelector<HTMLButtonElement>(".x")!.onclick = () => {
     if (job.status === "running" || job.status === "queued") void api.cancel(job.id);
     else {

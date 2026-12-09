@@ -15,6 +15,7 @@ import { parseSrt, toSrt } from "../../../src/core/srt.js";
 import { CHROMA_PRESETS, frameSize, resolveKeyColor, type Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
+import { iconButton, inlineIcon } from "./icons.js";
 
 export interface InspectorEnv {
   time(): number;
@@ -41,7 +42,9 @@ export class Inspector {
   /** Re-renders unless the user is interacting with the inspector itself. */
   render(force = false): void {
     const key = JSON.stringify(this.store.selection);
-    const focusedInside = this.root.contains(document.activeElement) && document.activeElement !== document.body;
+    // Only a field being edited holds the panel; a focused button must not keep stale closures.
+    const a = document.activeElement;
+    const focusedInside = !!a && this.root.contains(a) && a.matches("input, textarea, select");
     if (!force && focusedInside && key === this.lastKey) return;
     this.lastKey = key;
     const sel = this.store.selection;
@@ -234,7 +237,7 @@ export class Inspector {
             quick("Preencher tela", "Cobre o quadro inteiro, cortando o excesso", { fit: "cover", scale: 1, x: undefined, y: undefined, rotation: 0 }),
             quick("Resetar", "Encaixar inteiro, 100%, centro, sem rotação (tira as animações)", { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }),
           ),
-          h("p", { class: "hint" }, "⏱ liga a animação da propriedade: cada mudança vira um keyframe no cursor. ◆ adiciona/remove o keyframe no cursor (Alt+K em todas), ◀ ▶ pulam entre keyframes ([ e ])."),
+          h("p", { class: "hint hint-ico" }, inlineIcon("stopwatch", 13), " liga a animação da propriedade: cada mudança vira um keyframe no cursor. ", inlineIcon("keyframe", 13), " adiciona ou remove o keyframe no cursor (Alt+K em todas); as setas pulam entre keyframes ([ e ])."),
         );
 
     const transitionSec = isAudio ? null : this.transitionSection(c, len);
@@ -268,8 +271,8 @@ export class Inspector {
     const here = times.some((t) => Math.abs(t - local) <= half);
     const prev = [...times].reverse().find((t) => t < local - half);
     const next = times.find((t) => t > local + half);
-    const btn = (label: string, title: string, fn: () => void, cls = "", disabled = false) =>
-      h("button", { class: `kf ${cls}`, title, disabled, onclick: (e: Event) => (e.preventDefault(), fn()) }, label);
+    const btn = (name: string, tip: string, fn: () => void, cls = "", disabled = false, key?: string) =>
+      iconButton(name, tip, (e) => (e.preventDefault(), fn()), { cls: `sm kf ${cls}`, disabled, key });
     row.classList.add("anim");
     if (on) row.classList.add("animated");
     row.dataset.prop = prop;
@@ -277,11 +280,11 @@ export class Inspector {
       h(
         "span",
         { class: "kfs" },
-        btn("⏱", on ? "Desligar a animação (mantém o valor atual)" : "Animar esta propriedade (cria um keyframe no cursor)", () =>
+        btn("stopwatch", on ? "Desligar a animação (mantém o valor atual)" : "Animar esta propriedade (cria um keyframe no cursor)", () =>
           this.apply(setAnimated(this.store.project, c.id, prop, local, !on, frame)), on ? "on watch" : "watch"),
-        on ? btn("◀", "Keyframe anterior", () => this.env.seek(c.start + prev!), "", prev === undefined) : null,
-        on ? btn("◆", here ? "Remover o keyframe do cursor" : "Adicionar keyframe no cursor", () => this.apply(toggleKeyframe(this.store.project, c.id, prop, local, frame)), here ? "on dia" : "dia") : null,
-        on ? btn("▶", "Próximo keyframe", () => this.env.seek(c.start + next!), "", next === undefined) : null,
+        on ? btn("keyPrev", "Keyframe anterior", () => this.env.seek(c.start + prev!), "flat", prev === undefined, "[") : null,
+        on ? btn("keyframe", here ? "Remover o keyframe do cursor" : "Adicionar keyframe no cursor", () => this.apply(toggleKeyframe(this.store.project, c.id, prop, local, frame)), here ? "on dia" : "flat dia", false, "Alt+K") : null,
+        on ? btn("keyNext", "Próximo keyframe", () => this.env.seek(c.start + next!), "flat", next === undefined, "]") : null,
       ),
     );
     return row;
@@ -305,7 +308,7 @@ export class Inspector {
       for (const pr of props) next = setKeyframeEase(next, c.id, pr, local, sel.value as Ease);
       this.apply(next);
     });
-    return h("div", { class: "f" }, h("span", {}, "Até o próximo ◆"), sel);
+    return h("div", { class: "f" }, h("span", {}, "Até o próximo keyframe"), sel);
   }
 
   private transitionSection(c: Clip, len: number): HTMLElement {
@@ -317,7 +320,7 @@ export class Inspector {
           "div",
           { class: "f" },
           h("span", {}, label),
-          h("button", { class: "btn sm", onclick: () => this.env.addDissolve(c.id, side) }, "+ Dissolve"),
+          h("button", { class: "btn sm btn-ico", onclick: () => this.env.addDissolve(c.id, side) }, inlineIcon("plus", 13), "Dissolve"),
         );
       }
       const input = h("input", { type: "number", step: "0.1", min: "0.04", max: String(Math.max(0.04, len)), value: fmtSec(tr.duration) });
@@ -331,7 +334,7 @@ export class Inspector {
         h("span", {}, `${label}: dissolve`),
         input,
         h("em", {}, "s"),
-        h("button", { class: "hb", title: "Remover a transição", onclick: () => this.apply(setTransition(this.store.project, c.id, side, undefined)) }, "✕"),
+        iconButton("close", "Remover a transição", () => this.apply(setTransition(this.store.project, c.id, side, undefined)), { cls: "sm flat" }),
       );
     };
     return this.section(
@@ -341,7 +344,7 @@ export class Inspector {
       h(
         "div",
         { class: "row" },
-        h("span", { class: "dz-chip", title: "Arraste até o início ou o fim de um clipe na timeline", onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, "⧖ Dissolve"),
+        h("span", { class: "dz-chip", "data-tip": "Arraste até o início ou o fim de um clipe na timeline", onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 14), "Dissolve"),
         h("span", { class: "hint" }, "arraste para o início ou o fim de um clipe"),
       ),
       h("p", { class: "hint" }, "Encostado em outro clipe da mesma trilha vira cross dissolve no corte; sozinho, aparece/some do transparente. Ctrl+D põe na entrada e na saída do clipe selecionado."),

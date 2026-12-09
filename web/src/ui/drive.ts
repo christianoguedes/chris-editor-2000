@@ -6,6 +6,7 @@
  * what it created (the "ChrisCut" folder) and what the user picks in the
  * Google Picker, which opens in its own window (/drive-picker).
  */
+import { iconButton, inlineIcon } from "./icons.js";
 import type {
   DriveImportResult,
   DriveInspect,
@@ -279,7 +280,7 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
     );
     const rows = l.items.map((it) =>
       it.kind === "folder"
-        ? h("div", { class: "fs-row dir", "data-id": it.id, onclick: () => void go(it.id) }, `📁 ${it.name}`)
+        ? h("div", { class: "fs-row dir", "data-id": it.id, onclick: () => void go(it.id) }, inlineIcon("folder", 14), it.name)
         : h("div", { class: "fs-row file drive-file" }, h("span", { class: "n" }, it.name), it.size !== undefined ? h("em", {}, fmtBytes(it.size)) : null),
     );
     const more = l.nextPageToken ? h("button", { class: "btn sm", onclick: () => void go(folder, l.nextPageToken) }, "Carregar mais") : null;
@@ -300,7 +301,7 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
       listing.replaceChildren(h("p", { class: "tr-error" }, (e as Error).message));
     }
   };
-  places.append(h("button", { class: "place", onclick: () => void go("app") }, "📁 ChrisCut"), other);
+  places.append(h("button", { class: "place", onclick: () => void go("app") }, inlineIcon("folder", 14), "ChrisCut"), other);
   ok.onclick = () => current && close({ id: current.folder, label: crumbLabel(current.path) });
   const newFolder = h("button", { class: "btn drive-new" }, "Nova pasta");
   newFolder.onclick = async () => {
@@ -315,7 +316,7 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
     }
   };
   dlg.append(
-    h("div", { class: "fs-head" }, h("b", {}, o.title ?? "Pasta no Google Drive"), h("button", { class: "hb", onclick: () => close(null) }, "✕")),
+    h("div", { class: "fs-head" }, h("b", {}, o.title ?? "Pasta no Google Drive"), iconButton("close", "Fechar", () => close(null), { cls: "sm flat" })),
     h("div", { class: "fs-bar" }, crumbs),
     h("div", { class: "fs-main" }, places, listing),
     h("div", { class: "fs-foot" }, newFolder, info, h("span", { class: "spacer" }), h("button", { class: "btn", onclick: () => close(null) }, "Cancelar"), ok),
@@ -418,7 +419,7 @@ export class DriveExportTarget {
         } }, "Conectar com o Google"),
       );
     } else {
-      field.append(h("span", { class: "hint" }, "Configure o Google Drive em ⚙ Configurações → Google Drive."));
+      field.append(h("span", { class: "hint" }, "Configure o Google Drive em Configurações → Google Drive."));
     }
     this.row.replaceChildren(h("span", {}, "Pasta no Drive"), field);
   }
@@ -471,7 +472,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
     dlg.remove();
     if (!finished) env.onCancel?.();
   });
-  dlg.append(h("header", {}, h("h2", {}, "Abrir projeto do Google Drive"), h("button", { class: "icon", title: "Fechar (Esc)", onclick: close }, "✕")), body, foot);
+  dlg.append(h("header", {}, h("h2", {}, "Abrir projeto do Google Drive"), iconButton("close", "Fechar", close, { cls: "flat", key: "Esc" })), body, foot);
   document.body.appendChild(dlg);
   dlg.showModal();
 
@@ -542,7 +543,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
               "data-id": p.fileId,
               onclick: () => (p.kind === "zip" ? void confirmImport({ zip: p.fileId, name: p.name }) : void inspectFolder(p.folderId!, p.name)),
             },
-            h("span", { class: "n" }, `${p.kind === "zip" ? "🗜" : "📁"} ${p.name}`),
+            h("span", { class: "n" }, inlineIcon(p.kind === "zip" ? "archive" : "folder", 14), p.name),
             h("em", {}, `${p.kind === "zip" ? ".zip" : "pasta"}${p.size ? ` · ${fmtBytes(p.size)}` : ""}${p.modifiedTime ? ` · ${new Date(p.modifiedTime).toLocaleDateString("pt-BR")}` : ""}`),
           ),
         ),

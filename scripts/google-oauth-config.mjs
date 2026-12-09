@@ -16,6 +16,22 @@ const config = {
   pickerApiKey: env("GOOGLE_PICKER_API_KEY"),
   appId: env("GOOGLE_CLOUD_PROJECT_NUMBER"),
 };
+// Report each secret (never its value): set or not, and whether it looks like what Google gives.
+const checks = [
+  ["GOOGLE_OAUTH_CLIENT_ID", config.clientId, /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/, "<número>-<código>.apps.googleusercontent.com"],
+  ["GOOGLE_OAUTH_CLIENT_SECRET", config.clientSecret, /^GOCSPX-[\w-]{20,}$/, "GOCSPX-…"],
+  ["GOOGLE_PICKER_API_KEY", config.pickerApiKey, /^AIza[\w-]{35}$/, "AIza… (39 caracteres)"],
+  ["GOOGLE_CLOUD_PROJECT_NUMBER", config.appId, /^\d{6,}$/, "só dígitos"],
+];
+for (const [name, value, re, shape] of checks) {
+  const state = !value ? "vazio" : re.test(value) ? "ok" : `formato inesperado (esperado: ${shape})`;
+  console.log(`google-oauth: ${name}: ${state}`);
+}
+const prefix = config.clientId.split("-")[0];
+if (config.clientId && config.appId && /^\d+$/.test(prefix)) {
+  console.log(`google-oauth: número do projeto ${prefix === config.appId ? "confere" : "NÃO confere"} com o ID do cliente OAuth`);
+}
+
 if (!config.clientId) {
   rmSync(out, { force: true });
   console.log("google-oauth: sem GOOGLE_OAUTH_CLIENT_ID; o cliente do Google Drive fica para as Configurações.");

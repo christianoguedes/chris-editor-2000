@@ -95,6 +95,13 @@ const PATHS: Record<string, string> = {
   keyframe: `<path d="M12 4.5 19.5 12 12 19.5 4.5 12Z"/>`,
   keyPrev: `<path d="m11 7.5-4.5 4.5 4.5 4.5"/><path d="M15.5 9 18.5 12 15.5 15 12.5 12Z"/>`,
   keyNext: `<path d="m13 7.5 4.5 4.5-4.5 4.5"/><path d="M8.5 9 11.5 12 8.5 15 5.5 12Z"/>`,
+  fadeIn: `<path d="M4 18.5 20 5.5v13Z"/>`,
+  fadeOut: `<path d="M20 18.5 4 5.5v13Z"/>`,
+  motion: `<circle cx="15" cy="12" r="5"/><path d="M3.5 9h4.5M2.5 12h5.5M3.5 15h4.5"/>`,
+  refresh: `<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>`,
+  download: `<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>`,
+  upload: `<path d="M12 15.5v-11M7.5 9 12 4.5 16.5 9"/><path d="M4.5 19.5h15"/>`,
+  dot: `<circle cx="12" cy="12" r="3" fill="currentColor"/>`,
   plus: `<path d="M12 5.5v13M5.5 12h13"/>`,
 };
 
@@ -115,4 +122,36 @@ export function setIcon(el: HTMLElement, name: string): void {
   if (el.dataset.icon === name) return;
   el.dataset.icon = name;
   el.innerHTML = icon(name);
+}
+
+/**
+ * An icon button: the icon, a tooltip (`tip`, plus the shortcut `key`) and the
+ * same text as its accessible name. `cls` adds classes ("sm", "flat", "on"…).
+ */
+export function iconButton(
+  name: string,
+  tip: string,
+  onclick?: (e: MouseEvent) => void,
+  o: { cls?: string; key?: string; disabled?: boolean; label?: string; data?: Record<string, string> } = {},
+): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `ib${o.cls ? ` ${o.cls}` : ""}`;
+  b.dataset.icon = name;
+  b.innerHTML = icon(name);
+  b.dataset.tip = tip;
+  if (o.key) b.dataset.key = o.key;
+  b.setAttribute("aria-label", o.label ?? tip.split("\n")[0]);
+  if (o.disabled) b.disabled = true;
+  Object.assign(b.dataset, o.data);
+  if (onclick) b.onclick = onclick;
+  return b;
+}
+
+/** A small inline icon (for labels and badges). */
+export function inlineIcon(name: string, size = 14): HTMLSpanElement {
+  const s = document.createElement("span");
+  s.className = "ii";
+  s.innerHTML = icon(name, size);
+  return s;
 }

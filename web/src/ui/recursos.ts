@@ -3,6 +3,7 @@
  * vinhetas, músicas), kept in a folder on this computer. "Usar" adds the file
  * to the project and places it with the category's defaults (place-recurso.ts).
  */
+import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { RecursoCategory, RecursoItem, RecursosState } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
@@ -97,15 +98,15 @@ export class RecursosPanel {
         const head = h(
           "div",
           { class: "rec-cat-head" },
-          h("button", { class: "rec-toggle", onclick: () => this.toggle(c.id) }, `${this.open.has(c.id) ? "▾" : "▸"} ${c.label}`),
+          h("button", { class: "rec-toggle", "aria-expanded": String(this.open.has(c.id)), onclick: () => this.toggle(c.id) }, inlineIcon(this.open.has(c.id) ? "down" : "nextFrame", 13), c.label),
           h("span", { class: "count" }, String(c.items.length)),
           h("span", { class: "spacer" }),
-          h("button", { class: "btn sm", title: `Copiar arquivos deste computador para ${c.folder}`, onclick: () => void this.add(c.id) }, "+ Adicionar…"),
+          h("button", { class: "btn sm btn-ico", "data-tip": `Copiar arquivos deste computador para ${c.folder}`, onclick: () => void this.add(c.id) }, inlineIcon("plus", 13), "Adicionar…"),
         );
         sec.append(head);
         if (this.open.has(c.id)) {
           sec.append(h("p", { class: "hint" }, c.hint));
-          if (!c.items.length) sec.append(h("p", { class: "rec-empty" }, `Vazio. Use “+ Adicionar…” ou arraste arquivos para cá.${c.id === "musicas" ? " Ou busque na aba Músicas." : ""}`));
+          if (!c.items.length) sec.append(h("p", { class: "rec-empty" }, `Vazio. Use “Adicionar…” ou arraste arquivos para cá.${c.id === "musicas" ? " Ou busque na aba Músicas." : ""}`));
           for (const it of c.items) sec.append(this.item(it));
         }
         // Drop files from the OS into a category.
@@ -145,11 +146,10 @@ export class RecursosPanel {
       v.addEventListener("mouseleave", () => v.pause());
       thumb = v;
     } else
-      thumb = h(
-        "button",
-        { class: "rec-thumb play", "data-key": `rec:${it.path}`, title: "Ouvir", onclick: () => player.toggle(`rec:${it.path}`, url, it.name) },
-        player.playing(`rec:${it.path}`) ? "❚❚" : "▶",
-      );
+      thumb = iconButton(player.playing(`rec:${it.path}`) ? "pause" : "play", "Ouvir", () => player.toggle(`rec:${it.path}`, url, it.name), {
+        cls: "rec-thumb play",
+        data: { key: `rec:${it.path}` },
+      });
     const meta = [
       it.duration ? fmtDuration(it.duration) : "",
       it.width && it.kind !== "audio" ? `${it.width}×${it.height}` : "",
@@ -172,7 +172,7 @@ export class RecursosPanel {
         "div",
         { class: "acts" },
         ...actions,
-        h("button", { class: "hb", title: "Apagar da pasta de recursos", onclick: () => void this.remove(it) }, "✕"),
+        iconButton("trash", "Apagar da pasta de recursos", () => void this.remove(it), { cls: "sm flat" }),
       ),
     );
     row.addEventListener("dragstart", (e) => {
@@ -183,7 +183,7 @@ export class RecursosPanel {
   }
 
   private updatePlayButtons(): void {
-    for (const b of this.body.querySelectorAll<HTMLButtonElement>("button.play[data-key]")) b.textContent = player.playing(b.dataset.key!) ? "❚❚" : "▶";
+    for (const b of this.body.querySelectorAll<HTMLButtonElement>("button.play[data-key]")) setIcon(b, player.playing(b.dataset.key!) ? "pause" : "play");
   }
 
   private async add(category: RecursoCategory): Promise<void> {

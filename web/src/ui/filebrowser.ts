@@ -1,4 +1,5 @@
 /** File browser served by the local server: lists folders and media files on THIS computer. */
+import { iconButton, inlineIcon } from "./icons.js";
 import { desktop } from "../desktop.js";
 import { api, type FsListing } from "../api.js";
 import { fmtBytes, h } from "./dom.js";
@@ -64,7 +65,8 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
                 ondblclick: () => void go(l.parent!),
                 onclick: () => void go(l.parent!),
               },
-              "⬆ ..",
+              inlineIcon("folderUp", 14),
+              "..",
             ),
           ]
         : []),
@@ -72,7 +74,8 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
         h(
           "div",
           { class: "fs-row dir", onclick: () => void go(join(d)) },
-          `📁 ${d}`,
+          inlineIcon("folder", 14),
+          d,
         ),
       ),
       ...l.files.map((f) => {
@@ -123,7 +126,7 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
       "div",
       { class: "fs-head" },
       h("b", {}, o.title),
-      h("button", { class: "hb", onclick: close }, "✕"),
+      iconButton("close", "Fechar", close, { cls: "sm flat" }),
     ),
     h(
       "div",
@@ -182,15 +185,15 @@ export async function pickFolder(o: PickOptions & { start?: string }): Promise<s
     places.replaceChildren(...l.places.map((pl) => h("button", { class: "place", onclick: () => void go(pl.path), title: pl.path }, pl.label)));
     const join = (name: string) => (l.path.endsWith(l.sep) ? l.path + name : l.path + l.sep + name);
     listing.replaceChildren(
-      ...(l.parent ? [h("div", { class: "fs-row dir", onclick: () => void go(l.parent!) }, "⬆ ..")] : []),
-      ...l.dirs.map((d) => h("div", { class: "fs-row dir", onclick: () => void go(join(d)) }, `📁 ${d}`)),
+      ...(l.parent ? [h("div", { class: "fs-row dir", onclick: () => void go(l.parent!) }, inlineIcon("folderUp", 14), "..")] : []),
+      ...l.dirs.map((d) => h("div", { class: "fs-row dir", onclick: () => void go(join(d)) }, inlineIcon("folder", 14), d)),
       ...(!l.dirs.length ? [h("p", { class: "hint" }, "Nenhuma subpasta aqui.")] : []),
     );
   };
   ok.onclick = () => current && close(current);
   pathInput.addEventListener("keydown", (e) => e.key === "Enter" && void go(pathInput.value));
   dlg.append(
-    h("div", { class: "fs-head" }, h("b", {}, o.title), h("button", { class: "hb", onclick: () => close(null) }, "✕")),
+    h("div", { class: "fs-head" }, h("b", {}, o.title), iconButton("close", "Fechar", () => close(null), { cls: "sm flat" })),
     h("div", { class: "fs-bar" }, pathInput, h("button", { class: "btn sm", onclick: () => void go(pathInput.value) }, "Ir")),
     h("div", { class: "fs-main" }, places, listing),
     h(

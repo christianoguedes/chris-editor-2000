@@ -13,7 +13,7 @@
  *  - zoom bar under the lanes (Premiere style): the thumb is the visible time
  *    range; drag the middle to scroll, the round ends to zoom (the other end
  *    stays put), double click to fit
- *  - drag the "⧖ Dissolve" chip (toolbar or inspector) onto the start or the
+ *  - drag the Dissolve chip (toolbar or inspector) onto the start or the
  *    end of a clip to put a 1 s dissolve there (Esc cancels)
  *  - click a track header to make it the active track; double click its name to rename
  * Snapping (magnet) to 0, playhead, clip and subtitle edges; Alt disables it while dragging.
@@ -27,6 +27,7 @@ import {
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
+import { iconButton, inlineIcon } from "./icons.js";
 
 export interface TimelineEnv {
   time(): number;
@@ -379,39 +380,32 @@ export class TimelineView {
   }
 
   private buildToolbar(): void {
-    const btn = (label: string, title: string, fn: () => void, cls = "") => {
-      const b = document.createElement("button");
-      b.className = `tb ${cls}`;
-      b.innerHTML = label;
-      b.title = title;
-      b.onclick = fn;
-      return b;
-    };
+    const btn = (name: string, tip: string, fn: () => void, cls = "", key?: string) => iconButton(name, tip, fn, { cls: `tb-i ${cls}`, key });
     this.toolbar.append(
-      btn("➤", "Ferramenta de seleção (V)", () => this.setTool("select"), "tool-select"),
-      btn("✂", "Ferramenta lâmina: clique num clipe para cortar ali (C)", () => this.setTool("razor"), "tool-razor"),
+      btn("select", "Ferramenta de seleção", () => this.setTool("select"), "tool-select", "V"),
+      btn("razor", "Lâmina: clique num clipe para cortar ali", () => this.setTool("razor"), "tool-razor", "C"),
       sep(),
-      btn("Cortar no cursor", "Cortar no cursor: o clipe selecionado, ou todos sob o cursor (Ctrl+K)", () => this.splitAtPlayhead()),
-      btn("⧉ Duplicar", "Duplicar o clipe selecionado (Ctrl+Shift+D; ou Alt+arrastar)", () => this.duplicateSelected(), "needs-clip"),
+      btn("split", "Cortar no cursor: o clipe selecionado, ou todos sob o cursor", () => this.splitAtPlayhead(), "split", "Ctrl+K"),
+      btn("duplicate", "Duplicar o clipe selecionado (ou Alt+arrastar)", () => this.duplicateSelected(), "needs-clip", "Ctrl+Shift+D"),
       this.dissolveChip(),
-      btn("🗑 Excluir", "Excluir a seleção (Delete; Shift+Delete fecha o buraco)", () => this.deleteSelected(), "needs-sel"),
+      btn("trash", "Excluir a seleção (Shift+Delete fecha o buraco)", () => this.deleteSelected(), "needs-sel", "Delete"),
       sep(),
-      btn("🧲 Ímã", "Encaixe magnético nas bordas e no cursor (S). Segure Alt durante o arraste para soltar.", () => this.toggleMagnet(), "magnet"),
+      btn("magnet", "Ímã: encaixe nas bordas e no cursor (segure Alt no arraste para soltar)", () => this.toggleMagnet(), "magnet", "S"),
       sep(),
-      btn("+ Trilha", "Nova trilha por cima das outras", () => {
+      btn("addTrack", "Nova trilha por cima das outras", () => {
         this.store.apply(addTrack(this.store.project).project);
-      }),
-      btn("+ Legenda", "Nova legenda no cursor", () => {
+      }, "add-track"),
+      btn("caption", "Nova legenda no cursor", () => {
         const { project, index } = addSubtitle(this.store.project, this.env.time());
         if (this.store.apply(project)) {
           this.store.select({ kind: "subtitle", index });
           this.env.editSubtitle(index);
         }
-      }),
+      }, "add-sub"),
       div("tb-spacer"),
-      btn("−", "Diminuir zoom (−)", () => this.zoomOut()),
-      btn("Ajustar", "Mostrar o projeto inteiro (\\)", () => this.zoomFit()),
-      btn("+", "Aumentar zoom (=)", () => this.zoomIn()),
+      btn("zoomOut", "Diminuir zoom", () => this.zoomOut(), "flat", "−"),
+      btn("fit", "Mostrar o projeto inteiro", () => this.zoomFit(), "flat", "\\"),
+      btn("zoomIn", "Aumentar zoom", () => this.zoomIn(), "flat", "="),
     );
   }
 
@@ -494,7 +488,9 @@ export class TimelineView {
           const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}`, c.in, len, len * this.pps, 30, c.audio.volume, () => this.render());
           if (wave) b.appendChild(wave);
         }
-        b.append(div("tl-edge l"), text(`${hf ? "✦ " : ""}${c.name ?? asset?.name ?? c.asset}${hfNote}`), div("tl-edge r"));
+        const label = text(`${c.name ?? asset?.name ?? c.asset}${hfNote}`);
+        if (hf) label.prepend(inlineIcon("motion", 12));
+        b.append(div("tl-edge l"), label, div("tl-edge r"));
         if (sel?.kind === "clip" && sel.id === c.id) {
           for (const kt of keyframeTimes(c)) {
             if (kt < 0 || kt > len) continue;
@@ -523,7 +519,9 @@ export class TimelineView {
       b.dataset.trans = `${clipId}:${side}`;
       place(b, from, to, this.pps);
       b.title = `${dissolve ? "Cross dissolve" : side === "in" ? "Aparecer (dissolve)" : "Sumir (dissolve)"} · ${dur.toFixed(2)}s\nArraste as bordas para mudar a duração · Delete remove`;
-      b.append(div("tl-edge l"), text(dissolve ? "⧖" : side === "in" ? "◢" : "◣"), div("tl-edge r"));
+      const mark = div("label tl-trans-ico");
+      mark.append(inlineIcon(dissolve ? "dissolve" : side === "in" ? "fadeIn" : "fadeOut", 12));
+      b.append(div("tl-edge l"), mark, div("tl-edge r"));
       out.push(b);
     };
     const clips = p.clips.filter((c) => c.track === trackId);
@@ -570,7 +568,7 @@ export class TimelineView {
     subsName.className = "name";
     subs.append(
       subsName,
-      iconBtn(p.subtitles.hidden ? "◌" : "◉", p.subtitles.hidden ? "Mostrar legendas" : "Ocultar legendas", () => {
+      iconBtn(p.subtitles.hidden ? "eyeOff" : "eye", p.subtitles.hidden ? "Mostrar legendas" : "Ocultar legendas", () => {
         const next = structuredClone(this.store.project);
         next.subtitles.hidden = !next.subtitles.hidden;
         this.store.apply(next);
@@ -601,12 +599,12 @@ export class TimelineView {
       const n = p.clips.filter((c) => c.track === t.id).length;
       h.append(
         name,
-        iconBtn(t.hidden ? "◌" : "◉", t.hidden ? "Mostrar trilha" : "Ocultar trilha", () => this.store.apply(updateTrack(this.store.project, t.id, { hidden: !t.hidden })), t.hidden),
-        iconBtn(t.muted ? "🔇" : "🔊", t.muted ? "Ativar som" : "Silenciar trilha", () => this.store.apply(updateTrack(this.store.project, t.id, { muted: !t.muted })), t.muted),
-        iconBtn(t.locked ? "🔒" : "🔓", t.locked ? "Destravar" : "Travar (impede mover/aparar)", () => this.store.apply(updateTrack(this.store.project, t.id, { locked: !t.locked })), t.locked),
-        iconBtn("▲", "Subir (fica mais por cima)", () => this.store.apply(moveTrack(this.store.project, t.id, 1)), false, i === p.tracks.length - 1),
-        iconBtn("▼", "Descer (fica mais por baixo)", () => this.store.apply(moveTrack(this.store.project, t.id, -1)), false, i === 0),
-        iconBtn("✕", "Excluir trilha", () => {
+        iconBtn(t.hidden ? "eyeOff" : "eye", t.hidden ? "Mostrar trilha" : "Ocultar trilha", () => this.store.apply(updateTrack(this.store.project, t.id, { hidden: !t.hidden })), t.hidden),
+        iconBtn(t.muted ? "mute" : "volume", t.muted ? "Ativar som" : "Silenciar trilha", () => this.store.apply(updateTrack(this.store.project, t.id, { muted: !t.muted })), t.muted),
+        iconBtn(t.locked ? "lock" : "unlock", t.locked ? "Destravar" : "Travar (impede mover/aparar)", () => this.store.apply(updateTrack(this.store.project, t.id, { locked: !t.locked })), t.locked),
+        iconBtn("up", "Subir (fica mais por cima)", () => this.store.apply(moveTrack(this.store.project, t.id, 1)), false, i === p.tracks.length - 1),
+        iconBtn("down", "Descer (fica mais por baixo)", () => this.store.apply(moveTrack(this.store.project, t.id, -1)), false, i === 0),
+        iconBtn("close", "Excluir trilha", () => {
           if (n && !confirm(`Excluir a trilha "${t.name ?? t.id}" e seus ${n} clipe(s)?`)) return;
           this.store.apply(removeTrack(this.store.project, t.id));
         }),
@@ -977,14 +975,14 @@ export class TimelineView {
 
   // ------------------------------------------------------------ dissolve drag & drop
 
-  /** The "⧖ Dissolve" toolbar chip: click = Ctrl+D, drag = drop on a clip edge. */
+  /** The Dissolve toolbar chip: click = Ctrl+D, drag = drop on a clip edge. */
   private dissolveChip(): HTMLButtonElement {
-    const b = document.createElement("button");
-    b.className = "tb dz-chip";
-    b.innerHTML = "⧖ Dissolve";
-    b.title =
-      "Arraste até o início ou o fim de um clipe para pôr um dissolve de 1 s ali.\nClique: dissolve na entrada e na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor (Ctrl+D)";
-    b.onclick = () => this.applyDefaultDissolve();
+    const b = iconButton(
+      "dissolve",
+      "Dissolve: arraste até o início ou o fim de um clipe (1 s).\nClique: na entrada e na saída do clipe selecionado; sem seleção, no corte mais perto do cursor",
+      () => this.applyDefaultDissolve(),
+      { cls: "tb-i dz-chip", key: "Ctrl+D", label: "Dissolve" },
+    );
     b.addEventListener("pointerdown", (e) => this.beginDissolveDrag(e));
     return b;
   }
@@ -1005,7 +1003,7 @@ export class TimelineView {
       if (!ghost) {
         if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
         ghost = div("dz-ghost");
-        ghost.textContent = "⧖ Dissolve";
+        ghost.replaceChildren(inlineIcon("dissolve", 13), "Dissolve");
         document.body.appendChild(ghost);
         document.body.classList.add("dz-dragging");
       }
@@ -1013,7 +1011,7 @@ export class TimelineView {
       ghost.style.top = `${ev.clientY + 10}px`;
       target = this.dissolveTargetAt(ev.clientX, ev.clientY);
       ghost.classList.toggle("ok", !!target);
-      ghost.textContent = target ? `⧖ Dissolve · ${target.side === "in" ? "início" : "fim"}` : "⧖ Dissolve";
+      ghost.replaceChildren(inlineIcon("dissolve", 13), target ? `Dissolve · ${target.side === "in" ? "início" : "fim"}` : "Dissolve");
       this.showDropZone(target);
     };
     const end = (apply: boolean) => {
@@ -1083,7 +1081,7 @@ export class TimelineView {
     const [a, b] = cross ? [cut - d / 2, cut + d / 2] : t.side === "in" ? [t.start, t.start + d] : [t.end - d, t.end];
     place(this.dzBox, a, b, this.pps);
     this.dzBox.className = `tl-dz-box${cross ? " cross" : t.side === "in" ? " fade-in" : " fade-out"}`;
-    this.dzBox.textContent = cross ? "⧖ cross dissolve 1 s" : t.side === "in" ? "◢ aparecer 1 s" : "◣ sumir 1 s";
+    this.dzBox.replaceChildren(inlineIcon(cross ? "dissolve" : t.side === "in" ? "fadeIn" : "fadeOut", 12), cross ? "cross dissolve 1 s" : t.side === "in" ? "aparecer 1 s" : "sumir 1 s");
     this.dzHalf.dataset.side = t.side;
     this.dzHalf.dataset.target = `${t.clipId}:${t.side}`;
     if (this.dzHalf.parentElement !== lane) lane.append(this.dzHalf, this.dzBox);
@@ -1140,17 +1138,16 @@ function trackOf(p: Project, clipId: string): number {
 function sep(): HTMLElement {
   return div("tb-sep");
 }
-function iconBtn(label: string, title: string, fn: () => void, active = false, disabled = false): HTMLButtonElement {
-  const b = document.createElement("button");
-  b.className = `hb${active ? " on" : ""}`;
-  b.textContent = label;
-  b.title = title;
-  b.disabled = disabled;
-  b.onclick = (e) => {
-    e.stopPropagation();
-    fn();
-  };
-  return b;
+function iconBtn(name: string, tip: string, fn: () => void, active = false, disabled = false): HTMLButtonElement {
+  return iconButton(
+    name,
+    tip,
+    (e) => {
+      e.stopPropagation();
+      fn();
+    },
+    { cls: `hb-i${active ? " on" : ""}`, disabled },
+  );
 }
 function place(b: HTMLElement, start: number, end: number, pps: number): void {
   b.style.left = `${start * pps}px`;
