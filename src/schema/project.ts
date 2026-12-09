@@ -156,10 +156,17 @@ export const KeyframesSchema = z
 
 export const TransitionSchema = z
   .object({
-    /** dissolve: cross dissolve when the clip touches another clip on the same track, fade from/to transparent otherwise. */
+    /** dissolve: cross dissolve with a touching clip (see `cross`), fade from/to transparent otherwise. */
     type: z.enum(["dissolve"]).default("dissolve"),
     /** Length in seconds. */
     duration: z.number().positive().max(30).default(1),
+    /**
+     * true: cross dissolve with the clip touching this edge (the editor sets it
+     * when the dissolve is applied on a cut). false: always fade from/to
+     * transparent, even if a clip is later placed against this edge.
+     * Absent (older projects, hand-written files): cross whenever a clip touches.
+     */
+    cross: z.boolean().optional(),
   })
   .describe("Transition at an edge of the clip.");
 

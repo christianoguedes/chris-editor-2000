@@ -118,11 +118,11 @@ describe("phase 4 edit operations", () => {
   it("dissolve on the end of A becomes B's transitionIn (cross dissolve)", () => {
     const r = applyDissolve(p0(), srcs, "A", "out", 1);
     expect(r).toMatchObject({ clipId: "B", side: "in" });
-    expect(r.project.clips[1].transitionIn).toEqual({ type: "dissolve", duration: 1 });
+    expect(r.project.clips[1].transitionIn).toEqual({ type: "dissolve", duration: 1, cross: true });
     expect(r.project.clips[0].transitionOut).toBeUndefined();
     // B's end touches nothing: fade out.
     const f = applyDissolve(r.project, srcs, "B", "out", 0.5);
-    expect(f.project.clips[1].transitionOut).toEqual({ type: "dissolve", duration: 0.5 });
+    expect(f.project.clips[1].transitionOut).toEqual({ type: "dissolve", duration: 0.5, cross: false });
     expect(setTransition(f.project, "B", "in", undefined).clips[1].transitionIn).toBeUndefined();
   });
 

@@ -276,9 +276,11 @@ export type Side = "in" | "out";
 export const DEFAULT_TRANSITION_SECONDS = 1;
 
 /**
- * Applies a dissolve to one edge of a clip (Ctrl+D). If another clip touches
- * that edge on the same track, it becomes a cross dissolve, stored as the
- * `transitionIn` of the clip on the right (whatever edge was clicked).
+ * Applies a dissolve to one edge of a clip (Ctrl+D or a drop). If another clip
+ * touches that edge on the same track right now, it is a cross dissolve
+ * (`cross: true`), stored as the `transitionIn` of the clip on the right
+ * (whatever edge was clicked). Otherwise it is a fade (`cross: false`) and
+ * stays one even if a clip is later placed against that edge.
  * Returns the clip/side where it was stored.
  */
 export function applyDissolve(p: Project, sources: Sources, id: string, side: Side, duration = DEFAULT_TRANSITION_SECONDS): { project: Project; clipId: string; side: Side } {
@@ -294,7 +296,8 @@ export function applyDissolve(p: Project, sources: Sources, id: string, side: Si
   }
   const next = clone(p);
   const c = findClip(next, owner);
-  const t = { type: "dissolve" as const, duration: round(duration) };
+  // Cross only when a clip touches this edge now; a fade stays a fade if a clip is placed here later.
+  const t = { type: "dissolve" as const, duration: round(duration), cross: Boolean(left) };
   if (ownerSide === "in") c.transitionIn = t;
   else c.transitionOut = t;
   if (left) delete findClip(next, left).transitionOut;
@@ -307,7 +310,7 @@ export function setTransition(p: Project, id: string, side: Side, duration: numb
   const c = findClip(next, id);
   const key = side === "in" ? "transitionIn" : "transitionOut";
   if (duration === undefined) delete c[key];
-  else c[key] = { type: "dissolve", duration: round(Math.max(1 / next.format.fps, duration)) };
+  else c[key] = { ...c[key], type: "dissolve", duration: round(Math.max(1 / next.format.fps, duration)) };
   return next;
 }
 

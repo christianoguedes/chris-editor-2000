@@ -664,7 +664,8 @@ export class TimelineView {
     const crossTo = new Set<string>();
     for (const d of tl?.dissolves ?? []) {
       if (!ids.has(d.to)) continue;
-      const owner = p.clips.find((c) => c.id === d.to)?.transitionIn ? { id: d.to, side: "in" as Side } : { id: d.from, side: "out" as Side };
+      const tin = p.clips.find((c) => c.id === d.to)?.transitionIn;
+      const owner = tin && tin.cross !== false ? { id: d.to, side: "in" as Side } : { id: d.from, side: "out" as Side };
       box(owner.id, owner.side, d.cut - d.before, d.cut + d.after, true, d.before + d.after);
       crossFrom.add(d.from);
       crossTo.add(d.to);

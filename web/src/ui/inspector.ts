@@ -15,7 +15,7 @@ import { parseSrt, toSrt } from "../../../src/core/srt.js";
 import { CHROMA_PRESETS, frameSize, resolveKeyColor, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
-import { iconButton, inlineIcon } from "./icons.js";
+import { iconButton, info, inlineIcon } from "./icons.js";
 
 export interface InspectorEnv {
   time(): number;
@@ -132,8 +132,10 @@ export class Inspector {
     return h("label", { class: "f slider" }, h("span", {}, label), range, box, o.suffix ? h("em", {}, o.suffix) : null);
   }
 
-  private section(title: string, ...children: (HTMLElement | null)[]): HTMLElement {
-    return h("section", {}, h("h3", {}, title), ...children);
+  /** A section; a title given as [title, tip] gets a small ⓘ whose tooltip explains it. */
+  private section(title: string | [string, string], ...children: (HTMLElement | null)[]): HTMLElement {
+    const head = typeof title === "string" ? h("h3", {}, title) : h("h3", {}, title[0], info(title[1]));
+    return h("section", {}, head, ...children);
   }
 
   private color(label: string, value: string, set: (v: string) => Project): HTMLElement {
@@ -156,13 +158,12 @@ export class Inspector {
     nameInput.addEventListener("change", () => this.apply({ ...structuredClone(p), name: nameInput.value || undefined }));
     return [
       this.section(
-        "Projeto",
+        ["Projeto", "Selecione um clipe na timeline ou no preview para editar posição, tamanho e chroma key. Clique em “Legendas” na timeline para o estilo das legendas."],
         h("label", { class: "f" }, h("span", {}, "Nome"), nameInput),
         h("div", { class: "f" }, h("span", {}, "Formato"), h("div", { class: "seg" }, aspectBtn("9:16"), aspectBtn("16:9"))),
         this.num("Quadros/s", p.format.fps, (v) => ({ ...structuredClone(p), format: { ...p.format, fps: Math.max(1, Math.min(120, v)) } }), { step: 1, min: 1, max: 120 }),
         this.color("Fundo", p.format.background, (v) => ({ ...structuredClone(p), format: { ...p.format, background: v } })),
       ),
-      h("p", { class: "hint" }, "Selecione um clipe na timeline ou no preview para editar posição, tamanho e chroma key. Clique em “Legendas” na timeline para o estilo das legendas."),
     ];
   }
 
@@ -222,7 +223,7 @@ export class Inspector {
     const transformSec = isAudio
       ? null
       : this.section(
-          "Posição e tamanho",
+          ["Posição e tamanho", "O relógio liga a animação da propriedade: cada mudança vira um keyframe no cursor. O losango adiciona ou remove o keyframe no cursor (Alt+K em todas); as setas pulam entre keyframes ([ e ])."],
           h("div", { class: "f" }, h("span", {}, "Encaixe"), fitSel),
           this.animated(c, "scale", local, this.slider("Zoom", val("scale"), (v) => setAt("scale")(Math.max(0.01, v)), { min: 5, max: 400, step: 1, scale: 100, suffix: "%" })),
           this.animated(c, "x", local, this.num("X (centro)", val("x"), setAt("x"), { step: 1, suffix: "px" })),
@@ -237,7 +238,6 @@ export class Inspector {
             quick("Preencher tela", "Cobre o quadro inteiro, cortando o excesso", { fit: "cover", scale: 1, x: undefined, y: undefined, rotation: 0 }),
             quick("Resetar", "Encaixar inteiro, 100%, centro, sem rotação (tira as animações)", { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }),
           ),
-          h("p", { class: "hint hint-ico" }, inlineIcon("stopwatch", 13), " liga a animação da propriedade: cada mudança vira um keyframe no cursor. ", inlineIcon("keyframe", 13), " adiciona ou remove o keyframe no cursor (Alt+K em todas); as setas pulam entre keyframes ([ e ])."),
         );
 
     const transitionSec = isAudio ? null : this.transitionSection(c, len);
@@ -248,17 +248,16 @@ export class Inspector {
       isImage || (media && !media.hasAudio)
         ? null
         : this.section(
-            "Áudio",
+            ["Áudio", "O fade do som é independente do dissolve: na timeline, arraste as bolinhas nos cantos de cima da onda. O volume aceita keyframes (relógio ao lado)."],
             this.animated(c, "volume", local, this.slider("Volume", val("volume"), (v) => setAt("volume")(Math.max(0, Math.min(4, v))), { min: 0, max: 200, step: 1, scale: 100, suffix: "%" })),
-            this.num("Fade in do som", c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.1, min: 0, suffix: "s" }),
-            this.num("Fade out do som", c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.1, min: 0, suffix: "s" }),
+            this.num("Fade in", c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.1, min: 0, suffix: "s" }),
+            this.num("Fade out", c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.1, min: 0, suffix: "s" }),
             h(
               "label",
               { class: "f check" },
               h("input", { type: "checkbox", checked: c.audio.muted, onchange: (e: Event) => this.apply(up({ audio: { muted: (e.target as HTMLInputElement).checked } as never })) }),
               h("span", {}, "Sem som"),
             ),
-            h("p", { class: "hint" }, "O fade do som é independente do dissolve: na timeline, arraste as bolinhas nos cantos de cima da onda. O volume aceita keyframes como as outras propriedades."),
           );
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, "Excluir clipe"));
@@ -334,23 +333,24 @@ export class Inspector {
       return h(
         "div",
         { class: "f" },
-        h("span", {}, `${label}: dissolve`),
+        h("span", {}, label, " ", tr.cross ? inlineIcon("dissolve", 13, "Fusão com o clipe encostado") : inlineIcon(side === "in" ? "fadeIn" : "fadeOut", 13, side === "in" ? "Aparece do transparente" : "Some no transparente")),
         input,
         h("em", {}, "s"),
         iconButton("close", "Remover a transição", () => this.apply(setTransition(this.store.project, c.id, side, undefined)), { cls: "sm flat" }),
       );
     };
     return this.section(
-      "Transições",
+      [
+        "Transições",
+        "Sozinho, o dissolve faz o clipe aparecer ou sumir do transparente. Para a fusão entre dois clipes encostados, arraste o Dissolve até o corte entre eles ou use Ctrl+D. Um dissolve que já existe não vira fusão só por encostar outro clipe.",
+      ],
       row("in"),
       row("out"),
       h(
         "div",
         { class: "row" },
-        h("span", { class: "dz-chip", "data-tip": "Arraste até o início ou o fim de um clipe na timeline", onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 14), "Dissolve"),
-        h("span", { class: "hint" }, "arraste para o início ou o fim de um clipe"),
+        h("span", { class: "dz-chip", "data-tip": "Arraste até o início, o fim ou o corte entre dois clipes na timeline", onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 14), "Dissolve"),
       ),
-      h("p", { class: "hint" }, "Encostado em outro clipe da mesma trilha vira cross dissolve no corte; sozinho, aparece/some do transparente. Ctrl+D põe na entrada e na saída do clipe selecionado."),
     );
   }
 
@@ -407,7 +407,7 @@ export class Inspector {
     );
 
     return this.section(
-      "Chroma key",
+      ["Chroma key", "Aumente a tolerância se sobrar fundo; diminua se o recorte comer a imagem. A suavidade deixa a borda mais macia."],
       h("label", { class: "f check" }, toggle, h("span", {}, "Remover uma cor de fundo")),
       enabled
         ? h(
@@ -418,7 +418,6 @@ export class Inspector {
             h("div", { class: "f" }, h("span", {}), rgbText),
             this.slider("Tolerância", key!.similarity, (v) => set({ similarity: Math.max(0.01, Math.min(1, v)) }), { min: 1, max: 100, step: 1, scale: 100, suffix: "%" }),
             this.slider("Suavidade", key!.blend, (v) => set({ blend: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }),
-            h("p", { class: "hint" }, "Aumente a tolerância se sobrar fundo; diminua se o recorte comer a imagem. A suavidade deixa a borda mais macia."),
           )
         : null,
     );
@@ -497,14 +496,11 @@ export class Inspector {
 
     return [
       this.section(
-        "Estilo das legendas",
-        h("div", { class: "row" }, reset),
-        h(
-          "p",
-          { class: "hint" },
-          anim ? `Animação: ${anim.label}. ` : "Sem animação. ",
-          "A animação vale só para as legendas que vêm de uma transcrição (com o tempo de cada palavra); escolha e ajuste na tela da transcrição (botão direito no clipe › Editar transcrição). As demais legendas ficam paradas.",
-        ),
+        [
+          "Estilo das legendas",
+          "A animação vale só para as legendas de uma transcrição (com o tempo de cada palavra): escolha e ajuste na tela da transcrição (botão direito no clipe › Editar transcrição). Arraste a legenda no preview para mudar a posição de todas.",
+        ],
+        h("div", { class: "f" }, h("span", {}, "Animação"), h("span", { class: "val" }, anim ? anim.label : "Nenhuma"), reset),
         h("label", { class: "f" }, h("span", {}, "Fonte"), font, fontList),
         this.slider("Tamanho", st.fontSize, (v) => setStyle({ fontSize: Math.max(8, v) }), { min: 16, max: 200, step: 1, suffix: "px" }),
         h("div", { class: "row" }, check("Negrito", st.bold, (v) => setStyle({ bold: v })), check("Itálico", st.italic, (v) => setStyle({ italic: v }))),
@@ -518,7 +514,6 @@ export class Inspector {
         this.num("X", st.x ?? frame.width / 2, (v) => setStyle({ x: v }), { suffix: "px" }),
         this.num("Y (base)", st.y ?? Math.round(frame.height * 0.8), (v) => setStyle({ y: v }), { suffix: "px" }),
         this.num("Largura máx.", st.maxWidth ?? Math.round(frame.width * 0.85), (v) => setStyle({ maxWidth: Math.max(50, v) }), { suffix: "px" }),
-        h("p", { class: "hint" }, "Dica: arraste a legenda direto no preview para mudar a posição de todas."),
       ),
     ];
   }

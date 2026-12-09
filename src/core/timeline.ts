@@ -175,7 +175,8 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
       const a = list[i];
       const b = list[i + 1];
       if (Math.abs(a.end - b.start) > frame / 2) continue;
-      const tr = b.clip.transitionIn ?? a.clip.transitionOut;
+      // A dissolve made as a fade (cross: false) stays a fade when a clip is placed against it.
+      const tr = [b.clip.transitionIn, a.clip.transitionOut].find((t) => t && t.cross !== false);
       if (!tr) continue;
       usedOut.add(a);
       usedIn.add(b);

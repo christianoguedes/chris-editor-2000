@@ -199,14 +199,30 @@ export class ChatPanel {
     return h(
       "div",
       { class: "chat-empty" },
+      h("p", { class: "chat-lead" }, "O Claude Code roda no seu computador e edita junto com você:"),
+      h(
+        "ul",
+        { class: "chat-can" },
+        ...(
+          [
+            ["select", "Altera o projeto na hora", "Ctrl+Z desfaz"],
+            ["motion", "Cria animações HyperFrames", ""],
+            ["download", "Baixa arquivos e músicas", ""],
+            ["eye", "Olha os quadros do vídeo", ""],
+            ["render", "Começa renders", ""],
+            ["lock", "Pede permissão para apagar", "ou sair da pasta"],
+          ] as const
+        ).map(([ic, t, sub]) => h("li", {}, inlineIcon(ic, 14), h("span", {}, t, sub ? h("em", {}, ` · ${sub}`) : null))),
+      ),
       h(
         "p",
-        {},
-        "Converse com o Claude Code sobre a edição. Ele roda no seu computador: altera o projeto, cria animações HyperFrames, baixa arquivos, olha os quadros e começa renders. Tudo aparece na hora na timeline e dá para desfazer com Ctrl+Z. Apagar arquivos ou mexer fora da pasta do projeto pede a sua permissão aqui.",
+        { class: "chat-cost" },
+        inlineIcon("info", 13),
+        h("span", {}, "Cada mensagem consome créditos da sua conta Anthropic (da API ou do limite do seu plano Claude)."),
       ),
-      h("p", {}, "Exemplos:"),
+      h("p", { class: "chat-lead" }, "Experimente:"),
       ...[
-        "Cria uma tarja com meu nome, Christiano Guedes, Editor, aparecendo aqui por 4 segundos",
+        "Cria uma tarja com o nome Ana Souza, Reitora, aparecendo aqui por 4 segundos",
         "Deixa as legendas da transcrição com a animação Karaokê",
         "Coloca um cross dissolve de 0,5 s entre todos os cortes da trilha de baixo",
         "Confere se o logo está cobrindo alguma legenda",

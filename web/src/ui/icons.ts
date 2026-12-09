@@ -86,6 +86,7 @@ const PATHS: Record<string, string> = {
   send: `<path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5"/>`,
   newChat: `<path d="M12 20.5H6.5a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3V12"/><path d="M18 15v6M15 18h6"/>`,
   laneHeight: `<rect x="4" y="4.5" width="16" height="6" rx="1.5"/><rect x="4" y="13.5" width="16" height="6" rx="1.5"/><path d="M7 7.5h6M7 16.5h4"/>`,
+  info: `<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".6" fill="currentColor"/>`,
   sliders: `<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
   // ----- media kinds and files
   video: `<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/>`,
@@ -156,9 +157,19 @@ export function iconButton(
 }
 
 /** A small inline icon (for labels and badges). */
-export function inlineIcon(name: string, size = 14): HTMLSpanElement {
+export function inlineIcon(name: string, size = 14, tip?: string): HTMLSpanElement {
   const s = document.createElement("span");
   s.className = "ii";
   s.innerHTML = icon(name, size);
+  if (tip) s.dataset.tip = tip;
+  return s;
+}
+
+/** A small ⓘ that explains something in its tooltip (instead of a paragraph of hint text). */
+export function info(tip: string): HTMLSpanElement {
+  const s = inlineIcon("info", 13, tip);
+  s.className = "ii info";
+  s.tabIndex = 0;
+  s.setAttribute("aria-label", tip);
   return s;
 }
