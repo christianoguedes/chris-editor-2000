@@ -13,6 +13,8 @@ const DRAFT_SHORT_SIDE = 480;
 import { buildRenderPlan, shiftSubtitles, type RenderPlan } from "./plan.js";
 import { animatedCaptions, tarjaSpans } from "../core/captions.js";
 import { ensureCaptionsVideo } from "./captions.js";
+import { customValues } from "../core/hf-variables.js";
+
 
 export interface RenderOptions {
   /** Output file. Default: project.render.output (or out/draft.mp4 for drafts). */
@@ -71,6 +73,17 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     inputs.set(id, file);
   }
 
+  // Animation clips with their own variable values: one render per set of values (cached by them).
+  const clipInputs = new Map<string, string>();
+  for (const c of timeline.clips) {
+    const info = media.get(c.asset.id);
+    const vars = info?.hyperframes ? customValues(c.clip.variables, info.hyperframes.variables) : undefined;
+    if (!info || !vars) continue;
+    opts.onProgress?.(0, "animações");
+    const file = await ensureProxy(lp.dir, info, undefined, opts.signal, vars);
+    if (file) clipInputs.set(c.clip.id, file);
+  }
+
   // Animated subtitles: rendered by HyperFrames for exactly the rendered part.
   let captionsVideo: string | undefined;
   if (animatedCaptions(lp.project)) {
@@ -98,7 +111,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   // Unique per render: two renders of the same project can start in the same millisecond.
   const workDir = path.join(lp.dir, CACHE_DIR, `render-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}`);
   const plan = buildRenderPlan(lp.project, timeline, {
-    inputFor: (id) => inputs.get(id) ?? assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
+    inputFor: (id, clipId) => (clipId && clipInputs.get(clipId)) || inputs.get(id) || assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
     output,
     outputScale: opts.draft ? DRAFT_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1,
     proxyInputs: opts.draft,

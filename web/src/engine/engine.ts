@@ -13,6 +13,8 @@ import { placeClip } from "../../../src/core/layout.js";
 import { transformAt } from "../../../src/core/animation.js";
 import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
 import { previewSource } from "../../../src/core/render-policy.js";
+import { customValues, type VariableValues } from "../../../src/core/hf-variables.js";
+
 import { frameSize, resolveKeyColor, type Project } from "../../../src/schema/project.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { Compositor, type DrawItem } from "./compositor.js";
@@ -367,7 +369,8 @@ export class PreviewEngine {
       videoReady: hf.status === "ready",
       liveSupported: true,
       liveFailed: this.live.failed.has(`${c.clip.id}|${hf.live}`),
-      preferLive: this.preferLive,
+      // The background render has the defaults: a clip with its own values is shown live.
+      preferLive: this.preferLive || !!this.clipValues(c),
     });
     return src === "live";
   }
@@ -377,6 +380,12 @@ export class PreviewEngine {
     if (!this.live || c.asset.type !== "hyperframes" || this.isLive(c) || !this.live.frameFor(c.clip.id)) return false;
     if (t < c.start || t >= c.end) return false;
     return !this.pool.settled([c], t, this.fps);
+  }
+
+  /** A clip's values of its animation's variables that differ from the defaults. */
+  private clipValues(c: ResolvedClip): VariableValues | undefined {
+    if (!c.clip.variables) return undefined;
+    return customValues(c.clip.variables, this.snapshot?.media[c.asset.id]?.hyperframes?.variables);
   }
 
   /** The live clips on screen now or starting within LOOKAHEAD seconds. */
@@ -397,6 +406,7 @@ export class PreviewEngine {
         active,
         time: active ? sourceTimeAt(c, t) : c.srcIn,
         scale: this.liveQuality ?? Math.min(1, ((px * placementAt(c, frame, Math.max(t, c.start)).width) / (c.source.width || 1)) * 1.1),
+        variables: this.clipValues(c),
       });
     }
     return out;

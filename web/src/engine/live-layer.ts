@@ -61,6 +61,17 @@ export interface LiveClip {
   time: number;
   /** Capture resolution relative to the composition size (0.25–1). */
   scale?: number;
+  /** The clip's own values of the composition's variables (omitted: the defaults). */
+  variables?: Record<string, unknown>;
+}
+
+/** Stable text of a set of values (to tell when they changed). */
+const varsKey = (v: Record<string, unknown> | undefined) =>
+  v && Object.keys(v).length ? JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))) : "";
+
+/** The page URL with the values the runtime reads at start (`?vars=`). */
+function withVars(url: string, key: string): string {
+  return key ? `${url}${url.includes("?") ? "&" : "?"}vars=${encodeURIComponent(key)}` : url;
 }
 
 /** Capture scales used (few steps, so a zoom does not resize the canvas every frame). */
@@ -74,10 +85,14 @@ interface HfWindow extends Window {
   __timelines?: Record<string, { seek: (t: number, suppress?: boolean) => unknown; totalTime?: (t: number, suppress?: boolean) => unknown }>;
   __renderReady?: boolean;
   __playerReady?: boolean;
+  /** Injected by the server (src/core/hf-live.ts): false when only a reload shows new values. */
+  __chrisSetVariables?: (v: Record<string, unknown>) => boolean;
 }
 
 interface Instance {
   url: string;
+  /** Values the page shows now (varsKey). */
+  vars: string;
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   iframe: HTMLIFrameElement;
@@ -138,8 +153,8 @@ export class LiveLayer {
       if (!e) {
         e = { clipId: c.clipId, cur: this.create(c) };
         this.entries.set(c.clipId, e);
-      } else if (e.cur.url !== c.url) {
-        // New version of the composition: keep showing the old one until the new is ready.
+      } else if (e.cur.url !== c.url || (e.cur.ready && e.cur.vars !== varsKey(c.variables) && !this.setVariables(e.cur, c))) {
+        // New version of the composition (or values only a reload shows): keep showing the old one until the new is ready.
         if (e.old) this.dispose(e.old);
         e.old = e.cur.captured !== null ? e.cur : undefined;
         if (!e.old) this.dispose(e.cur);
@@ -183,6 +198,27 @@ export class LiveLayer {
     return this.entries.size;
   }
 
+  /** The page of a clip (tests). */
+  iframeFor(clipId: string): HTMLIFrameElement | null {
+    return this.entries.get(clipId)?.cur.iframe ?? null;
+  }
+
+  /** New values into a loaded page, without a reload; false when it needs one. */
+  private setVariables(inst: Instance, c: LiveClip): boolean {
+    const w = inst.iframe.contentWindow as HfWindow | null;
+    let ok = false;
+    try {
+      ok = typeof w?.__chrisSetVariables === "function" && w.__chrisSetVariables(c.variables ?? {}) === true;
+    } catch (e) {
+      console.warn("animação ao vivo: variáveis", e);
+    }
+    if (!ok) return false;
+    inst.vars = varsKey(c.variables);
+    // Capture again at the same time: the text changed.
+    if (inst.captured !== null) inst.captured = -1;
+    return true;
+  }
+
   destroy(): void {
     for (const e of this.entries.values()) this.drop(e);
     this.entries.clear();
@@ -204,10 +240,12 @@ export class LiveLayer {
     if (this.form === "drawable") iframe.setAttribute("drawable", "");
     iframe.setAttribute("aria-hidden", "true");
     iframe.tabIndex = -1;
-    iframe.src = c.url;
+    const vars = varsKey(c.variables);
+    iframe.src = withVars(c.url, vars);
     canvas.appendChild(iframe);
     this.box.appendChild(canvas);
-    const inst: Instance = { url: c.url, canvas, ctx: canvas.getContext("2d")!, iframe, ready: false, failed: false, captured: null, pending: null, pendingAt: 0 };
+    const inst: Instance = { url: c.url, vars, canvas,
+ ctx: canvas.getContext("2d")!, iframe, ready: false, failed: false, captured: null, pending: null, pendingAt: 0 };
     canvas.addEventListener("paint", () => this.onPaint(inst));
     void this.waitReady(inst);
     return inst;

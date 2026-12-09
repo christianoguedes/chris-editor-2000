@@ -1,5 +1,6 @@
 /** Shapes exchanged between the server and the browser UI. No Node imports. */
 import type { CompositionSound } from "../core/composition-audio.js";
+import type { VariableDecl } from "../core/hf-variables.js";
 import type { Project } from "../schema/project.js";
 
 export interface MediaSummary {
@@ -22,7 +23,14 @@ export interface MediaSummary {
    * `key` is the fingerprint of the folder, `live` the composition served for
    * the live preview (same origin).
    */
-  hyperframes?: { status: "ready" | "pending" | "rendering" | "error"; error?: string; key?: string; live?: string };
+  hyperframes?: {
+    status: "ready" | "pending" | "rendering" | "error";
+    error?: string;
+    key?: string;
+    live?: string;
+    /** Variables the composition declares (each clip may give its own values: `clip.variables`). */
+    variables?: VariableDecl[];
+  };
   /** HyperFrames animation: the sounds inside it (`url` serves each file), played by the preview's mixer. */
   sounds?: CompositionSound[];
 }

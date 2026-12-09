@@ -24,8 +24,8 @@ import { resolveKeyColor, type Project } from "../schema/project.js";
 import { buildAss } from "./ass.js";
 
 export interface PlanOptions {
-  /** Absolute path of the media file to read for each asset id (original or proxy). */
-  inputFor: (assetId: string) => string;
+  /** Absolute path of the media file to read for each asset id (original or proxy); `clipId` for per-clip renders (animation variables). */
+  inputFor: (assetId: string, clipId?: string) => string;
   /** Multiplies the output size (draft renders use < 1). Default 1. */
   outputScale?: number;
   /** The inputs are proxies (draft): already SDR, so HDR sources are not tone mapped again. */
@@ -101,7 +101,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   let last = "base";
 
   const addInput = (c: ResolvedClip, sp: Span): number => {
-    const file = opts.inputFor(c.asset.id);
+    const file = opts.inputFor(c.asset.id, c.clip.id);
     if (c.source.kind === "image") {
       inputs.push("-loop", "1", "-framerate", f(fps), "-t", f(sp.take), "-i", file);
     } else {
