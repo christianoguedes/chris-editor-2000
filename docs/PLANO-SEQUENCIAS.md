@@ -341,3 +341,7 @@ Bônus da Fase 1: as **legendas animadas** também são composições HyperFrame
 - Uma edição num arquivo da pasta aparece no preview em 0,8 a 1,1 s (observador, nova impressão, recarga do iframe e do runtime).
 
 **Falta:** som das composições pelo mixer (6.2); a sequência (fases 2 a 5); queda automática para o WebM quando o tempo de quadro estoura (7.2, item 6) e a lista de defeitos de captura (`findCaptureDefect`); o cabeçalho secreto nas mutações da API e a CSP das composições (7.3, segurança); medir numa máquina com placa de vídeo.
+
+## 14. Editor de código (dez/2026)
+
+Para o que o editor visual não edita (cadeado), a sequência ganhou um editor de código ao lado do preview (botão **Código** ou tecla **E**): CodeMirror 6 carregado sob demanda, abas com os arquivos de texto da pasta da animação, cores para HTML (com o CSS e o JS embutidos), CSS, JS, JSON e Markdown, busca, desfazer da digitação e recuo automático. O salvamento é explícito (Ctrl+S), com a bolinha de "modificado". O HTML principal grava pelo mesmo `PUT /api/sequence/:assetId` do desfazer, com o hash (um passo no Ctrl+Z do projeto, a página ao vivo segue como numa edição visual); os outros arquivos por `PUT /api/sequence/:assetId/file`, presos à pasta da animação, e o preview recarrega. Conflito (409) e mudanças de fora com edições pendentes viram um aviso com "recarregar" ou "sobrescrever/manter as minhas"; sem edições pendentes, o editor acompanha a versão nova mantendo o cursor. Detalhes em `docs/ARQUITETURA.md` (Sequências › Código).

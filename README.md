@@ -45,6 +45,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
 | Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline, com o som delas, ao vivo no preview sem esperar render | ✅ |
 | Abrir uma animação como sequência (duplo clique, como o aninhamento do Premiere): camadas, keyframes, inspector e preview ao vivo, gravando no HTML | ✅ (primeira versão) |
+| Editor de código das animações ao lado do preview (HTML, CSS, JS e JSON com cores, busca, desfazer), salvando com Ctrl+S e o preview acompanhando | ✅ |
 | Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
@@ -268,6 +269,7 @@ Dê um **duplo clique** num bloco de animação HyperFrames na timeline (ou bot�
 - **Tudo vai para o HTML** da animação, mexendo só no trecho necessário do código. Cada mudança entra no mesmo **Ctrl+Z** do projeto. Se o arquivo foi alterado por outro programa (o Claude, um editor de código), o editor recarrega a sequência e avisa, em vez de sobrescrever.
 - **Somente leitura:** o que o editor não sabe editar com segurança (animações geradas em laço ou calculadas pelo código, CSS) aparece com um **cadeado**: peça ao Claude ou edite o código.
 - **Mesma animação em vários lugares:** a mudança vale para todos os clipes que usam aquela pasta; a barra amarela mostra quantos são e o botão **Separar este clipe** copia a pasta (`tarja` → `tarja-2`) só para o clipe aberto (também se desfaz com Ctrl+Z).
+- **Código:** o botão **Código** da barra da sequência (ou a tecla **E**) abre um editor de código ao lado do preview, com os arquivos de texto da pasta da animação em abas (o `index.html` primeiro; também `.css`, `.js`, `.json`, `.svg`, `.md`). Tem cores por linguagem (inclusive o CSS e o JS dentro do HTML), números de linha, destaque do par de parênteses/tags, **Ctrl+F** para procurar e substituir, Ctrl+Z/Ctrl+Shift+Z da digitação e recuo automático. A bolinha amarela marca o que não foi salvo; **Ctrl+S** (ou **Salvar**) grava. Salvar o HTML principal entra no Ctrl+Z do projeto e o preview mostra na hora; salvar outro arquivo (um `.css`, por exemplo) recarrega o preview. Se o Claude ou o inspector mudarem o arquivo, o editor acompanha (mantendo o cursor) quando você não tem alterações pendentes; se tiver, ele avisa e deixa você escolher entre recarregar ou manter as suas (e, ao salvar por cima de uma versão nova, pergunta antes de sobrescrever). A borda esquerda do painel muda a largura.
 - Ainda não: "Ver no contexto" (o quadro do projeto por baixo), entrar numa composição aninhada e o som de composições aninhadas na sequência.
 
 ### Chat com o Claude Code
