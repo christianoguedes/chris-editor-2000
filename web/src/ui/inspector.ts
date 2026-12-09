@@ -9,9 +9,11 @@
  */
 import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
-  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade,
+  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade,
+
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
+import { coerceValue, type VariableDecl, type VariableValue } from "../../../src/core/hf-variables.js";
 import { CHROMA_PRESETS, frameSize, resolveKeyColor, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
@@ -299,7 +301,7 @@ export class Inspector {
       "div",
       { class: "insp-head" },
       nameInput,
-      h("div", { class: "sub" }, `${isImage ? "imagem" : isAudio ? "áudio" : "vídeo"}${media?.width ? ` · ${media.width}×${media.height}` : ""} · ${c.id}`),
+      h("div", { class: "sub" }, `${isImage ? "imagem" : isAudio ? "áudio" : asset?.type === "hyperframes" ? "animação" : "vídeo"}${media?.width ? ` · ${media.width}×${media.height}` : ""} · ${c.id}`),
     );
 
     // Time: three values side by side.
@@ -384,8 +386,89 @@ export class Inspector {
             ),
           );
 
+    const varsSec = asset?.type === "hyperframes" ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
+
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, "Excluir clipe"));
-    return [header, timeSec, transformSec!, transitionSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+    return [header, timeSec, varsSec!, transformSec!, transitionSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+  }
+
+  private varTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * "Textos / Variáveis" of an animation clip: one field per variable the
+   * composition declares. Typing shows at once in the preview (transient)
+   * and becomes one undo step after a pause or when the field loses focus.
+   */
+  private variablesSection(c: Clip, decls: VariableDecl[]): HTMLElement {
+    const tip =
+      "Textos e valores que esta animação deixa trocar por clipe (variáveis declaradas no HTML). Vazio usa o padrão da animação. Para criar: abra a animação (duplo clique) e digite $nome no texto.";
+    if (!decls.length)
+      return this.section(["Textos / Variáveis", tip], h("p", { class: "hint" }, "Esta animação não tem textos editáveis. Abra a animação (duplo clique no clipe) e digite $nome num texto para criar um."));
+    const commit = () => {
+      clearTimeout(this.varTimer);
+      this.varTimer = undefined;
+      this.store.commit();
+    };
+    const live = (id: string, v: VariableValue | undefined, settle = 700) => {
+      this.store.transient(setClipVariable(this.store.project, c.id, id, v));
+      clearTimeout(this.varTimer);
+      this.varTimer = setTimeout(commit, settle);
+    };
+    const set = (id: string, v: VariableValue | undefined) => {
+      clearTimeout(this.varTimer);
+      this.varTimer = undefined;
+      this.store.transient(setClipVariable(this.store.project, c.id, id, v));
+      this.store.commit();
+    };
+    const rows = decls.map((d) => {
+      const cur = c.variables?.[d.id];
+      const custom = cur !== undefined;
+      const label = d.label ?? d.id;
+      const def = d.default;
+      const reset = iconButton("refresh", `Voltar ao padrão${def !== undefined ? ` (${String(def)})` : ""}`, () => set(d.id, undefined), { cls: `sm flat var-reset${custom ? "" : " off"}`, disabled: !custom });
+      let field: HTMLElement;
+      if (d.type === "boolean") {
+        const cb = h("input", { type: "checkbox", checked: custom ? cur === true : def === true });
+        cb.addEventListener("change", () => set(d.id, cb.checked === (def === true) ? undefined : cb.checked));
+        field = cb;
+      } else if (d.type === "enum") {
+        const sel = h("select", { class: "mini" }, ...(d.options ?? []).map((o) => h("option", { value: o.value, selected: (custom ? cur : def) === o.value }, o.label ?? o.value)));
+        sel.addEventListener("change", () => set(d.id, sel.value === def ? undefined : sel.value));
+        field = sel;
+      } else if (d.type === "color") {
+        const value = String(custom ? cur : (def ?? "#000000"));
+        const pick = h("input", { type: "color", value: /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : "#000000" });
+        const hex = h("input", { type: "text", class: "hex", value, placeholder: def === undefined ? "" : String(def), maxLength: 32 });
+        pick.addEventListener("input", () => ((hex.value = pick.value.toUpperCase()), live(d.id, hex.value)));
+        pick.addEventListener("change", commit);
+        hex.addEventListener("change", () => set(d.id, hex.value.trim() ? hex.value.trim() : undefined));
+        field = h("span", { class: "var-color" }, pick, hex);
+      } else if (d.type === "number") {
+        const n = h("input", { type: "number", value: custom ? String(cur) : "", placeholder: def === undefined ? "" : String(def), step: String(d.step ?? "any") });
+        if (d.min !== undefined) n.min = String(d.min);
+        if (d.max !== undefined) n.max = String(d.max);
+        n.addEventListener("input", () => {
+          const v = coerceValue(d, n.value);
+          live(d.id, n.value.trim() === "" || v === null ? undefined : v);
+        });
+        n.addEventListener("change", commit);
+        field = n;
+      } else {
+        const multi = (typeof def === "string" && def.includes("\n")) || (typeof cur === "string" && cur.includes("\n"));
+        const t = multi ? h("textarea", { rows: 2 }) : h("input", { type: "text" });
+        t.value = custom ? String(cur) : "";
+        t.placeholder = d.placeholder ?? (def === undefined ? "" : String(def));
+        if (d.maxLength) t.maxLength = d.maxLength;
+        t.addEventListener("input", () => live(d.id, t.value === "" ? undefined : t.value));
+        t.addEventListener("change", commit);
+        if (t instanceof HTMLInputElement) t.addEventListener("keydown", (e: KeyboardEvent) => e.key === "Enter" && t.blur());
+        field = t;
+      }
+      field.dataset.var = d.id;
+      const row = h("div", { class: `f var-row${custom ? " custom" : ""}` }, h("span", { "data-tip": `${d.id} · ${d.type}` }, label), field, reset);
+      row.dataset.varRow = d.id;
+      return row;
+    });
+    return this.section(["Textos / Variáveis", tip], ...rows);
   }
 
   /** Adds the stopwatch and keyframe buttons to a property row. */
