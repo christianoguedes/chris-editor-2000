@@ -521,7 +521,7 @@ export class TimelineView {
     lane.dataset.lane = "subs";
     const sel = this.store.selection;
     p.subtitles.items.forEach((s, i) => {
-      const b = div(`tl-clip tl-sub${sel?.kind === "subtitle" && sel.index === i ? " sel" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
+      const b = div(`tl-clip tl-sub${sel?.kind === "subtitle" && sel.index === i ? " sel" : ""}${s.clip && sel?.kind === "clip" && sel.id === s.clip ? " sel-linked" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
       b.dataset.sub = String(i);
       place(b, s.start, s.end, this.pps);
       b.title = `${s.text}\n${fmtRuler(s.start, 0.1)} → ${fmtRuler(s.end, 0.1)}\nDuplo clique para editar o texto`;
@@ -550,7 +550,7 @@ export class TimelineView {
           len = 1;
         }
         const b = div(
-          `tl-clip tl-${kind}${c.chromaKey?.enabled ? " tl-chroma" : ""}${sel?.kind === "clip" && sel.id === c.id ? " sel" : ""}${!this.store.media[c.asset] ? " missing" : ""}`,
+          `tl-clip tl-${kind}${c.chromaKey?.enabled ? " tl-chroma" : ""}${sel?.kind === "clip" && sel.id === c.id ? " sel" : ""}${sel?.kind === "subtitle" && p.subtitles.items[sel.index]?.clip === c.id ? " sel-linked" : ""}${!this.store.media[c.asset] ? " missing" : ""}`,
         );
         b.dataset.clip = c.id;
         place(b, c.start, c.start + len, this.pps);
