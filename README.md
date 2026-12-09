@@ -43,7 +43,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Atalhos de teclado no estilo do Premiere (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, lâmina, ripple delete…) | ✅ |
 | Chat com o Claude Code dentro do editor (age no seu computador, pede permissão para apagar), com escolha de modelo e esforço | ✅ |
 | Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
-| Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline | ✅ |
+| Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline, com o som delas | ✅ |
 | Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
@@ -264,6 +264,7 @@ O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele ro
 - **Screenshot quando ele achar preciso:** por tempo ("em 12 s"), por número do quadro ("quadro 372"), por frase falada ("onde ela diz *nossa região*") ou na posição atual do cursor; no app, também da janela do editor.
 - **Autonomia com freio:** ele trabalha sozinho dentro da pasta do projeto, da pasta de recursos e das memórias. Antes de **apagar arquivos** ou **mexer fora dessas pastas**, aparece um pedido no chat com **Permitir** e **Negar**.
 - **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. O editor renderiza a animação em segundo plano ("renderizando…" no bloco) e refaz quando os arquivos mudam. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
+- **Som nas animações:** a animação pode ter som (efeitos, música): os `<audio>` e os `<video>` com som dentro da composição tocam no preview e entram na exportação, no tempo certo, mesmo depois de mover ou aparar o bloco. O volume, os keyframes de volume, os fades e o mudo do bloco valem por cima do volume e dos fades definidos no HTML, e a forma de onda aparece no bloco. Peça ao Claude ("põe um whoosh quando o título entra"): ele coloca o arquivo na pasta da animação.
 - **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do arquivo do projeto). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
 - **Conta:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Claude Code → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): escolha "Chave da API" em **Entrar com** e cole a chave. A chave fica só no seu computador (no app, criptografada pelo Windows ou pelo Chaves do macOS); nunca a cole no chat.
 - **Créditos:** cada mensagem consome créditos da sua conta Anthropic (da API ou do limite do seu plano Claude).

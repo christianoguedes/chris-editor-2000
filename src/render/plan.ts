@@ -9,6 +9,7 @@
  *
  *   silence (full duration) ─┐
  *   audio of each audible clip ─ volume/delay ─ amix ─ [aout]
+ *   (a HyperFrames animation's audio: each sound file inside it, as its own input)
  *
  * Every clip is its own input, seeked with `-ss in -t duration`, then shifted
  * to its timeline start with setpts. Geometry comes from core/layout so the
@@ -18,6 +19,7 @@ import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../c
 import { hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
 import { even, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
+import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
 import { buildAss } from "./ass.js";
 
@@ -44,6 +46,8 @@ export interface PlanOptions {
    * the range start): overlaid on top instead of the static ASS text.
    */
   captionsVideo?: string;
+  /** Absolute path of sound `index` of an animation asset (its `sounds`); undefined leaves it out with a warning. */
+  soundInput?: (assetId: string, index: number) => string | undefined;
 }
 
 export interface RenderPlan {
@@ -129,17 +133,48 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       }
     }
 
-    if (c.audible && !opts.still) {
+    if (c.audible && !opts.still && c.source.sounds) {
+      // HyperFrames animation: its rendered WebM is only the picture; the
+      // composition's own sound files are mixed here, under the clip's volume.
+      for (const cs of clipSounds(c)) {
+        const a = Math.max(cs.start, R0);
+        const b = Math.min(cs.end, R0 + D);
+        if (b - a < 1e-3) continue;
+        const s = cs.sound;
+        const file = opts.soundInput?.(c.asset.id, cs.index);
+        if (!file) {
+          warnings.push(`clip "${c.clip.id}": sound "${s.src}" of the animation not found — left out`);
+          continue;
+        }
+        const from = soundSourceTime(s, compositionTimeAt(c, a));
+        inputs.push(...(s.loop ? ["-stream_loop", "-1"] : []), "-ss", f(from), "-t", f((b - a) * s.rate), "-i", file);
+        const n = inputs.filter((x) => x === "-i").length - 1;
+        const label = `a${audioLabels.length}`;
+        // t = seconds since this sound's first rendered sample (after atempo: timeline seconds).
+        const tt = `(t+${f(a)})`;
+        // The sound's own window on the timeline (before the clip's trim), for its fades.
+        const s0 = c.start + (s.start - c.srcIn);
+        const { fadeIn, fadeOut } = clampedFades(s);
+        const own = [
+          fadeIn > 0 ? `clip((${tt}-${f(s0)})/${f(fadeIn)},0,1)` : "",
+          fadeOut > 0 ? `clip((${f(s0 + s.duration)}-${tt})/${f(fadeOut)},0,1)` : "",
+        ].filter(Boolean);
+        const delayMs = Math.round((a - R0) * 1000);
+        graph.push(
+          `[${n}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+            (s.rate !== 1 ? `${atempoChain(s.rate)},` : "") +
+            clipVolumeFilter(c, tt, f(s.volume, 6), own) +
+            (delayMs > 0 ? `,adelay=delays=${delayMs}:all=1` : "") +
+            `[${label}]`,
+        );
+        audioLabels.push(label);
+      }
+    } else if (c.audible && !opts.still) {
       const label = `a${audioLabels.length}`;
       const delayMs = Math.round(sp.at * 1000);
       // Fades/dissolves: volume follows the ramps (t = seconds since this clip's first rendered sample).
       const tt = `(t+${f(c.start + sp.skip)})`;
-      const ramps = [rampExpr(c.audioIn, tt, true), rampExpr(c.audioOut, tt, false), rampExpr(c.soundIn, tt, true), rampExpr(c.soundOut, tt, false)].filter(Boolean);
-      // Volume keyframes count from the clip's start on the timeline.
-      const level = c.clip.keyframes?.volume?.length ? `(${volumeExpr(c.clip, `(${tt}-${f(c.clip.start)})`)})` : f(c.clip.audio.volume, 4);
-      const vol = ramps.length || c.clip.keyframes?.volume?.length
-        ? `volume='${[level, ...ramps].join("*")}':eval=frame`
-        : `volume=${f(c.clip.audio.volume, 4)}`;
+      const vol = clipVolumeFilter(c, tt);
       graph.push(
         `[${n}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
           vol +
@@ -203,6 +238,36 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       ];
 
   return { args, filterGraph: graph.join(";\n") + "\n", ass, files, width: W, height: H, duration: D, warnings };
+}
+
+/**
+ * `volume` filter of a clip's sound at timeline time `tt`: its volume
+ * (keyframes count from the clip's start), fades and dissolves, times an
+ * extra constant gain and extra factors (an animation's own sound volume and fades).
+ */
+function clipVolumeFilter(c: ResolvedClip, tt: string, gain?: string, extra: string[] = []): string {
+  const ramps = [rampExpr(c.audioIn, tt, true), rampExpr(c.audioOut, tt, false), rampExpr(c.soundIn, tt, true), rampExpr(c.soundOut, tt, false), ...extra].filter(Boolean);
+  const keyed = !!c.clip.keyframes?.volume?.length;
+  const level = keyed ? `(${volumeExpr(c.clip, `(${tt}-${f(c.clip.start)})`)})` : f(c.clip.audio.volume, 4);
+  const factors = [level, ...(gain && gain !== "1" ? [gain] : [])];
+  if (!ramps.length && !keyed) return `volume=${factors.length > 1 ? f(c.clip.audio.volume * Number(gain), 6) : f(c.clip.audio.volume, 4)}`;
+  return `volume='${[...factors, ...ramps].join("*")}':eval=frame`;
+}
+
+/** atempo filters for a speed (each atempo takes 0.5 to 2). */
+function atempoChain(rate: number): string {
+  const parts: string[] = [];
+  let r = rate;
+  while (r > 2) {
+    parts.push("atempo=2");
+    r /= 2;
+  }
+  while (r < 0.5) {
+    parts.push("atempo=0.5");
+    r /= 0.5;
+  }
+  parts.push(`atempo=${f(r)}`);
+  return parts.join(",");
 }
 
 /** ffmpeg expression of a 0→1 (fade in) or 1→0 (fade out) ramp at timeline time `tt`. */

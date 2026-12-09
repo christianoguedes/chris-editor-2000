@@ -54,7 +54,8 @@ export class VideoPool {
       wanted.add(c.clip.id);
       const slot = this.slotFor(c);
       const el = slot.el;
-      el.muted = !c.audible;
+      // An animation's sound plays from its own files (SoundPool), never from its render.
+      el.muted = !c.audible || !!c.source.sounds;
       el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t)));
 
       if (!active) {

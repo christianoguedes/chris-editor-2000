@@ -1,8 +1,10 @@
 /** Media inspection with ffprobe. */
-import { stat } from "node:fs/promises";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { compositionAudio, resolveSounds, type CompositionSound } from "./composition-audio.js";
 import { runFfprobe } from "./ffmpeg.js";
-import { compositionEntry, compositionFingerprint, isHyperframesPath, readComposition } from "./hyperframes.js";
+import { compositionEntry, compositionFingerprint, isHyperframesPath, parseComposition } from "./hyperframes.js";
 
 export interface MediaInfo {
   path: string;
@@ -32,6 +34,8 @@ export interface MediaInfo {
   hyperframes?: { entry: string; key: string };
   /** The playable file has transparency (VP9 alpha): decode with libvpx-vp9. */
   alpha?: boolean;
+  /** HyperFrames animation: its sounds (`file`: absolute path of the media file). */
+  sounds?: (CompositionSound & { file: string })[];
 }
 
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"]);
@@ -68,8 +72,10 @@ function isVfr(v: FfStream | undefined): boolean {
 /** A HyperFrames composition, described from its HTML (no ffprobe). */
 async function probeComposition(file: string): Promise<MediaInfo> {
   const entry = compositionEntry(file);
-  const c = await readComposition(entry);
+  const html = await readFile(entry, "utf8");
+  const c = parseComposition(html);
   const fp = await compositionFingerprint(entry);
+  const sounds = await compositionSounds(entry, html, c.duration);
   return {
     path: entry,
     kind: "video",
@@ -77,7 +83,7 @@ async function probeComposition(file: string): Promise<MediaInfo> {
     width: c.width,
     height: c.height,
     fps: c.fps,
-    hasAudio: false,
+    hasAudio: sounds.length > 0,
     rotation: 0,
     hdr: false,
     colorSpace: "bt709",
@@ -86,7 +92,51 @@ async function probeComposition(file: string): Promise<MediaInfo> {
     mtimeMs: fp.mtimeMs,
     hyperframes: { entry, key: fp.key },
     alpha: true,
+    ...(sounds.length ? { sounds } : {}),
   };
+}
+
+/** Absolute path of a composition-relative sound path, or null when it is not a file inside the folder. */
+export function soundFile(entry: string, src: string): string | null {
+  const root = path.dirname(entry);
+  const abs = path.resolve(root, ...src.split("/"));
+  const rel = path.relative(root, abs);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  return abs;
+}
+
+/** Length (s) of a file's sound, or null when it has none or cannot be read. */
+async function soundLength(file: string): Promise<number | null> {
+  try {
+    const out = await runFfprobe(["-print_format", "json", "-show_format", "-show_streams", "-select_streams", "a", file]);
+    const data = JSON.parse(out) as { streams: FfStream[]; format: { duration?: string } };
+    if (!data.streams.length) return null;
+    const d = Number(data.format.duration ?? data.streams[0].duration ?? 0);
+    return d > 0 ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The sounds of a composition (nested compositions included), with their files measured. */
+async function compositionSounds(entry: string, html: string, duration: number): Promise<(CompositionSound & { file: string })[]> {
+  const refs = compositionAudio(html, {
+    loadSub: (src) => {
+      const f = soundFile(entry, src);
+      try {
+        return f && existsSync(f) && statSync(f).isFile() ? readFileSync(f, "utf8") : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+  });
+  const lengths = new Map<string, number | null>();
+  for (const r of refs) {
+    if (lengths.has(r.src)) continue;
+    const f = soundFile(entry, r.src);
+    lengths.set(r.src, f && existsSync(f) ? await soundLength(f) : null);
+  }
+  return resolveSounds(refs, duration, (src) => lengths.get(src)).map((s) => ({ ...s, file: soundFile(entry, s.src)! }));
 }
 
 export async function probe(file: string): Promise<MediaInfo> {

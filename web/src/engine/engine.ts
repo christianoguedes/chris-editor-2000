@@ -1,5 +1,5 @@
 /**
- * PreviewEngine: master clock + video pool + compositor + subtitle layer.
+ * PreviewEngine: master clock + video pool + sound pool (animations) + compositor + subtitle layer.
  *
  * It renders the project at the current time into a canvas, using the
  * proxies (and the original when paused, for detail). It knows nothing about
@@ -11,6 +11,7 @@ import { opacityAt, resolveTimeline, type ResolvedClip, type ResolvedTimeline, t
 import { frameSize, resolveKeyColor, type Project } from "../../../src/schema/project.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { Compositor, type DrawItem } from "./compositor.js";
+import { SoundPool } from "./sound-pool.js";
 import { SubtitleLayer } from "./subtitles.js";
 import { VideoPool } from "./video-pool.js";
 
@@ -26,6 +27,8 @@ type Listener<T> = (v: T) => void;
 export class PreviewEngine {
   private compositor: Compositor;
   private pool: VideoPool;
+  /** Sounds inside HyperFrames animations. */
+  private sounds: SoundPool;
   private subs: SubtitleLayer;
   private images = new Map<string, HTMLImageElement>();
   private snapshot: ProjectSnapshot | null = null;
@@ -52,6 +55,7 @@ export class PreviewEngine {
       container: mediaHost,
       urlFor: (c, variant) => this.mediaUrl(c.asset.id, variant),
     });
+    this.sounds = new SoundPool(mediaHost);
     this.subs = new SubtitleLayer(overlay);
     this.raf = requestAnimationFrame(this.tick);
   }
@@ -220,6 +224,7 @@ export class PreviewEngine {
   destroy(): void {
     cancelAnimationFrame(this.raf);
     this.pool.destroy();
+    this.sounds.destroy();
   }
 
   // ---------- internals ----------
@@ -288,6 +293,7 @@ export class PreviewEngine {
 
     const t = this._time;
     this.pool.sync(tl.clips, t, this._playing, tl.fps);
+    this.sounds.sync(tl.clips, t, this._playing);
     this.compositor.draw(this.drawList(tl, t));
     this.subs.update(t);
   };
