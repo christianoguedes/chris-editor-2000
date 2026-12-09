@@ -45,6 +45,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
 | Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline, com o som delas, ao vivo no preview sem esperar render | ✅ |
 | Abrir uma animação como sequência (duplo clique, como o aninhamento do Premiere): camadas, keyframes, inspector e preview ao vivo, gravando no HTML | ✅ (primeira versão) |
+| Variáveis nas animações: digite `$nome` num texto da sequência e cada clipe da animação no projeto ganha o seu campo (Textos / Variáveis no inspetor), com preview ao vivo e render por clipe | ✅ |
 | Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
@@ -267,7 +268,9 @@ Dê um **duplo clique** num bloco de animação HyperFrames na timeline (ou bot�
 - **Som:** o play da sequência toca os sons da animação (`<audio>` e `<video>` com som) no tempo da animação, com o volume e os fades do HTML. Mover, aparar, trocar o volume, os fades ou o início da mídia, ou pôr e tirar um som, vale na hora. O volume e o mudo do bloco no projeto não entram aqui (a sequência é a animação por dentro); enquanto ela está aberta, o som do projeto fica parado.
 - **Tudo vai para o HTML** da animação, mexendo só no trecho necessário do código. Cada mudança entra no mesmo **Ctrl+Z** do projeto. Se o arquivo foi alterado por outro programa (o Claude, um editor de código), o editor recarrega a sequência e avisa, em vez de sobrescrever.
 - **Somente leitura:** o que o editor não sabe editar com segurança (animações geradas em laço ou calculadas pelo código, CSS) aparece com um **cadeado**: peça ao Claude ou edite o código.
-- **Mesma animação em vários lugares:** a mudança vale para todos os clipes que usam aquela pasta; a barra amarela mostra quantos são e o botão **Separar este clipe** copia a pasta (`tarja` → `tarja-2`) só para o clipe aberto (também se desfaz com Ctrl+Z).
+- **Variáveis (textos por clipe):** no texto de um elemento, digite `$nome` (ou clique em **Tornar variável**): o texto vira a variável `nome`, com o texto que estava lá como padrão, e ganha o selo `$nome` nas camadas. **Remover variável** volta ao texto fixo. De volta ao projeto, selecione um clipe da animação: o inspetor mostra **Textos / Variáveis**, um campo por variável (o padrão aparece apagado; ↻ volta ao padrão). O preview mostra o texto enquanto você digita, cada clipe com o seu (duas tarjas iguais com nomes diferentes), e a exportação renderiza cada um com os seus valores. O Claude também cria variáveis e preenche os valores dos clipes.
+- **Mesma animação em vários lugares:** a mudança vale para todos os clipes que usam aquela pasta;
+ a barra amarela mostra quantos são e o botão **Separar este clipe** copia a pasta (`tarja` → `tarja-2`) só para o clipe aberto (também se desfaz com Ctrl+Z).
 - Ainda não: "Ver no contexto" (o quadro do projeto por baixo), entrar numa composição aninhada e o som de composições aninhadas na sequência.
 
 ### Chat com o Claude Code
