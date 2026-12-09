@@ -77,6 +77,8 @@ const sequence = new SequenceEditor(store, { timeline: $("timeline"), stage: $("
   message: (text, kind) => showMessage(text, kind ?? "error"),
   changed: (open) => {
     setIcon($("play"), "play");
+    // The sequence plays the composition's sounds itself: the main preview's stay quiet meanwhile.
+    engine.suspendSounds(open);
     if (!open) {
       $("time").textContent = fmtTime(engine.time, engine.fps);
       $("duration").textContent = fmtTime(engine.duration, engine.fps);

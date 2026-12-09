@@ -24,11 +24,20 @@
  * runs in the browser) and the live page is updated without reload; the file
  * is written on release. The file is watched (polling its hash) so edits by
  * Claude or a code editor reload the sequence.
+ *
+ * Sound: the live page stays muted (the server injects that); the sounds of
+ * the composition play in the editor's SoundPool on the sequence clock
+ * (composition seconds), read from the HTML the live page shows right now,
+ * so each edit (timing, track, volume, fades, media start, added or removed
+ * <audio>) is heard at once. Files come from the /hf/ route (path kept inside
+ * the animation's folder). The main preview's sounds are suspended meanwhile.
  */
 import type { SequenceElement, SequenceModel, SequenceOp, SequenceProp, SequenceTween, SequenceVariable } from "../../../src/core/hf-edit.js";
 import { lengthOf } from "../../../src/core/edit.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
+import { compositionAudio, resolveSounds, soundGainAt, soundSourceTime, type CompositionSoundRef } from "../../../src/core/composition-audio.js";
 import { LiveComposition } from "../engine/live-composition.js";
+import { SoundPool, type PoolSound } from "../engine/sound-pool.js";
 import type { EditorStore, ExternalStep } from "../state/store.js";
 import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
@@ -128,6 +137,12 @@ export class SequenceEditor {
   private stage = div("seq-stage");
   private frameBox = div("seq-frame");
   private live: LiveComposition;
+  private sounds: SoundPool;
+  private soundBox = h("div", { class: "seq-sounds", hidden: "" });
+  /** The HTML the live page shows (the file, or a value being dragged): the sounds come from it. */
+  private soundText = "";
+  private soundRefs: { text: string; refs: CompositionSoundRef[] } | null = null;
+  private soundFrame = 0;
   private insp = h("div", { class: "insp seq-insp" });
 
   constructor(
@@ -144,6 +159,8 @@ export class SequenceEditor {
     this.insp.hidden = true;
     this.stage.appendChild(this.frameBox);
     this.live = new LiveComposition(this.frameBox);
+    document.body.appendChild(this.soundBox);
+    this.sounds = new SoundPool(this.soundBox);
     this.live.onReady = () => this.renderInspector();
     this.live.onError = (m) => this.env.message(m, "warn");
     hosts.timeline.appendChild(this.root);
@@ -236,6 +253,9 @@ export class SequenceEditor {
     this.insp.hidden = false;
     document.body.classList.add("seq-open");
     void this.live.load(this.liveUrl(), r.data.text, this.time);
+    this.soundText = r.data.text;
+    this.soundRefs = null;
+    this.startSounds();
     void hf().catch(() => {}); // the writer for live drags, ready before the first one
     this.fitFrame();
     this.render();
@@ -258,6 +278,7 @@ export class SequenceEditor {
     this.stage.hidden = true;
     this.insp.hidden = true;
     this.live.detach();
+    this.stopSounds();
     document.body.classList.remove("seq-open");
     this.env.changed(false);
   }
@@ -364,6 +385,49 @@ export class SequenceEditor {
       if (this.liveDragging) return;
       this.renderInspector();
     });
+  }
+
+  // ------------------------------------------------------------ sound
+
+  /** Sounds of the composition, on its own clock, as the HTML the live page shows says. */
+  private soundList(): PoolSound[] {
+    const assetId = this.assetId;
+    if (!assetId || !this.soundText) return [];
+    if (this.soundRefs?.text !== this.soundText) this.soundRefs = { text: this.soundText, refs: compositionAudio(this.soundText) };
+    const refs = this.soundRefs.refs;
+    if (!refs.length) return [];
+    const url = (src: string) => `/hf/${encodeURIComponent(assetId)}/${src.split("/").map(encodeURIComponent).join("/")}`;
+    // File lengths: what the server measured, else what the browser read when it loaded the file;
+    // unknown yet (a file just added) plays until its window ends, and the browser stops at the file's end.
+    const probed = new Map((this.store.media[assetId]?.sounds ?? []).map((s) => [s.src, s.length]));
+    const sounds = resolveSounds(refs, this.duration, (src) => probed.get(src) ?? this.sounds.lengthOf(url(src)) ?? 1e6);
+    return sounds.map((s, i) => ({
+      key: `${assetId}#${i}`,
+      url: url(s.src),
+      sound: s,
+      start: s.start,
+      end: s.start + s.duration,
+      gainAt: (t) => soundGainAt(s, t),
+      sourceTimeAt: (t) => soundSourceTime(s, t),
+    }));
+  }
+
+  /** Keeps the composition's sounds in step with the sequence clock while it is open. */
+  private startSounds(): void {
+    cancelAnimationFrame(this.soundFrame);
+    const tick = () => {
+      if (!this.isOpen) return;
+      this.sounds.syncSounds(this.soundList(), this.time, this.playing);
+      this.soundFrame = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  private stopSounds(): void {
+    cancelAnimationFrame(this.soundFrame);
+    this.sounds.destroy();
+    this.soundText = "";
+    this.soundRefs = null;
   }
 
   // ------------------------------------------------------------ keys
@@ -528,7 +592,10 @@ export class SequenceEditor {
     const changed = force || next.hash !== this.cur?.hash || next.text !== this.cur?.text;
     this.cur = next;
     if (this.sel && !next.model.elements.some((e) => e.id === this.sel!.element)) this.sel = null;
-    if (changed && next.text) this.live.apply(next.text, this.time);
+    if (changed && next.text) {
+      this.live.apply(next.text, this.time);
+      this.soundText = next.text;
+    }
     this.render();
   }
 
@@ -556,7 +623,10 @@ export class SequenceEditor {
       if (!pending || !this.cur) return;
       try {
         const html = (await hf()).applySequenceOp(this.cur.text, pending);
-        if (this.liveDragging) this.live.apply(html, this.time);
+        if (this.liveDragging) {
+          this.live.apply(html, this.time);
+          this.soundText = html;
+        }
       } catch {
         /* not possible: the release will say why */
       }

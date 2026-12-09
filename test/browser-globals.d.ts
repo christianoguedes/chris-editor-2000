@@ -27,6 +27,9 @@ interface Window {
       open(clipId: string): Promise<boolean>;
       close(): void;
       seek(t: number): void;
+      play(): void;
+      stopPlayback(): void;
+      run(ops: import("../src/core/hf-edit.js").SequenceOp[], label: string): Promise<boolean>;
     };
     seek(t: number): Promise<void>;
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
