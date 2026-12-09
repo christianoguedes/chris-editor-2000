@@ -371,6 +371,14 @@ export function setPropAt(p: Project, id: string, prop: Animatable, t: number, v
     list.push({ t: tt, v: value, ease: prev?.ease ?? "linear" });
     list.sort((a, b) => a.t - b.t);
   }
+  // x and y form one "position" keyframe: keep the other axis keyed at the same instant.
+  const other = prop === "x" ? "y" : prop === "y" ? "x" : null;
+  const olist = other ? c.keyframes?.[other] : undefined;
+  if (other && olist?.length && !olist.some((k) => Math.abs(k.t - tt) <= half)) {
+    const prev = [...olist].reverse().find((k) => k.t < tt);
+    olist.push({ t: tt, v: valueAt(olist, tt), ease: prev?.ease ?? "linear" });
+    olist.sort((a, b) => a.t - b.t);
+  }
   return next;
 }
 

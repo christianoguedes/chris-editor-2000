@@ -117,7 +117,7 @@ describe("project file → editor (an agent edits the file)", () => {
     expect(await page.locator(".tl-head", { hasText: "Selo" }).count()).toBeGreaterThan(0);
     expect(await page.locator(".tl-toolbar .magnet").getAttribute("class")).toContain("on");
     expect(await page.locator("#library").isHidden()).toBe(false);
-    expect(await page.locator("#inspector").textContent()).toContain("selo");
+    expect(await page.locator("#inspector .insp-name").evaluate((e: HTMLInputElement) => e.value || e.placeholder)).toContain("selo");
     // The ruler at 120 px/s: 1 s apart = 120 px.
     const x = await page.locator(".tl-playhead").evaluate((e) => parseFloat((e as HTMLElement).style.left));
     expect(x).toBeCloseTo(1.75 * 120, 0);

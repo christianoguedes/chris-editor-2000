@@ -212,11 +212,11 @@ describe("preview handles and inspector", () => {
 
   it("edits zoom and rotation from the inspector", async () => {
     await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
-    const zoom = page.locator(".f.slider", { hasText: "Zoom" }).locator('input[type="number"]');
+    const zoom = page.locator(".f.prow", { hasText: "Zoom" }).locator(".sc-in");
     await zoom.fill("150");
     await zoom.press("Enter");
     expect((await clip("c3")).transform.scale).toBeCloseTo(1.5, 5);
-    await page.locator("button", { hasText: "Resetar" }).click();
+    await page.locator('.insp .ib[data-icon="refresh"]').click();
     expect((await clip("c3")).transform).toMatchObject({ scale: 1, rotation: 0, fit: "contain" });
     await page.keyboard.press("Control+z");
     await page.keyboard.press("Control+z");
@@ -343,13 +343,14 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     expect((await clip("c2")).transitionIn).toBeUndefined();
   });
 
-  it("keyframes: ⏱ then a change at another time makes an animation; ◆ shows on the timeline; ] jumps", async () => {
+  it("keyframes: ⏱ on Posição then a change at another time animates x and y together; ◆ shows on the timeline; ] jumps", async () => {
     await page.evaluate(() => window.chrisCut.seek(1));
     await page.click('[data-clip="c3"]', { position: { x: 30, y: 10 } });
-    await page.locator('.insp [data-prop="x"] .kf.watch').click();
+    await page.locator('.insp [data-prop="xy"] .kf.watch').click();
     expect((await clip("c3")).keyframes?.x).toHaveLength(1);
+    expect((await clip("c3")).keyframes?.y).toHaveLength(1);
     await page.evaluate(() => window.chrisCut.seek(2));
-    const x = page.locator('.insp [data-prop="x"] input');
+    const x = page.locator('.insp [data-prop="xy"] .sc-in').first();
     await x.fill("700");
     await x.press("Enter");
     const kx = (await clip("c3")).keyframes!.x!;
@@ -357,10 +358,12 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
       [0, 540],
       [1, 700],
     ]);
+    // One position keyframe: y got a key at the same instant.
+    expect((await clip("c3")).keyframes!.y!.map((k) => k.t)).toEqual([0, 1]);
     await expect.poll(() => page.locator(".tl-kf").count()).toBe(2);
     // Halfway between the keyframes the inspector shows the interpolated value.
     await page.evaluate(() => window.chrisCut.seek(1.5));
-    await expect.poll(() => page.locator('.insp [data-prop="x"] input').inputValue()).toBe("620");
+    await expect.poll(() => page.locator('.insp [data-prop="xy"] .sc-in').first().inputValue()).toBe("620");
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
     await page.keyboard.press("BracketRight");
     expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(2, 3);

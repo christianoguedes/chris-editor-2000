@@ -132,6 +132,76 @@ export class Inspector {
     return h("label", { class: "f slider" }, h("span", {}, label), range, box, o.suffix ? h("em", {}, o.suffix) : null);
   }
 
+  /**
+   * A value you change like in Premiere: drag it sideways (Shift = 10×, Alt = fine),
+   * click to type, ↑/↓ to step. Live while dragging, one undo step on release.
+   */
+  private scrub(
+    value: number,
+    set: (v: number) => Project,
+    o: { step?: number; min?: number; max?: number; scale?: number; digits?: number; suffix?: string; tip?: string; perPx?: number } = {},
+  ): HTMLElement {
+    const k = o.scale ?? 1;
+    const digits = o.digits ?? 0;
+    const step = o.step ?? 1;
+    const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
+    const fmt = (v: number) => (Math.round(v * 10 ** digits) / 10 ** digits).toLocaleString("pt-BR", { maximumFractionDigits: digits, useGrouping: false });
+    const parse = (t: string) => Number(t.replace(",", ".").replace(/[^\d.+-]/g, ""));
+    const input = h("input", { type: "text", inputMode: "decimal", class: "sc-in", value: fmt(value * k), spellcheck: false });
+    if (o.tip) input.dataset.tip = o.tip;
+    input.addEventListener("pointerdown", (e: PointerEvent) => {
+      if (document.activeElement === input || e.button !== 0) return;
+      e.preventDefault();
+      const x0 = e.clientX;
+      const v0 = parse(input.value);
+      let dragged = false;
+      document.body.classList.add("scrubbing");
+      const move = (ev: PointerEvent) => {
+        const dx = ev.clientX - x0;
+        if (!dragged && Math.abs(dx) < 3) return;
+        dragged = true;
+        const mul = ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1;
+        const v = clamp(v0 + Math.round(dx * (o.perPx ?? 1)) * step * mul);
+        input.value = fmt(v);
+        this.store.transient(set(v / k));
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        document.body.classList.remove("scrubbing");
+        if (dragged) this.store.commit();
+        else {
+          input.focus();
+          input.select();
+        }
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+    input.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Enter") input.blur();
+      else if (e.key === "Escape") {
+        input.value = fmt(value * k);
+        input.blur();
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const v = clamp(parse(input.value) + (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
+        input.value = fmt(v);
+        this.apply(set(v / k));
+      }
+    });
+    input.addEventListener("change", () => {
+      const v = parse(input.value);
+      if (input.value.trim() !== "" && Number.isFinite(v)) this.apply(set(clamp(v) / k));
+    });
+    return h("span", { class: "sc" }, input, o.suffix ? h("em", {}, o.suffix) : null);
+  }
+
+  /** A property row: label, values, then (for animatable ones) the keyframe buttons. */
+  private prow(label: string, ...vals: (HTMLElement | null)[]): HTMLElement {
+    return h("div", { class: "f prow" }, h("span", {}, label), h("div", { class: "vals" }, ...vals));
+  }
+
   /** A section; a title given as [title, tip] gets a small ⓘ whose tooltip explains it. */
   private section(title: string | [string, string], ...children: (HTMLElement | null)[]): HTMLElement {
     const head = typeof title === "string" ? h("h3", {}, title) : h("h3", {}, title[0], info(title[1]));
@@ -185,35 +255,38 @@ export class Inspector {
     const t = c.transform;
     const frame = frameSize(p);
 
-    const nameInput = h("input", { type: "text", value: c.name ?? "", placeholder: asset?.name ?? c.asset });
+    // Header: the name is edited in place; type and size underneath.
+    const nameInput = h("input", { type: "text", class: "insp-name", value: c.name ?? "", placeholder: asset?.name ?? c.asset, "data-tip": "Nome do clipe" });
     nameInput.addEventListener("change", () => this.apply(up({ name: nameInput.value || undefined })));
-
+    nameInput.addEventListener("keydown", (e: KeyboardEvent) => e.key === "Enter" && nameInput.blur());
     const header = h(
       "div",
       { class: "insp-head" },
-      h("div", { class: "title" }, c.name ?? asset?.name ?? c.asset),
-      h("div", { class: "sub" }, `${c.id} · ${isImage ? "imagem" : isAudio ? "áudio" : "vídeo"}${media ? ` · ${media.width}×${media.height}` : ""}`),
+      nameInput,
+      h("div", { class: "sub" }, `${isImage ? "imagem" : isAudio ? "áudio" : "vídeo"}${media?.width ? ` · ${media.width}×${media.height}` : ""} · ${c.id}`),
     );
 
-    const timeSec = this.section(
-      "Tempo",
-      h("label", { class: "f" }, h("span", {}, "Nome"), nameInput),
-      this.num("Início", c.start, (v) => up({ start: Math.max(0, v) }), { step: 0.1, min: 0, suffix: "s" }),
-      isImage ? null : this.num("Entrada no arquivo", c.in, (v) => up({ in: Math.max(0, v) }), { step: 0.1, min: 0, suffix: "s" }),
-      this.num("Duração", len, (v) => trimEnd(this.store.project, this.store.media, c.id, c.start + Math.max(0.04, v)), { step: 0.1, min: 0.04, suffix: "s" }),
+    // Time: three values side by side.
+    const tcell = (label: string, el: HTMLElement) => h("div", { class: "tcell" }, h("label", {}, label), el);
+    const timeSec = h(
+      "section",
+      { class: "tgrid" },
+      tcell("Início", this.scrub(c.start, (v) => up({ start: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: "Onde o clipe começa na timeline" })),
+      isImage ? null : tcell("Entrada", this.scrub(c.in, (v) => up({ in: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: "De onde ele começa dentro do arquivo" })),
+      tcell("Duração", this.scrub(len, (v) => trimEnd(this.store.project, this.store.media, c.id, c.start + Math.max(0.04, v)), { step: 1 / p.format.fps, min: 0.04, digits: 2, suffix: "s" })),
     );
 
     const fitSel = h(
       "select",
-      {},
+      { class: "mini", "data-tip": "Como o clipe cabe no quadro antes do zoom" },
       ...(["contain", "cover", "fill", "none"] as const).map((f) =>
-        h("option", { value: f, selected: t.fit === f }, { contain: "Encaixar (inteiro)", cover: "Preencher (cortar)", fill: "Esticar", none: "Tamanho original" }[f]),
+        h("option", { value: f, selected: t.fit === f }, { contain: "Inteiro", cover: "Preencher", fill: "Esticar", none: "Original" }[f]),
       ),
     );
     fitSel.addEventListener("change", () => this.apply(up({ transform: { fit: fitSel.value as Clip["transform"]["fit"] } as never })));
 
-    const quick = (label: string, title: string, tr: Partial<Clip["transform"]>) =>
-      h("button", { class: "btn sm", title, onclick: () => this.apply(updateClip(up({ transform: tr as never }), c.id, label === "Resetar" ? { keyframes: undefined } : {})) }, label);
+    const quick = (icon: string, tip: string, tr: Partial<Clip["transform"]>, reset = false) =>
+      iconButton(icon, tip, () => this.apply(updateClip(up({ transform: tr as never }), c.id, reset ? { keyframes: undefined } : {})), { cls: "sm flat" });
 
     // Animatable properties show their value at the playhead; with the stopwatch on, edits add keyframes.
     const local = this.env.time() - c.start;
@@ -223,20 +296,27 @@ export class Inspector {
     const transformSec = isAudio
       ? null
       : this.section(
-          ["Posição e tamanho", "O relógio liga a animação da propriedade: cada mudança vira um keyframe no cursor. O losango adiciona ou remove o keyframe no cursor (Alt+K em todas); as setas pulam entre keyframes ([ e ])."],
-          h("div", { class: "f" }, h("span", {}, "Encaixe"), fitSel),
-          this.animated(c, "scale", local, this.slider("Zoom", val("scale"), (v) => setAt("scale")(Math.max(0.01, v)), { min: 5, max: 400, step: 1, scale: 100, suffix: "%" })),
-          this.animated(c, "x", local, this.num("X (centro)", val("x"), setAt("x"), { step: 1, suffix: "px" })),
-          this.animated(c, "y", local, this.num("Y (centro)", val("y"), setAt("y"), { step: 1, suffix: "px" })),
-          this.animated(c, "rotation", local, this.slider("Rotação", val("rotation"), setAt("rotation"), { min: -180, max: 180, step: 1, suffix: "°" })),
-          this.animated(c, "opacity", local, this.slider("Opacidade", val("opacity"), (v) => setAt("opacity")(Math.max(0, Math.min(1, v))), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" })),
+          [
+            "Movimento",
+            "Arraste os números para os lados para mudar (Shift: 10×), ou clique para digitar. O relógio anima a propriedade: cada mudança vira um keyframe no cursor; o losango põe ou tira o keyframe do cursor (Alt+K em todas) e as setas pulam entre eles ([ e ]). No preview, arraste o clipe, os cantos (zoom) e a alça de cima (rotação).",
+          ],
+          this.animated(c, ["x", "y"], local, this.prow("Posição", this.scrub(val("x"), setAt("x"), { suffix: "X", tip: "X do centro (px)" }), this.scrub(val("y"), setAt("y"), { suffix: "Y", tip: "Y do centro (px)" }))),
+          this.animated(c, "scale", local, this.prow("Zoom", this.scrub(val("scale"), (v) => setAt("scale")(v), { scale: 100, min: 1, max: 1000, suffix: "%" }))),
+          this.animated(c, "rotation", local, this.prow("Rotação", this.scrub(val("rotation"), setAt("rotation"), { min: -3600, max: 3600, suffix: "°" }))),
+          this.animated(c, "opacity", local, this.prow("Opacidade", this.scrub(val("opacity"), setAt("opacity"), { scale: 100, min: 0, max: 100, suffix: "%" }))),
           this.easeRow(c, local),
           h(
             "div",
-            { class: "row" },
-            quick("Centralizar", "Volta o clipe para o centro do quadro", { x: undefined, y: undefined }),
-            quick("Preencher tela", "Cobre o quadro inteiro, cortando o excesso", { fit: "cover", scale: 1, x: undefined, y: undefined, rotation: 0 }),
-            quick("Resetar", "Encaixar inteiro, 100%, centro, sem rotação (tira as animações)", { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }),
+            { class: "f prow" },
+            h("span", {}, "Encaixe"),
+            h(
+              "div",
+              { class: "vals" },
+              fitSel,
+              quick("dot", "Centralizar", { x: undefined, y: undefined }),
+              quick("fit", "Preencher a tela (corta o excesso)", { fit: "cover", scale: 1, x: undefined, y: undefined, rotation: 0 }),
+              quick("refresh", "Resetar: inteiro, 100%, centro, sem rotação (tira as animações)", { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }, true),
+            ),
           ),
         );
 
@@ -249,14 +329,22 @@ export class Inspector {
         ? null
         : this.section(
             ["Áudio", "O fade do som é independente do dissolve: na timeline, arraste as bolinhas nos cantos de cima da onda. O volume aceita keyframes (relógio ao lado)."],
-            this.animated(c, "volume", local, this.slider("Volume", val("volume"), (v) => setAt("volume")(Math.max(0, Math.min(4, v))), { min: 0, max: 200, step: 1, scale: 100, suffix: "%" })),
-            this.num("Fade in", c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.1, min: 0, suffix: "s" }),
-            this.num("Fade out", c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.1, min: 0, suffix: "s" }),
-            h(
-              "label",
-              { class: "f check" },
-              h("input", { type: "checkbox", checked: c.audio.muted, onchange: (e: Event) => this.apply(up({ audio: { muted: (e.target as HTMLInputElement).checked } as never })) }),
-              h("span", {}, "Sem som"),
+            this.animated(
+              c,
+              "volume",
+              local,
+              this.prow(
+                "Volume",
+                this.scrub(val("volume"), setAt("volume"), { scale: 100, min: 0, max: 400, suffix: "%" }),
+                iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? "Ativar o som" : "Silenciar", () => this.apply(up({ audio: { muted: !c.audio.muted } as never })), {
+                  cls: `sm flat${c.audio.muted ? " on" : ""}`,
+                }),
+              ),
+            ),
+            this.prow(
+              "Fade",
+              this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: "Fade in do som" }),
+              this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: "Fade out do som" }),
             ),
           );
 
@@ -265,9 +353,11 @@ export class Inspector {
   }
 
   /** Adds the stopwatch and keyframe buttons to a property row. */
-  private animated(c: Clip, prop: Animatable, local: number, row: HTMLElement): HTMLElement {
+  private animated(c: Clip, props: Animatable | Animatable[], local: number, row: HTMLElement): HTMLElement {
     const frame = frameSize(this.store.project);
-    const times = keyframeTimes(c, prop);
+    const list = Array.isArray(props) ? props : [props];
+    const prop = list.join("");
+    const times = [...new Set(list.flatMap((pr) => keyframeTimes(c, pr)))].sort((a, b) => a - b);
     const on = times.length > 0;
     const half = 0.5 / this.store.project.format.fps;
     const here = times.some((t) => Math.abs(t - local) <= half);
@@ -283,9 +373,9 @@ export class Inspector {
         "span",
         { class: "kfs" },
         btn("stopwatch", on ? "Desligar a animação (mantém o valor atual)" : "Animar esta propriedade (cria um keyframe no cursor)", () =>
-          this.apply(setAnimated(this.store.project, c.id, prop, local, !on, frame)), on ? "on watch" : "watch"),
+          this.apply(list.reduce((p, pr) => setAnimated(p, c.id, pr, local, !on, frame), this.store.project)), on ? "on watch" : "watch"),
         on ? btn("keyPrev", "Keyframe anterior", () => this.env.seek(c.start + prev!), "flat", prev === undefined, "[") : null,
-        on ? btn("keyframe", here ? "Remover o keyframe do cursor" : "Adicionar keyframe no cursor", () => this.apply(toggleKeyframe(this.store.project, c.id, prop, local, frame)), here ? "on dia" : "flat dia", false, "Alt+K") : null,
+        on ? btn("keyframe", here ? "Remover o keyframe do cursor" : "Adicionar keyframe no cursor", () => this.apply(list.reduce((p, pr) => toggleKeyframe(p, c.id, pr, local, frame), this.store.project)), here ? "on dia" : "flat dia", false, "Alt+K") : null,
         on ? btn("keyNext", "Próximo keyframe", () => this.env.seek(c.start + next!), "flat", next === undefined, "]") : null,
       ),
     );
@@ -302,7 +392,7 @@ export class Inspector {
       "select",
       {},
       ...(["linear", "ease", "easeIn", "easeOut", "hold"] as const).map((e) =>
-        h("option", { value: e, selected: e === current }, { linear: "Linear", ease: "Suave (entrada e saída)", easeIn: "Acelerando", easeOut: "Desacelerando", hold: "Parado (salto)" }[e]),
+        h("option", { value: e, selected: e === current }, { linear: "Linear", ease: "Suave", easeIn: "Acelerando", easeOut: "Desacelerando", hold: "Salto" }[e]),
       ),
     );
     sel.addEventListener("change", () => {
@@ -310,7 +400,9 @@ export class Inspector {
       for (const pr of props) next = setKeyframeEase(next, c.id, pr, local, sel.value as Ease);
       this.apply(next);
     });
-    return h("div", { class: "f" }, h("span", {}, "Até o próximo keyframe"), sel);
+    sel.classList.add("mini");
+    sel.dataset.tip = "Como o movimento vai deste keyframe até o próximo";
+    return this.prow("Curva", sel);
   }
 
   private transitionSection(c: Clip, len: number): HTMLElement {
@@ -318,40 +410,33 @@ export class Inspector {
       const tr = side === "in" ? c.transitionIn : c.transitionOut;
       const label = side === "in" ? "Entrada" : "Saída";
       if (!tr) {
-        return h(
-          "div",
-          { class: "f" },
-          h("span", {}, label),
-          h("button", { class: "btn sm btn-ico", onclick: () => this.env.addDissolve(c.id, side) }, inlineIcon("plus", 13), "Dissolve"),
+        return this.prow(
+          label,
+          h("button", { class: "btn sm flat btn-ico add-tr", "data-tip": "Pôr um dissolve de 1 s (Ctrl+D)", onclick: () => this.env.addDissolve(c.id, side) }, inlineIcon("plus", 12), "Dissolve"),
         );
       }
-      const input = h("input", { type: "number", step: "0.1", min: "0.04", max: String(Math.max(0.04, len)), value: fmtSec(tr.duration) });
-      input.addEventListener("change", () => {
-        const v = Number(input.value);
-        if (Number.isFinite(v) && v > 0) this.apply(setTransition(this.store.project, c.id, side, v));
-      });
-      return h(
-        "div",
-        { class: "f" },
-        h("span", {}, label, " ", tr.cross ? inlineIcon("dissolve", 13, "Fusão com o clipe encostado") : inlineIcon(side === "in" ? "fadeIn" : "fadeOut", 13, side === "in" ? "Aparece do transparente" : "Some no transparente")),
-        input,
-        h("em", {}, "s"),
+      const kind = tr.cross
+        ? inlineIcon("dissolve", 14, "Fusão com o clipe encostado")
+        : inlineIcon(side === "in" ? "fadeIn" : "fadeOut", 14, side === "in" ? "Aparece do transparente" : "Some no transparente");
+      return this.prow(
+        label,
+        kind,
+        this.scrub(tr.duration, (v) => setTransition(this.store.project, c.id, side, v), { step: 0.05, digits: 2, min: 0.04, max: Math.max(0.04, len), suffix: "s" }),
         iconButton("close", "Remover a transição", () => this.apply(setTransition(this.store.project, c.id, side, undefined)), { cls: "sm flat" }),
       );
     };
-    return this.section(
+    const sec = this.section(
       [
         "Transições",
         "Sozinho, o dissolve faz o clipe aparecer ou sumir do transparente. Para a fusão entre dois clipes encostados, arraste o Dissolve até o corte entre eles ou use Ctrl+D. Um dissolve que já existe não vira fusão só por encostar outro clipe.",
       ],
       row("in"),
       row("out"),
-      h(
-        "div",
-        { class: "row" },
-        h("span", { class: "dz-chip", "data-tip": "Arraste até o início, o fim ou o corte entre dois clipes na timeline", onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 14), "Dissolve"),
-      ),
     );
+    sec.querySelector("h3")!.append(
+      h("span", { class: "dz-chip sm", "data-tip": "Arraste até o início, o fim ou o corte entre dois clipes na timeline", onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 12), "Dissolve"),
+    );
+    return sec;
   }
 
   private chromaSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {
@@ -450,16 +535,25 @@ export class Inspector {
       ),
     );
     return [
-      h("div", { class: "insp-head" }, h("div", { class: "title" }, `Legenda ${index + 1}`), h("div", { class: "sub" }, "Duplo clique na legenda do preview também edita o texto")),
+      h("div", { class: "insp-head" }, h("div", { class: "title" }, `Legenda ${index + 1}`), h("div", { class: "sub" }, it.clip ? "vinculada ao vídeo" : "solta")),
       this.section(
-        "Texto",
+        ["Texto", "Duplo clique na legenda do preview também edita o texto; arraste-a no preview para mudar a posição."],
         ta,
-        this.num("Início", it.start, (v) => updateSubtitle(this.store.project, index, { start: Math.max(0, v) }), { step: 0.1, min: 0, suffix: "s" }),
-        this.num("Fim", it.end, (v) => updateSubtitle(this.store.project, index, { end: v }), { step: 0.1, min: 0, suffix: "s" }),
+        h(
+          "div",
+          { class: "tgrid" },
+          h("div", { class: "tcell" }, h("label", {}, "Início"), this.scrub(it.start, (v) => updateSubtitle(this.store.project, index, { start: Math.max(0, v) }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
+          h("div", { class: "tcell" }, h("label", {}, "Fim"), this.scrub(it.end, (v) => updateSubtitle(this.store.project, index, { end: v }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
+          h("div", { class: "tcell go" }, iconButton("toStart", "Ir para a legenda", () => this.env.seek(it.start + 0.001), { cls: "sm flat" })),
+        ),
         h("label", { class: "f check" }, ownToggle, h("span", {}, "Posição própria (só esta legenda)")),
-        own ? this.num("X", it.x ?? frame.width / 2, (v) => updateSubtitle(this.store.project, index, { x: v }), { suffix: "px" }) : null,
-        own ? this.num("Y (base)", it.y ?? frame.height * 0.8, (v) => updateSubtitle(this.store.project, index, { y: v }), { suffix: "px" }) : null,
-        h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => this.env.seek(it.start + 0.001) }, "Ir para a legenda")),
+        own
+          ? this.prow(
+              "Posição",
+              this.scrub(it.x ?? frame.width / 2, (v) => updateSubtitle(this.store.project, index, { x: v }), { suffix: "X" }),
+              this.scrub(it.y ?? frame.height * 0.8, (v) => updateSubtitle(this.store.project, index, { y: v }), { suffix: "Y", tip: "Base do texto (px)" }),
+            )
+          : null,
       ),
     ];
   }
