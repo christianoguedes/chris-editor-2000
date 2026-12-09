@@ -1,4 +1,5 @@
 /** Runs a render: resolves the project, builds the plan, calls ffmpeg. */
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -94,7 +95,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   }
 
   const fontsDir = path.join(lp.dir, "fonts");
-  const workDir = path.join(lp.dir, CACHE_DIR, `render-${Date.now()}-${process.pid}`);
+  // Unique per render: two renders of the same project can start in the same millisecond.
+  const workDir = path.join(lp.dir, CACHE_DIR, `render-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}`);
   const plan = buildRenderPlan(lp.project, timeline, {
     inputFor: (id) => inputs.get(id) ?? assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
     output,

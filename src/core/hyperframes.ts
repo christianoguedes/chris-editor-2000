@@ -138,7 +138,7 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
   if (!r) throw new Error("o HyperFrames não está configurado neste editor");
   const dir = path.dirname(entry);
   await mkdir(path.dirname(out), { recursive: true });
-  const tmp = out.replace(/\.webm$/, `.part-${process.pid}-${Date.now()}.webm`);
+  const tmp = out.replace(/\.webm$/, `.part-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.webm`);
   const args = [...r.args, "render", dir, "--format", "webm", "-o", tmp, "--json", "--no-wait"];
   if (path.basename(entry).toLowerCase() !== "index.html") args.push("-c", path.relative(dir, entry).replace(/\\/g, "/"));
   if (o.fps) args.push("-f", String(o.fps));

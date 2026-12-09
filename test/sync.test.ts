@@ -8,7 +8,6 @@ import { existsSync } from "node:fs";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { contentKey } from "../src/core/content-key.js";
 import { loadProject } from "../src/core/project-io.js";
@@ -33,7 +32,6 @@ const inUi = () => page.evaluate(() => structuredClone(window.chrisCut.store.pro
 const agentWrites = (p: unknown) => writeFile(file, JSON.stringify(p, null, 2));
 
 beforeAll(async () => {
-  if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   dir = await freshDir("sync");
   file = await makeSample(dir, { long: false });
   srv = await startServer({ projectFile: file, port: 0, log: false, recursosDir: path.join(dir, "Recursos") });

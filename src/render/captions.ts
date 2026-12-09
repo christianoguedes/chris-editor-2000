@@ -58,7 +58,28 @@ export async function ensureCaptionsVideo(project: Project, o: CaptionsRenderOpt
   const root = path.join(o.dir, CACHE_DIR, "legendas");
   const out = path.join(root, `${key}.webm`);
   if (existsSync(out)) return out;
+  // Two renders at once (a screenshot while a draft runs) share one job: the
+  // second must not rewrite the composition the first one is rendering.
+  const running = inflight.get(out);
+  if (running) return running;
+  const job = renderCaptionsVideo(root, key, html, faces, projFontsDir, out, project.format.fps, o).finally(() => inflight.delete(out));
+  inflight.set(out, job);
+  return job;
+}
 
+/** Caption videos being rendered, by output file. */
+const inflight = new Map<string, Promise<string>>();
+
+async function renderCaptionsVideo(
+  root: string,
+  key: string,
+  html: string,
+  faces: { url: string }[],
+  projFontsDir: string,
+  out: string,
+  fps: number,
+  o: { range?: { start: number; end: number }; signal?: AbortSignal; onLine?: (line: string) => void },
+): Promise<string> {
   const comp = path.join(root, key);
   await mkdir(path.join(comp, "fonts"), { recursive: true });
   await writeFile(path.join(comp, "index.html"), html, "utf8");
@@ -67,7 +88,7 @@ export async function ensureCaptionsVideo(project: Project, o: CaptionsRenderOpt
     const src = fontSource(f.url, projFontsDir);
     if (existsSync(src)) await copyFile(src, path.join(comp, f.url));
   }
-  await renderHyperframes(path.join(comp, "index.html"), out, { fps: project.format.fps, range: o.range, signal: o.signal, onLine: o.onLine });
+  await renderHyperframes(path.join(comp, "index.html"), out, { fps, range: o.range, signal: o.signal, onLine: o.onLine });
   return out;
 }
 

@@ -39,6 +39,7 @@
  *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
+import { randomUUID } from "node:crypto";
 import { bundledAssetsDir } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
@@ -1036,7 +1037,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       },
       extraDirs: () => [recursos.dir, os.tmpdir()],
       frame: async (t) => {
-        const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}.png`);
+        const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}-${randomUUID().slice(0, 8)}.png`);
         const fps = lp.project.format.fps;
         await render(lp, { still: true, draft: true, output: out, range: { start: t, end: t + 1 / fps }, probeCache: probes });
         try {

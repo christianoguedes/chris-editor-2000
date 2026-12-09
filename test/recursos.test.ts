@@ -8,7 +8,6 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { ffmpegPath, run } from "../src/core/ffmpeg.js";
 import { placeRecurso } from "../src/core/place-recurso.js";
@@ -191,7 +190,6 @@ describe("recursos and músicas in the editor", () => {
   const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 
   beforeAll(async () => {
-    if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
     pdir = path.join(dir, "proj");
     await mkdir(pdir, { recursive: true });
     const file = await makeSample(pdir, { long: false });

@@ -8,7 +8,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import path from "node:path";
 import { chromium, type Browser, type Page, type Route } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
@@ -135,7 +134,6 @@ async function mockRoutes(p: Page): Promise<void> {
 }
 
 beforeAll(async () => {
-  await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   const dir = await freshDir("transcription-ui");
   const file = await makeSample(dir); // bruto: 12 s
   srv = await startServer({ projectFile: file, port: 0, log: false });

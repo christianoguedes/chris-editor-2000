@@ -9,7 +9,6 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { loadProject } from "../src/core/project-io.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
@@ -22,7 +21,6 @@ let page: Page;
 let dir: string;
 
 beforeAll(async () => {
-  await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   dir = await freshDir("export-ui");
   const projDir = path.join(dir, "projeto");
   await mkdir(projDir, { recursive: true });

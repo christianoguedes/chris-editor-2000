@@ -31,13 +31,16 @@ export default defineConfig({
   test: {
     testTimeout: 120_000,
     hookTimeout: 120_000,
-    fileParallelism: false,
+    // Files run in parallel (each test file uses its own folder in test/.tmp,
+    // and each worker its own settings and recursos: see setup-env.ts).
+    // The UI is built once in global-setup.ts.
+    maxWorkers: Number(process.env.TEST_WORKERS) || 4,
+    globalSetup: ["test/global-setup.ts"],
+    setupFiles: ["test/setup-env.ts"],
     // Agent worktrees (.claude/worktrees) hold copies of the test files.
     exclude: ["**/node_modules/**", "**/dist/**", ".claude/**"],
-    // Never read or write the developer's own settings, key or recursos folder.
+    // Never read the developer's own key (settings and recursos: setup-env.ts).
     env: {
-      CHRISCUT_SETTINGS: path.join(tmp, "user-settings", "settings.json"),
-      CHRISCUT_RECURSOS: path.join(tmp, "user-recursos"),
       ANTHROPIC_API_KEY: "",
       HYPERFRAMES_NO_TELEMETRY: "1",
       ...(shell ? { HYPERFRAMES_BROWSER_PATH: shell } : {}),

@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { keyframeExpr, valueAt } from "../src/core/animation.js";
 import { loadProject } from "../src/core/project-io.js";
@@ -114,7 +113,6 @@ describe("animated render and preview", () => {
 
   beforeAll(async () => {
     if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) {
-      await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
     }
     dir = await freshDir("animation");
     file = await makeSample(dir, { long: false, animated: true });

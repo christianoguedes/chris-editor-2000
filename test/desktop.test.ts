@@ -8,7 +8,6 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { _electron as electron, type ElectronApplication } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -24,7 +23,6 @@ afterEach(async () => {
 describe.skipIf(!canRun)("desktop app", () => {
   it("start screen → project → settings → menu → recent projects", async () => {
     if (!existsSync(MAIN)) throw new Error("rode `npm run build` antes");
-    if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
     const dir = path.join(ROOT, "test", ".tmp", "desktop");
     await rm(dir, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });

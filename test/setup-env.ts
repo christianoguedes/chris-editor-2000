@@ -1,0 +1,10 @@
+/**
+ * Runs in each test worker: test files run in parallel, so every worker gets
+ * its own settings file and recursos folder (never the developer's own).
+ */
+import path from "node:path";
+
+const worker = process.env.VITEST_POOL_ID ?? "0";
+const tmp = path.resolve(import.meta.dirname, ".tmp");
+process.env.CHRISCUT_SETTINGS = path.join(tmp, `user-settings-${worker}`, "settings.json");
+process.env.CHRISCUT_RECURSOS = path.join(tmp, `user-recursos-${worker}`);

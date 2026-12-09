@@ -8,7 +8,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
@@ -58,7 +57,6 @@ const thumbRange = () =>
   });
 
 beforeAll(async () => {
-  await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   const dir = await freshDir("timeline-ui");
   const file = await makeSample(dir, { long: false }); // v1: c1 0–2, c2 2–4 · v2: c3 1–3, t1 1.5–2.5 · v3: logo1 0–4
   srv = await startServer({ projectFile: file, port: 0, log: false });

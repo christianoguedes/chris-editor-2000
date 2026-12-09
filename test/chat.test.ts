@@ -8,7 +8,6 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { applyPatch, needsApproval } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
@@ -27,7 +26,6 @@ let page: Page;
 const errors: string[] = [];
 
 beforeAll(async () => {
-  if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   dir = await freshDir("chat");
   const file = await makeSample(dir, { long: false });
   srv = await startServer({
@@ -136,7 +134,7 @@ describe("chat in the editor", () => {
     expect(sys.append).toContain(`Arquivo da edição: ${path.join(dir, "Exemplo.chris")} (um arquivo .chris é JSON puro`);
     expect(sys.append).toContain(path.join(dir, "memoria.md"));
     const shot = agent.results[0][1].result as { content: { type: string; text?: string }[] };
-    expect(shot.content[0].type).toBe("image");
+    expect(shot.content[0].type, shot.content[0].text).toBe("image");
     expect(shot.content.at(-1)!.text).toContain("Quadro em 2.000 s");
 
     // What the user sees.

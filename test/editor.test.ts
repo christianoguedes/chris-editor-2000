@@ -8,7 +8,6 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
@@ -61,7 +60,6 @@ async function drag(from: { x: number; y: number }, to: { x: number; y: number }
 
 beforeAll(async () => {
   if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) {
-    await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   }
   dir = await freshDir("editor");
   file = await makeSample(dir, { long: false }); // c1 0–2, c2 2–4 (zoom), c3 b-roll 1–3, t1 transition 1.5–2.5, logo1 0–4

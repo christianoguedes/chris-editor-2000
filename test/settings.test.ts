@@ -9,7 +9,6 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { getProxyShortSide } from "../src/core/proxy.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
@@ -31,7 +30,6 @@ const errors: string[] = [];
 let loginState = { loggedIn: false } as { loggedIn: boolean; email?: string };
 
 beforeAll(async () => {
-  if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   dir = await freshDir("settings");
   const file = await makeSample(path.join(dir, "proj"), { long: false });
   settings = await new UserSettings(path.join(dir, "user", "settings.json")).load();

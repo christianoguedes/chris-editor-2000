@@ -12,7 +12,6 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { captionGroups, captionsHtml, groupWords, itemWords, ufcatCaptionStyle } from "../src/core/captions.js";
 import { ffmpegPath } from "../src/core/ffmpeg.js";
@@ -135,7 +134,6 @@ describe("HyperFrames in the editor (real renders)", () => {
   const snap = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
 
   beforeAll(async () => {
-    if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
     dir = await freshDir("hyperframes");
     const file = await makeSample(dir, { long: false });
     // An animation like the agent would write: a red square sliding in, transparent background.

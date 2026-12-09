@@ -8,7 +8,6 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { loadProject } from "../src/core/project-io.js";
 import { render } from "../src/render/render.js";
@@ -26,7 +25,6 @@ const errors: string[] = [];
 
 beforeAll(async () => {
   if (!existsSync(path.join(ROOT, "dist", "web", "index.html"))) {
-    await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   }
   dir = await freshDir("preview");
   const file = await makeSample(dir, { long: false });

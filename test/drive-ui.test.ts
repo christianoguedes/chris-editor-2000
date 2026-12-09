@@ -8,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { build } from "vite";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
@@ -23,7 +22,6 @@ let dir: string;
 let fake: FakeGoogle;
 
 beforeAll(async () => {
-  await build({ configFile: path.join(ROOT, "vite.config.ts"), logLevel: "warn" });
   dir = await freshDir("drive-ui");
   const projDir = path.join(dir, "projeto");
   await mkdir(projDir, { recursive: true });
