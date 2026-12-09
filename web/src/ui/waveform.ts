@@ -8,11 +8,11 @@ interface Wave {
 const cache = new Map<string, Wave | null | Promise<Wave | null>>();
 const MAX_CANVAS = 4000;
 
-function load(key: string, assetId: string, onReady: () => void): Wave | null | undefined {
+function load(key: string, url: string, onReady: () => void): Wave | null | undefined {
   const c = cache.get(key);
   if (c instanceof Promise) return undefined;
   if (c !== undefined) return c;
-  const p = fetch(`/api/waveform/${encodeURIComponent(assetId)}`)
+  const p = fetch(url)
     .then((r) => (r.ok ? r.json() : null))
     .then((w: { rate: number; peaks: string } | null) => {
       const wave = w ? { rate: w.rate, peaks: Uint8Array.from(atob(w.peaks), (ch) => ch.charCodeAt(0)) } : null;
@@ -41,8 +41,10 @@ export function waveformCanvas(
   height: number,
   volume: number,
   onReady: () => void,
+  /** Where the peaks come from (default: the asset's waveform). */
+  url = `/api/waveform/${encodeURIComponent(assetId)}`,
 ): HTMLCanvasElement | null {
-  const w = load(`${assetId}|${version}`, assetId, onReady);
+  const w = load(`${assetId}|${version}|${url}`, url, onReady);
   if (!w || width < 2 || height < 2) return null;
   const cw = Math.min(MAX_CANVAS, Math.round(width));
   const canvas = document.createElement("canvas");

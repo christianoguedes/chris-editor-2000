@@ -4,6 +4,8 @@
  * - `apply(next)`      a finished edit: validated, added to history, saved.
  * - `transient(next)`  live feedback while dragging (no history, no save);
  *                      `commit()` turns it into one history step, `cancel()` reverts.
+ * - `pushExternal(step)` an edit outside the project file (a sequence's HTML) as
+ *                      a step of the same history; undo/redo replay it (async).
  * - Saves are debounced and sent as PUT /api/project. The server echoes every
  *   save to all open windows; an echo equal to what we have is ignored, a
  *   different project (an agent edited the project file) replaces ours and can
@@ -26,7 +28,20 @@ export type Selection = EditorSelection | null;
 
 export type SaveState = "saved" | "pending" | "saving" | "error";
 
-type Reason = "project" | "transient" | "selection" | "save" | "media" | "view";
+type Reason = "project" | "transient" | "selection" | "save" | "media" | "view" | "history";
+
+/**
+ * An undo step that is not a project state: e.g. an edit of a sequence's HTML
+ * ({file, before, after}). `undo`/`redo` replay it and resolve false when they
+ * could not (the file changed meanwhile): the step then leaves the history.
+ */
+export interface ExternalStep {
+  external: true;
+  label: string;
+  undo(): Promise<boolean>;
+  redo(): Promise<boolean>;
+}
+const isExternal = (e: unknown): e is ExternalStep => (e as ExternalStep)?.external === true;
 type Listener = (reason: Reason) => void;
 
 const HISTORY_LIMIT = 200;
@@ -53,8 +68,8 @@ export class EditorStore {
   /** An edit (not only the editor state) is waiting to be saved. */
   unsavedEdits = false;
 
-  private past: Project[] = [];
-  private future: Project[] = [];
+  private past: (Project | ExternalStep)[] = [];
+  private future: (Project | ExternalStep)[] = [];
   private transientBase: Project | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private lastSaved = "";
@@ -201,21 +216,51 @@ export class EditorStore {
     this.emit("project");
   }
 
+  /**
+   * A finished edit outside the project file (a sequence's HTML): one step in
+   * the same undo history as the project edits.
+   */
+  pushExternal(step: ExternalStep): void {
+    this.past.push(step);
+    if (this.past.length > HISTORY_LIMIT) this.past.shift();
+    this.future = [];
+    this.emit("history");
+  }
+
   undo(): void {
-    const prev = this.past.pop();
-    if (!prev) return;
-    this.future.push(this.project);
-    this.project = { ...prev, editor: this.project.editor };
-    this.fixSelection();
-    this.scheduleSave();
-    this.emit("project");
+    this.step("undo");
   }
 
   redo(): void {
-    const next = this.future.pop();
-    if (!next) return;
-    this.past.push(this.project);
-    this.project = { ...next, editor: this.project.editor };
+    this.step("redo");
+  }
+
+  /** Undo/redo run one after the other: an external step is async (it writes a file). */
+  private stepping: Promise<void> | null = null;
+  private step(dir: "undo" | "redo"): void {
+    if (this.stepping) {
+      void this.stepping.then(() => this.step(dir));
+      return;
+    }
+    const from = dir === "undo" ? this.past : this.future;
+    const to = dir === "undo" ? this.future : this.past;
+    const entry = from.pop();
+    if (!entry) return;
+    if (isExternal(entry)) {
+      this.stepping = entry[dir]().then(
+        (ok) => {
+          // A step that could not be replayed (the file changed meanwhile) leaves the history.
+          if (ok) to.push(entry);
+        },
+        () => {},
+      ).finally(() => {
+        this.stepping = null;
+        this.emit("history");
+      });
+      return;
+    }
+    to.push(this.project);
+    this.project = { ...entry, editor: this.project.editor };
     this.fixSelection();
     this.scheduleSave();
     this.emit("project");

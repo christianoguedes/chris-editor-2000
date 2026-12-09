@@ -44,6 +44,8 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Chat com o Claude Code dentro do editor (age no seu computador, pede permissão para apagar), com escolha de modelo e esforço | ✅ |
 | Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
 | Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline, com o som delas | ✅ |
+| Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline | ✅ |
+| Abrir uma animação como sequência (duplo clique, como o aninhamento do Premiere): camadas, keyframes, inspector e preview ao vivo, gravando no HTML | ✅ (primeira versão) |
 | Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
@@ -255,6 +257,18 @@ A coluna da esquerda tem três abas: **Mídia** (os arquivos do projeto), **Recu
 - **▶ ouve antes de baixar**: o áudio vem direto do catálogo, sem salvar nada. **Baixar e usar** salva em `Recursos\Músicas` e põe no vídeo; **⬇** só baixa. Música já baixada mostra "✓ baixada" e não é baixada de novo.
 - O crédito pedido pela licença fica guardado junto com o arquivo e no projeto. O botão **Créditos** (aba Mídia) junta os créditos de tudo que está na edição, pronto para copiar para a descrição do vídeo.
 - Se a sua rede usa proxy, defina `HTTPS_PROXY` antes de abrir o editor.
+
+### Sequências: editar uma animação por dentro
+
+Dê um **duplo clique** num bloco de animação HyperFrames na timeline (ou botão direito › **Abrir sequência**). A animação abre no lugar da timeline, como uma sequência aninhada do Premiere, com a trilha `Projeto › <nome>` no topo; **Esc** ou um clique em **Projeto** volta. As **legendas animadas** não abrem como sequência: o duplo clique nelas continua editando o texto.
+
+- **Camadas:** uma por `data-track-index`, com cada elemento da animação como um bloco (texto, imagem, **áudio com a forma de onda**, vídeo, composição). Embaixo de cada elemento, as animações GSAP dele em barras, com losangos nos keyframes. O trecho que o clipe do projeto não mostra (antes da entrada e depois do fim) fica escurecido.
+- **Editar:** arraste um bloco para mudar o início (ou para outra camada), as bordas para aparar, os losangos para mover keyframes (Delete remove o keyframe selecionado). No inspector, o elemento selecionado tem posição, zoom, rotação, opacidade e tamanho no instante do cursor (se a propriedade já é animada, vira keyframe; se não, muda o valor fixo), o relógio e o losango para keyframes, dissolve de entrada e saída, volume, fades e início da mídia do som, texto, e (sem nada selecionado) as variáveis da animação.
+- **Preview ao vivo:** o preview mostra a própria animação rodando, sem render; play, J/K/L, setas, Home/End e o scrub na régua funcionam como na timeline. Enquanto você arrasta um número no inspector, o preview já mostra o resultado; o arquivo é gravado ao soltar.
+- **Tudo vai para o HTML** da animação, mexendo só no trecho necessário do código. Cada mudança entra no mesmo **Ctrl+Z** do projeto. Se o arquivo foi alterado por outro programa (o Claude, um editor de código), o editor recarrega a sequência e avisa, em vez de sobrescrever.
+- **Somente leitura:** o que o editor não sabe editar com segurança (animações geradas em laço ou calculadas pelo código, CSS) aparece com um **cadeado**: peça ao Claude ou edite o código.
+- **Mesma animação em vários lugares:** a mudança vale para todos os clipes que usam aquela pasta; a barra amarela mostra quantos são e o botão **Separar este clipe** copia a pasta (`tarja` → `tarja-2`) só para o clipe aberto (também se desfaz com Ctrl+Z).
+- Ainda não: "Ver no contexto" (o quadro do projeto por baixo), entrar numa composição aninhada e o som das animações no preview principal.
 
 ### Chat com o Claude Code
 

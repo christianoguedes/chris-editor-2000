@@ -18,6 +18,13 @@ interface Window {
       flush(): Promise<void>;
     };
     transcription: { onJob(job: import("../src/server/types.js").JobSummary): void };
+    sequence: {
+      isOpen: boolean;
+      state: { assetId: string | null; clipId: string | null; time: number; selection: unknown; hash: string };
+      open(clipId: string): Promise<boolean>;
+      close(): void;
+      seek(t: number): void;
+    };
     seek(t: number): Promise<void>;
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
   };

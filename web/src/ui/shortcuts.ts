@@ -65,6 +65,17 @@ export const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
+    // Dispatched by SequenceEditor.handleKey (ui/sequence.ts), called first from main.ts.
+    title: "Sequência (animação aberta)",
+    items: [
+      ["Duplo clique numa animação", "Abrir a animação como sequência (legendas continuam editando o texto)"],
+      ["Esc", "Limpar a seleção; sem seleção, voltar ao projeto"],
+      ["Delete", "Remover o keyframe selecionado"],
+      ["[ / ]", "Keyframe anterior / próximo do elemento selecionado"],
+      ["Espaço, J / K / L, ← / →, Home / End", "Reprodução da sequência, como na timeline"],
+    ],
+  },
+  {
     title: "Visualização e projeto",
     items: [
       ["= / −", "Zoom da timeline (a barra embaixo da timeline acompanha)"],

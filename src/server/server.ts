@@ -105,6 +105,12 @@ export interface ServerOptions {
   captureWindow?: () => Promise<Buffer>;
   /** Chrome used by HyperFrames renders (default: HYPERFRAMES_BROWSER_PATH, else HyperFrames downloads one). */
   hyperframesBrowser?: string;
+  /**
+   * Render HyperFrames animations to video in the background (default true). Tests that only
+   * use the live sequence editor turn it off: the HyperFrames CLI renders one at a time per
+   * machine, so their renders would make other test files wait or fail.
+   */
+  renderHyperframes?: boolean;
   /** Folder of reusable media (default: Documents/ChrisCut/Recursos). */
   recursosDir?: string;
   /** Replaces fetch for the music catalogs (tests). */
@@ -195,6 +201,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const key = info.hyperframes ? `${info.path}|${info.hyperframes.key}` : info.path;
     if (info.kind !== "video" || hasProxy(lp.dir, info) || proxyJobs.has(key)) return;
     if (info.hyperframes && hfErrors.get(info.path)?.startsWith(info.hyperframes.key + "|")) return; // this version already failed
+    if (info.hyperframes && opts.renderHyperframes === false) return;
     const dir = lp.dir;
     const label = info.hyperframes ? `animação ${path.basename(path.dirname(info.path))}` : path.basename(info.path);
     const job = jobs.add("proxy", label, ({ progress, signal }) =>
