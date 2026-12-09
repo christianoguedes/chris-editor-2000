@@ -43,11 +43,11 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Atalhos de teclado no estilo do Premiere (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, lâmina, ripple delete…) | ✅ |
 | Chat com o Claude Code dentro do editor (age no seu computador, pede permissão para apagar), com escolha de modelo e esforço | ✅ |
 | Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
-| Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline | ✅ |
+| Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline, ao vivo no preview sem esperar render | ✅ |
 | Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
 | Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
 | `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
-| Legendas animadas palavra por palavra (padrão UFCAT e outros estilos), feitas com HyperFrames na exportação | ✅ |
+| Legendas animadas palavra por palavra (padrão UFCAT e outros estilos), feitas com HyperFrames; o preview mostra a composição de verdade | ✅ |
 | Transcrição com a ElevenLabs (lista de chaves com troca automática) e cortes automáticos sugeridos pelo Claude, com aprovação numa tela de diff | ✅ |
 | App para Mac Apple Silicon (`.dmg`) | ✅ |
 | Exportar projeto: escolher o que levar (com selecionar tudo), copiar inteiro ou só o trecho usado, exportar como `.zip` | ✅ |
@@ -263,7 +263,7 @@ O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele ro
 - **Contexto em toda mensagem:** o tempo exato do cursor (ex.: `00:12.400`, quadro 372) e tudo o que está na tela nesse instante (clipes de cima para baixo, com posição, zoom, opacidade e chroma; a legenda; o áudio), mais a seleção e o trecho marcado (I/O). "Aqui", "agora" e "esse clipe" funcionam.
 - **Screenshot quando ele achar preciso:** por tempo ("em 12 s"), por número do quadro ("quadro 372"), por frase falada ("onde ela diz *nossa região*") ou na posição atual do cursor; no app, também da janela do editor.
 - **Autonomia com freio:** ele trabalha sozinho dentro da pasta do projeto, da pasta de recursos e das memórias. Antes de **apagar arquivos** ou **mexer fora dessas pastas**, aparece um pedido no chat com **Permitir** e **Negar**.
-- **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. O editor renderiza a animação em segundo plano ("renderizando…" no bloco) e refaz quando os arquivos mudam. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
+- **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. A animação aparece **ao vivo** no preview na hora, sem esperar render, e qualquer mudança nos arquivos dela aparece em menos de um segundo. O vídeo usado na exportação é renderizado só quando o editor fica parado por alguns segundos (um por vez; qualquer clique, tecla, edição ou a reprodução interrompe, e ele recomeça quando você para); quando ele fica pronto, o preview passa a tocar o vídeo, que é mais leve. Se ainda faltar algum vídeo na hora de exportar, a exportação renderiza antes de começar. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
 - **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do arquivo do projeto). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
 - **Conta:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Claude Code → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): escolha "Chave da API" em **Entrar com** e cole a chave. A chave fica só no seu computador (no app, criptografada pelo Windows ou pelo Chaves do macOS); nunca a cole no chat.
 - **Créditos:** cada mensagem consome créditos da sua conta Anthropic (da API ou do limite do seu plano Claude).
@@ -286,7 +286,7 @@ As legendas que vêm da **transcrição** (com o tempo de cada palavra) são ani
 | **Caixa na palavra** | uma caixa colorida acompanha a palavra falada |
 | **Palavra em foco** | a palavra falada cresce e muda de cor |
 
-Cada uma tem os seus parâmetros (cor de destaque, cor da caixa, quanto as outras palavras apagam, tamanho da palavra em foco), além de fonte, tamanho, cor e palavras por frase. O preview, o Rascunho e o Render mostram a mesma animação. Legendas digitadas à mão (sem tempo por palavra) ficam paradas. O estilo padrão é Work Sans branco com contorno cinza noite e destaque laranja `#FC831E`, acima da interface do Instagram; as frases sobem quando uma tarja de nome está na tela. No inspetor de legendas ficam fonte, tamanho, cores, posição e o botão **Estilo padrão**.
+Cada uma tem os seus parâmetros (cor de destaque, cor da caixa, quanto as outras palavras apagam, tamanho da palavra em foco), além de fonte, tamanho, cor e palavras por frase. O preview (inclusive a prévia da tela de transcrição), o Rascunho e o Render mostram a mesma animação: o preview roda a própria composição da exportação. Legendas digitadas à mão (sem tempo por palavra) ficam paradas. O estilo padrão é Work Sans branco com contorno cinza noite e destaque laranja `#FC831E`, acima da interface do Instagram; as frases sobem quando uma tarja de nome está na tela. No inspetor de legendas ficam fonte, tamanho, cores, posição e o botão **Estilo padrão**.
 
 Arraste a legenda no preview para mudar a posição (de todas, ou só desta se ela tiver posição própria) e dê **duplo clique** para trocar o texto (Enter salva, Esc cancela).
 
