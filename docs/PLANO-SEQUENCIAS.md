@@ -317,3 +317,4 @@ Bônus da Fase 1: as **legendas animadas** também são composições HyperFrame
 - **Toda edição na sequência vira HTML:** posição, dimensões, rotação, opacidade, tempo (início/duração), camada, dissolve (fade de entrada/saída como tween de opacidade), volume e fades do áudio. Com tween no elemento, a edição vira keyframe GSAP no instante do cursor; sem tween, vira o valor base do elemento.
 - **CSS que o editor não entende** fica só para a IA (aparece como somente leitura).
 - **Legendas sem regra especial:** as legendas animadas aparecem reais, com o motor ao vivo, em todos os previews, inclusive a tela de transcrição (que hoje mostra a legenda sem animação).
+- **Legendas são um tipo especial:** usam o mesmo motor para aparecer reais, mas clicar (ou dar duplo clique) numa legenda **não abre a sequência**; abre a edição do texto, como hoje.
