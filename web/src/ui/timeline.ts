@@ -22,9 +22,10 @@ import { waveformCanvas } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
-  trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip,
+  trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade,
 } from "../../../src/core/edit.js";
 import { openMenu } from "./menu.js";
+import { volumeAt } from "../../../src/core/animation.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
@@ -51,11 +52,13 @@ const HEAD_W = 168;
 const EDGE_PX = 7;
 const SNAP_PX = 8;
 const TAIL_S = 10; // empty space after the end, so clips can be dragged further
+const LANE_HEIGHTS = [34, 56, 88];
 
 type Drag =
   | { kind: "clip"; id: string; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; len: number }
   | { kind: "sub"; index: number; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; end0: number }
   | { kind: "trans"; clipId: string; side: Side; base: Project; anchor: number; dissolve: boolean }
+  | { kind: "fade"; clipId: string; side: Side; base: Project; anchor: number }
   | { kind: "scrub" };
 
 /** Zoom bar drag: move the thumb, or one of its ends (zoom keeping the other end). */
@@ -74,6 +77,8 @@ export class TimelineView {
   private guide = div("tl-guide");
   private pps = 0; // pixels per second; 0 = fit on next render
   private magnet = true;
+  /** Height of the track lanes (px): taller lanes show the sound wave bigger. */
+  private laneH = LANE_HEIGHTS.includes(Number(localStorage.getItem("chrisCut.laneHeight"))) ? Number(localStorage.getItem("chrisCut.laneHeight")) : LANE_HEIGHTS[1];
   private drag: Drag | null = null;
   private tool: Tool = "select";
   private clipboard: Clip | null = null;
@@ -139,6 +144,7 @@ export class TimelineView {
   render(): void {
     const p = this.store.project;
     if (!p) return;
+    this.root.style.setProperty("--lane-h", `${this.laneH}px`);
     const duration = this.duration();
     if (this.pps <= 0) this.fit();
     const width = (duration + TAIL_S) * this.pps;
@@ -462,10 +468,19 @@ export class TimelineView {
         }
       }, "add-sub"),
       div("tb-spacer"),
+      btn("laneHeight", "Altura das trilhas (onda do som maior)", () => this.cycleLaneHeight(), "flat lane-h", "Alt+roda"),
       btn("zoomOut", "Diminuir zoom", () => this.zoomOut(), "flat", "−"),
       btn("fit", "Mostrar o projeto inteiro", () => this.zoomFit(), "flat", "\\"),
       btn("zoomIn", "Aumentar zoom", () => this.zoomIn(), "flat", "="),
     );
+  }
+
+  /** Cycles the lane height (small, medium, large). */
+  cycleLaneHeight(dir: 1 | -1 = 1): void {
+    const i = LANE_HEIGHTS.indexOf(this.laneH);
+    this.laneH = LANE_HEIGHTS[(i + dir + LANE_HEIGHTS.length) % LANE_HEIGHTS.length];
+    localStorage.setItem("chrisCut.laneHeight", String(this.laneH));
+    this.render();
   }
 
   private updateToolbar(): void {
@@ -543,9 +558,13 @@ export class TimelineView {
         if (hf && hf.status !== "ready") b.classList.add(`tl-hf-${hf.status}`);
         b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})${hf ? "\nanimação HyperFrames" : ""}${hf?.error ? `\n${hf.error}` : hfNote}\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
         const m = this.store.media[c.asset];
-        if (m?.hasAudio && kind !== "image") {
-          const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}`, c.in, len, len * this.pps, 30, c.audio.volume, () => this.render());
+        const sound = !!m?.hasAudio && kind !== "image";
+        if (sound) {
+          const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
+          const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}`, c.in, len, len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
           if (wave) b.appendChild(wave);
+          b.append(...this.soundOverlay(c, len, waveH));
+          if (c.audio.muted) b.classList.add("muted");
         }
         const label = text(`${c.name ?? asset?.name ?? c.asset}${hfNote}`);
         if (hf) label.prepend(inlineIcon("motion", 12));
@@ -555,6 +574,12 @@ export class TimelineView {
           b.title += "\nLegenda ligada a este vídeo (botão direito › Desvincular legenda)";
         }
         b.append(div("tl-edge l"), label, div("tl-edge r"));
+        if (sound && len * this.pps > 46) {
+          const mute = iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? "Ativar o som do clipe" : "Silenciar o clipe", () =>
+            this.store.apply(updateClip(this.store.project, c.id, { audio: { ...c.audio, muted: !c.audio.muted } })),
+          { cls: `tl-mute${c.audio.muted ? " on" : ""}`, data: { mute: c.id } });
+          b.appendChild(mute);
+        }
         if (sel?.kind === "clip" && sel.id === c.id) {
           for (const kt of keyframeTimes(c)) {
             if (kt < 0 || kt > len) continue;
@@ -571,6 +596,51 @@ export class TimelineView {
       out.push(lane);
     }
     return out;
+  }
+
+  /**
+   * Over the sound wave: the gain line (volume keyframes × the clip's audio
+   * fades) and the two fade handles on its top corners (drag to resize).
+   */
+  private soundOverlay(c: Clip, len: number, waveH: number): HTMLElement[] {
+    const w = Math.max(1, len * this.pps);
+    const fin = Math.min(c.audio.fadeIn ?? 0, len);
+    const fout = Math.min(c.audio.fadeOut ?? 0, len);
+    // Gain at local time t, drawn so that 100% sits at 30% from the top of the wave and 200% at the top.
+    const level = (t: number) => {
+      const v = volumeAt(c, t);
+      const fade = Math.min(1, fin > 0 ? t / fin : 1, fout > 0 ? (len - t) / fout : 1);
+      return Math.max(0, v * Math.max(0, fade));
+    };
+    const y = (g: number) => Math.max(1, Math.min(waveH - 1, waveH * (1 - Math.min(2, g) * 0.35)));
+    const pts: string[] = [];
+    const steps = Math.min(400, Math.max(8, Math.round(w / 4)));
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * len;
+      pts.push(`${((t / len) * w).toFixed(1)},${y(level(t)).toFixed(1)}`);
+    }
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "tl-gain");
+    svg.setAttribute("width", String(w));
+    svg.setAttribute("height", String(waveH));
+    svg.setAttribute("viewBox", `0 0 ${w} ${waveH}`);
+    const line = document.createElementNS(ns, "polyline");
+    line.setAttribute("points", pts.join(" "));
+    svg.appendChild(line);
+    const wrap = div("tl-gain-box");
+    wrap.style.height = `${waveH}px`;
+    wrap.appendChild(svg);
+    const handle = (side: Side) => {
+      const d = side === "in" ? fin : fout;
+      const hd = div(`tl-fade-h ${side}${d > 0 ? " set" : ""}`);
+      hd.dataset.fade = `${c.id}:${side}`;
+      hd.style.bottom = `${waveH - 5}px`;
+      hd.style[side === "in" ? "left" : "right"] = `${Math.max(0, d * this.pps) - 5}px`;
+      hd.title = `${side === "in" ? "Fade in" : "Fade out"} do som${d > 0 ? `: ${d.toFixed(2)}s` : ""}\nArraste para ${d > 0 ? "mudar" : "criar"} (independente do dissolve)`;
+      return hd;
+    };
+    return [wrap, handle("in"), handle("out")];
   }
 
   /** Boxes for the transitions of a track: across the cut for dissolves, inside the clip for fades. */
@@ -703,6 +773,19 @@ export class TimelineView {
       e.preventDefault();
       return;
     }
+    if (target.closest("[data-mute]")) return; // its own click handler
+    const fadeEl = target.closest<HTMLElement>("[data-fade]");
+    if (fadeEl) {
+      const [clipId, side] = fadeEl.dataset.fade!.split(":") as [string, Side];
+      const p0 = this.store.project;
+      const c = p0.clips.find((x) => x.id === clipId)!;
+      const len = lengthOf(c, this.store.media, p0.assets);
+      this.store.select({ kind: "clip", id: clipId });
+      this.drag = { kind: "fade", clipId, side, base: p0, anchor: side === "in" ? c.start : c.start + len };
+      this.content.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
     const transEl = target.closest<HTMLElement>("[data-trans]");
     const clipEl = transEl ? null : target.closest<HTMLElement>("[data-clip]");
     const subEl = target.closest<HTMLElement>("[data-sub]");
@@ -789,6 +872,11 @@ export class TimelineView {
       this.env.seek(this.timeAt(e.clientX));
       return;
     }
+    if (d.kind === "fade") {
+      const dist = Math.abs(this.timeAt(e.clientX) - d.anchor);
+      this.store.transient(setAudioFade(d.base, this.store.media, d.clipId, d.side, dist));
+      return;
+    }
     if (d.kind === "trans") {
       const dist = Math.abs(this.timeAt(e.clientX) - d.anchor);
       const fps = d.base.format.fps;
@@ -871,6 +959,12 @@ export class TimelineView {
   }
 
   private onWheel(e: WheelEvent): void {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      // Alt+wheel: taller/shorter lanes (bigger sound wave).
+      e.preventDefault();
+      this.cycleLaneHeight(e.deltaY < 0 ? 1 : -1);
+      return;
+    }
     if (!e.ctrlKey && !e.metaKey) {
       // The lanes have no native horizontal scrollbar (the zoom bar replaces it).
       const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;

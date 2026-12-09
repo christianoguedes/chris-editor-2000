@@ -9,10 +9,10 @@
  */
 import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
-  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle,
+  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade,
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
-import { CHROMA_PRESETS, frameSize, resolveKeyColor, type Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
+import { CHROMA_PRESETS, frameSize, resolveKeyColor, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
@@ -249,13 +249,16 @@ export class Inspector {
         ? null
         : this.section(
             "Áudio",
-            this.slider("Volume", c.audio.volume, (v) => up({ audio: { volume: Math.max(0, Math.min(4, v)) } as never }), { min: 0, max: 200, step: 1, scale: 100, suffix: "%" }),
+            this.animated(c, "volume", local, this.slider("Volume", val("volume"), (v) => setAt("volume")(Math.max(0, Math.min(4, v))), { min: 0, max: 200, step: 1, scale: 100, suffix: "%" })),
+            this.num("Fade in do som", c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.1, min: 0, suffix: "s" }),
+            this.num("Fade out do som", c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.1, min: 0, suffix: "s" }),
             h(
               "label",
               { class: "f check" },
               h("input", { type: "checkbox", checked: c.audio.muted, onchange: (e: Event) => this.apply(up({ audio: { muted: (e.target as HTMLInputElement).checked } as never })) }),
               h("span", {}, "Sem som"),
             ),
+            h("p", { class: "hint" }, "O fade do som é independente do dissolve: na timeline, arraste as bolinhas nos cantos de cima da onda. O volume aceita keyframes como as outras propriedades."),
           );
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, "Excluir clipe"));

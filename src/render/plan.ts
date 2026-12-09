@@ -15,7 +15,7 @@
  * preview places things identically.
  */
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
-import { hasAnimatedGeometry, propExpr, valueRange } from "../core/animation.js";
+import { hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
 import { even, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
@@ -134,9 +134,11 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       const delayMs = Math.round(sp.at * 1000);
       // Fades/dissolves: volume follows the ramps (t = seconds since this clip's first rendered sample).
       const tt = `(t+${f(c.start + sp.skip)})`;
-      const ramps = [rampExpr(c.audioIn, tt, true), rampExpr(c.audioOut, tt, false)].filter(Boolean);
-      const vol = ramps.length
-        ? `volume='${f(c.clip.audio.volume, 4)}*${ramps.join("*")}':eval=frame`
+      const ramps = [rampExpr(c.audioIn, tt, true), rampExpr(c.audioOut, tt, false), rampExpr(c.soundIn, tt, true), rampExpr(c.soundOut, tt, false)].filter(Boolean);
+      // Volume keyframes count from the clip's start on the timeline.
+      const level = c.clip.keyframes?.volume?.length ? `(${volumeExpr(c.clip, `(${tt}-${f(c.clip.start)})`)})` : f(c.clip.audio.volume, 4);
+      const vol = ramps.length || c.clip.keyframes?.volume?.length
+        ? `volume='${[level, ...ramps].join("*")}':eval=frame`
         : `volume=${f(c.clip.audio.volume, 4)}`;
       graph.push(
         `[${n}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +

@@ -10,6 +10,7 @@
  *   loads the ORIGINAL file at the same instant so you can check detail/focus.
  */
 import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
+import { volumeAt } from "../../../src/core/animation.js";
 
 export const LOOKAHEAD = 2.0;
 const HARD_DRIFT = 0.15;
@@ -54,7 +55,7 @@ export class VideoPool {
       const slot = this.slotFor(c);
       const el = slot.el;
       el.muted = !c.audible;
-      el.volume = Math.min(1, c.clip.audio.volume * audioGainAt(c, t));
+      el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t)));
 
       if (!active) {
         if (!el.paused) el.pause();

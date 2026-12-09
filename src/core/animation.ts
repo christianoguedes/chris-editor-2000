@@ -5,7 +5,7 @@
  * Keyframe times are seconds from the clip's `start` on the timeline.
  * Interpolation from keyframe i to i+1 uses keyframe i's `ease`.
  */
-import { ANIMATABLE, type Animatable, type Clip, type Ease, type Keyframe, type Transform } from "../schema/project.js";
+import { ANIMATABLE, type Animatable, type KeyProp, type Clip, type Ease, type Keyframe, type Transform } from "../schema/project.js";
 
 /** Eased progress for u in 0..1. Must match easeExpr(). */
 export function ease(e: Ease, u: number): number {
@@ -35,18 +35,18 @@ export function valueAt(kfs: readonly Keyframe[], t: number): number {
   return kfs[kfs.length - 1].v;
 }
 
-const keyed = (c: Pick<Clip, "keyframes">, prop: Animatable) => {
+const keyed = (c: Pick<Clip, "keyframes">, prop: KeyProp) => {
   const k = c.keyframes?.[prop];
   return k && k.length ? k : undefined;
 };
 
 /** True when the property has keyframes. */
-export function hasKeyframes(c: Pick<Clip, "keyframes">, prop: Animatable): boolean {
+export function hasKeyframes(c: Pick<Clip, "keyframes">, prop: KeyProp): boolean {
   return keyed(c, prop) !== undefined;
 }
 
 /** True when a property changes over time (2+ keyframes with different values). */
-export function isAnimatedProp(c: Pick<Clip, "keyframes">, prop: Animatable): boolean {
+export function isAnimatedProp(c: Pick<Clip, "keyframes">, prop: KeyProp): boolean {
   const k = keyed(c, prop);
   return !!k && k.some((x) => x.v !== k[0].v);
 }
@@ -117,4 +117,16 @@ export function keyframeExpr(kfs: readonly Keyframe[], T: string): string {
 export function propExpr(c: Pick<Clip, "transform" | "keyframes">, prop: Animatable, T: string, fallback: number): string {
   const k = keyed(c, prop);
   return k ? keyframeExpr(k, T) : n(c.transform[prop] ?? fallback);
+}
+
+/** Audio volume of a clip at local time t (keyframes or the static value). */
+export function volumeAt(c: Pick<Clip, "audio" | "keyframes">, t: number): number {
+  const k = keyed(c, "volume");
+  return k ? valueAt(k, t) : c.audio.volume;
+}
+
+/** ffmpeg expression of the clip's volume at local time T (keyframes or the static value). */
+export function volumeExpr(c: Pick<Clip, "audio" | "keyframes">, T: string): string {
+  const k = keyed(c, "volume");
+  return k ? keyframeExpr(k, T) : n(c.audio.volume);
 }

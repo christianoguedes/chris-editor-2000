@@ -121,9 +121,12 @@ export const ChromaKeySchema = z
   })
   .describe("Removes a solid background color (green screen) from a clip.");
 
-/** Properties that can be animated with keyframes. */
+/** Transform properties that can be animated with keyframes. */
 export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity"] as const;
 export type Animatable = (typeof ANIMATABLE)[number];
+/** Everything that takes keyframes: the transform properties and the audio volume. */
+export const KEYFRAME_PROPS = [...ANIMATABLE, "volume"] as const;
+export type KeyProp = (typeof KEYFRAME_PROPS)[number];
 
 export const EaseSchema = z
   .enum(["linear", "ease", "easeIn", "easeOut", "hold"])
@@ -146,6 +149,8 @@ export const KeyframesSchema = z
     scale: keyframeList.optional(),
     rotation: keyframeList.optional(),
     opacity: keyframeList.optional(),
+    /** Audio volume (same unit as `audio.volume`: 1 = 100%). */
+    volume: keyframeList.optional(),
   })
   .describe("Animation. A property with keyframes ignores its value in `transform`. Before the first / after the last keyframe the value holds.");
 
@@ -161,6 +166,13 @@ export const TransitionSchema = z
 export const ClipAudioSchema = z.object({
   volume: z.number().min(0).max(4).default(1),
   muted: z.boolean().default(false),
+  /**
+   * Audio fade in / fade out at the start / end of the clip (s). Independent
+   * of the transitions: a dissolve still fades the sound across the cut, and
+   * the two multiply.
+   */
+  fadeIn: z.number().min(0).max(60).optional(),
+  fadeOut: z.number().min(0).max(60).optional(),
 });
 
 export const ClipSchema = z
@@ -370,7 +382,7 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
       ctx.addIssue({ code: "custom", path: ["clips", i, "duration"], message: "image clips need a `duration`" });
     }
     if (c.keyframes) {
-      for (const prop of ANIMATABLE) {
+      for (const prop of KEYFRAME_PROPS) {
         const list = c.keyframes[prop];
         list?.forEach((k, j) => {
           if (j > 0 && k.t <= list[j - 1].t) {
@@ -378,6 +390,9 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
           }
           if (prop === "opacity" && (k.v < 0 || k.v > 1)) {
             ctx.addIssue({ code: "custom", path: ["clips", i, "keyframes", prop, j, "v"], message: "opacity must be between 0 and 1" });
+          }
+          if (prop === "volume" && (k.v < 0 || k.v > 4)) {
+            ctx.addIssue({ code: "custom", path: ["clips", i, "keyframes", prop, j, "v"], message: "volume must be between 0 and 4" });
           }
           if (prop === "scale" && (k.v <= 0 || k.v > 50)) {
             ctx.addIssue({ code: "custom", path: ["clips", i, "keyframes", prop, j, "v"], message: "scale must be > 0 and <= 50" });

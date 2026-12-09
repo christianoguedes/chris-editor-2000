@@ -6,7 +6,7 @@
  * Times are snapped to whole frames so that edits made in the UI land on the
  * same frame in preview and render.
  */
-import { clipDuration, type Animatable, type Asset, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track } from "../schema/project.js";
+import { clipDuration, type KeyProp as Animatable, type Asset, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track } from "../schema/project.js";
 import { valueAt } from "./animation.js";
 import type { SourceInfo } from "./timeline.js";
 
@@ -332,7 +332,13 @@ export function edgesNear(p: Project, sources: Sources, t: number, tolerance: nu
 // ---------------------------------------------------------------- keyframes
 
 const fallbackValue = (c: Clip, prop: Animatable, frameW: number, frameH: number): number =>
-  c.transform[prop] ?? (prop === "x" ? frameW / 2 : prop === "y" ? frameH / 2 : 0);
+  prop === "volume" ? c.audio.volume : (c.transform[prop] ?? (prop === "x" ? frameW / 2 : prop === "y" ? frameH / 2 : 0));
+
+/** Sets the static (not animated) value of a property. */
+function setStatic(c: Clip, prop: Animatable, value: number): void {
+  if (prop === "volume") c.audio.volume = value;
+  else c.transform[prop] = value;
+}
 
 /** Current value of a property at local time t (keyframes or static). */
 export function propValue(c: Clip, prop: Animatable, t: number, frame: { width: number; height: number }): number {
@@ -350,7 +356,7 @@ export function setPropAt(p: Project, id: string, prop: Animatable, t: number, v
   const c = findClip(next, id);
   const list = c.keyframes?.[prop];
   if (!list?.length) {
-    c.transform[prop] = value;
+    setStatic(c, prop, value);
     return next;
   }
   const tt = snapFrame(t, next.format.fps);
@@ -373,7 +379,7 @@ export function setAnimated(p: Project, id: string, prop: Animatable, t: number,
   if (on) {
     c.keyframes = { ...c.keyframes, [prop]: [{ t: snapFrame(t, next.format.fps), v: value, ease: "linear" }] };
   } else {
-    c.transform[prop] = value;
+    setStatic(c, prop, value);
     if (c.keyframes) {
       delete c.keyframes[prop];
       if (!Object.keys(c.keyframes).length) delete c.keyframes;
@@ -684,4 +690,22 @@ export function unlinkCaptions(p: Project, clipIds: string[]): Project {
 /** True when some caption is linked to the clip. */
 export function hasLinkedCaptions(p: Project, clipId: string): boolean {
   return p.subtitles.items.some((it) => it.clip === clipId);
+}
+
+/** Sets the audio fade in/out of a clip (seconds; 0 removes it), kept within the clip. */
+export function setAudioFade(p: Project, sources: Sources, id: string, side: Side, seconds: number): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  let len = Infinity;
+  try {
+    len = lengthOf(c, sources, next.assets);
+  } catch {
+    /* unknown length */
+  }
+  const other = side === "in" ? (c.audio.fadeOut ?? 0) : (c.audio.fadeIn ?? 0);
+  const v = round(Math.max(0, Math.min(seconds, len - other, 60)));
+  const key = side === "in" ? "fadeIn" : "fadeOut";
+  if (v < 1 / next.format.fps) delete c.audio[key];
+  else c.audio[key] = snapFrame(v, next.format.fps);
+  return next;
 }

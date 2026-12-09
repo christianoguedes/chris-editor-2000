@@ -62,6 +62,9 @@ export interface ResolvedClip {
   /** Volume ramps (fades and cross dissolves). */
   audioIn?: Ramp;
   audioOut?: Ramp;
+  /** The clip's own audio fades (`audio.fadeIn/fadeOut`), multiplied with the ramps above. */
+  soundIn?: Ramp;
+  soundOut?: Ramp;
   /** Cross dissolve that brings this clip in. */
   dissolve?: Dissolve;
   /** Track/clip-level visibility and audibility. */
@@ -127,7 +130,14 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
       srcIn: clip.in,
       visible:
         !track.hidden && source.kind !== "audio" && (opacityKf?.length ? opacityKf.some((k) => k.v > 0) : clip.transform.opacity > 0),
-      audible: !track.muted && !clip.audio.muted && clip.audio.volume > 0 && source.hasAudio && source.kind !== "image",
+      audible:
+        !track.muted &&
+        !clip.audio.muted &&
+        (clip.keyframes?.volume?.length ? clip.keyframes.volume.some((k) => k.v > 0) : clip.audio.volume > 0) &&
+        source.hasAudio &&
+        source.kind !== "image",
+      soundIn: clip.audio.fadeIn ? { start: clip.start, duration: Math.min(clip.audio.fadeIn, duration) } : undefined,
+      soundOut: clip.audio.fadeOut ? { start: clip.start + duration - Math.min(clip.audio.fadeOut, duration), duration: Math.min(clip.audio.fadeOut, duration) } : undefined,
     });
   }
   const dissolves = applyTransitions(clips, project.format.fps, warnings);
@@ -228,7 +238,7 @@ export function opacityAt(c: ResolvedClip, t: number): number {
 
 /** Volume multiplier from fades/dissolves at timeline time t (0..1). */
 export function audioGainAt(c: ResolvedClip, t: number): number {
-  return rampIn(c.audioIn, t) * rampOut(c.audioOut, t);
+  return rampIn(c.audioIn, t) * rampOut(c.audioOut, t) * rampIn(c.soundIn, t) * rampOut(c.soundOut, t);
 }
 
 /** True when the clip's opacity changes over time. */

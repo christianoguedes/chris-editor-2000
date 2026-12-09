@@ -69,6 +69,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     items: [
       ["= / −", "Zoom da timeline (a barra embaixo da timeline acompanha)"],
       ["Ctrl + roda / Shift + roda", "Zoom com o mouse / rolar a timeline para os lados"],
+      ["Alt + roda do mouse", "Altura das trilhas (onda do som maior)"],
       ["\\", "Ajustar a timeline ao projeto"],
       ["Ctrl + S", "Salvar agora"],
       ["Ctrl + M", "Render final (Ctrl + Shift + M: rascunho)"],

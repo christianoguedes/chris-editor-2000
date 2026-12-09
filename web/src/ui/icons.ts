@@ -82,6 +82,7 @@ const PATHS: Record<string, string> = {
   close: `<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`,
   link: `<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`,
   unlink: `<path d="M13.5 6.2l.4-.4a4 4 0 0 1 5.7 5.7l-1.8 1.8"/><path d="M10.5 17.8l-.4.4a4 4 0 0 1-5.7-5.7l1.8-1.8"/><path d="M8.5 3.5v2.5M3.5 8.5H6M15.5 20.5V18M20.5 15.5H18"/>`,
+  laneHeight: `<rect x="4" y="4.5" width="16" height="6" rx="1.5"/><rect x="4" y="13.5" width="16" height="6" rx="1.5"/><path d="M7 7.5h6M7 16.5h4"/>`,
   sliders: `<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
   // ----- media kinds and files
   video: `<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/>`,

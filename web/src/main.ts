@@ -20,7 +20,7 @@ import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
-import { ANIMATABLE } from "../../src/schema/project.js";
+import { KEYFRAME_PROPS as ANIMATABLE } from "../../src/schema/project.js";
 import type { JobSummary } from "../../src/server/types.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
