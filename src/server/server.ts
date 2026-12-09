@@ -36,6 +36,8 @@
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
  *   GET  /api/transcripts | /api/transcripts/:assetId · POST /api/transcripts/:assetId {force?, language?}
  *   POST /api/transcripts/:assetId/analyze {instructions?}   (see transcribe.ts)
+ *   GET  /api/sequence/:assetId · POST /api/sequence/:assetId/op {hash, op} · PUT /api/sequence/:assetId {hash, text}
+ *                                         HyperFrames composition as a sequence: read the model, edit the HTML (see sequence.ts)
  *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
@@ -75,6 +77,7 @@ import { checkApiKey, defaultSettingsDir, UserSettings, type SettingsPatch } fro
 import { APP_VERSION } from "./version.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
+import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
 import type { AgentStatus, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, SettingsView } from "./types.js";
@@ -677,6 +680,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   driveSvc.auth.on("change", () => broadcast({ type: "drive" }));
   registerDriveRoutes(app, driveSvc, { jobs });
   registerExportRoutes(app, { project: () => lp, probes, jobs, drive: driveSvc });
+  registerSequenceRoutes(app, { project: () => lp });
 
   // ---------- recursos and music catalog ----------
 

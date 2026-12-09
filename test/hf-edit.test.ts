@@ -1,0 +1,344 @@
+/**
+ * Sequences: a HyperFrames composition read as a timeline model and edited
+ * back into its HTML (src/core/hf-edit.ts, src/server/sequence.ts). Every
+ * edit must change only the literal it is about; one test renders before and
+ * after with the real HyperFrames CLI.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { captionsHtml, ufcatCaptionStyle } from "../src/core/captions.js";
+import { applySequenceOp, readSequence, SequenceEditError, type SequenceModel, type SequenceOp } from "../src/core/hf-edit.js";
+import { parseComposition, renderHyperframes } from "../src/core/hyperframes.js";
+import { parseProject } from "../src/schema/project.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import { CAIXA, TARJA } from "./fixtures/hf-sequences.js";
+import { freshDir, near, pixelAt } from "./helpers.js";
+
+const require = createRequire(import.meta.url);
+// HyperFrames renders one at a time per user account (other test files, other checkouts): this file's
+// render gets its own slot instead of failing with "Another render is running" (renders use --no-wait).
+process.env.HYPERFRAMES_RENDER_LOCK_DIR = path.join(import.meta.dirname, ".tmp", "hf-edit-lock");
+const el = (m: SequenceModel, id: string) => m.elements.find((e) => e.id === id)!;
+const apply = (html: string, op: SequenceOp) => applySequenceOp(html, op);
+/** `html` with each [from, to] replaced once (each `from` must occur exactly once). */
+function edited(html: string, ...changes: [string, string][]): string {
+  let out = html;
+  for (const [from, to] of changes) {
+    expect(out.split(from).length - 1, `"${from}" once`).toBe(1);
+    out = out.replace(from, () => to);
+  }
+  return out;
+}
+function rejects(html: string, op: SequenceOp, message: RegExp): void {
+  let err: unknown;
+  try {
+    apply(html, op);
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeInstanceOf(SequenceEditError);
+  expect((err as Error).message).toMatch(message);
+}
+
+describe("sequence: reading", () => {
+  it("the red box of the agent", () => {
+    const m = readSequence(CAIXA);
+    expect(m.composition).toEqual({ id: "main", width: 1080, height: 1920, duration: 2, fps: 30 });
+    expect(m.warnings).toEqual([]);
+    const box = el(m, "box");
+    expect(box).toMatchObject({ idSource: "id", selector: "#box", tag: "div", kind: "visual", timed: false, track: 0, start: 0, duration: 2 });
+    expect(box.tweens).toHaveLength(1);
+    expect(box.tweens[0]).toMatchObject({ method: "from", start: 0, duration: 0.5, position: null, props: ["x"], editable: true, format: "flat" });
+    expect(box.tweens[0].keyframes).toEqual([
+      { time: 0, values: { x: -400 } },
+      { time: 0.5, values: {} },
+    ]);
+    // The hold that sets the timeline length is not an element's tween.
+    expect(m.otherTweens.map((t) => t.selector)).toEqual(["dwell/hold"]);
+    expect(m.otherTweens[0].editable).toBe(false);
+  });
+
+  it("a lower third: tracks, timing, sound, text, variables; loops and CSS animations are read-only", () => {
+    const m = readSequence(TARJA);
+    expect(m.composition).toMatchObject({ id: "tarja", duration: 5 });
+    expect(m.elements.map((e) => [e.id, e.kind, e.track, e.start, e.duration])).toEqual([
+      ["barra", "visual", 0, 0, 5],
+      ["nome", "visual", 1, 0.3, 4.4],
+      ["cargo", "visual", 2, 0.5, 4.2],
+      [expect.stringMatching(/^hf-/), "visual", 0, 0, 5],
+      ["whoosh", "audio", 3, 0, 1.2],
+    ]);
+    expect(el(m, "nome").text).toBe("Ana Souza");
+    expect(el(m, "whoosh")).toMatchObject({ src: "whoosh.mp3", volume: 0.8, fadeIn: 0, fadeOut: 0, timed: true });
+    expect(m.variables.map((v) => [v.id, v.default])).toEqual([
+      ["nome", "Ana Souza"],
+      ["cargo", "Reitora"],
+    ]);
+    const ponto = m.elements[3];
+    expect(ponto).toMatchObject({ idSource: "computed", cssAnimations: [".ponto"] });
+    expect(ponto.selector).toBe(`[data-hf-id="${ponto.id}"]`);
+    // Literal tweens are editable; the forEach exit is read-only, on both elements it animates.
+    expect(el(m, "barra").tweens.map((t) => [t.method, t.props, t.editable])).toEqual([["from", ["scaleX"], true]]);
+    const cargo = el(m, "cargo").tweens;
+    expect(cargo[0]).toMatchObject({ format: "percentage", start: 0.5, duration: 0.5, editable: true });
+    expect(cargo[0].keyframes).toEqual([
+      { time: 0.5, values: { y: 30, opacity: 0 } },
+      { time: 1, values: { y: 0, opacity: 1 } },
+    ]);
+    expect(cargo[1]).toMatchObject({ props: ["opacity"], editable: false, reason: "Gerado dentro de um laço.", targets: ["nome", "cargo"] });
+    expect(el(m, "nome").tweens[1].id).toBe(cargo[1].id);
+  });
+
+  it("the animated subtitles (drawn by code every frame): read-only, with a warning", () => {
+    const p = parseProject({ format: { aspect: "9:16" }, subtitles: { style: ufcatCaptionStyle(1080, 1920), items: [{ start: 0, end: 1, text: "Bom dia" }] } });
+    const html = captionsHtml(p, { duration: 2, gsapUrl: "gsap.min.js", fonts: [] });
+    const m = readSequence(html);
+    expect(m.composition).toMatchObject({ id: "main", width: 1080, height: 1920, duration: 2 });
+    expect(m.elements.map((e) => e.id)).toEqual(["g0", "g0w0", "g0w1"]);
+    expect(el(m, "g0w1")).toMatchObject({ text: "dia", parent: "g0" });
+    expect(m.otherTweens).toHaveLength(1);
+    expect(m.otherTweens[0]).toMatchObject({ editable: false, reason: expect.stringMatching(/Desenhado por código.*modifiers/) });
+    expect(m.warnings.join(" ")).toMatch(/desenhada por código/);
+  });
+
+  it("not a composition", () => {
+    expect(() => readSequence("<html><body><p>oi</p></body></html>")).toThrow(/data-composition-id/);
+  });
+});
+
+describe("sequence: edits change only what they need", () => {
+  it("timing: the attributes, and the element's tweens move with it", () => {
+    const out = apply(TARJA, { op: "timing", element: "barra", start: 0.25 });
+    expect(out).toBe(
+      edited(
+        TARJA,
+        ['id="barra" class="clip" data-start="0"', 'id="barra" class="clip" data-start="0.25"'],
+        ['ease: "power3.out" }, 0);', 'ease: "power3.out" }, 0.25);'],
+      ),
+    );
+    expect(el(readSequence(out), "barra")).toMatchObject({ start: 0.25, duration: 5 });
+    expect(el(readSequence(out), "barra").tweens[0].start).toBe(0.25);
+    // Duration only: one attribute.
+    expect(apply(TARJA, { op: "timing", element: "cargo", duration: 3 })).toBe(edited(TARJA, ['data-duration="4.2"', 'data-duration="3"']));
+    // Same values: nothing changes.
+    expect(apply(TARJA, { op: "timing", element: "cargo", start: 0.5, duration: 4.2 })).toBe(TARJA);
+  });
+
+  it("timing of an element without timing (the box): it becomes a clip; an implicit tween position is written", () => {
+    const out = apply(CAIXA, { op: "timing", element: "box", start: 0.5, duration: 1.5 });
+    expect(out).toBe(
+      edited(CAIXA, ['<div id="box">', '<div id="box" data-start="0.5" data-duration="1.5">'], ['tl.from("#box",{x:-400,duration:0.5});', 'tl.from("#box",{x:-400,duration:0.5},0.5);']),
+    );
+    const box = el(readSequence(out), "box");
+    expect(box).toMatchObject({ timed: true, start: 0.5, duration: 1.5 });
+    expect(box.tweens[0].start).toBe(0.5);
+  });
+
+  it("track, media, text and variables: attribute or text only", () => {
+    expect(apply(TARJA, { op: "track", element: "nome", track: 4 })).toBe(edited(TARJA, ['data-start="0.3" data-duration="4.4" data-track-index="1"', 'data-start="0.3" data-duration="4.4" data-track-index="4"']));
+    expect(apply(TARJA, { op: "media", element: "whoosh", volume: 0.5, fadeIn: 0.2, mediaStart: 1 })).toBe(
+      edited(TARJA, ['data-volume="0.8">', 'data-volume="0.5" data-media-start="1" data-fade-in="0.2">']),
+    );
+    const out = apply(TARJA, { op: "text", element: "nome", text: "João & Lima" });
+    expect(out).toBe(edited(TARJA, [">Ana Souza</h1>", ">João &amp; Lima</h1>"]));
+    expect(el(readSequence(out), "nome").text).toBe("João & Lima");
+    const v = apply(TARJA, { op: "variable", id: "cargo", value: "Pró-reitor" });
+    expect(v).toBe(edited(TARJA, ['"default":"Reitora"', '"default":"Pró-reitor"']));
+    expect(readSequence(v).variables[1].default).toBe("Pró-reitor");
+  });
+
+  it("an element with a computed id gets it written, so it keeps the same id", () => {
+    const ponto = readSequence(TARJA).elements[3];
+    const out = apply(TARJA, { op: "track", element: ponto.id, track: 5 });
+    expect(out).toBe(edited(TARJA, ['<div class="ponto">', `<div class="ponto" data-hf-id="${ponto.id}" data-track-index="5">`]));
+    expect(readSequence(out).elements[3]).toMatchObject({ id: ponto.id, idSource: "hf-id", track: 5 });
+  });
+
+  it("a static value without a tween is the element's base value (gsap.set before the timeline)", () => {
+    const out = apply(TARJA, { op: "props", element: "barra", time: 1, values: { x: 30 } });
+    expect(out).toBe(edited(TARJA, ["      const tl = gsap.timeline", '      gsap.set("#barra", { x: 30 });\n      const tl = gsap.timeline']));
+    expect(el(readSequence(out), "barra").base).toEqual({ x: 30 });
+    // Again: the same set is updated in place.
+    const again = apply(out, { op: "base", element: "barra", values: { x: 45, rotation: 2 } });
+    expect(again).toBe(edited(out, ['gsap.set("#barra", { x: 30 });', 'gsap.set("#barra", { x: 45, rotation: 2 });']));
+    // The compact one-line script keeps its style.
+    expect(apply(CAIXA, { op: "base", element: "box", values: { y: 100 } })).toBe(edited(CAIXA, ["var tl=gsap.timeline", 'gsap.set("#box",{y:100});var tl=gsap.timeline']));
+  });
+
+  it("keyframes on a keyframed tween: add, update, move, remove", () => {
+    const add = apply(TARJA, { op: "keyframe", element: "cargo", time: 0.75, values: { y: 10 } });
+    expect(add).toBe(edited(TARJA, ['"0%": { y: 30, opacity: 0 }, "100%"', '"0%": { y: 30, opacity: 0 }, "50%": { y: 10 }, "100%"']));
+    expect(el(readSequence(add), "cargo").tweens[0].keyframes.map((k) => k.time)).toEqual([0.5, 0.75, 1]);
+    const upd = apply(TARJA, { op: "keyframe", element: "cargo", time: 1, values: { y: 5 } });
+    expect(upd).toBe(edited(TARJA, ['"100%": { y: 0, opacity: 1 }', '"100%": { y: 5, opacity: 1 }']));
+    // Moving the last keyframe stretches the tween.
+    const mv = apply(TARJA, { op: "move-keyframe", element: "cargo", from: 1, to: 1.5 });
+    expect(mv).toBe(edited(TARJA, ["opacity: 1 } }, duration: 0.5 }, 0.5);", "opacity: 1 } }, duration: 1 }, 0.5);"]));
+    // A keyframe after the tween extends it (keys re-keyed in place).
+    const ext = apply(TARJA, { op: "keyframe", element: "cargo", time: 1.5, values: { y: -10 } });
+    expect(el(readSequence(ext), "cargo").tweens[0].keyframes).toEqual([
+      { time: 0.5, values: { y: 30, opacity: 0 } },
+      { time: 1, values: { y: 0, opacity: 1 } },
+      { time: 1.5, values: { y: -10 } },
+    ]);
+    expect(ext).toBe(edited(TARJA, ['"100%": { y: 0, opacity: 1 } }, duration: 0.5 }', '"50%": { y: 0, opacity: 1 }, "100%": { y: -10 } }, duration: 1 }']));
+    // Removing one of two keyframes leaves a single set (a lone keyframe).
+    const rm = apply(TARJA, { op: "remove-keyframe", element: "cargo", time: 1 });
+    expect(rm).toBe(edited(TARJA, ['tl.to("#cargo", { keyframes: { "0%": { y: 30, opacity: 0 }, "100%": { y: 0, opacity: 1 } }, duration: 0.5 }, 0.5);', 'tl.set("#cargo", { y: 30, opacity: 0 }, 0.5);']));
+  });
+
+  it("a keyframe on a plain from() converts only that call to keyframes, keeping its curve", () => {
+    const out = apply(TARJA, { op: "keyframe", element: "nome", time: 0.55, values: { y: 20 } });
+    expect(out).toBe(
+      edited(TARJA, [
+        'tl.from("#nome", { y: 40, duration: 0.5, ease: "power2.out" }, 0.3);',
+        'tl.to("#nome", { keyframes: { "0%": { y: 40 }, "50%": { y: 20 }, "100%": { y: 0, ease: "power2.out" }, easeEach: "none" }, duration: 0.5, ease: "none" }, 0.3);',
+      ]),
+    );
+    expect(el(readSequence(out), "nome").tweens[0].keyframes.map((k) => [k.time, k.values.y])).toEqual([
+      [0.3, 40],
+      [0.55, 20],
+      [0.8, 0],
+    ]);
+  });
+
+  it("the first keyframe of a property is a set at that time; the second makes the motion", () => {
+    const one = apply(TARJA, { op: "keyframe", element: "barra", time: 2, values: { y: -20 } });
+    expect(one).toBe(edited(TARJA, ["4.4 + i * 0.1));\n", '4.4 + i * 0.1));\n      tl.set("#barra", { y: -20 }, 2);\n']));
+    const two = apply(one, { op: "keyframe", element: "barra", time: 3, values: { y: 0 } });
+    expect(two).toBe(edited(one, ['tl.set("#barra", { y: -20 }, 2);', 'tl.to("#barra", { keyframes: { "0%": { y: -20 }, "100%": { y: 0 }, easeEach: "none" }, duration: 1, ease: "none" }, 2);']));
+    // The inspector rule: y is animated now, so editing it at 2.5 s adds a keyframe there.
+    const three = apply(two, { op: "props", element: "barra", time: 2.5, values: { y: -5 } });
+    expect(el(readSequence(three), "barra").tweens.find((t) => t.props.includes("y"))!.keyframes.map((k) => [k.time, k.values.y])).toEqual([
+      [2, -20],
+      [2.5, -5],
+      [3, 0],
+    ]);
+  });
+
+  it("dissolve: an opacity tween at the start or end, found again and updated, moving with the element", () => {
+    const fadeIn = apply(TARJA, { op: "dissolve", element: "barra", edge: "in", duration: 0.4 });
+    expect(fadeIn).toBe(edited(TARJA, ["4.4 + i * 0.1));\n", '4.4 + i * 0.1));\n      tl.from("#barra", { opacity: 0, duration: 0.4, ease: "none", data: "chris-dissolve-in" }, 0);\n']));
+    const both = apply(fadeIn, { op: "dissolve", element: "barra", edge: "out", duration: 0.5 });
+    const m = readSequence(both);
+    expect(el(m, "barra").dissolve).toMatchObject({ in: { duration: 0.4 }, out: { duration: 0.5 } });
+    expect(el(m, "barra").tweens.find((t) => t.dissolve === "out")!.start).toBe(4.5);
+    // Update: duration and position literals only.
+    expect(apply(both, { op: "dissolve", element: "barra", edge: "out", duration: 1 })).toBe(edited(both, ['duration: 0.5, ease: "none", data: "chris-dissolve-out" }, 4.5)', 'duration: 1, ease: "none", data: "chris-dissolve-out" }, 4)']));
+    // Shortening the element moves the dissolve out to the new end.
+    const short = apply(both, { op: "timing", element: "barra", duration: 3 });
+    expect(el(readSequence(short), "barra").dissolve.out).toMatchObject({ duration: 0.5 });
+    expect(el(readSequence(short), "barra").tweens.find((t) => t.dissolve === "out")!.start).toBe(2.5);
+    // Remove.
+    expect(apply(fadeIn, { op: "dissolve", element: "barra", edge: "in", duration: null })).not.toContain("chris-dissolve-in");
+  });
+
+  it("read-only targets are refused with a clear message", () => {
+    rejects(TARJA, { op: "props", element: "nome", time: 1, values: { opacity: 0.5 } }, /somente leitura: Gerado dentro de um laço/);
+    rejects(TARJA, { op: "timing", element: "nome", start: 1 }, /animação somente leitura/);
+    rejects(TARJA, { op: "dissolve", element: "cargo", edge: "in", duration: 0.3 }, /já anima a opacidade/);
+    rejects(TARJA, { op: "keyframe", element: "barra", time: 0.2, values: { scale: 1.2 } }, /scaleX\/scaleY/);
+    rejects(TARJA, { op: "media", element: "nome", volume: 0.5 }, /não é áudio nem vídeo/);
+    rejects(TARJA, { op: "track", element: "nada", track: 1 }, /não existe/);
+    rejects(TARJA, { op: "base", element: "cargo", values: { y: 3 } }, /é animado/);
+    rejects(TARJA, { op: "keyframe", element: "cargo", time: 1, values: { opacity: 2 } }, /opacidade vai de 0 a 1/);
+    rejects(TARJA, { op: "variable", id: "cor", value: "x" }, /não declarada/);
+    rejects(TARJA, { op: "remove-keyframe", element: "cargo", time: 3 }, /não há keyframe/);
+    const p = parseProject({ format: { aspect: "9:16" }, subtitles: { style: ufcatCaptionStyle(1080, 1920), items: [{ start: 0, end: 1, text: "Bom dia" }] } });
+    rejects(captionsHtml(p, { duration: 2, gsapUrl: "gsap.min.js", fonts: [] }), { op: "text", element: "g0", text: "x" }, /não é simples/);
+  });
+
+  it("every result still reads, and the rest of the file is byte-identical", () => {
+    const ops: [string, SequenceOp][] = [
+      [TARJA, { op: "keyframe", element: "cargo", time: 0.6, values: { x: 12, y: 3 } }],
+      [TARJA, { op: "move-keyframe", element: "nome", from: 0.3, to: 0.2 }],
+      [TARJA, { op: "remove-keyframe", element: "nome", time: 0.8 }],
+      [CAIXA, { op: "keyframe", element: "box", time: 1, values: { x: 500 } }],
+      [CAIXA, { op: "dissolve", element: "box", edge: "out", duration: 0.5 }],
+    ];
+    for (const [html, op] of ops) {
+      const out = apply(html, op);
+      expect(out).not.toBe(html);
+      readSequence(out);
+      // Everything outside the timeline script is untouched.
+      const outside = (s: string) => s.slice(0, s.lastIndexOf("<script>")) + s.slice(s.lastIndexOf("</script>"));
+      expect(outside(out)).toBe(outside(html));
+    }
+  });
+});
+
+describe("sequence: server", () => {
+  let srv: RunningServer;
+  let dir: string;
+  const api = (p: string, body?: unknown, method = "POST") =>
+    fetch(srv.url + p, body === undefined ? undefined : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  beforeAll(async () => {
+    dir = await freshDir("hf-edit-server");
+    await mkdir(path.join(dir, "animacoes", "tarja"), { recursive: true });
+    await writeFile(path.join(dir, "animacoes", "tarja", "index.html"), TARJA);
+    await writeFile(path.join(dir, "Teste.chris"), JSON.stringify(parseProject({ assets: [{ id: "tarja", type: "hyperframes", path: "animacoes/tarja/index.html" }] })));
+    srv = await startServer({ projectFile: path.join(dir, "Teste.chris"), port: 0, log: false });
+  });
+  afterAll(async () => srv?.close());
+
+  it("reads the model, applies an edit with the hash, refuses a stale hash, undoes", async () => {
+    const file = path.join(dir, "animacoes", "tarja", "index.html");
+    const r0 = await (await api("/api/sequence/tarja")).json();
+    expect(r0.file).toBe("animacoes/tarja/index.html");
+    expect(r0.model.composition.id).toBe("tarja");
+    const r1 = await api("/api/sequence/tarja/op", { hash: r0.hash, op: { op: "track", element: "nome", track: 4 } });
+    expect(r1.status).toBe(200);
+    const j1 = await r1.json();
+    expect(j1.before).toBe(TARJA);
+    expect(j1.after).toBe(await readFile(file, "utf8"));
+    expect(j1.after).toContain('data-track-index="4"');
+    expect(j1.hash).not.toBe(r0.hash);
+    expect(j1.model.elements.find((e: { id: string }) => e.id === "nome").track).toBe(4);
+    // The old hash: refused, nothing written, the current version comes back.
+    const stale = await api("/api/sequence/tarja/op", { hash: r0.hash, op: { op: "track", element: "nome", track: 6 } });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).hash).toBe(j1.hash);
+    expect(await readFile(file, "utf8")).toBe(j1.after);
+    // A read-only target: 422 with the message.
+    const ro = await api("/api/sequence/tarja/op", { hash: j1.hash, op: { op: "props", element: "nome", time: 1, values: { opacity: 0.5 } } });
+    expect(ro.status).toBe(422);
+    expect((await ro.json()).error).toMatch(/somente leitura/);
+    // Undo: writes "before" while the file is still "after".
+    const undo = await api("/api/sequence/tarja", { hash: j1.hash, text: j1.before }, "PUT");
+    expect(undo.status).toBe(200);
+    expect(await readFile(file, "utf8")).toBe(TARJA);
+    // Outside the animation's folder: refused.
+    expect((await api("/api/sequence/tarja?file=../../Teste.chris")).status).toBe(400);
+    expect((await api("/api/sequence/nada")).status).toBe(404);
+  });
+});
+
+describe("sequence: the edit renders as expected (HyperFrames CLI)", () => {
+  it("a keyframe added to the box moves it in the rendered frame; the rest of the frame is the same", async () => {
+    const dir = await freshDir("hf-edit-render");
+    const before = path.join(dir, "antes");
+    const after = path.join(dir, "depois");
+    const out = apply(CAIXA, { op: "keyframe", element: "box", time: 1, values: { x: 500 } });
+    for (const [d, html] of [
+      [before, CAIXA],
+      [after, out],
+    ]) {
+      await mkdir(d, { recursive: true });
+      await copyFile(require.resolve("gsap/dist/gsap.min.js"), path.join(d, "gsap.min.js"));
+      await writeFile(path.join(d, "index.html"), html);
+    }
+    expect(parseComposition(out).duration).toBe(2);
+    // At 1 s the box (300 px wide, at left 100) rests at x 0 before, and at x 500 after.
+    const range = { start: 1, end: 1.2 };
+    await renderHyperframes(path.join(before, "index.html"), path.join(dir, "antes.webm"), { fps: 10, range });
+    await renderHyperframes(path.join(after, "index.html"), path.join(dir, "depois.webm"), { fps: 10, range });
+    const red = [255, 0, 0];
+    expect(near(await pixelAt(path.join(dir, "antes.webm"), 0, 250, 450), red)).toBe(true);
+    expect(near(await pixelAt(path.join(dir, "antes.webm"), 0, 750, 450), red)).toBe(false);
+    expect(near(await pixelAt(path.join(dir, "depois.webm"), 0, 750, 450), red)).toBe(true);
+    expect(near(await pixelAt(path.join(dir, "depois.webm"), 0, 250, 450), red)).toBe(false);
+  });
+});
