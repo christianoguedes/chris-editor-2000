@@ -166,7 +166,9 @@ describe("live animations in the preview", () => {
     const s = await snap();
     assetId = s.project.assets.find((a) => a.type === "hyperframes")!.id;
     clipId = s.project.clips.find((c) => c.asset === assetId)!.id;
-    browser = await chromium.launch();
+    // Playwright's own Chromium (153 in CI) has HTML-in-Canvas only behind this
+    // flag, like the app's Electron 45 (Chromium 156); 157+ has it on already.
+    browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
     page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
