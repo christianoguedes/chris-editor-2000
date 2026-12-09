@@ -4,6 +4,8 @@
  * - `apply(next)`      a finished edit: validated, added to history, saved.
  * - `transient(next)`  live feedback while dragging (no history, no save);
  *                      `commit()` turns it into one history step, `cancel()` reverts.
+ * - `pushExternal(step)` an edit outside the project file (a sequence's HTML) as
+ *                      a step of the same history; undo/redo replay it (async).
  * - Saves are debounced and sent as PUT /api/project. The server echoes every
  *   save to all open windows; an echo equal to what we have is ignored, a
  *   different project (an agent edited the project file) replaces ours and can

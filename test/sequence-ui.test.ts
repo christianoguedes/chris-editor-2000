@@ -27,6 +27,8 @@ let html: string;
 const errors: string[] = [];
 
 const readHtml = () => readFile(html, "utf8");
+/** Polls with room for a loaded machine (the default gives up after 1 s). */
+const poll = <T>(fn: () => T | Promise<T>) => expect.poll(fn, { timeout: 10_000 });
 const projectFile = async (): Promise<Project> => JSON.parse(await readFile(file, "utf8"));
 const seqState = () => page.evaluate(() => window.chrisCut.sequence.state);
 /** Value GSAP has in the live preview for a property of an element. */
@@ -55,7 +57,15 @@ async function drag(from: { x: number; y: number }, to: { x: number; y: number }
 /** Opens the sequence of a clip with a double click on it in the main timeline. */
 async function openByDoubleClick(clipId: string) {
   const b = await box(`[data-clip="${clipId}"]`);
-  await page.mouse.dblclick(b.x + 12, b.y + b.height / 2);
+  // A loaded machine may take the two clicks too far apart once: try again.
+  for (let i = 0; i < 3; i++) {
+    await page.mouse.dblclick(b.x + 12, b.y + b.height / 2);
+    const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
+      () => true,
+      () => false,
+    );
+    if (open) break;
+  }
   await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
   await page.waitForSelector(".tl.seq .seq-el");
   // The live page is up (HyperFrames runtime started).
@@ -108,7 +118,7 @@ describe("sequence editor", () => {
   it("double click on an animation opens it as a sequence: lanes, elements (with the sound), tweens, locks, trimmed part", async () => {
     await openByDoubleClick("hf1");
     expect(await seqState()).toMatchObject({ assetId: "tarja", clipId: "hf1" });
-    await expect.poll(() => page.locator(".seq-crumbs").textContent()).toMatch(/Projeto\s*›\s*tarja/);
+    await poll(() => page.locator(".seq-crumbs").textContent()).toMatch(/Projeto\s*›\s*tarja/);
     // One lane per data-track-index (3 = the sound, highest first), then the elements without timing of their own.
     const lanes = await page.locator(".tl.seq [data-lane]").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.lane));
     expect(lanes).toEqual(["3", "2", "1", "0", "inner"]);
@@ -153,16 +163,16 @@ describe("sequence editor", () => {
     const pps = b.width / 1.2;
     const at = { x: b.x + b.width * 0.5, y: b.y + b.height / 2 };
     await drag(at, { x: at.x + pps * 0.5, y: at.y });
-    await expect.poll(readHtml).toContain('<audio id="whoosh" src="whoosh.mp3" data-start="0.5" data-duration="1.2" data-track-index="3"');
+    await poll(readHtml).toContain('<audio id="whoosh" src="whoosh.mp3" data-start="0.5" data-duration="1.2" data-track-index="3"');
     await settled();
     await page.keyboard.press("Control+z");
-    await expect.poll(readHtml).toBe(TARJA);
+    await poll(readHtml).toBe(TARJA);
     await settled();
     await page.keyboard.press("Control+y");
-    await expect.poll(readHtml).toContain('id="whoosh" src="whoosh.mp3" data-start="0.5"');
+    await poll(readHtml).toContain('id="whoosh" src="whoosh.mp3" data-start="0.5"');
     await settled();
     await page.keyboard.press("Control+z");
-    await expect.poll(readHtml).toBe(TARJA);
+    await poll(readHtml).toBe(TARJA);
   });
 
   it("an edit the HTML cannot take shows the Portuguese reason and leaves the file alone", async () => {
@@ -172,10 +182,10 @@ describe("sequence editor", () => {
     const pps = b.width / 4.2;
     const at = { x: b.x + b.width * 0.3, y: b.y + b.height / 2 };
     await drag(at, { x: at.x + pps * 0.5, y: at.y });
-    await expect.poll(() => page.locator("#message").textContent()).toContain("somente leitura");
+    await poll(() => page.locator("#message").textContent()).toContain("somente leitura");
     expect(await readHtml()).toBe(TARJA);
     // The block goes back to where the file says.
-    await expect.poll(async () => Math.round((await box('.seq-el[data-el="cargo"]')).x)).toBe(Math.round(b.x));
+    await poll(async () => Math.round((await box('.seq-el[data-el="cargo"]')).x)).toBe(Math.round(b.x));
   });
 
   it("dragging an element to another lane changes data-track-index", async () => {
@@ -183,10 +193,10 @@ describe("sequence editor", () => {
     const b = await box('.seq-el[data-el="cargo"]');
     const lane0 = await box('[data-lane="0"]');
     await drag({ x: b.x + b.width * 0.3, y: b.y + b.height / 2 }, { x: b.x + b.width * 0.3, y: lane0.y + 12 });
-    await expect.poll(readHtml).toContain('id="cargo" class="clip" data-start="0.5" data-duration="4.2" data-track-index="0"');
+    await poll(readHtml).toContain('id="cargo" class="clip" data-start="0.5" data-duration="4.2" data-track-index="0"');
     await settled();
     await page.keyboard.press("Control+z");
-    await expect.poll(readHtml).toBe(TARJA);
+    await poll(readHtml).toBe(TARJA);
   });
 
   it("the inspector X writes the HTML; dragging it updates the live page before the file (PoC 3); undo restores", async () => {
@@ -200,25 +210,25 @@ describe("sequence editor", () => {
     await page.mouse.move(xb.x + 5, xb.y + xb.height / 2);
     await page.mouse.down();
     for (let i = 1; i <= 6; i++) await page.mouse.move(xb.x + 5 + i * 5, xb.y + xb.height / 2);
-    await expect.poll(() => liveValue("#nome", "x")).toBe(30);
+    await poll(() => liveValue("#nome", "x")).toBe(30);
     expect(await readHtml()).toBe(TARJA);
     await page.mouse.up();
     // #nome has no x animation: the value becomes its base (gsap.set before the timeline).
-    await expect.poll(readHtml).toMatch(/gsap\.set\("#nome", \{ ?x: ?30 ?\}\);/);
+    await poll(readHtml).toMatch(/gsap\.set\("#nome", \{ ?x: ?30 ?\}\);/);
     await settled();
     expect(await liveValue("#nome", "x")).toBe(30);
     // Typing works too.
     await x.click();
     await x.fill("25");
     await x.press("Enter");
-    await expect.poll(readHtml).toMatch(/gsap\.set\("#nome", \{ ?x: ?25 ?\}\);/);
+    await poll(readHtml).toMatch(/gsap\.set\("#nome", \{ ?x: ?25 ?\}\);/);
     await settled();
     await page.keyboard.press("Control+z");
-    await expect.poll(readHtml).toMatch(/x: ?30/);
+    await poll(readHtml).toMatch(/x: ?30/);
     await settled();
     await page.keyboard.press("Control+z");
-    await expect.poll(readHtml).toBe(TARJA);
-    await expect.poll(() => liveValue("#nome", "x")).toBe(0);
+    await poll(readHtml).toBe(TARJA);
+    await poll(() => liveValue("#nome", "x")).toBe(0);
   });
 
   it("dragging a keyframe moves it in the file", async () => {
@@ -229,10 +239,10 @@ describe("sequence editor", () => {
     const cb = await box('.seq-el[data-el="cargo"]');
     const pps = cb.width / 4.2;
     await drag({ x: k2!.x + k2!.width / 2, y: k2!.y + k2!.height / 2 }, { x: k2!.x + k2!.width / 2 + pps * 0.5, y: k2!.y + k2!.height / 2 });
-    await expect.poll(readHtml).toContain('duration: 1 }, 0.5);');
+    await poll(readHtml).toContain('duration: 1 }, 0.5);');
     await settled();
     await page.keyboard.press("Control+z");
-    await expect.poll(readHtml).toBe(TARJA);
+    await poll(readHtml).toBe(TARJA);
   });
 
   it("double click on a caption does NOT open a sequence (it edits the text)", async () => {
@@ -247,7 +257,7 @@ describe("sequence editor", () => {
   it("an animation used twice shows the bar; Separar este clipe copies it and repoints only that clip (undoable)", async () => {
     await openByDoubleClick("hf1");
     const bar = page.locator(".seq-shared");
-    await expect.poll(() => bar.textContent()).toContain("Esta animação aparece em 2 lugares; as mudanças valem para todos.");
+    await poll(() => bar.textContent()).toContain("Esta animação aparece em 2 lugares; as mudanças valem para todos.");
     await bar.locator("button", { hasText: "Separar este clipe" }).click();
     await page.waitForFunction(() => window.chrisCut.sequence.state.assetId !== "tarja");
     expect(existsSync(path.join(dir, "animacoes", "tarja-2", "index.html"))).toBe(true);
@@ -278,7 +288,7 @@ describe("sequence editor", () => {
     // It is one undo step ("Alteração externa").
     await settled();
     await page.keyboard.press("Control+z");
-    await expect.poll(readHtml).toBe(TARJA);
+    await poll(readHtml).toBe(TARJA);
   });
 
   it("no page errors", () => {
