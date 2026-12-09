@@ -695,8 +695,8 @@ dialog.transcricao h3 { font-size: 11px; text-transform: uppercase; letter-spaci
 .d-none i { font-weight: 600; }
 .cs-name { white-space: normal; }
 .cs-params { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 8px; background: #1b1f24; }
-.cs .f { display: grid; grid-template-columns: 110px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
-.cs .f > span { color: var(--muted); }
+.cs .f { display: grid; grid-template-columns: 136px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
+.cs .f > span { color: var(--muted); white-space: nowrap; }
 .cs .f em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
 .cs .f input[type=color] { width: 44px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; }
 .tr-foot { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); }

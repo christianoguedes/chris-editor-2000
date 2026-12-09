@@ -237,13 +237,19 @@ describe.skipIf(!implemented)("transcription screen", () => {
     await libItem("bruto").locator('[data-act="transcribe"]').click();
     await dlg().locator(".tr-grid .tr-said").first().waitFor();
 
+    // Claude's summary is in its tab.
+    await dlg().locator('.tr-tab[data-tab="claude"]').click();
     expect(await dlg().locator(".tr-summary").textContent()).toContain("Cortei a hesitação");
+    await dlg().locator('.tr-tab[data-tab="cortes"]').click();
     const cutIds = (cls: string) => dlg().locator(`.tr-cut.${cls}`).evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.cut))].sort());
     expect(await cutIds("on")).toEqual(["c1", "c2"]);
     expect(await cutIds("off")).toEqual(["c3"]);
     expect(await dlg().locator(".tr-w.ev").textContent()).toBe("(risos)");
-    // The 3.2 s pause is cut by the default rule (1 s).
+    // The default rule (5 s) keeps the 3.2 s pause; 1 s cuts it.
     const pause = dlg().locator(".tr-pause-mark", { hasText: "3,2 s" });
+    expect(await pause.getAttribute("class")).not.toContain("cut");
+    expect(await dlg().locator(".tr-presets button.on").textContent()).toBe("5 s");
+    await dlg().locator('.tr-presets [data-pause="1"]').click();
     expect(await pause.getAttribute("class")).toContain("cut on");
 
     // The clean text: the first take and the hesitation are gone.
@@ -298,7 +304,8 @@ describe.skipIf(!implemented)("transcription screen", () => {
     await dlg().locator(".tr-cut.manual .tr-chip").click();
     expect(await dlg().locator(".tr-cut.manual").count()).toBe(0);
     expect(count(await finalText(), "corta")).toBe(1);
-    expect(await dlg().locator(".tr-foot input[type=checkbox]").isChecked()).toBe(true);
+    await dlg().locator('.tr-tab[data-tab="legenda"]').click();
+    expect(await dlg().locator(".tr-cap-on input[type=checkbox]").isChecked()).toBe(true);
     expect(errors).toEqual([]);
   });
 
@@ -309,10 +316,42 @@ describe.skipIf(!implemented)("transcription screen", () => {
       await libItem("bruto").hover();
       await libItem("bruto").locator('[data-act="transcribe"]').click();
     }
+    await dlg().locator(".tr-grid .tr-said").first().waitFor();
+    // Caption look: the preview shows the cut with its animated captions.
+    await dlg().locator('.tr-tab[data-tab="legenda"]').click();
+    await dlg().locator('.cs-anim[data-anim="karaoke"]').click();
+    expect(await dlg().locator('.cs-anim.on').getAttribute("data-anim")).toBe("karaoke");
+    expect(await dlg().locator('.cs-params [data-param="highlightColor"]').count()).toBe(1);
+    expect(await dlg().locator(".tr-stage-box .subtitle-layer .grp").count()).toBeGreaterThan(0);
+    await dlg().locator(".tr-said > .tr-w").nth(3).click();
+    await page.waitForTimeout(400);
+    await expect.poll(() => dlg().locator(".tr-stage-box .subtitle-layer .grp").evaluateAll((els) => els.filter((e) => (e as HTMLElement).style.visibility === "visible").length)).toBe(1);
+    await dlg().locator(".tr-transport .ib[aria-label=Pausar]").click();
     await dlg().getByRole("button", { name: "Aprovar e inserir na timeline" }).click();
     await expect.poll(() => dlg().count()).toBe(0);
     expect(await page.locator("#message").textContent()).toContain("Ctrl+Z desfaz");
     const after = await project();
+    expect(after.subtitles.style.animation).toBe("karaoke");
+    const group = after.clips.find((c) => c.asset === "bruto" && c.transcript)!.transcript!;
+    const groupClips = after.clips.filter((c) => c.transcript === group);
+    const linked = after.subtitles.items.filter((it) => it.clip);
+    expect(linked.length).toBeGreaterThan(0);
+    expect(linked.every((it) => groupClips.some((c) => c.id === it.clip))).toBe(true);
+
+    // Right click › Editar transcrição: redo the cut in place.
+    const first = groupClips.reduce((a, b) => (a.start <= b.start ? a : b));
+    await page.locator(`[data-clip="${first.id}"]`).click({ button: "right" });
+    await page.locator(".ctx-menu .ctx-item", { hasText: "Editar transcrição" }).click();
+    await dlg().locator(".tr-grid .tr-said").first().waitFor();
+    await dlg().locator('.tr-cut[data-cut="c1"] .tr-chip').click();
+    await dlg().getByRole("button", { name: "Atualizar na timeline" }).click();
+    await expect.poll(() => dlg().count()).toBe(0);
+    const redone = await project();
+    const newClips = redone.clips.filter((c) => c.transcript === group);
+    expect(Math.min(...newClips.map((c) => c.start))).toBeCloseTo(first.start, 3);
+    expect(redone.subtitles.items.filter((it) => it.clip).every((it) => newClips.some((c) => c.id === it.clip))).toBe(true);
+    await page.keyboard.press("Control+z");
+    expect((await project()).clips.length).toBe(after.clips.length);
     const added = after.clips.filter((c) => !before.clips.some((o) => o.id === c.id));
     expect(added.length).toBeGreaterThan(1);
     expect(added.every((c) => c.asset === "bruto")).toBe(true);
