@@ -4,8 +4,8 @@
  * opens, so the rest of the interface does not carry it.
  *
  * One EditorView; each open file keeps its own EditorState (text, cursor,
- * scroll and undo history) while the panel lives. Highlighting uses Lezer's
- * class highlighter (`tok-*` classes, colours in style.css), so the theme
+ * scroll and undo history) while the panel lives. Highlighting puts `tok-*`
+ * classes on the tokens (colours in style.css), so the theme
  * follows the app's CSS variables.
  */
 import { basicSetup } from "codemirror";
@@ -19,7 +19,50 @@ import { indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { openSearchPanel } from "@codemirror/search";
 import { EditorState, Prec, Transaction, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { classHighlighter } from "@lezer/highlight";
+import { tagHighlighter, tags as t } from "@lezer/highlight";
+
+/**
+ * Lezer tags → `tok-*` classes (coloured in style.css). Like Lezer's
+ * classHighlighter, with HTML tags, attributes and function names apart.
+ */
+const highlighter = tagHighlighter([
+  { tag: t.link, class: "tok-link" },
+  { tag: t.heading, class: "tok-heading" },
+  { tag: t.emphasis, class: "tok-emphasis" },
+  { tag: t.strong, class: "tok-strong" },
+  { tag: t.keyword, class: "tok-keyword" },
+  { tag: t.controlKeyword, class: "tok-keyword tok-controlKeyword" },
+  { tag: t.definitionKeyword, class: "tok-keyword tok-definitionKeyword" },
+  { tag: t.moduleKeyword, class: "tok-keyword tok-moduleKeyword" },
+  { tag: t.atom, class: "tok-atom" },
+  { tag: t.bool, class: "tok-bool" },
+  { tag: t.null, class: "tok-null" },
+  { tag: t.url, class: "tok-url" },
+  { tag: t.labelName, class: "tok-labelName" },
+  { tag: t.string, class: "tok-string" },
+  { tag: t.number, class: "tok-number" },
+  { tag: [t.regexp, t.escape, t.special(t.string)], class: "tok-string2" },
+  { tag: t.variableName, class: "tok-variableName" },
+  { tag: t.definition(t.variableName), class: "tok-variableName tok-definition" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], class: "tok-function" },
+  { tag: t.special(t.variableName), class: "tok-variableName2" },
+  { tag: t.definition(t.propertyName), class: "tok-propertyName tok-definition" },
+  { tag: t.typeName, class: "tok-typeName" },
+  { tag: t.tagName, class: "tok-tagName" },
+  { tag: t.attributeName, class: "tok-attributeName" },
+  { tag: t.attributeValue, class: "tok-attributeValue" },
+  { tag: t.namespace, class: "tok-namespace" },
+  { tag: t.className, class: "tok-className" },
+  { tag: t.macroName, class: "tok-macroName" },
+  { tag: t.propertyName, class: "tok-propertyName" },
+  { tag: t.operator, class: "tok-operator" },
+  { tag: t.comment, class: "tok-comment" },
+  { tag: [t.meta, t.documentMeta], class: "tok-meta" },
+  { tag: t.invalid, class: "tok-invalid" },
+  { tag: t.angleBracket, class: "tok-angleBracket" },
+  { tag: t.punctuation, class: "tok-punctuation" },
+  { tag: [t.color, t.unit], class: "tok-number" },
+]);
 
 /** Portuguese strings for CodeMirror's own panels (search, go to line, folding). */
 const PHRASES: Record<string, string> = {
@@ -127,7 +170,7 @@ export class CodeView {
         indentUnit.of("  "),
         EditorState.tabSize.of(2),
         EditorState.phrases.of(PHRASES),
-        syntaxHighlighting(classHighlighter),
+        syntaxHighlighting(highlighter),
         language(path),
         theme,
         EditorView.contentAttributes.of({ "aria-label": `Código de ${path}`, spellcheck: "false" }),

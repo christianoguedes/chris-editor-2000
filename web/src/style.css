@@ -1037,7 +1037,7 @@ body.seq-open #inspector > .insp:not(.seq-insp) { display: none; }
 .cm-editor .tok-variableName.tok-definition, .cm-editor .tok-function, .cm-editor .tok-labelName, .cm-editor .tok-macroName { color: #c9a6ff; }
 .cm-editor .tok-operator, .cm-editor .tok-punctuation { color: #aab1ba; }
 .cm-editor .tok-angleBracket { color: #7d8590; }
-.cm-editor .tok-regexp, .cm-editor .tok-escape, .cm-editor .tok-special { color: #f2a7c3; }
+.cm-editor .tok-string2, .cm-editor .tok-variableName2 { color: #f2a7c3; }
 .cm-editor .tok-heading { color: #e0956a; font-weight: 700; }
 .cm-editor .tok-link, .cm-editor .tok-url { color: #8fb8ff; text-decoration: underline; }
 .cm-editor .tok-emphasis { font-style: italic; }

@@ -30,6 +30,7 @@ interface Window {
       play(): void;
       stopPlayback(): void;
       run(ops: import("../src/core/hf-edit.js").SequenceOp[], label: string): Promise<boolean>;
+      code: { state: { visible: boolean; file: string | null; dirty: boolean; text: string }; show(file?: string): Promise<void>; hide(): void };
     };
     seek(t: number): Promise<void>;
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
