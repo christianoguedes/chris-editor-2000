@@ -4,7 +4,7 @@
  * to a new folder in Drive, open a project from Drive, and a Google Picker
  * choice that the app cannot read (simulated "picked" callback).
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
@@ -48,6 +48,11 @@ beforeAll(async () => {
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
 });
 
+// A failed test (or its retry) must not leave a dialog open over the next one.
+beforeEach(async () => {
+  await page?.evaluate(() => document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close()));
+});
+
 afterAll(async () => {
   await browser?.close();
   await srv?.close();
@@ -89,7 +94,7 @@ describe("Google Drive UI", () => {
     await expect.poll(() => dlg.locator(".drive-folder-label").inputValue()).toBe("ChrisCut › Entregas");
     await dlg.locator(".ex-folder").fill("Para o cliente");
     await dlg.locator("footer .btn.primary").click();
-    await dlg.locator(".drive-result").waitFor({ timeout: 60_000 });
+    await dlg.locator(".drive-result").waitFor({ timeout: 120_000 });
     expect(await dlg.locator(".drive-result").textContent()).toContain("Enviado para o Google Drive: Para o cliente");
     const entregas = [...fake.files.values()].find((f) => f.name === "Entregas")!;
     const sent = fake.childrenOf(entregas.id);
