@@ -12,8 +12,11 @@
  * frame, so transform, opacity, keyframes, dissolves, chroma key and layer
  * order work unchanged.
  *
- * - Capture happens at the canvas's backing/CSS scale, so each capture
- *   canvas has its CSS size equal to the composition size.
+ * - Capture happens at the canvas's backing/CSS scale: each capture canvas
+ *   has its CSS size equal to the composition size, and its backing size is
+ *   the composition size times the preview quality (`scale`: about the size
+ *   the clip has on the preview canvas, never more than 1), which is what
+ *   makes several compositions affordable.
  * - A canvas outside the viewport never paints, and an invisible one
  *   (opacity 0) captures nothing: the capture canvases live in a 1×1 px
  *   clipped box at the top-left corner, behind the interface.
@@ -56,6 +59,14 @@ export interface LiveClip {
   active: boolean;
   /** Composition time to show (clip-local: t - start + in). */
   time: number;
+  /** Capture resolution relative to the composition size (0.25–1). */
+  scale?: number;
+}
+
+/** Capture scales used (few steps, so a zoom does not resize the canvas every frame). */
+const SCALE_STEPS = [0.25, 0.375, 0.5, 0.75, 1];
+export function captureScale(wanted: number): number {
+  return SCALE_STEPS.find((s) => s >= wanted - 1e-6) ?? 1;
 }
 
 interface HfWindow extends Window {
@@ -145,6 +156,7 @@ export class LiveLayer {
           e.old = undefined;
         }
       }
+      this.resize(e.cur, c);
       if (!c.active) continue;
       for (const inst of [e.cur, e.old]) if (inst?.ready) this.capture(inst, c.time);
     }
@@ -181,8 +193,9 @@ export class LiveLayer {
 
   private create(c: LiveClip): Instance {
     const canvas = document.createElement("canvas");
-    canvas.width = c.width;
-    canvas.height = c.height;
+    const k = captureScale(c.scale ?? 1);
+    canvas.width = Math.max(1, Math.round(c.width * k));
+    canvas.height = Math.max(1, Math.round(c.height * k));
     Object.assign(canvas.style, { position: "absolute", left: "0", top: "0", width: `${c.width}px`, height: `${c.height}px` });
     if (this.form === "layoutsubtree") canvas.setAttribute("layoutsubtree", "");
     else canvas.setAttribute("content", "drawable");
@@ -226,6 +239,17 @@ export class LiveLayer {
       /* no fonts API */
     }
     inst.ready = true;
+  }
+
+  /** Follows the preview quality: a new backing size, captured again at once. */
+  private resize(inst: Instance, c: LiveClip): void {
+    const k = captureScale(c.scale ?? 1);
+    const w = Math.max(1, Math.round(c.width * k));
+    const h = Math.max(1, Math.round(c.height * k));
+    if (inst.canvas.width === w && inst.canvas.height === h) return;
+    inst.canvas.width = w;
+    inst.canvas.height = h;
+    if (inst.captured !== null) inst.captured = -1;
   }
 
   private seek(inst: Instance, t: number): void {

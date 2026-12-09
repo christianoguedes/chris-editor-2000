@@ -40,6 +40,8 @@ export class PreviewEngine {
   private drawPending = false;
   /** Show animations live even when their video is ready (tests, comparisons). */
   preferLive = false;
+  /** Fixed capture resolution of live animations (null: about their size on the preview canvas). */
+  liveQuality: number | null = null;
   private images = new Map<string, HTMLImageElement>();
   private snapshot: ProjectSnapshot | null = null;
   private project: Project | null = null;
@@ -365,6 +367,9 @@ export class PreviewEngine {
   /** The live clips on screen now or starting within LOOKAHEAD seconds. */
   private liveSpecs(clips: ResolvedClip[], t: number): LiveClip[] {
     const out: LiveClip[] = [];
+    const frame = { width: tl0(this.timeline).width, height: tl0(this.timeline).height };
+    // Preview canvas px per frame px: a composition is captured at about the size it has on screen.
+    const px = this.canvas.width / (frame.width || 1);
     for (const c of clips) {
       if (!c.visible) continue;
       const active = t >= c.start && t < c.end;
@@ -376,6 +381,7 @@ export class PreviewEngine {
         height: c.source.height,
         active,
         time: active ? sourceTimeAt(c, t) : c.srcIn,
+        scale: this.liveQuality ?? Math.min(1, ((px * placementAt(c, frame, Math.max(t, c.start)).width) / (c.source.width || 1)) * 1.1),
       });
     }
     return out;
@@ -416,3 +422,5 @@ export function placementAt(c: ResolvedClip, frame: { width: number; height: num
   const p = placeClip({ width: c.source.width, height: c.source.height }, frame, transformAt(c.clip, t - c.clip.start));
   return { ...p, opacity: opacityAt(c, t) };
 }
+
+const tl0 = (tl: ResolvedTimeline | null) => tl ?? { width: 1080, height: 1920 };
