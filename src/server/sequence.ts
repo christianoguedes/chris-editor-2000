@@ -213,7 +213,9 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       };
       if (own) await walk(root, 0);
       const entryRel = relOf(root, entry);
-      const rest = files.filter((f) => f.path !== entryRel);
+      // HTML, then CSS, then scripts…; minified libraries (gsap.min.js) last.
+      const rank = (p: string) => (/\.min\.\w+$/i.test(p) ? 10 : ["html", "htm", "css", "js", "mjs", "json", "svg", "md", "txt"].indexOf(p.split(".").pop()!.toLowerCase()));
+      const rest = files.filter((f) => f.path !== entryRel).sort((a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
       const size = existsSync(entry) ? (await stat(entry)).size : 0;
       res.json({ entry: entryRel, files: [{ path: entryRel, size }, ...rest] });
     }),

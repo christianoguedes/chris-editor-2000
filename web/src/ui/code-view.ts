@@ -173,6 +173,8 @@ export class CodeView {
         syntaxHighlighting(highlighter),
         language(path),
         theme,
+        // The panel is narrow next to the preview: long lines (attributes, minified CSS) wrap.
+        EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": `Código de ${path}`, spellcheck: "false" }),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && u.transactions.some((t) => !t.annotation(Transaction.remote))) this.events.change();

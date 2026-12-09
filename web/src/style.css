@@ -986,11 +986,11 @@ body.seq-open #inspector > .insp:not(.seq-insp) { display: none; }
 .seq-insp .hint { color: var(--muted); font-size: 12px; margin: 4px 0; }
 
 /* ---- Code editor of the open animation (ui/code-editor.ts, CodeMirror in ui/code-view.ts) */
-.stage { --code-w: 46%; --code-bg: #15171b; }
+.stage { --code-w: 52%; --code-bg: #15171b; }
 .stage.code-open .seq-stage { right: calc(var(--code-w) + 12px); }
 .stage.code-open .message { right: calc(var(--code-w) + 16px); }
 .code-pane { position: absolute; top: 0; right: 0; bottom: 0; width: var(--code-w); min-width: 300px; max-width: calc(100% - 220px); z-index: 5;
-  display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; background: var(--code-bg); border-left: 1px solid var(--line); line-height: normal; }
+  display: flex; flex-direction: column; background: var(--code-bg); border-left: 1px solid var(--line); line-height: normal; }
 .code-pane[hidden] { display: none; }
 .code-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 2; }
 .code-resize:hover, .code-resize:active { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px 5px, transparent 5px); }
@@ -1013,7 +1013,7 @@ body.seq-open #inspector > .insp:not(.seq-insp) { display: none; }
 .code-notice span { flex: 1 1 220px; }
 .code-notice button { font-size: 12px; padding: 2px 10px; border-radius: 5px; border: 1px solid #6b5a2a; background: #ffffff10; cursor: pointer; }
 .code-notice button.primary { background: var(--accent-bg); border-color: var(--accent-line); }
-.code-body { min-height: 0; overflow: hidden; }
+.code-body { flex: 1; min-height: 0; overflow: hidden; }
 .code-body > .cm-editor { height: 100%; }
 .code-body .cm-editor.cm-focused { outline: none; }
 .code-loading { padding: 16px; color: var(--muted); font-size: 12px; }
@@ -1044,3 +1044,4 @@ body.seq-open #inspector > .insp:not(.seq-insp) { display: none; }
 .cm-editor .tok-strong { font-weight: 700; }
 .cm-editor .tok-invalid { color: var(--danger); }
 .cm-editor .tok-meta, .cm-editor .tok-documentMeta, .cm-editor .tok-processingInstruction { color: #7d8590; }
+.code-head, .code-notice, .code-foot { flex: none; }

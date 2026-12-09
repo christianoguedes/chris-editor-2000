@@ -106,7 +106,7 @@ export class CodeEditor {
     const head = h(
       "div",
       { class: "code-head" },
-      h("span", { class: "code-title" }, inlineIcon("code", 14), "Código"),
+      h("span", { class: "code-title", title: "Código da animação", "aria-label": "Código da animação" }, inlineIcon("code", 14)),
       this.tabs,
       iconButton("zoomIn", "Procurar no arquivo", () => this.view?.search(), { cls: "sm flat", key: "Ctrl+F" }),
       iconButton("refresh", "Recarregar a lista de arquivos", () => void this.loadList(), { cls: "sm flat" }),

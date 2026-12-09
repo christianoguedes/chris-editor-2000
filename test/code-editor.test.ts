@@ -115,6 +115,16 @@ describe("code editor: panel in the sequence editor", () => {
     await page.keyboard.type(by);
   }
 
+  /** Screenshot for the docs (only with CODE_SHOTS=<folder>): the lower third on screen, finished proxy toasts closed. */
+  async function shot(name: string) {
+    const dir = process.env.CODE_SHOTS;
+    if (!dir) return;
+    for (const x of await page.locator(".job.done .x").all()) await x.click().catch(() => {});
+    await page.evaluate(() => window.chrisCut.sequence.seek(2));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(dir, `${name}.png`) });
+  }
+
   beforeAll(async () => {
     const dir = await freshDir("code-editor-ui");
     const file = await makeSample(dir, { long: false });
@@ -158,16 +168,21 @@ describe("code editor: panel in the sequence editor", () => {
     const tabs = await page.locator(".code-tab").evaluateAll((ts) => ts.map((t) => (t as HTMLElement).dataset.path));
     expect(tabs[0]).toBe("index.html");
     expect(tabs).toContain("tema.css");
-    // Highlighting: tags and attributes of the HTML, properties of its <style>, keywords of its <script>.
-    for (const tok of ["tok-tagName", "tok-attributeName", "tok-propertyName", "tok-keyword", "tok-comment", "tok-string"])
-      expect(await page.locator(`.code-pane .cm-content .${tok}`).count(), tok).toBeGreaterThan(0);
+    // Highlighting (the parser works in slices: wait for it): tags and attributes of the HTML,
+    // properties, numbers and keywords of its <style>, then the <script> once scrolled to.
+    for (const tok of ["tok-tagName", "tok-attributeName", "tok-attributeValue", "tok-propertyName", "tok-number", "tok-keyword"])
+      await expect.poll(() => page.locator(`.code-pane .cm-content .${tok}`).count(), { message: tok, timeout: 10_000 }).toBeGreaterThan(0);
+    await page.locator(".code-pane .cm-scroller").evaluate((s) => (s.scrollTop = s.scrollHeight));
+    for (const tok of ["tok-comment", "tok-definitionKeyword", "tok-string", "tok-function"])
+      await expect.poll(() => page.locator(`.code-pane .cm-content .${tok}`).count(), { message: tok, timeout: 10_000 }).toBeGreaterThan(0);
+    await page.locator(".code-pane .cm-scroller").evaluate((s) => (s.scrollTop = 0));
     expect(await page.locator(".code-pane .cm-lineNumbers .cm-gutterElement").count()).toBeGreaterThan(10);
     // Side by side: the panel on the right of the preview, which got smaller and does not overlap it.
     const pane = (await page.locator(".code-pane").boundingBox())!;
     const frame = (await page.locator(".seq-frame").boundingBox())!;
     expect(frame.x + frame.width).toBeLessThanOrEqual(pane.x + 1);
     expect(frame.width).toBeLessThanOrEqual(frameBefore.width + 1);
-    if (process.env.CODE_SHOTS) await page.screenshot({ path: path.join(process.env.CODE_SHOTS, "code-panel.png") });
+    await shot("code-panel");
   });
 
   it("typing does not reach the app's shortcuts; Ctrl+S saves the HTML: file, model, live preview and undo follow", async () => {
@@ -181,7 +196,7 @@ describe("code editor: panel in the sequence editor", () => {
     expect((await code()).dirty).toBe(true);
     expect(await page.locator('.code-tab.on .code-dot').count()).toBe(1);
     expect(await readFile(html, "utf8")).toBe(TARJA_CSS);
-    if (process.env.CODE_SHOTS) await page.screenshot({ path: path.join(process.env.CODE_SHOTS, "code-modified.png") });
+    await shot("code-modified");
     await page.keyboard.press("Control+s");
     await poll(() => readFile(html, "utf8")).toContain(">Bia Lima K J L </h1>");
     expect(await readFile(html, "utf8")).toBe(TARJA_CSS.replace(">Ana Souza<", ">Bia Lima K J L <"));
@@ -215,7 +230,7 @@ describe("code editor: panel in the sequence editor", () => {
     await page.keyboard.press("Control+s");
     await poll(() => page.locator(".code-notice").textContent()).toMatch(/Nada foi salvo/);
     expect(await readFile(html, "utf8")).toContain(">Pró-reitora<");
-    if (process.env.CODE_SHOTS) await page.screenshot({ path: path.join(process.env.CODE_SHOTS, "code-conflict.png") });
+    await shot("code-conflict");
     await page.locator(".code-notice button", { hasText: "Sobrescrever" }).click();
     await poll(() => readFile(html, "utf8")).toContain(">Vice<");
     await poll(async () => (await code()).dirty).toBe(false);
@@ -232,7 +247,7 @@ describe("code editor: panel in the sequence editor", () => {
     await page.locator(".code-save").click();
     await poll(() => readFile(css, "utf8")).toBe(TEMA.replace("rgb(13, 36, 40)", "rgb(255, 0, 0)"));
     await poll(() => liveDoc((d) => { const b = d.querySelector("#barra"); return b ? getComputedStyle(b).backgroundColor : ""; })).toBe("rgb(255, 0, 0)");
-    if (process.env.CODE_SHOTS) await page.screenshot({ path: path.join(process.env.CODE_SHOTS, "code-css.png") });
+    await shot("code-css");
     // Undo from the project's history writes the CSS back.
     await page.locator(".seq-bar").click({ position: { x: 400, y: 10 } });
     await page.keyboard.press("Control+z");
