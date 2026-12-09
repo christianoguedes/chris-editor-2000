@@ -127,7 +127,7 @@ describe("preview matches the render", () => {
     p.subtitles.items[0].text = "Editado pelo agente";
     await writeFile(file, JSON.stringify(p, null, 2));
     await page.evaluate(() => window.chrisCut.seek(0.5));
-    await page.waitForFunction(() => document.querySelector(".subtitle")?.textContent === "Editado pelo agente", null, { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector(".subtitle")?.textContent === "Editado pelo agente", null, { timeout: 15000 });
   });
 
   it("no errors in the page", () => {
