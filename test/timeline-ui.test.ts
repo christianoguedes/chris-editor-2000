@@ -210,6 +210,8 @@ describe("side panels", () => {
   it("collapse to a strip at the window edge and come back; the preview takes the space", async () => {
     // 16:9 so the canvas is limited by the width.
     await page.click('#aspect button[data-aspect="16:9"]');
+    // Wait until the preview has settled into 16:9 before measuring it.
+    await expect.poll(async () => { const b = await box("#preview"); return b.width > b.height; }, { timeout: 10_000 }).toBe(true);
     await page.waitForTimeout(300);
     const stage0 = await box("#stage");
     const canvas0 = await box("#preview");
@@ -218,7 +220,7 @@ describe("side panels", () => {
     const strip = await box("#leftCollapse");
     expect(strip.x).toBe(0);
     expect(strip.width).toBeLessThanOrEqual(28);
-    await expect.poll(async () => (await box("#preview")).width).toBeGreaterThan(canvas0.width + 50);
+    await expect.poll(async () => (await box("#preview")).width, { timeout: 10_000 }).toBeGreaterThan(canvas0.width + 50);
     expect((await box("#stage")).width).toBeGreaterThan(stage0.width + 200);
     await shot("ui-paineis.png");
 

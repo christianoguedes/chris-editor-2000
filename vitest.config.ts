@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { defineConfig } from "vitest/config";
@@ -34,7 +35,10 @@ export default defineConfig({
     // Files run in parallel (each test file uses its own folder in test/.tmp,
     // and each worker its own settings and recursos: see setup-env.ts).
     // The UI is built once in global-setup.ts.
-    maxWorkers: Number(process.env.TEST_WORKERS) || 4,
+    maxWorkers: Number(process.env.TEST_WORKERS) || Math.min(4, availableParallelism()),
+    // UI tests drive a real Chrome: on a loaded CI machine one may miss a
+    // timing once. Retry there only (a real bug fails both times).
+    retry: process.env.CI ? 1 : 0,
     globalSetup: ["test/global-setup.ts"],
     setupFiles: ["test/setup-env.ts"],
     // Agent worktrees (.claude/worktrees) hold copies of the test files.
