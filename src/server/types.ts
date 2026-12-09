@@ -163,6 +163,8 @@ export interface ChatContext {
   time?: number;
   selection?: unknown;
   marks?: { in?: number; out?: number };
+  /** Track the user is working on in the timeline (highlighted), if any. */
+  activeTrack?: string | null;
 }
 
 export type ChatEvent =

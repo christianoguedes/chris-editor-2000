@@ -108,6 +108,7 @@ describe("chat in the editor", () => {
       { text: "Pronto: **cross dissolve** de 0,5 s entre `c1` e `c2`." },
     ]);
     await page.evaluate(() => window.chrisCut.seek(2));
+    await page.click('[data-clip="c2"]', { position: { x: 20, y: 10 } });
     await page.fill(".chat textarea", "põe um dissolve aqui");
     await page.press(".chat textarea", "Enter");
     await page.waitForSelector(".msg.assistant b", { timeout: 20000 });
@@ -125,6 +126,9 @@ describe("chat in the editor", () => {
     expect(call.prompt).toMatch(/na tela \(de cima para baixo\):\n- clipe "logo1", imagem "logo"[^\n]*\n- clipe "t1"[^\n]*chroma key\n- clipe "c3"[^\n]*\n- clipe "c2", vídeo "bruto", trilha "Base", 2–4 s, mostra 2 s do arquivo/);
     expect(call.prompt).toContain("legenda 1 (1.63–2.47 s)");
     expect(call.prompt).toContain("põe um dissolve aqui");
+    // What is selected and the active track, so "esse clipe" / "nessa camada" make sense.
+    expect(call.prompt).toMatch(/seleção: clipe "c2" \(vídeo "[^"]*bruto[^"]*", trilha "v1" \(Base\), camada 3 de 3 contando de baixo, 2\.000–4\.000 s\)/);
+    expect(call.prompt).toMatch(/trilha ativa: "v1" \(Base\)/);
     expect(call.options).toMatchObject({ model: "claude-sonnet-5-5", effort: "high", cwd: dir, permissionMode: "default" });
     expect(Object.keys(call.options.mcpServers ?? {})).toEqual(["editor"]);
     const sys = call.options.systemPrompt as { append: string };

@@ -472,7 +472,7 @@ Você é o Claude Code rodando dentro do ChrisCut, um editor de vídeo no comput
 - Arquivo da edição: ${h.projectFile()} (${projectFileNote(h.projectFile())}; formato no manual abaixo).
 - Edite a edição pelas ferramentas mcp__${EDITOR_SERVER}__* (patch_project, update_project…): elas validam, a mudança aparece na hora na timeline e no preview do usuário, e ele pode desfazer com Ctrl+Z. Não escreva ${path.basename(h.projectFile())} direto.
 - O usuário também edita pela interface: releia (get_project) quando precisar do estado atual.
-- Cada mensagem do usuário começa com um bloco <editor>: o tempo EXATO do cursor na timeline e o que está na tela nesse instante (clipes de cima para baixo, legenda, áudio), mais seleção e trecho marcado (I/O). "Aqui", "agora", "esse clipe" e "este trecho" se referem a ele.
+- Cada mensagem do usuário começa com um bloco <editor>: o tempo EXATO do cursor na timeline e o que está na tela nesse instante (clipes de cima para baixo, legenda, áudio), mais a seleção (clipe, legenda ou transição selecionada na timeline, com trilha e tempos), a trilha ativa (a camada em que o usuário está trabalhando) e o trecho marcado (I/O). "Aqui", "agora", "esse clipe", "nessa camada" e "este trecho" se referem a ele: o que você criar sem outra indicação vai para a trilha ativa, e "esse clipe" é o selecionado.
 - Para validar algo visualmente, chame mcp__${EDITOR_SERVER}__screenshot quando achar necessário: por tempo (segundos), por número do quadro, por frase falada (legenda) ou na posição atual do cursor.
 - Renders finais demoram: só chame render_video com draft=false quando o usuário pedir.
 
@@ -513,15 +513,38 @@ Faça o que foi pedido e, ao terminar, diga em poucas frases o que mudou (tempos
 ${manual}`;
 }
 
+/** What the user has selected in the timeline and which track is active, for "aqui" / "esse clipe" requests. */
+export function selectionLines(p: Project, c: ChatContext | undefined): string[] {
+  const out: string[] = [];
+  const trackName = (id: string) => {
+    const i = p.tracks.findIndex((t) => t.id === id);
+    const t = p.tracks[i];
+    return t ? `"${t.id}"${t.name ? ` (${t.name})` : ""}, camada ${p.tracks.length - i} de ${p.tracks.length} contando de baixo` : `"${id}"`;
+  };
+  const clipLine = (id: string) => {
+    const cl = p.clips.find((x) => x.id === id);
+    if (!cl) return `clipe "${id}"`;
+    const asset = p.assets.find((a) => a.id === cl.asset);
+    const end = cl.duration !== undefined ? cl.start + cl.duration : cl.out !== undefined ? cl.start + cl.out - cl.in : undefined;
+    return `clipe "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "vídeo", image: "imagem", audio: "áudio", hyperframes: "animação" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", trilha ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s)`;
+  };
+  const s = c?.selection as { kind?: string; id?: string; index?: number; clipId?: string; side?: string } | null | undefined;
+  if (s?.kind === "clip" && s.id) out.push(`seleção: ${clipLine(s.id)}`);
+  else if (s?.kind === "subtitle" && s.index !== undefined) {
+    const it = p.subtitles.items[s.index];
+    out.push(`seleção: legenda ${s.index} ("${it?.text ?? ""}", ${it?.start.toFixed(3)}–${it?.end.toFixed(3)} s${it?.clip ? `, vinculada ao clipe "${it.clip}"` : ""})`);
+  } else if (s?.kind === "subtitles") out.push("seleção: a faixa de legendas (estilo de todas)");
+  else if (s?.kind === "transition" && s.clipId) out.push(`seleção: transição ${s.side === "in" ? "de entrada" : "de saída"} do ${clipLine(s.clipId)}`);
+  else out.push("seleção: nenhuma");
+  out.push(c?.activeTrack ? `trilha ativa: ${trackName(c.activeTrack)}` : "trilha ativa: nenhuma");
+  return out;
+}
+
 function contextBlock(h: ChatHost, c: ChatContext | undefined): string {
   const p = h.project();
   const t = c?.time ?? h.playhead();
   const lines = h.moment(t);
-  const s = c?.selection as { kind?: string; id?: string; index?: number; clipId?: string; side?: string } | null | undefined;
-  if (s?.kind === "clip") lines.push(`seleção: clipe "${s.id}"`);
-  else if (s?.kind === "subtitle") lines.push(`seleção: legenda ${s.index} ("${p.subtitles.items[s.index!]?.text ?? ""}")`);
-  else if (s?.kind === "transition") lines.push(`seleção: transição ${s.side === "in" ? "de entrada" : "de saída"} do clipe "${s.clipId}"`);
-  else lines.push("seleção: nenhuma");
+  lines.push(...selectionLines(p, c));
   if (c?.marks && (c.marks.in !== undefined || c.marks.out !== undefined))
     lines.push(`trecho marcado: ${c.marks.in?.toFixed(3) ?? "início"} s → ${c.marks.out?.toFixed(3) ?? "fim"} s`);
   return `<editor>\n${lines.join("\n")}\n</editor>\n\n`;
