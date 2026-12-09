@@ -1,6 +1,6 @@
 {
   "name": "chriscut",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Motor de edição de vídeo não linear com preview leve (proxies) e render em qualidade máxima via ffmpeg. Projetos 100% parametrizáveis em JSON para agentes de IA.",
   "type": "module",
   "license": "UNLICENSED",
