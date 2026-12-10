@@ -49,7 +49,18 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 .brand { font-weight: 700; letter-spacing: .2px; display: flex; align-items: center; }
 .brand-mark { width: 18px; height: 18px; margin-right: 7px; opacity: .9; }
 .brand span { color: var(--accent); margin-left: 0; }
-.project-name { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+/* The project name: a chip after the brand (click to rename). */
+.project-name {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 26px; padding: 0 11px 0 9px;
+  margin-left: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2);
+  color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: text;
+  transition: border-color .12s, background .12s;
+}
+.project-name > span:first-child, .project-name svg { flex: none; display: inline-flex; color: var(--accent); opacity: .85; }
+.project-name-text { overflow: hidden; text-overflow: ellipsis; }
+.project-name:hover { border-color: var(--accent-line, var(--accent)); }
+.project-name:has(input) { padding-right: 4px; border-color: var(--accent); }
+.project-name-input { width: 200px; height: 20px; padding: 0 4px; border: none; background: transparent; font-size: 12px; font-weight: 500; }
 .undo { display: flex; gap: 2px; }
 .undo .icon { font-size: 16px; }
 .save { font-size: 12px; color: var(--muted); }
@@ -263,7 +274,12 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #c44; }
 
 /* ---------- timeline ---------- */
-.timeline { grid-area: tl; background: var(--panel); border-top: 1px solid var(--line); height: 31vh; min-height: 190px; }
+.timeline { grid-area: tl; background: var(--panel); border-top: 1px solid var(--line); height: var(--tl-h, 31vh); min-height: 150px; }
+/* The line between the preview and the timeline: drag to resize. */
+.tl-resize { grid-area: tl; align-self: start; height: 7px; margin-top: -4px; cursor: row-resize; z-index: 20; position: relative; }
+.tl-resize::after { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: transparent; transition: background .12s; }
+.tl-resize:hover::after, body.tl-resizing .tl-resize::after { background: var(--accent); height: 2px; top: 2.5px; }
+body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-select: none; }
 .tl { display: flex; flex-direction: column; height: 100%; user-select: none; }
 .tl-toolbar { display: flex; align-items: center; gap: 4px; padding: 5px 10px; border-bottom: 1px solid var(--line); }
 .tb { background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; color: var(--text); }

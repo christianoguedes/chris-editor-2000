@@ -1,5 +1,6 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
-import { applyIcons, icon, setIcon } from "./ui/icons.js";
+import { applyIcons, icon, inlineIcon, setIcon } from "./ui/icons.js";
+import { h } from "./ui/dom.js";
 import { installTooltips } from "./ui/tooltip.js";
 import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
@@ -169,6 +170,76 @@ for (const side of ["left", "right"] as const) {
   $(`${side}Collapse`).onclick = () => setPanelCollapsed(side, !document.body.classList.contains(`${side}-collapsed`));
 }
 
+// The line between the preview and the timeline drags up and down (double click: back to
+// the default). The height is a screen layout choice, remembered in this browser.
+const TL_MIN = 150;
+function clampTimelineHeight(px: number): number {
+  const bar = document.querySelector<HTMLElement>("header.bar")?.offsetHeight ?? 40;
+  return Math.round(Math.max(TL_MIN, Math.min(px, window.innerHeight - bar - 160)));
+}
+function setTimelineHeight(px: number | undefined): void {
+  if (px === undefined) {
+    document.body.style.removeProperty("--tl-h");
+    localStorage.removeItem("chrisCut.timelineHeight");
+  } else {
+    const h = clampTimelineHeight(px);
+    document.body.style.setProperty("--tl-h", `${h}px`);
+    localStorage.setItem("chrisCut.timelineHeight", String(h));
+  }
+  fit();
+}
+{
+  const saved = Number(localStorage.getItem("chrisCut.timelineHeight"));
+  if (saved > 0) setTimelineHeight(saved);
+  const grip = h("div", { class: "tl-resize", role: "separator", "aria-orientation": "horizontal", "data-tip": t("main.timelineResize") });
+  $("timeline").before(grip);
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const startH = $("timeline").getBoundingClientRect().height;
+    document.body.classList.add("tl-resizing");
+    const move = (ev: PointerEvent) => setTimelineHeight(startH + (startY - ev.clientY));
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      document.body.classList.remove("tl-resizing");
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up, { once: true });
+    grip.addEventListener("pointercancel", up, { once: true });
+  });
+  grip.addEventListener("dblclick", () => setTimelineHeight(undefined));
+  window.addEventListener("resize", () => {
+    const cur = document.body.style.getPropertyValue("--tl-h");
+    if (cur) setTimelineHeight(parseFloat(cur));
+  });
+}
+
+// The project name in the top bar: click to rename.
+$("projectName").addEventListener("click", () => {
+  const el = $("projectName");
+  if (el.querySelector("input")) return;
+  const input = h("input", { class: "project-name-input", value: store.project.name ?? "", "aria-label": t("main.projectName") }) as HTMLInputElement;
+  let done = false;
+  const finish = (save: boolean) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    el.replaceChildren();
+    if (save && name && name !== store.project.name) store.apply({ ...store.project, name });
+    updateHeader();
+  };
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+  el.replaceChildren(input);
+  input.select();
+});
+
 // ---------- store → views ----------
 
 let fontsLoaded = "";
@@ -238,7 +309,8 @@ let fileError = "";
 
 function updateHeader(): void {
   const p = store.project;
-  $("projectName").textContent = p.name ?? store.snapshot.file;
+  const nameEl = $("projectName");
+  if (!nameEl.querySelector("input")) nameEl.replaceChildren(inlineIcon("video", 13), h("span", { class: "project-name-text" }, p.name ?? store.snapshot.file));
   document.title = `${p.name ?? t("main.untitled")} — ChrisCut`;
   for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.aspect === p.format.aspect);
   if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);

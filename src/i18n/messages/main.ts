@@ -27,4 +27,6 @@ export default {
   "main.error": { en: "error", pt: "erro", es: "error", zh: "错误" },
   "main.canceled": { en: "canceled", pt: "cancelado", es: "cancelado", zh: "已取消" },
   "main.stagePreparingProxies": { en: "preparing proxies", pt: "preparando proxies", es: "preparando proxies", zh: "正在准备代理文件" },
+  "main.timelineResize": { en: "Drag to resize the timeline (double click: default size)", pt: "Arraste para mudar a altura da timeline (clique duplo: tamanho padrão)", es: "Arrastra para cambiar la altura de la línea de tiempo (doble clic: tamaño predeterminado)", zh: "拖动以调整时间线高度（双击：恢复默认）" },
+  "main.projectName": { en: "Project name (click to rename)", pt: "Nome do projeto (clique para renomear)", es: "Nombre del proyecto (haz clic para renombrar)", zh: "项目名称（点击重命名）" },
 } satisfies Msgs;

@@ -97,6 +97,37 @@ describe("timeline editing", () => {
     expect(await page.locator("#status").textContent()).toBe("");
   });
 
+  it("the line above the timeline drags it taller/shorter (the preview gives way) and the project name renames on click", async () => {
+    const tl = page.locator("#timeline");
+    const stage = page.locator("#stage");
+    const h0 = (await tl.boundingBox())!.height;
+    const s0 = (await stage.boundingBox())!.height;
+    const g = (await page.locator(".tl-resize").boundingBox())!;
+    await page.mouse.move(g.x + 300, g.y + g.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g.x + 300, g.y + g.height / 2 - 100, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height - h0)).toBe(100);
+    expect(Math.round(s0 - (await stage.boundingBox())!.height)).toBe(100);
+    expect(await page.evaluate(() => localStorage.getItem("chrisCut.timelineHeight"))).toBe(String(Math.round(h0 + 100)));
+    // Never past the minimum.
+    await page.mouse.move(g.x + 300, g.y - 100);
+    await page.mouse.down();
+    await page.mouse.move(g.x + 300, g.y + 2000, { steps: 3 });
+    await page.mouse.up();
+    expect(Math.round((await tl.boundingBox())!.height)).toBe(150);
+    await page.dblclick(".tl-resize");
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(h0));
+
+    const before = await page.evaluate(() => window.chrisCut.store.project.name);
+    await page.click("#projectName");
+    await page.fill(".project-name-input", "Meu vídeo");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.locator("#projectName").textContent()).toBe("Meu vídeo");
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.name)).toBe(before);
+  });
+
   it("drags a clip later in time (with undo/redo)", async () => {
     const before = await clip("c3");
     const b = await box('[data-clip="c3"]');
