@@ -79,8 +79,9 @@ describe("phone video", () => {
     };
     const a = await stats(src);
     const b = await stats(hdr, `${toneMapFilters("arib-std-b67")},`);
-    expect(b.y / a.y, `luma ${b.y} vs ${a.y}`).toBeGreaterThan(0.92);
-    expect(b.sat / a.sat, `saturation ${b.sat} vs ${a.sat}`).toBeGreaterThan(0.88);
+    // ffmpeg 6 (Linux) to 9 (installers): ~0.97 luma, 0.88–0.94 saturation; the old hable chain gave ~0.79 and ~0.74.
+    expect(b.y / a.y, `luma ${b.y} vs ${a.y}`).toBeGreaterThan(0.9);
+    expect(b.sat / a.sat, `saturation ${b.sat} vs ${a.sat}`).toBeGreaterThan(0.82);
   });
 
   it("the proxy of a variable frame rate video is constant and keeps the timing", async () => {
