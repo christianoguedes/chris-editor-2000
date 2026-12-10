@@ -18,6 +18,7 @@ import type { AccelerationView, SettingsView } from "../src/server/types.js";
 import { chooseEncoder, getAcceleration, setAcceleration, setEncoderProbe } from "../src/core/gpu.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const GOOD = "sk-ant-test-0000000000wxyz";
@@ -73,7 +74,7 @@ describe("settings", () => {
   it("Assistentes de IA › Claude: shows the account state; the key field on demand", async () => {
     await page.click("#settings");
     const claude = page.locator('dialog.settings .ag-card[data-agent="claude"]');
-    await expect.poll(() => claude.textContent()).toContain("Falta entrar na conta ou usar uma chave");
+    await expect.poll(() => claude.textContent()).toContain(t("agents.needAuth"));
     expect(await page.locator("dialog.settings .ag-card").count()).toBe(4);
     expect(await claude.locator("input[type=password]").count()).toBe(0);
     await claude.locator('[data-act="key"]').click();
@@ -83,13 +84,13 @@ describe("settings", () => {
   it("a wrong key is reported; a good one is saved apart and never sent back", async () => {
     const claude = page.locator('dialog.settings .ag-card[data-agent="claude"]');
     await claude.locator("input[type=password]").fill("sk-ant-errada");
-    await claude.locator("button:has-text('Salvar')").click();
+    await claude.locator(`button:has-text('${t("common.save")}')`).click();
     await expect.poll(() => page.locator(".set-status").textContent()).toContain("Chave inválida");
     expect(settings.apiKey).toBeNull();
     await claude.locator("input[type=password]").fill(GOOD);
-    await claude.locator("button:has-text('Salvar')").click();
-    await expect.poll(() => page.locator(".set-status").textContent()).toContain("Chave salva");
-    await expect.poll(() => claude.textContent()).toContain("Conectado: chave da API salva no ChrisCut");
+    await claude.locator(`button:has-text('${t("common.save")}')`).click();
+    await expect.poll(() => page.locator(".set-status").textContent()).toContain(t("agents.keySaved"));
+    await expect.poll(() => claude.textContent()).toContain(t("agents.connected", { via: t("agentsSrv.viaApiKey") }));
     // Saving the key also switches Claude Code to it.
     await expect.poll(() => page.locator("dialog.settings select.set-auth").inputValue()).toBe("apiKey");
     const body = await (await fetch(srv.url + "/api/settings")).text();
@@ -101,7 +102,7 @@ describe("settings", () => {
 
   it("default model and effort go to the settings file and to the chat", async () => {
     await page.selectOption("dialog.settings select.set-model", "claude-sonnet-5-5");
-    await expect.poll(() => page.locator(".set-status").textContent()).toContain("Modelo padrão salvo");
+    await expect.poll(() => page.locator(".set-status").textContent()).toContain("Default model saved");
     await page.selectOption("dialog.settings select.set-effort", "high");
     await expect.poll(async () => JSON.parse(await readFile(settings.file, "utf8"))).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
     // The file is written before the open conversation is reconfigured: wait for the chat itself.
@@ -129,8 +130,8 @@ describe("settings", () => {
 
   it("layout: a menu of sections beside one scrolling page", async () => {
     const nav = page.locator("dialog.settings .set-nav-item[data-sec]");
-    expect(await nav.allTextContents()).toEqual(["Geral", "Desempenho", "Assistentes de IA", "Memórias", "Transcrição", "Google Drive"]);
-    expect(await page.locator("dialog.settings .set-nav-about").textContent()).toBe("Sobre o ChrisCut");
+    expect(await nav.allTextContents()).toEqual([t("settings.general"), t("render.performance"), t("settings.assistants"), t("settings.memories"), t("settings.transcription"), "Google Drive"]);
+    expect(await page.locator("dialog.settings .set-nav-about").textContent()).toBe(t("desktop.mAbout"));
     await page.click('dialog.settings .set-nav-item[data-sec="drive"]');
     await expect.poll(() => page.locator('dialog.settings .set-nav-item.on').getAttribute("data-sec")).toBe("drive");
     await expect.poll(() => page.locator("#set-drive").isVisible()).toBe(true);
@@ -141,16 +142,16 @@ describe("settings", () => {
   it("Desempenho: graphics card (what was found) or processor", async () => {
     // The fake GPU of this test (encoderProbe) is an NVIDIA one.
     const det = page.locator("dialog.settings .set-detect");
-    await expect.poll(() => det.textContent()).toBe("Placa de vídeo: NVIDIA (NVENC).");
+    await expect.poll(() => det.textContent()).toBe(t("settings.gpuFound", { label: "NVIDIA (NVENC)", unused: "" }));
     const view = (await (await fetch(srv.url + "/api/settings/acceleration")).json()) as AccelerationView;
     expect(view).toMatchObject({ preference: "gpu", encoder: "h264_nvenc", label: "NVIDIA (NVENC)" });
     expect(await page.locator('dialog.settings .set-choice[data-accel="gpu"]').getAttribute("class")).toContain("on");
-    expect(await page.locator("dialog.settings").textContent()).toContain("O preview do editor sempre usa a placa de vídeo (WebGL)");
+    expect(await page.locator("dialog.settings").textContent()).toContain("The editor's preview always uses the graphics card (WebGL)");
     await page.click('dialog.settings .set-choice[data-accel="cpu"]');
     await expect.poll(async () => JSON.parse(await readFile(settings.file, "utf8")).acceleration).toBe("cpu");
     expect(getAcceleration()).toBe("cpu");
     expect(await chooseEncoder()).toBe("libx264");
-    await expect.poll(() => det.textContent()).toContain("não usada: você escolheu o processador");
+    await expect.poll(() => det.textContent()).toContain("not used: you chose the processor");
     expect(await page.locator('dialog.settings .set-choice[data-accel="cpu"]').getAttribute("class")).toContain("on");
     // A bad value is refused.
     const bad = await fetch(srv.url + "/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ acceleration: "quantum" }) });
@@ -167,8 +168,8 @@ describe("settings", () => {
     const claude = page.locator('dialog.settings .ag-card[data-agent="claude"]');
     await page.click('dialog.settings .set-nav-item[data-sec="assistentes"]');
     await claude.locator('[data-act="key"]').click();
-    await claude.locator("button:has-text('Remover chave')").click();
-    await expect.poll(() => claude.textContent()).toContain("Falta entrar");
+    await claude.locator(`button:has-text('${t("agents.removeKey")}')`).click();
+    await expect.poll(() => claude.textContent()).toContain(t("agents.needAuth"));
     expect(existsSync(path.join(dir, "user", "anthropic-key"))).toBe(false);
   });
 
@@ -178,7 +179,7 @@ describe("settings", () => {
     loginState = { loggedIn: true, email: "pessoa@exemplo.com" };
     await page.click("dialog.settings header button");
     await page.click("#settings");
-    await expect.poll(() => page.locator('dialog.settings .ag-card[data-agent="claude"]').textContent()).toContain("Conectado: conta Claude (pessoa@exemplo.com)");
+    await expect.poll(() => page.locator('dialog.settings .ag-card[data-agent="claude"]').textContent()).toContain(t("agents.connected", { via: t("agentsSrv.viaClaudeEmail", { email: "pessoa@exemplo.com" }) }));
     await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "oi de novo" }) });
     await expect.poll(() => agent.calls.length).toBe(2);
     expect(agent.calls[1].options.env?.ANTHROPIC_API_KEY).toBeUndefined();

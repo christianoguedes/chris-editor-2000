@@ -297,6 +297,9 @@ export interface SettingsView {
   agent: AgentId;
   /** The first-run setup was finished (or skipped). */
   onboarded: boolean;
+  /** The language setting ("auto" = the system's) and the language in use. */
+  locale: "auto" | "en-US" | "pt-BR" | "es" | "zh-CN";
+  activeLocale: "en-US" | "pt-BR" | "es" | "zh-CN";
   /** ElevenLabs keys for transcription, in the order they are tried. */
   elevenLabsKeys: ElevenLabsKeySummary[];
   /** ELEVENLABS_API_KEY is set on this computer (offered in the setup). */
@@ -352,8 +355,10 @@ export interface AgentInstall {
 
 export interface AgentAuth {
   ok: boolean;
-  /** How (Portuguese): "variável OPENAI_API_KEY", "conta (login do CLI)", "chave salva", "modelos gratuitos"… */
+  /** How, in words for the user (in the app's language): "OPENAI_API_KEY variable", "account connected"… */
   via?: string;
+  /** How, for the code: a key saved in the app, the CLI's account, an environment variable, the free tier. */
+  method?: "key" | "account" | "env" | "free";
   /** A key found in this environment variable that the assistant does not use by itself (the setup offers to keep it). */
   envFound?: string;
 }

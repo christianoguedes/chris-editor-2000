@@ -22,6 +22,7 @@ import { renderHyperframes } from "./hyperframes.js";
 import { encoderThreadArgs, ffmpegGlobalThreadArgs, type PerformanceMode } from "./performance.js";
 import type { MediaInfo } from "./probe.js";
 import { valuesKey, type VariableValues } from "./hf-variables.js";
+import { t } from "../i18n/index.js";
 
 
 export const PROXY_SHORT_SIDES = [480, 720, 1080] as const;
@@ -139,7 +140,7 @@ export async function ensureProxy(
         lowPriority: o.performance === "balanced",
       }),
     );
-    if (r.warning) o.onWarning?.(`proxy de ${path.basename(info.path)}: ${r.warning}`);
+    if (r.warning) o.onWarning?.(t("proxy.warning", { name: path.basename(info.path), warning: r.warning }));
     await rename(tmp, out);
   } catch (e) {
     await rm(tmp, { force: true });

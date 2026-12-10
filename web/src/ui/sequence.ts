@@ -44,13 +44,14 @@ import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { prow, scrubInput, section, type ScrubOptions } from "./inspector.js";
 import { waveformCanvas } from "./waveform.js";
+import { t } from "../../../src/i18n/index.js";
 
 export interface SequenceEnv {
   message(text: string, kind?: "error" | "warn" | "info"): void;
   /** The sequence opened or closed (main.ts swaps the transport and the preview). */
   changed(open: boolean): void;
   /** Time display of the transport. */
-  showTime(t: number, duration: number, fps: number): void;
+  showTime(tt: number, duration: number, fps: number): void;
   playState(playing: boolean): void;
 }
 
@@ -74,8 +75,8 @@ const TW_H = 13;
 const EDGE_PX = 7;
 const TAIL_S = 1;
 const POLL_MS = 2000;
-const LOCK_TIP = "Peça ao Claude ou edite o código";
-const PROP_LABEL: Record<SequenceProp, string> = { x: "X", y: "Y", scale: "Zoom", rotation: "Rotação", opacity: "Opacidade", width: "Largura", height: "Altura" };
+const LOCK_TIP = t("sequence.lockTip");
+const PROP_LABEL: Record<SequenceProp, string> = { x: "X", y: "Y", scale: t("inspector.zoom"), rotation: t("inspector.rotation"), opacity: t("inspector.opacity"), width: t("sequence.width"), height: t("sequence.height") };
 const DEFAULTS: Record<SequenceProp, number> = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, width: 0, height: 0 };
 const SEQ_PROPS = new Set<string>(["x", "y", "scale", "rotation", "opacity", "width", "height"]);
 
@@ -120,10 +121,10 @@ function uniqueVarId(from: string, taken: string[]): string {
   return id;
 }
 
-function fmtRuler(t: number, step: number): string {
+function fmtRuler(tt: number, step: number): string {
 
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
+  const m = Math.floor(tt / 60);
+  const s = tt - m * 60;
   const ss = step < 1 ? s.toFixed(1) : String(Math.round(s));
   return m ? `${m}:${ss.padStart(step < 1 ? 4 : 2, "0")}` : `${ss}s`;
 }
@@ -268,7 +269,7 @@ export class SequenceEditor {
     if (!c || asset?.type !== "hyperframes") return false;
     const r = await call<Loaded>("GET", `/api/sequence/${encodeURIComponent(asset.id)}`);
     if (!r.ok) {
-      this.env.message(`Não foi possível abrir a sequência: ${r.data.error ?? `HTTP ${r.status}`}`, "error");
+      this.env.message(t("sequence.openError", { error: r.data.error ?? `HTTP ${r.status}` }), "error");
       return false;
     }
     const wasOpen = this.isOpen;
@@ -349,9 +350,9 @@ export class SequenceEditor {
     this.env.playState(true);
     const tick = () => {
       if (!this.playing) return;
-      const t = this.live.time;
-      this.setTime(t, false);
-      if (t >= this.duration - 1e-3) return this.stopPlayback();
+      const tt = this.live.time;
+      this.setTime(tt, false);
+      if (tt >= this.duration - 1e-3) return this.stopPlayback();
       this.frame = requestAnimationFrame(tick);
     };
     this.frame = requestAnimationFrame(tick);
@@ -384,17 +385,17 @@ export class SequenceEditor {
     let last = performance.now();
     const tick = (now: number) => {
       if (!this.shuttleRate) return;
-      const t = this.time + ((now - last) / 1000) * this.shuttleRate;
+      const tt = this.time + ((now - last) / 1000) * this.shuttleRate;
       last = now;
-      this.seek(t);
-      if (t <= 0 || t >= this.duration) return this.stopShuttle();
+      this.seek(tt);
+      if (tt <= 0 || tt >= this.duration) return this.stopShuttle();
       this.frame = requestAnimationFrame(tick);
     };
     this.frame = requestAnimationFrame(tick);
   }
 
-  seek(t: number): void {
-    this.setTime(t, true);
+  seek(tt: number): void {
+    this.setTime(tt, true);
   }
 
   step(frames: number): void {
@@ -402,8 +403,8 @@ export class SequenceEditor {
     this.seek(Math.round((this.time + frames / this.fps) * this.fps) / this.fps);
   }
 
-  private setTime(t: number, seekPage: boolean): void {
-    this.time = Math.max(0, Math.min(this.duration, t));
+  private setTime(tt: number, seekPage: boolean): void {
+    this.time = Math.max(0, Math.min(this.duration, tt));
     if (seekPage) this.live.seek(this.time);
     this.playhead.style.left = `${this.time * this.pps}px`;
     this.env.showTime(this.time, this.duration, this.fps);
@@ -441,8 +442,8 @@ export class SequenceEditor {
       sound: s,
       start: s.start,
       end: s.start + s.duration,
-      gainAt: (t) => soundGainAt(s, t),
-      sourceTimeAt: (t) => soundSourceTime(s, t),
+      gainAt: (tt) => soundGainAt(s, tt),
+      sourceTimeAt: (tt) => soundSourceTime(s, tt),
     }));
   }
 
@@ -513,7 +514,7 @@ export class SequenceEditor {
     const e = this.selectedElement();
     if (!e) return;
     const half = 0.5 / this.fps;
-    const times = [...new Set(e.tweens.flatMap((t) => t.keyframes.map((k) => k.time)))].sort((a, b) => a - b);
+    const times = [...new Set(e.tweens.flatMap((tt) => tt.keyframes.map((k) => k.time)))].sort((a, b) => a - b);
     const to = dir > 0 ? times.find((x) => x > this.time + half) : [...times].reverse().find((x) => x < this.time - half);
     if (to !== undefined) (this.stopPlayback(), this.seek(to));
   }
@@ -521,10 +522,10 @@ export class SequenceEditor {
   private deleteSelected(): void {
     const s = this.sel;
     if (!s?.kf) return;
-    const tw = this.selectedElement()?.tweens.find((t) => t.id === s.kf!.tween);
-    if (tw && !tw.editable) return this.env.message(`${tw.reason ?? "Somente leitura"}. ${LOCK_TIP}.`, "info");
+    const tw = this.selectedElement()?.tweens.find((tt) => tt.id === s.kf!.tween);
+    if (tw && !tw.editable) return this.env.message(`${tw.reason ?? t("sequence.readOnly")}. ${LOCK_TIP}.`, "info");
     const props = tw ? tw.props.filter((p): p is SequenceProp => SEQ_PROPS.has(p)) : undefined;
-    void this.run([{ op: "remove-keyframe", element: s.element, time: s.kf.time, props: props?.length ? props : undefined }], "Remover keyframe", () => {
+    void this.run([{ op: "remove-keyframe", element: s.element, time: s.kf.time, props: props?.length ? props : undefined }], t("sequence.removeKf"), () => {
       this.sel = { element: s.element };
     });
   }
@@ -560,12 +561,12 @@ export class SequenceEditor {
         );
         if (r.status === 409) {
           this.adopt({ file, hash: r.data.hash, text: r.data.text ?? text, model: r.data.model });
-          this.env.message("A animação foi alterada por outro programa (por exemplo, o Claude) enquanto você editava. A sequência mostra a versão nova; refaça a alteração.", "warn");
+          this.env.message(t("sequence.changedOutside"), "warn");
           if (text !== before) this.pushStep(assetId, file, before, text, startHash, hash, label);
           return false;
         }
         if (!r.ok) {
-          this.env.message(r.data.error ?? `Não foi possível editar (HTTP ${r.status})`, "error");
+          this.env.message(r.data.error ?? t("sequence.editError", { status: r.status }), "error");
           // Earlier ops of this group were written: keep them (one undo step).
           if (text !== before) {
             this.pushStep(assetId, file, before, text, startHash, hash, label);
@@ -582,7 +583,7 @@ export class SequenceEditor {
       if (this.assetId === assetId) this.adopt({ file, hash, text, model });
       return true;
     } catch (e) {
-      this.env.message(`Não foi possível gravar a animação: ${(e as Error).message}`, "error");
+      this.env.message(t("sequence.writeError", { message: (e as Error).message }), "error");
       return false;
     } finally {
       this.busy--;
@@ -592,7 +593,7 @@ export class SequenceEditor {
   /** Writes the whole HTML (the code editor's save) if the file is still `base`: one undo step. */
   saveText(text: string, base: { hash: string; text: string }): Promise<CodeSaveResult> {
     const job = this.queue.then(async (): Promise<CodeSaveResult> => {
-      if (!this.cur || !this.assetId) return { ok: false, error: "a sequência foi fechada" };
+      if (!this.cur || !this.assetId) return { ok: false, error: t("codeEditor.seqClosed") };
       const assetId = this.assetId;
       const file = this.cur.file;
       this.busy++;
@@ -600,7 +601,7 @@ export class SequenceEditor {
         const r = await call<{ hash: string; model: SequenceModel; text?: string }>("PUT", `/api/sequence/${encodeURIComponent(assetId)}`, { hash: base.hash, text });
         if (r.status === 409) return { ok: false, conflict: { hash: r.data.hash, text: r.data.text ?? "" } };
         if (!r.ok) return { ok: false, error: r.data.error ?? `HTTP ${r.status}` };
-        if (text !== base.text) this.pushStep(assetId, file, base.text, text, base.hash, r.data.hash, "Editar código");
+        if (text !== base.text) this.pushStep(assetId, file, base.text, text, base.hash, r.data.hash, t("codeEditor.edit"));
         if (this.assetId === assetId) this.adopt({ file, hash: r.data.hash, text, model: r.data.model });
         return { ok: true, hash: r.data.hash };
       } catch (e) {
@@ -620,12 +621,12 @@ export class SequenceEditor {
     const put = async (text: string, expect: string): Promise<string | null> => {
       const r = await call<{ hash: string; model: SequenceModel; text?: string }>("PUT", `/api/sequence/${encodeURIComponent(assetId)}`, { hash: expect, text });
       if (r.status === 409) {
-        this.env.message(`A animação "${file}" foi alterada por outro programa depois desta edição; o desfazer não sobrescreveu a versão nova.`, "warn");
+        this.env.message(t("sequence.undoConflict", { file: file }), "warn");
         if (this.assetId === assetId && r.data.model) this.adopt({ file, hash: r.data.hash, text: r.data.text ?? "", model: r.data.model });
         return null;
       }
       if (!r.ok) {
-        this.env.message(r.data.error ?? `Não foi possível desfazer (HTTP ${r.status})`, "error");
+        this.env.message(r.data.error ?? t("sequence.undoError", { status: r.status }), "error");
         return null;
       }
       if (this.assetId === assetId) this.adopt({ file, hash: r.data.hash, text, model: r.data.model });
@@ -633,7 +634,7 @@ export class SequenceEditor {
     };
     const step: ExternalStep = {
       external: true,
-      label: `${label} (animação)`,
+      label: t("sequence.undoLabel", { label: label }),
       undo: async () => {
         const h2 = await put(before, ha);
         if (h2 === null) return false;
@@ -671,9 +672,9 @@ export class SequenceEditor {
     const r = await call<Loaded>("GET", `/api/sequence/${encodeURIComponent(assetId)}`).catch(() => null);
     if (!r?.ok || this.assetId !== assetId || this.busy || !this.cur || r.data.hash === this.cur.hash) return;
     const old = this.cur;
-    this.pushStep(assetId, old.file, old.text, r.data.text, old.hash, r.data.hash, "Alteração externa");
+    this.pushStep(assetId, old.file, old.text, r.data.text, old.hash, r.data.hash, t("sequence.external"));
     this.adopt(r.data);
-    this.env.message("A animação foi alterada fora do editor (Claude ou editor de código); a sequência foi atualizada.", "info");
+    this.env.message(t("sequence.externalHint"), "info");
   }
 
   /** Shows an edit in the live page while a value is dragged (computed here, not written). */
@@ -717,7 +718,7 @@ export class SequenceEditor {
     const assetId = this.assetId;
     if (!c || !assetId) return;
     const r = await call<{ path: string; name: string }>("POST", `/api/sequence/${encodeURIComponent(assetId)}/separate`);
-    if (!r.ok) return this.env.message(r.data.error ?? `Não foi possível separar (HTTP ${r.status})`, "error");
+    if (!r.ok) return this.env.message(r.data.error ?? t("sequence.detachError", { status: r.status }), "error");
     const p: Project = structuredClone(this.store.project);
     const ids = new Set(p.assets.map((a) => a.id));
     let id = r.data.name.replace(/[^\w-]/g, "_") || `${assetId}-2`;
@@ -727,7 +728,7 @@ export class SequenceEditor {
     if (!clip) return;
     clip.asset = id;
     if (this.store.apply(p)) {
-      this.env.message(`Este clipe agora usa uma cópia própria da animação ("${r.data.name}").`, "info");
+      this.env.message(t("sequence.detached", { name: r.data.name }), "info");
       await this.open(c.id);
     }
   }
@@ -744,16 +745,16 @@ export class SequenceEditor {
   }
 
   private renderBar(): void {
-    const back = h("button", { class: "seq-crumb", "data-tip": "Voltar ao projeto", "data-key": "Esc", onclick: () => this.close() }, "Projeto");
+    const back = h("button", { class: "seq-crumb", "data-tip": t("sequence.back"), "data-key": "Esc", onclick: () => this.close() }, t("inspector.project"));
     const icon = inlineIcon("motion", 13);
     this.toolbar.replaceChildren(
-      h("nav", { class: "seq-crumbs", "aria-label": "Navegação" }, back, h("span", { class: "seq-sep" }, "›"), h("span", { class: "seq-name" }, icon, this.name())),
+      h("nav", { class: "seq-crumbs", "aria-label": t("sequence.nav") }, back, h("span", { class: "seq-sep" }, "›"), h("span", { class: "seq-name" }, icon, this.name())),
       h("span", { class: "seq-file", title: this.cur?.file ?? "" }, this.cur?.file ?? ""),
       div("tb-spacer"),
       this.code.button(),
-      iconButton("zoomOut", "Diminuir zoom", () => this.zoom(0.8), { cls: "tb-i flat", key: "−" }),
-      iconButton("fit", "Mostrar a animação inteira", () => this.zoomFit(), { cls: "tb-i flat", key: "\\" }),
-      iconButton("zoomIn", "Aumentar zoom", () => this.zoom(1.25), { cls: "tb-i flat", key: "=" }),
+      iconButton("zoomOut", t("timeline.zoomOut"), () => this.zoom(0.8), { cls: "tb-i flat", key: "−" }),
+      iconButton("fit", t("sequence.zoomFit"), () => this.zoomFit(), { cls: "tb-i flat", key: "\\" }),
+      iconButton("zoomIn", t("timeline.zoomIn"), () => this.zoom(1.25), { cls: "tb-i flat", key: "=" }),
     );
   }
 
@@ -763,17 +764,17 @@ export class SequenceEditor {
     if (n <= 1) return this.shared.replaceChildren();
     this.shared.replaceChildren(
       inlineIcon("link", 13),
-      h("span", {}, `Esta animação aparece em ${n} lugares; as mudanças valem para todos.`),
-      h("button", { class: "seq-separate", onclick: () => void this.separate() }, "Separar este clipe"),
+      h("span", {}, t("sequence.shared", { n: n })),
+      h("button", { class: "seq-separate", onclick: () => void this.separate() }, t("sequence.detach")),
     );
   }
 
   private zoom(f: number): void {
     const anchor = this.scroll.clientWidth / 2;
-    const t = (this.scroll.scrollLeft + anchor) / (this.pps || 1);
+    const tt = (this.scroll.scrollLeft + anchor) / (this.pps || 1);
     this.pps = Math.min(4000, Math.max(10, (this.pps || 100) * f));
     this.renderTimeline();
-    this.scroll.scrollLeft = t * this.pps - anchor;
+    this.scroll.scrollLeft = tt * this.pps - anchor;
   }
   private zoomFit(): void {
     this.pps = 0;
@@ -789,8 +790,8 @@ export class SequenceEditor {
       if (e.timed) byTrack.set(e.track, [...(byTrack.get(e.track) ?? []), e]);
       else if (e.tweens.length || e.cssAnimations.length) inner.push(e);
     }
-    const out = [...byTrack.keys()].sort((a, b) => b - a).map((t) => ({ key: String(t), label: `Camada ${t}`, elements: byTrack.get(t)! }));
-    if (inner.length) out.push({ key: "inner", label: "Sem tempo próprio", elements: inner });
+    const out = [...byTrack.keys()].sort((a, b) => b - a).map((tt) => ({ key: String(tt), label: t("sequence.layerN", { n: tt }), elements: byTrack.get(tt)! }));
+    if (inner.length) out.push({ key: "inner", label: t("sequence.untimed"), elements: inner });
     return out;
   }
 
@@ -844,15 +845,15 @@ export class SequenceEditor {
   private ruler(dur: number): HTMLElement {
     const r = div("tl-ruler");
     const step = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60].find((s) => s * this.pps >= 60) ?? 120;
-    for (let t = 0; t <= dur + TAIL_S + 1e-9; t += step) {
+    for (let tt = 0; tt <= dur + TAIL_S + 1e-9; tt += step) {
       const tick = div("tl-tick");
-      tick.style.left = `${t * this.pps}px`;
-      tick.textContent = fmtRuler(t, step);
+      tick.style.left = `${tt * this.pps}px`;
+      tick.textContent = fmtRuler(tt, step);
       r.appendChild(tick);
     }
     const end = div("tl-end");
     end.style.left = `${dur * this.pps}px`;
-    end.title = "Fim da animação";
+    end.title = t("sequence.animEnd");
     r.appendChild(end);
     return r;
   }
@@ -875,7 +876,7 @@ export class SequenceEditor {
       const s = div(`seq-trimmed ${side}`);
       s.style.left = `${from * this.pps}px`;
       s.style.width = `${(to - from) * this.pps}px`;
-      s.title = "Trecho que o clipe do projeto não mostra (cortado na timeline principal)";
+      s.title = t("sequence.outside");
       out.push(s);
     };
     shade(0, a, "before");
@@ -895,8 +896,8 @@ export class SequenceEditor {
     b.style.top = `${top + 3}px`;
     b.style.height = `${EL_H - 4}px`;
     b.style.bottom = "auto";
-    const kindLabel = { visual: "elemento", audio: "áudio", video: "vídeo", composition: "composição" }[e.kind];
-    b.title = `${e.label ?? e.text ?? e.id} (${kindLabel}, ${e.selector})\n${r3(start)}s → ${r3(end)}s${e.startReference ? `\ninício escrito como "${e.startReference}"` : ""}${ro ? `\nSomente leitura: ${ro}\n${LOCK_TIP}` : ""}`;
+    const kindLabel = { visual: t("sequence.kindElement"), audio: t("inspector.kindAudio"), video: t("inspector.kindVideo"), composition: t("sequence.kindComposition") }[e.kind];
+    b.title = `${e.label ?? e.text ?? e.id} (${kindLabel}, ${e.selector})\n${r3(start)}s → ${r3(end)}s${e.startReference ? t("sequence.startRef", { ref: e.startReference }) : ""}${ro ? t("sequence.roNote", { reason: ro, tip: LOCK_TIP }) : ""}`;
     if (e.kind === "audio" || e.kind === "video") {
       if (e.src && this.assetId) {
         const wave = waveformCanvas(
@@ -917,7 +918,7 @@ export class SequenceEditor {
     const icon = { visual: "motion", audio: "audio", video: "video", composition: "motion" }[e.kind];
     label.append(inlineIcon(icon, 11));
     if (ro) label.append(inlineIcon("lock", 11, LOCK_TIP));
-    if (e.variable) label.append(h("span", { class: "var-badge", "data-tip": `Variável: cada clipe do projeto pode ter o seu valor` }, `$${e.variable}`));
+    if (e.variable) label.append(h("span", { class: "var-badge", "data-tip": t("sequence.varTip") }, `$${e.variable}`));
     label.append(` ${e.label ?? (e.text ? `“${e.text}”` : e.id)}`);
     b.append(label);
     if (e.timed && !ro) b.append(div("tl-edge l"), div("tl-edge r"));
@@ -930,19 +931,19 @@ export class SequenceEditor {
   private tweenBar(e: SequenceElement, tw: SequenceTween, top: number): HTMLElement {
     const row = div(`seq-tween${tw.editable ? "" : " ro"}${tw.dissolve ? " dissolve" : ""}`);
     row.style.top = `${top}px`;
-    const name = tw.dissolve ? (tw.dissolve === "in" ? "Dissolve de entrada" : "Dissolve de saída") : `${tw.method}: ${tw.props.join(", ") || "—"}`;
+    const name = tw.dissolve ? (tw.dissolve === "in" ? t("sequence.dissolveIn") : t("sequence.dissolveOut")) : `${tw.method}: ${tw.props.join(", ") || "—"}`;
     if (tw.start === null || tw.duration === null) {
       // Unknown timing (generated by code): a lock at the element's start.
       row.style.left = `${this.span(e).start * this.pps}px`;
       row.style.width = "auto";
       row.classList.add("unknown");
       row.append(inlineIcon("lock", 10, LOCK_TIP), ` ${name}`);
-      row.title = `${name}\nSomente leitura: ${tw.reason ?? "tempo calculado pelo código"}\n${LOCK_TIP}`;
+      row.title = t("sequence.roTween", { name: name, reason: tw.reason ?? t("sequence.computed"), tip: LOCK_TIP });
       return row;
     }
     row.style.left = `${tw.start * this.pps}px`;
     row.style.width = `${Math.max(3, tw.duration * this.pps)}px`;
-    row.title = `${name}\n${r3(tw.start)}s → ${r3(tw.start + tw.duration)}s${tw.ease ? ` · ${tw.ease}` : ""}${tw.editable ? "" : `\nSomente leitura: ${tw.reason ?? ""}\n${LOCK_TIP}`}`;
+    row.title = `${name}\n${r3(tw.start)}s → ${r3(tw.start + tw.duration)}s${tw.ease ? ` · ${tw.ease}` : ""}${tw.editable ? "" : t("sequence.roNote2", { reason: tw.reason ?? "", tip: LOCK_TIP })}`;
     if (!tw.editable) row.append(inlineIcon("lock", 10, LOCK_TIP));
     for (const kf of tw.keyframes) {
       const d = div(`seq-kf${this.sel?.kf && this.sel.element === e.id && Math.abs(this.sel.kf.time - kf.time) < 1e-4 ? " sel" : ""}`);
@@ -951,7 +952,7 @@ export class SequenceEditor {
       d.dataset.el = e.id;
       d.dataset.tween = tw.id;
       const vals = Object.entries(kf.values).map(([k, v]) => `${k}: ${v}`).join(", ");
-      d.title = `Keyframe em ${r3(kf.time)}s${vals ? `\n${vals}` : ""}${tw.editable ? "\nArraste para mover · Delete remove" : `\n${LOCK_TIP}`}`;
+      d.title = t("sequence.kfTip", { time: r3(kf.time), vals: vals ? `\n${vals}` : "", hint: tw.editable ? t("sequence.kfDrag") : `\n${LOCK_TIP}` });
       row.appendChild(d);
     }
     return row;
@@ -970,8 +971,8 @@ export class SequenceEditor {
     }
     return null;
   }
-  private snap(t: number): number {
-    return Math.round(t * this.fps) / this.fps;
+  private snap(tt: number): number {
+    return Math.round(tt * this.fps) / this.fps;
   }
 
   private select(sel: Sel): void {
@@ -992,7 +993,7 @@ export class SequenceEditor {
     if (kfEl) {
       const time = Number(kfEl.dataset.kf);
       const element = kfEl.dataset.el!;
-      const tw = this.model.elements.find((x) => x.id === element)?.tweens.find((t) => t.id === kfEl.dataset.tween);
+      const tw = this.model.elements.find((x) => x.id === element)?.tweens.find((tt) => tt.id === kfEl.dataset.tween);
       this.sel = { element, kf: { time, tween: kfEl.dataset.tween! } };
       this.seek(time);
       this.renderInspector();
@@ -1079,7 +1080,7 @@ export class SequenceEditor {
     if (d.kind === "kf") {
       const to = Math.max(0, this.snap(d.from + dt));
       if (Math.abs(to - d.from) < 1e-6) return this.renderTimeline();
-      void this.run([{ op: "move-keyframe", element: d.element, from: d.from, to, props: d.props }], "Mover keyframe", () => {
+      void this.run([{ op: "move-keyframe", element: d.element, from: d.from, to, props: d.props }], t("sequence.moveKf"), () => {
         this.sel = { element: d.element, kf: { time: to, tween: "" } };
       }).then((ok) => ok || this.renderTimeline());
       return;
@@ -1091,7 +1092,7 @@ export class SequenceEditor {
       ops.push(d.mode === "move" ? { op: "timing", element: d.id, start: r3(start) } : { op: "timing", element: d.id, start: r3(start), duration: r3(dur) });
     if (lane && lane !== "inner" && lane !== String(d.track0)) ops.push({ op: "track", element: d.id, track: Number(lane) });
     if (!ops.length) return this.renderTimeline();
-    void this.run(ops, ops.some((o) => o.op === "track") ? "Mover para outra camada" : d.mode === "move" ? "Mover elemento" : "Aparar elemento").then((ok) => ok || this.renderTimeline());
+    void this.run(ops, ops.some((o) => o.op === "track") ? t("sequence.moveLayer") : d.mode === "move" ? t("sequence.moveEl") : t("sequence.trimEl")).then((ok) => ok || this.renderTimeline());
   }
 
   private cancelDrag(): void {
@@ -1164,15 +1165,15 @@ export class SequenceEditor {
         "div",
         { class: "insp-head" },
         h("div", { class: "title" }, this.name()),
-        h("div", { class: "sub" }, `animação HyperFrames · ${c.width}×${c.height} · ${r3(this.duration)} s · ${this.cur?.file ?? ""}`),
+        h("div", { class: "sub" }, t("sequence.header", { width: c.width, height: c.height, dur: r3(this.duration), file: this.cur?.file ?? "" })),
       ),
     ];
-    if (m.variables.length) out.push(section(["Variáveis", "Valores padrão declarados em data-composition-variables. Cada clipe desta animação no projeto pode ter os seus valores (inspetor do projeto, Textos / Variáveis). Para criar uma, digite $nome num texto."], ...m.variables.map((v) => this.variableRow(v))));
-    if (m.warnings.length) out.push(section("Avisos", ...m.warnings.map((w) => h("p", { class: "hint" }, w))));
+    if (m.variables.length) out.push(section([t("sequence.vars"), t("sequence.varsHint")], ...m.variables.map((v) => this.variableRow(v))));
+    if (m.warnings.length) out.push(section(t("sequence.warnings"), ...m.warnings.map((w) => h("p", { class: "hint" }, w))));
     out.push(
       section(
-        ["Sequência", "Clique num elemento da timeline para editar posição, tamanho, rotação, opacidade, dissolve, som e texto. O que tem cadeado é somente leitura: peça ao Claude ou edite o código."],
-        h("p", { class: "hint" }, "Cada mudança é gravada no HTML da animação e entra no Ctrl+Z do projeto."),
+        [t("sequence.title"), t("sequence.hint")],
+        h("p", { class: "hint" }, t("sequence.hint2")),
       ),
     );
     return out;
@@ -1180,8 +1181,8 @@ export class SequenceEditor {
 
   private variableRow(v: SequenceVariable): HTMLElement {
     const label = v.label ?? v.id;
-    const set = (value: unknown) => void this.run([{ op: "variable", id: v.id, value }], `Variável ${label}`);
-    if (v.type === "number") return prow(label, this.scrub(Number(v.default) || 0, (x) => ({ op: "variable", id: v.id, value: x }), `Variável ${label}`, { step: 1, digits: 2 }));
+    const set = (value: unknown) => void this.run([{ op: "variable", id: v.id, value }], t("sequence.varLabel", { label: label }));
+    if (v.type === "number") return prow(label, this.scrub(Number(v.default) || 0, (x) => ({ op: "variable", id: v.id, value: x }), t("sequence.varLabel", { label: label }), { step: 1, digits: 2 }));
     if (v.type === "boolean") {
       const cb = h("input", { type: "checkbox", checked: !!v.default });
       cb.addEventListener("change", () => set(cb.checked));
@@ -1201,7 +1202,7 @@ export class SequenceEditor {
   }
 
   private elementPanel(e: SequenceElement): HTMLElement[] {
-    const kindLabel = { visual: "elemento", audio: "áudio", video: "vídeo", composition: "composição aninhada" }[e.kind];
+    const kindLabel = { visual: "elemento", audio: t("inspector.kindAudio"), video: t("inspector.kindVideo"), composition: t("sequence.kindNested") }[e.kind];
     const head = h(
       "div",
       { class: "insp-head" },
@@ -1211,7 +1212,7 @@ export class SequenceEditor {
     );
     const out: HTMLElement[] = [head];
     if (e.readOnly) {
-      out.push(section("Somente leitura", h("p", { class: "hint" }, inlineIcon("lock", 12), ` ${e.readOnly}. ${LOCK_TIP}.`)));
+      out.push(section(t("sequence.readOnly"), h("p", { class: "hint" }, inlineIcon("lock", 12), ` ${e.readOnly}. ${LOCK_TIP}.`)));
       return out;
     }
     const fps = this.fps;
@@ -1222,39 +1223,39 @@ export class SequenceEditor {
         h(
           "section",
           { class: "tgrid" },
-          tcell("Início", this.scrub(start, (v) => ({ op: "timing", element: e.id, start: r3(Math.max(0, v)) }), "Mover elemento", { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
-          tcell("Duração", this.scrub(end - start, (v) => ({ op: "timing", element: e.id, duration: r3(Math.max(1 / fps, v)) }), "Aparar elemento", { step: 1 / fps, min: 1 / fps, digits: 2, suffix: "s" })),
-          tcell("Camada", this.scrub(e.track, (v) => ({ op: "track", element: e.id, track: Math.max(0, Math.round(v)) }), "Mudar de camada", { step: 1, min: 0, digits: 0 })),
+          tcell(t("inspector.start"), this.scrub(start, (v) => ({ op: "timing", element: e.id, start: r3(Math.max(0, v)) }), t("sequence.moveEl"), { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
+          tcell(t("inspector.duration"), this.scrub(end - start, (v) => ({ op: "timing", element: e.id, duration: r3(Math.max(1 / fps, v)) }), t("sequence.trimEl"), { step: 1 / fps, min: 1 / fps, digits: 2, suffix: "s" })),
+          tcell(t("sequence.layer"), this.scrub(e.track, (v) => ({ op: "track", element: e.id, track: Math.max(0, Math.round(v)) }), t("sequence.changeLayer"), { step: 1, min: 0, digits: 0 })),
         ),
       );
     }
     if (e.kind !== "audio") {
       const prop = (p: SequenceProp, o: ScrubOptions = {}) =>
         this.liveScrub(this.valueOf(e, p), (v) => ({ op: "props", element: e.id, time: r3(this.time), values: { [p]: r3(v) } }), PROP_LABEL[p], { tip: PROP_LABEL[p], ...o });
-      const hasSize = e.base.width !== undefined || e.base.height !== undefined || e.tweens.some((t) => t.props.includes("width") || t.props.includes("height"));
+      const hasSize = e.base.width !== undefined || e.base.height !== undefined || e.tweens.some((tt) => tt.props.includes("width") || tt.props.includes("height"));
       out.push(
         section(
           [
-            "Movimento",
-            "Valores no instante do cursor da sequência. Arraste os números para os lados (Shift: 10×) ou clique para digitar. Numa propriedade animada a mudança vira keyframe no cursor; sem animação, muda o valor base do elemento. O relógio cria o primeiro keyframe; o losango põe ou tira o keyframe do cursor.",
+            t("inspector.motion"),
+            t("sequence.motionHint"),
           ],
-          this.animated(e, ["x", "y"], prow("Posição", prop("x", { suffix: "X" }), prop("y", { suffix: "Y" }))),
-          this.animated(e, ["scale"], prow("Zoom", prop("scale", { scale: 100, min: 1, max: 5000, suffix: "%" }))),
-          this.animated(e, ["rotation"], prow("Rotação", prop("rotation", { min: -3600, max: 3600, suffix: "°" }))),
-          this.animated(e, ["opacity"], prow("Opacidade", prop("opacity", { scale: 100, min: 0, max: 100, suffix: "%" }))),
-          hasSize ? this.animated(e, ["width", "height"], prow("Tamanho", prop("width", { min: 0, suffix: "L" }), prop("height", { min: 0, suffix: "A" }))) : null,
+          this.animated(e, ["x", "y"], prow(t("inspector.position"), prop("x", { suffix: "X" }), prop("y", { suffix: "Y" }))),
+          this.animated(e, ["scale"], prow(t("inspector.zoom"), prop("scale", { scale: 100, min: 1, max: 5000, suffix: "%" }))),
+          this.animated(e, ["rotation"], prow(t("inspector.rotation"), prop("rotation", { min: -3600, max: 3600, suffix: "°" }))),
+          this.animated(e, ["opacity"], prow(t("inspector.opacity"), prop("opacity", { scale: 100, min: 0, max: 100, suffix: "%" }))),
+          hasSize ? this.animated(e, ["width", "height"], prow(t("captionStyle.size"), prop("width", { min: 0, suffix: "L" }), prop("height", { min: 0, suffix: "A" }))) : null,
         ),
       );
       if (e.timed) {
         const dis = (edge: "in" | "out") =>
-          this.scrub(e.dissolve[edge]?.duration ?? 0, (v) => ({ op: "dissolve", element: e.id, edge, duration: v > 1e-3 ? r3(v) : null }), edge === "in" ? "Dissolve de entrada" : "Dissolve de saída", {
+          this.scrub(e.dissolve[edge]?.duration ?? 0, (v) => ({ op: "dissolve", element: e.id, edge, duration: v > 1e-3 ? r3(v) : null }), edge === "in" ? t("sequence.dissolveIn") : t("sequence.dissolveOut"), {
             step: 1 / fps,
             min: 0,
             digits: 2,
             suffix: "s",
-            tip: "0 tira o dissolve",
+            tip: t("sequence.dissolveZero"),
           });
-        out.push(section(["Dissolve", "Aparecer e sumir com a opacidade, no início e no fim do elemento (0 tira)."], prow("Entrada", dis("in")), prow("Saída", dis("out"))));
+        out.push(section([t("timeline.dissolve"), t("sequence.dissolveHint")], prow(t("inspector.transIn"), dis("in")), prow(t("inspector.transOut"), dis("out"))));
       }
     }
     if (e.kind === "audio" || e.kind === "video") {
@@ -1262,22 +1263,22 @@ export class SequenceEditor {
         this.scrub((e[field] as number | undefined) ?? (field === "volume" ? 1 : 0), (v) => ({ op: "media", element: e.id, [field]: r3(Math.max(0, v)) }), label, o);
       out.push(
         section(
-          ["Som", "Volume, fades e de onde a mídia começa (data-volume, data-fade-in/out, data-media-start)."],
-          prow("Volume", media("volume", "Volume", { scale: 100, min: 0, max: 200, suffix: "%" })),
-          prow("Fade in", media("fadeIn", "Fade in", { step: 0.05, min: 0, digits: 2, suffix: "s" })),
-          prow("Fade out", media("fadeOut", "Fade out", { step: 0.05, min: 0, digits: 2, suffix: "s" })),
-          prow("Início na mídia", media("mediaStart", "Início na mídia", { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
+          [t("sequence.sound"), t("sequence.soundHint")],
+          prow(t("inspector.volume"), media("volume", t("inspector.volume"), { scale: 100, min: 0, max: 200, suffix: "%" })),
+          prow(t("timeline.fadeIn"), media("fadeIn", t("timeline.fadeIn"), { step: 0.05, min: 0, digits: 2, suffix: "s" })),
+          prow(t("timeline.fadeOut"), media("fadeOut", t("timeline.fadeOut"), { step: 0.05, min: 0, digits: 2, suffix: "s" })),
+          prow(t("sequence.mediaStart"), media("mediaStart", t("sequence.mediaStart"), { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
         ),
       );
     }
     if (e.text !== undefined || e.variable) out.push(this.textSection(e));
-    const ro = e.tweens.filter((t) => !t.editable);
+    const ro = e.tweens.filter((tt) => !tt.editable);
     if (ro.length || e.cssAnimations.length)
       out.push(
         section(
-          "Somente leitura",
-          ...ro.map((t) => h("p", { class: "hint" }, inlineIcon("lock", 11), ` ${t.method} ${t.props.join(", ")}: ${t.reason ?? ""}`)),
-          ...e.cssAnimations.map((s) => h("p", { class: "hint" }, inlineIcon("lock", 11), ` animação CSS (${s})`)),
+          t("sequence.readOnly"),
+          ...ro.map((tt) => h("p", { class: "hint" }, inlineIcon("lock", 11), ` ${tt.method} ${tt.props.join(", ")}: ${tt.reason ?? ""}`)),
+          ...e.cssAnimations.map((s) => h("p", { class: "hint" }, inlineIcon("lock", 11), t("sequence.cssAnim", { name: s }))),
           h("p", { class: "hint" }, `${LOCK_TIP}.`),
         ),
       );
@@ -1293,14 +1294,14 @@ export class SequenceEditor {
     const m = this.model!;
     const decl = e.variable ? m.variables.find((v) => v.id === e.variable) : undefined;
     const shown = decl && decl.default !== undefined ? String(decl.default) : (e.text ?? "");
-    const ta = h("textarea", { rows: 2, "data-focus": "seqtext", placeholder: "Digite $nome para virar variável" });
+    const ta = h("textarea", { rows: 2, "data-focus": "seqtext", placeholder: t("sequence.varPlaceholder") });
     ta.value = shown;
     ta.addEventListener("change", () => {
       const v = ta.value;
       if (v === shown) return;
       const name = v.match(VAR_TYPED)?.[1];
       if (name) {
-        if (name !== e.variable) void this.run([{ op: "bind-variable", element: e.id, id: name }], `Variável $${name}`);
+        if (name !== e.variable) void this.run([{ op: "bind-variable", element: e.id, id: name }], t("sequence.varDollar", { name: name }));
         else ta.value = shown;
         return;
       }
@@ -1308,42 +1309,42 @@ export class SequenceEditor {
         // The default of the variable and the fallback text in the element stay the same.
         const ops: SequenceOp[] = decl ? [{ op: "variable", id: e.variable, value: v }] : [];
         if (e.text !== undefined) ops.push({ op: "text", element: e.id, text: v });
-        void this.run(ops, `Variável $${e.variable}`);
-      } else void this.run([{ op: "text", element: e.id, text: v }], "Texto");
+        void this.run(ops, t("sequence.varDollar", { name: e.variable }));
+      } else void this.run([{ op: "text", element: e.id, text: v }], t("captionStyle.text"));
     });
     const actions = h("div", { class: "seq-var-actions" });
     if (e.variable) {
       actions.append(
-        h("button", { class: "btn sm", "data-act": "unbind-var", onclick: () => void this.run([{ op: "unbind-variable", element: e.id }], "Remover variável") }, "Remover variável"),
+        h("button", { class: "btn sm", "data-act": "unbind-var", onclick: () => void this.run([{ op: "unbind-variable", element: e.id }], t("sequence.unbind")) }, t("sequence.unbind")),
       );
     } else {
       actions.append(
         h(
           "button",
-          { class: "btn sm", "data-act": "bind-var", "data-tip": "Cada clipe desta animação no projeto poderá ter o seu próprio texto aqui", onclick: () => {
+          { class: "btn sm", "data-act": "bind-var", "data-tip": t("sequence.bindTip"), onclick: () => {
             const id = uniqueVarId(e.label ?? e.text ?? e.id, m.variables.map((x) => x.id));
-            void this.run([{ op: "bind-variable", element: e.id, id }], `Variável $${id}`);
+            void this.run([{ op: "bind-variable", element: e.id, id }], t("sequence.varDollar", { name: id }));
           } },
-          "Tornar variável",
+          t("sequence.bind"),
         ),
       );
     }
     const title: string | [string, string] = e.variable
-      ? [`Texto · variável $${e.variable}`, "O texto aqui é o valor padrão. Na timeline do projeto, selecione um clipe desta animação para trocar o texto só nele (inspetor, Textos / Variáveis)."]
-      : ["Texto", "Digite $nome (ou use Tornar variável) para que cada clipe desta animação no projeto possa ter o seu próprio texto."];
+      ? [t("sequence.textVar", { name: e.variable }), t("sequence.textVarHint")]
+      : [t("captionStyle.text"), t("sequence.textHint")];
     return section(title, ta, actions);
   }
 
   /** Stopwatch and ◆ for a property row (the same buttons as the project inspector). */
   private animated(e: SequenceElement, props: SequenceProp[], row: HTMLElement): HTMLElement {
-    const tweens = e.tweens.filter((t) => !t.dissolve && t.props.some((p) => (props as string[]).includes(p)));
+    const tweens = e.tweens.filter((tt) => !tt.dissolve && tt.props.some((p) => (props as string[]).includes(p)));
     const on = tweens.length > 0;
-    const editable = tweens.every((t) => t.editable);
+    const editable = tweens.every((tt) => tt.editable);
     const half = 0.5 / this.fps;
-    const times = [...new Set(tweens.flatMap((t) => t.keyframes.map((k) => k.time)))].sort((a, b) => a - b);
-    const here = times.find((t) => Math.abs(t - this.time) <= half);
-    const prev = [...times].reverse().find((t) => t < this.time - half);
-    const next = times.find((t) => t > this.time + half);
+    const times = [...new Set(tweens.flatMap((tt) => tt.keyframes.map((k) => k.time)))].sort((a, b) => a - b);
+    const here = times.find((tt) => Math.abs(tt - this.time) <= half);
+    const prev = [...times].reverse().find((tt) => tt < this.time - half);
+    const next = times.find((tt) => tt > this.time + half);
     const values = () => Object.fromEntries(props.map((p) => [p, r3(this.valueOf(e, p))]));
     const btn = (name: string, tip: string, fn: () => void, cls = "", disabled = false, key?: string) =>
       iconButton(name, tip, (ev) => (ev.preventDefault(), fn()), { cls: `sm kf ${cls}`, disabled, key });
@@ -1356,26 +1357,26 @@ export class SequenceEditor {
         { class: "kfs" },
         btn(
           "stopwatch",
-          on ? "Propriedade animada (para tirar a animação, remova os keyframes com o losango)" : "Animar esta propriedade (cria um keyframe no cursor)",
-          () => !on && void this.run([{ op: "keyframe", element: e.id, time: r3(this.time), values: values() }], "Animar"),
+          on ? t("sequence.animated") : t("inspector.animOn"),
+          () => !on && void this.run([{ op: "keyframe", element: e.id, time: r3(this.time), values: values() }], t("sequence.animate")),
           on ? "on watch" : "watch",
           on,
         ),
-        on ? btn("keyPrev", "Keyframe anterior", () => (this.stopPlayback(), this.seek(prev!)), "flat", prev === undefined, "[") : null,
+        on ? btn("keyPrev", t("inspector.kfPrev"), () => (this.stopPlayback(), this.seek(prev!)), "flat", prev === undefined, "[") : null,
         on
           ? btn(
               "keyframe",
-              !editable ? `Somente leitura. ${LOCK_TIP}.` : here !== undefined ? "Remover o keyframe do cursor" : "Adicionar keyframe no cursor",
+              !editable ? t("sequence.roDot", { tip: LOCK_TIP }) : here !== undefined ? t("inspector.kfRemove") : t("inspector.kfAdd"),
               () =>
                 void this.run(
                   [here !== undefined ? { op: "remove-keyframe", element: e.id, time: here, props } : { op: "keyframe", element: e.id, time: r3(this.time), values: values() }],
-                  here !== undefined ? "Remover keyframe" : "Adicionar keyframe",
+                  here !== undefined ? t("sequence.removeKf") : t("sequence.addKf"),
                 ),
               here !== undefined ? "on dia" : "flat dia",
               !editable,
             )
           : null,
-        on ? btn("keyNext", "Próximo keyframe", () => (this.stopPlayback(), this.seek(next!)), "flat", next === undefined, "]") : null,
+        on ? btn("keyNext", t("inspector.kfNext"), () => (this.stopPlayback(), this.seek(next!)), "flat", next === undefined, "]") : null,
       ),
     );
     return row;

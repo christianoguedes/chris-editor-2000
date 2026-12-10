@@ -29,6 +29,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChatEffort, ElevenLabsKeySummary } from "./types.js";
+import { t } from "../i18n/index.js";
 
 export interface SecretStore {
   get(): Promise<string | null>;
@@ -58,6 +59,8 @@ export const SettingsSchema = z.object({
   agent: z.enum(["claude", "codex", "gemini", "opencode"]).default("claude"),
   /** Last model chosen for each ACP agent (ids as the agent reports them). */
   agentModels: z.record(z.string(), z.string()).default({}),
+  /** Language of the app: "auto" follows the system's. */
+  locale: z.enum(["auto", "en-US", "pt-BR", "es", "zh-CN"]).default("auto"),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };
@@ -152,7 +155,7 @@ export class UserSettings {
   async setAgentKey(provider: string, key: string | null): Promise<void> {
     if (!/^[a-z0-9-]{2,30}$/.test(provider)) throw new Error(`fornecedor desconhecido: ${provider}`);
     const k = key?.trim() || null;
-    if (k && /\s/.test(k)) throw new Error("a chave não pode ter espaços");
+    if (k && /\s/.test(k)) throw new Error(t("settingsSrv.noSpaces"));
     const next = { ...this.agentKeyMap };
     if (k) next[provider] = k;
     else delete next[provider];
@@ -243,8 +246,8 @@ export class UserSettings {
   /** Adds a key at the end of the list (the same key again only updates its label). Returns its id. */
   async addElevenLabsKey(key: string, label?: string): Promise<string> {
     const k = key.trim();
-    if (!k) throw new Error("cole a chave da ElevenLabs");
-    if (/\s/.test(k)) throw new Error("a chave não pode ter espaços");
+    if (!k) throw new Error(t("settingsSrv.pasteEl"));
+    if (/\s/.test(k)) throw new Error(t("settingsSrv.noSpaces"));
     const lbl = label?.trim() || undefined;
     const existing = this.eleven.find((x) => x.key === k);
     if (existing) {
@@ -261,7 +264,7 @@ export class UserSettings {
   async removeElevenLabsKey(id: string): Promise<void> {
     const before = this.eleven.length;
     this.eleven = this.eleven.filter((k) => k.id !== id);
-    if (this.eleven.length === before) throw new Error("essa chave não existe");
+    if (this.eleven.length === before) throw new Error(t("settingsSrv.noSuchKey"));
     await this.saveEleven();
   }
 
@@ -330,8 +333,8 @@ export async function checkApiKey(key: string, model: string): Promise<void> {
     await new Anthropic({ apiKey: key }).models.retrieve(model);
   } catch (e) {
     const status = (e as { status?: number }).status;
-    if (status === 401 || status === 403) throw new Error("Chave inválida ou sem permissão.");
+    if (status === 401 || status === 403) throw new Error(t("settingsSrv.badKey"));
     if (status === 404) return; // valid key, model not visible to it
-    throw new Error(`Não consegui testar a chave: ${(e as Error).message}`);
+    throw new Error(t("settingsSrv.cantTestKey", { message: (e as Error).message }));
   }
 }

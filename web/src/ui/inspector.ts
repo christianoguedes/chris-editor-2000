@@ -18,10 +18,11 @@ import { CHROMA_PRESETS, frameSize, resolveKeyColor, type KeyProp as Animatable,
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
+import { fmtNumber, t } from "../../../src/i18n/index.js";
 
 export interface InspectorEnv {
   time(): number;
-  seek(t: number): void;
+  seek(tt: number): void;
   pickColor(cb: (hex: string) => void): void;
   setAspect(aspect: "9:16" | "16:9"): void;
   /** Applies a dissolve to an edge of a clip (it may end up on the neighbor, as a cross dissolve). */
@@ -53,8 +54,8 @@ export function scrubInput(value: number, on: { drag(v: number): void; dragEnd()
   const digits = o.digits ?? 0;
   const step = o.step ?? 1;
   const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
-  const fmt = (v: number) => (Math.round(v * 10 ** digits) / 10 ** digits).toLocaleString("pt-BR", { maximumFractionDigits: digits, useGrouping: false });
-  const parse = (t: string) => Number(t.replace(",", ".").replace(/[^\d.+-]/g, ""));
+  const fmt = (v: number) => fmtNumber(Math.round(v * 10 ** digits) / 10 ** digits, { maximumFractionDigits: digits, useGrouping: false });
+  const parse = (tt: string) => Number(tt.replace(",", ".").replace(/[^\d.+-]/g, ""));
   const input = h("input", { type: "text", inputMode: "decimal", class: "sc-in", value: fmt(value * k), spellcheck: false });
   if (o.tip) input.dataset.tip = o.tip;
   input.addEventListener("pointerdown", (e: PointerEvent) => {
@@ -266,11 +267,11 @@ export class Inspector {
     nameInput.addEventListener("change", () => this.apply({ ...structuredClone(p), name: nameInput.value || undefined }));
     return [
       this.section(
-        ["Projeto", "Selecione um clipe na timeline ou no preview para editar posição, tamanho e chroma key. Clique em “Legendas” na timeline para o estilo das legendas."],
-        h("label", { class: "f" }, h("span", {}, "Nome"), nameInput),
-        h("div", { class: "f" }, h("span", {}, "Formato"), h("div", { class: "seg" }, aspectBtn("9:16"), aspectBtn("16:9"))),
-        this.num("Quadros/s", p.format.fps, (v) => ({ ...structuredClone(p), format: { ...p.format, fps: Math.max(1, Math.min(120, v)) } }), { step: 1, min: 1, max: 120 }),
-        this.color("Fundo", p.format.background, (v) => ({ ...structuredClone(p), format: { ...p.format, background: v } })),
+        [t("inspector.project"), t("inspector.projectHint")],
+        h("label", { class: "f" }, h("span", {}, t("inspector.name")), nameInput),
+        h("div", { class: "f" }, h("span", {}, t("inspector.format")), h("div", { class: "seg" }, aspectBtn("9:16"), aspectBtn("16:9"))),
+        this.num(t("inspector.fps"), p.format.fps, (v) => ({ ...structuredClone(p), format: { ...p.format, fps: Math.max(1, Math.min(120, v)) } }), { step: 1, min: 1, max: 120 }),
+        this.color(t("inspector.background"), p.format.background, (v) => ({ ...structuredClone(p), format: { ...p.format, background: v } })),
       ),
     ];
   }
@@ -290,18 +291,18 @@ export class Inspector {
       }
     })();
     const up = (patch: Partial<Clip>) => updateClip(this.store.project, c.id, patch);
-    const t = c.transform;
+    const tt = c.transform;
     const frame = frameSize(p);
 
     // Header: the name is edited in place; type and size underneath.
-    const nameInput = h("input", { type: "text", class: "insp-name", value: c.name ?? "", placeholder: asset?.name ?? c.asset, "data-tip": "Nome do clipe" });
+    const nameInput = h("input", { type: "text", class: "insp-name", value: c.name ?? "", placeholder: asset?.name ?? c.asset, "data-tip": t("inspector.clipName") });
     nameInput.addEventListener("change", () => this.apply(up({ name: nameInput.value || undefined })));
     nameInput.addEventListener("keydown", (e: KeyboardEvent) => e.key === "Enter" && nameInput.blur());
     const header = h(
       "div",
       { class: "insp-head" },
       nameInput,
-      h("div", { class: "sub" }, `${isImage ? "imagem" : isAudio ? "áudio" : asset?.type === "hyperframes" ? "animação" : "vídeo"}${media?.width ? ` · ${media.width}×${media.height}` : ""} · ${c.id}`),
+      h("div", { class: "sub" }, `${isImage ? t("inspector.kindImage") : isAudio ? t("inspector.kindAudio") : asset?.type === "hyperframes" ? t("inspector.kindAnimation") : t("inspector.kindVideo")}${media?.width ? ` · ${media.width}×${media.height}` : ""} · ${c.id}`),
     );
 
     // Time: three values side by side.
@@ -309,16 +310,16 @@ export class Inspector {
     const timeSec = h(
       "section",
       { class: "tgrid" },
-      tcell("Início", this.scrub(c.start, (v) => up({ start: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: "Onde o clipe começa na timeline" })),
-      isImage ? null : tcell("Entrada", this.scrub(c.in, (v) => up({ in: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: "De onde ele começa dentro do arquivo" })),
-      tcell("Duração", this.scrub(len, (v) => trimEnd(this.store.project, this.store.media, c.id, c.start + Math.max(0.04, v)), { step: 1 / p.format.fps, min: 0.04, digits: 2, suffix: "s" })),
+      tcell(t("inspector.start"), this.scrub(c.start, (v) => up({ start: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: t("inspector.startTip") })),
+      isImage ? null : tcell(t("inspector.in"), this.scrub(c.in, (v) => up({ in: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: t("inspector.inTip") })),
+      tcell(t("inspector.duration"), this.scrub(len, (v) => trimEnd(this.store.project, this.store.media, c.id, c.start + Math.max(0.04, v)), { step: 1 / p.format.fps, min: 0.04, digits: 2, suffix: "s" })),
     );
 
     const fitSel = h(
       "select",
-      { class: "mini", "data-tip": "Como o clipe cabe no quadro antes do zoom" },
+      { class: "mini", "data-tip": t("inspector.fitTip") },
       ...(["contain", "cover", "fill", "none"] as const).map((f) =>
-        h("option", { value: f, selected: t.fit === f }, { contain: "Inteiro", cover: "Preencher", fill: "Esticar", none: "Original" }[f]),
+        h("option", { value: f, selected: tt.fit === f }, { contain: t("inspector.fitContain"), cover: t("inspector.fitCover"), fill: "Esticar", none: t("inspector.fitNone") }[f]),
       ),
     );
     fitSel.addEventListener("change", () => this.apply(up({ transform: { fit: fitSel.value as Clip["transform"]["fit"] } as never })));
@@ -335,25 +336,25 @@ export class Inspector {
       ? null
       : this.section(
           [
-            "Movimento",
-            "Arraste os números para os lados para mudar (Shift: 10×), ou clique para digitar. O relógio anima a propriedade: cada mudança vira um keyframe no cursor; o losango põe ou tira o keyframe do cursor (Alt+K em todas) e as setas pulam entre eles ([ e ]). No preview, arraste o clipe, os cantos (zoom) e a alça de cima (rotação).",
+            t("inspector.motion"),
+            t("inspector.motionHint"),
           ],
-          this.animated(c, ["x", "y"], local, this.prow("Posição", this.scrub(val("x"), setAt("x"), { suffix: "X", tip: "X do centro (px)" }), this.scrub(val("y"), setAt("y"), { suffix: "Y", tip: "Y do centro (px)" }))),
-          this.animated(c, "scale", local, this.prow("Zoom", this.scrub(val("scale"), (v) => setAt("scale")(v), { scale: 100, min: 1, max: 1000, suffix: "%" }))),
-          this.animated(c, "rotation", local, this.prow("Rotação", this.scrub(val("rotation"), setAt("rotation"), { min: -3600, max: 3600, suffix: "°" }))),
-          this.animated(c, "opacity", local, this.prow("Opacidade", this.scrub(val("opacity"), setAt("opacity"), { scale: 100, min: 0, max: 100, suffix: "%" }))),
+          this.animated(c, ["x", "y"], local, this.prow(t("inspector.position"), this.scrub(val("x"), setAt("x"), { suffix: "X", tip: t("inspector.xTip") }), this.scrub(val("y"), setAt("y"), { suffix: "Y", tip: t("inspector.yTip") }))),
+          this.animated(c, "scale", local, this.prow(t("inspector.zoom"), this.scrub(val("scale"), (v) => setAt("scale")(v), { scale: 100, min: 1, max: 1000, suffix: "%" }))),
+          this.animated(c, "rotation", local, this.prow(t("inspector.rotation"), this.scrub(val("rotation"), setAt("rotation"), { min: -3600, max: 3600, suffix: "°" }))),
+          this.animated(c, "opacity", local, this.prow(t("inspector.opacity"), this.scrub(val("opacity"), setAt("opacity"), { scale: 100, min: 0, max: 100, suffix: "%" }))),
           this.easeRow(c, local),
           h(
             "div",
             { class: "f prow" },
-            h("span", {}, "Encaixe"),
+            h("span", {}, t("inspector.fit")),
             h(
               "div",
               { class: "vals" },
               fitSel,
-              quick("dot", "Centralizar", { x: undefined, y: undefined }),
-              quick("fit", "Preencher a tela (corta o excesso)", { fit: "cover", scale: 1, x: undefined, y: undefined, rotation: 0 }),
-              quick("refresh", "Resetar: inteiro, 100%, centro, sem rotação (tira as animações)", { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }, true),
+              quick("dot", t("inspector.center"), { x: undefined, y: undefined }),
+              quick("fit", t("inspector.fillScreen"), { fit: "cover", scale: 1, x: undefined, y: undefined, rotation: 0 }),
+              quick("refresh", t("inspector.reset"), { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }, true),
             ),
           ),
         );
@@ -366,29 +367,29 @@ export class Inspector {
       isImage || (media && !media.hasAudio)
         ? null
         : this.section(
-            ["Áudio", "O fade do som é independente do dissolve: na timeline, arraste as bolinhas nos cantos de cima da onda. O volume aceita keyframes (relógio ao lado)."],
+            [t("inspector.audio"), t("inspector.audioHint")],
             this.animated(
               c,
               "volume",
               local,
               this.prow(
-                "Volume",
+                t("inspector.volume"),
                 this.scrub(val("volume"), setAt("volume"), { scale: 100, min: 0, max: 400, suffix: "%" }),
-                iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? "Ativar o som" : "Silenciar", () => this.apply(up({ audio: { muted: !c.audio.muted } as never })), {
+                iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? t("timeline.unmute") : t("timeline.mute"), () => this.apply(up({ audio: { muted: !c.audio.muted } as never })), {
                   cls: `sm flat${c.audio.muted ? " on" : ""}`,
                 }),
               ),
             ),
             this.prow(
-              "Fade",
-              this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: "Fade in do som" }),
-              this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: "Fade out do som" }),
+              t("inspector.fade"),
+              this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
+              this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
             ),
           );
 
     const varsSec = asset?.type === "hyperframes" ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
 
-    const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, "Excluir clipe"));
+    const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
     return [header, timeSec, varsSec!, transformSec!, transitionSec!, chromaSec!, audioSec!, danger].filter(Boolean);
   }
 
@@ -400,9 +401,9 @@ export class Inspector {
    */
   private variablesSection(c: Clip, decls: VariableDecl[]): HTMLElement {
     const tip =
-      "Textos e valores que esta animação deixa trocar por clipe (variáveis declaradas no HTML). Vazio usa o padrão da animação. Para criar: abra a animação (duplo clique) e digite $nome no texto.";
+      t("inspector.varsHint");
     if (!decls.length)
-      return this.section(["Textos / Variáveis", tip], h("p", { class: "hint" }, "Esta animação não tem textos editáveis. Abra a animação (duplo clique no clipe) e digite $nome num texto para criar um."));
+      return this.section([t("inspector.vars"), tip], h("p", { class: "hint" }, t("inspector.noVars")));
     const commit = () => {
       clearTimeout(this.varTimer);
       this.varTimer = undefined;
@@ -435,7 +436,7 @@ export class Inspector {
       const custom = cur !== undefined;
       const label = d.label ?? d.id;
       const def = d.default;
-      const reset = iconButton("refresh", `Voltar ao padrão${def !== undefined ? ` (${String(def)})` : ""}`, () => set(d.id, undefined), { cls: `sm flat var-reset${custom ? "" : " off"}`, disabled: !custom });
+      const reset = iconButton("refresh", t("inspector.varReset", { def: def !== undefined ? ` (${String(def)})` : "" }), () => set(d.id, undefined), { cls: `sm flat var-reset${custom ? "" : " off"}`, disabled: !custom });
       let field: HTMLElement;
       if (d.type === "boolean") {
         const cb = h("input", { type: "checkbox", checked: custom ? cur === true : def === true });
@@ -465,21 +466,21 @@ export class Inspector {
         field = n;
       } else {
         const multi = (typeof def === "string" && def.includes("\n")) || (typeof cur === "string" && cur.includes("\n"));
-        const t = multi ? h("textarea", { rows: 2 }) : h("input", { type: "text" });
-        t.value = custom ? String(cur) : "";
-        t.placeholder = d.placeholder ?? (def === undefined ? "" : String(def));
-        if (d.maxLength) t.maxLength = d.maxLength;
-        t.addEventListener("input", () => live(d.id, t.value === "" ? undefined : t.value));
-        t.addEventListener("change", commit);
-        if (t instanceof HTMLInputElement) t.addEventListener("keydown", (e: KeyboardEvent) => e.key === "Enter" && t.blur());
-        field = t;
+        const tt = multi ? h("textarea", { rows: 2 }) : h("input", { type: "text" });
+        tt.value = custom ? String(cur) : "";
+        tt.placeholder = d.placeholder ?? (def === undefined ? "" : String(def));
+        if (d.maxLength) tt.maxLength = d.maxLength;
+        tt.addEventListener("input", () => live(d.id, tt.value === "" ? undefined : tt.value));
+        tt.addEventListener("change", commit);
+        if (tt instanceof HTMLInputElement) tt.addEventListener("keydown", (e: KeyboardEvent) => e.key === "Enter" && tt.blur());
+        field = tt;
       }
       field.dataset.var = d.id;
       const row = h("div", { class: `f var-row${custom ? " custom" : ""}` }, h("span", { "data-tip": `${d.id} · ${d.type}` }, label), field, reset);
       row.dataset.varRow = d.id;
       return row;
     });
-    return this.section(["Textos / Variáveis", tip], ...rows);
+    return this.section([t("inspector.vars"), tip], ...rows);
   }
 
   /** Adds the stopwatch and keyframe buttons to a property row. */
@@ -490,9 +491,9 @@ export class Inspector {
     const times = [...new Set(list.flatMap((pr) => keyframeTimes(c, pr)))].sort((a, b) => a - b);
     const on = times.length > 0;
     const half = 0.5 / this.store.project.format.fps;
-    const here = times.some((t) => Math.abs(t - local) <= half);
-    const prev = [...times].reverse().find((t) => t < local - half);
-    const next = times.find((t) => t > local + half);
+    const here = times.some((tt) => Math.abs(tt - local) <= half);
+    const prev = [...times].reverse().find((tt) => tt < local - half);
+    const next = times.find((tt) => tt > local + half);
     const btn = (name: string, tip: string, fn: () => void, cls = "", disabled = false, key?: string) =>
       iconButton(name, tip, (e) => (e.preventDefault(), fn()), { cls: `sm kf ${cls}`, disabled, key });
     row.classList.add("anim");
@@ -502,11 +503,11 @@ export class Inspector {
       h(
         "span",
         { class: "kfs" },
-        btn("stopwatch", on ? "Desligar a animação (mantém o valor atual)" : "Animar esta propriedade (cria um keyframe no cursor)", () =>
+        btn("stopwatch", on ? t("inspector.animOff") : t("inspector.animOn"), () =>
           this.apply(list.reduce((p, pr) => setAnimated(p, c.id, pr, local, !on, frame), this.store.project)), on ? "on watch" : "watch"),
-        on ? btn("keyPrev", "Keyframe anterior", () => this.env.seek(c.start + prev!), "flat", prev === undefined, "[") : null,
-        on ? btn("keyframe", here ? "Remover o keyframe do cursor" : "Adicionar keyframe no cursor", () => this.apply(list.reduce((p, pr) => toggleKeyframe(p, c.id, pr, local, frame), this.store.project)), here ? "on dia" : "flat dia", false, "Alt+K") : null,
-        on ? btn("keyNext", "Próximo keyframe", () => this.env.seek(c.start + next!), "flat", next === undefined, "]") : null,
+        on ? btn("keyPrev", t("inspector.kfPrev"), () => this.env.seek(c.start + prev!), "flat", prev === undefined, "[") : null,
+        on ? btn("keyframe", here ? t("inspector.kfRemove") : t("inspector.kfAdd"), () => this.apply(list.reduce((p, pr) => toggleKeyframe(p, c.id, pr, local, frame), this.store.project)), here ? "on dia" : "flat dia", false, "Alt+K") : null,
+        on ? btn("keyNext", t("inspector.kfNext"), () => this.env.seek(c.start + next!), "flat", next === undefined, "]") : null,
       ),
     );
     return row;
@@ -522,7 +523,7 @@ export class Inspector {
       "select",
       {},
       ...(["linear", "ease", "easeIn", "easeOut", "hold"] as const).map((e) =>
-        h("option", { value: e, selected: e === current }, { linear: "Linear", ease: "Suave", easeIn: "Acelerando", easeOut: "Desacelerando", hold: "Salto" }[e]),
+        h("option", { value: e, selected: e === current }, { linear: t("inspector.easeLinear"), ease: t("inspector.easeEase"), easeIn: t("inspector.easeIn"), easeOut: t("inspector.easeOut"), hold: t("inspector.easeHold") }[e]),
       ),
     );
     sel.addEventListener("change", () => {
@@ -531,40 +532,40 @@ export class Inspector {
       this.apply(next);
     });
     sel.classList.add("mini");
-    sel.dataset.tip = "Como o movimento vai deste keyframe até o próximo";
-    return this.prow("Curva", sel);
+    sel.dataset.tip = t("inspector.easeTip");
+    return this.prow(t("inspector.curve"), sel);
   }
 
   private transitionSection(c: Clip, len: number): HTMLElement {
     const row = (side: "in" | "out") => {
       const tr = side === "in" ? c.transitionIn : c.transitionOut;
-      const label = side === "in" ? "Entrada" : "Saída";
+      const label = side === "in" ? t("inspector.transIn") : t("inspector.transOut");
       if (!tr) {
         return this.prow(
           label,
-          h("button", { class: "btn sm flat btn-ico add-tr", "data-tip": "Pôr um dissolve de 1 s (Ctrl+D)", onclick: () => this.env.addDissolve(c.id, side) }, inlineIcon("plus", 12), "Dissolve"),
+          h("button", { class: "btn sm flat btn-ico add-tr", "data-tip": t("inspector.addDissolve"), onclick: () => this.env.addDissolve(c.id, side) }, inlineIcon("plus", 12), t("timeline.dissolve")),
         );
       }
       const kind = tr.cross
-        ? inlineIcon("dissolve", 14, "Fusão com o clipe encostado")
-        : inlineIcon(side === "in" ? "fadeIn" : "fadeOut", 14, side === "in" ? "Aparece do transparente" : "Some no transparente");
+        ? inlineIcon("dissolve", 14, t("inspector.crossTip"))
+        : inlineIcon(side === "in" ? "fadeIn" : "fadeOut", 14, side === "in" ? t("inspector.fromTransparent") : t("inspector.toTransparent"));
       return this.prow(
         label,
         kind,
         this.scrub(tr.duration, (v) => setTransition(this.store.project, c.id, side, v), { step: 0.05, digits: 2, min: 0.04, max: Math.max(0.04, len), suffix: "s" }),
-        iconButton("close", "Remover a transição", () => this.apply(setTransition(this.store.project, c.id, side, undefined)), { cls: "sm flat" }),
+        iconButton("close", t("inspector.removeTrans"), () => this.apply(setTransition(this.store.project, c.id, side, undefined)), { cls: "sm flat" }),
       );
     };
     const sec = this.section(
       [
-        "Transições",
-        "Sozinho, o dissolve faz o clipe aparecer ou sumir do transparente. Para a fusão entre dois clipes encostados, arraste o Dissolve até o corte entre eles ou use Ctrl+D. Um dissolve que já existe não vira fusão só por encostar outro clipe.",
+        t("inspector.transitions"),
+        t("inspector.transHint"),
       ],
       row("in"),
       row("out"),
     );
     sec.querySelector("h3")!.append(
-      h("span", { class: "dz-chip sm", "data-tip": "Arraste até o início, o fim ou o corte entre dois clipes na timeline", onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 12), "Dissolve"),
+      h("span", { class: "dz-chip sm", "data-tip": t("inspector.dragDissolve"), onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 12), t("timeline.dissolve")),
     );
     return sec;
   }
@@ -590,16 +591,16 @@ export class Inspector {
           "button",
           {
             class: `swatch${enabled && color === hex ? " on" : ""}`,
-            title: `${{ green: "Verde puro", blue: "Azul puro", magenta: "Magenta" }[name]} (${hex})`,
+            title: `${{ green: t("inspector.pureGreen"), blue: t("inspector.pureBlue"), magenta: t("inspector.magenta") }[name]} (${hex})`,
             onclick: () => this.apply(set({ color: name })),
           },
           h("i", { style: { background: hex } }),
-          { green: "Verde", blue: "Azul", magenta: "Magenta" }[name],
+          { green: t("inspector.green"), blue: t("inspector.blue"), magenta: t("inspector.magenta") }[name],
         ),
       ),
     );
 
-    const picker = h("input", { type: "color", value: color.toLowerCase(), title: "Escolher qualquer cor (RGB)" });
+    const picker = h("input", { type: "color", value: color.toLowerCase(), title: t("inspector.anyColor") });
     picker.addEventListener("change", () => this.apply(set({ color: picker.value.toUpperCase() })));
     const hex = h("input", { type: "text", class: "hex", value: color, maxLength: 7 });
     hex.addEventListener("change", () => {
@@ -612,27 +613,27 @@ export class Inspector {
       "button",
       {
         class: "btn sm",
-        title: "Clique no preview, sobre o fundo a remover",
+        title: t("inspector.pickTip"),
         onclick: () => {
-          dropper.textContent = "Clique no preview…";
+          dropper.textContent = t("inspector.picking");
           this.env.pickColor((picked) => this.apply(set({ color: picked })));
         },
       },
-      "Conta-gotas",
+      t("inspector.eyedropper"),
     );
 
     return this.section(
-      ["Chroma key", "Aumente a tolerância se sobrar fundo; diminua se o recorte comer a imagem. A suavidade deixa a borda mais macia."],
-      h("label", { class: "f check" }, toggle, h("span", {}, "Remover uma cor de fundo")),
+      [t("inspector.chroma"), t("inspector.chromaHint")],
+      h("label", { class: "f check" }, toggle, h("span", {}, t("inspector.chromaToggle"))),
       enabled
         ? h(
             "div",
             {},
             presets,
-            h("div", { class: "f" }, h("span", {}, "Cor"), picker, hex, dropper),
+            h("div", { class: "f" }, h("span", {}, t("inspector.color")), picker, hex, dropper),
             h("div", { class: "f" }, h("span", {}), rgbText),
-            this.slider("Tolerância", key!.similarity, (v) => set({ similarity: Math.max(0.01, Math.min(1, v)) }), { min: 1, max: 100, step: 1, scale: 100, suffix: "%" }),
-            this.slider("Suavidade", key!.blend, (v) => set({ blend: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }),
+            this.slider(t("inspector.tolerance"), key!.similarity, (v) => set({ similarity: Math.max(0.01, Math.min(1, v)) }), { min: 1, max: 100, step: 1, scale: 100, suffix: "%" }),
+            this.slider(t("inspector.softness"), key!.blend, (v) => set({ blend: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }),
           )
         : null,
     );
@@ -665,23 +666,23 @@ export class Inspector {
       ),
     );
     return [
-      h("div", { class: "insp-head" }, h("div", { class: "title" }, `Legenda ${index + 1}`), h("div", { class: "sub" }, it.clip ? "vinculada ao vídeo" : "solta")),
+      h("div", { class: "insp-head" }, h("div", { class: "title" }, t("inspector.caption", { n: index + 1 })), h("div", { class: "sub" }, it.clip ? t("inspector.linked") : t("inspector.unlinked"))),
       this.section(
-        ["Texto", "Duplo clique na legenda do preview também edita o texto; arraste-a no preview para mudar a posição."],
+        [t("captionStyle.text"), t("inspector.textHint")],
         ta,
         h(
           "div",
           { class: "tgrid" },
-          h("div", { class: "tcell" }, h("label", {}, "Início"), this.scrub(it.start, (v) => updateSubtitle(this.store.project, index, { start: Math.max(0, v) }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
-          h("div", { class: "tcell" }, h("label", {}, "Fim"), this.scrub(it.end, (v) => updateSubtitle(this.store.project, index, { end: v }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
-          h("div", { class: "tcell go" }, iconButton("toStart", "Ir para a legenda", () => this.env.seek(it.start + 0.001), { cls: "sm flat" })),
+          h("div", { class: "tcell" }, h("label", {}, t("inspector.start")), this.scrub(it.start, (v) => updateSubtitle(this.store.project, index, { start: Math.max(0, v) }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
+          h("div", { class: "tcell" }, h("label", {}, t("inspector.end")), this.scrub(it.end, (v) => updateSubtitle(this.store.project, index, { end: v }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
+          h("div", { class: "tcell go" }, iconButton("toStart", t("inspector.goTo"), () => this.env.seek(it.start + 0.001), { cls: "sm flat" })),
         ),
-        h("label", { class: "f check" }, ownToggle, h("span", {}, "Posição própria (só esta legenda)")),
+        h("label", { class: "f check" }, ownToggle, h("span", {}, t("inspector.ownPosition"))),
         own
           ? this.prow(
-              "Posição",
+              t("inspector.position"),
               this.scrub(it.x ?? frame.width / 2, (v) => updateSubtitle(this.store.project, index, { x: v }), { suffix: "X" }),
-              this.scrub(it.y ?? frame.height * 0.8, (v) => updateSubtitle(this.store.project, index, { y: v }), { suffix: "Y", tip: "Base do texto (px)" }),
+              this.scrub(it.y ?? frame.height * 0.8, (v) => updateSubtitle(this.store.project, index, { y: v }), { suffix: "Y", tip: t("inspector.baseline") }),
             )
           : null,
       ),
@@ -702,7 +703,7 @@ export class Inspector {
     const font = h("input", { type: "text", value: st.fontFamily, list: "font-list" });
     font.addEventListener("change", () => font.value.trim() && this.apply(setStyle({ fontFamily: font.value.trim() })));
     const fontList = h("datalist", { id: "font-list" }, ...FONTS.map((f) => h("option", { value: f })));
-    const alignSel = h("select", {}, ...(["left", "center", "right"] as const).map((a) => h("option", { value: a, selected: st.align === a }, { left: "Esquerda", center: "Centro", right: "Direita" }[a])));
+    const alignSel = h("select", {}, ...(["left", "center", "right"] as const).map((a) => h("option", { value: a, selected: st.align === a }, { left: t("inspector.left"), center: t("inspector.centerAlign"), right: t("inspector.right") }[a])));
     alignSel.addEventListener("change", () => this.apply(setStyle({ align: alignSel.value as typeof st.align })));
     const check = (label: string, value: boolean, fn: (v: boolean) => Project) =>
       h("label", { class: "f check" }, h("input", { type: "checkbox", checked: value, onchange: (e: Event) => this.apply(fn((e.target as HTMLInputElement).checked)) }), h("span", {}, label));
@@ -711,33 +712,33 @@ export class Inspector {
       "button",
       {
         class: "btn sm",
-        "data-tip": "Work Sans, texto branco com contorno escuro, animação Destaque com a palavra falada em laranja, acima de 65% da altura",
+        "data-tip": t("inspector.defaultStyleTip"),
         onclick: () => this.apply(setStyle(defaultCaptionStyle(frame.width, frame.height))),
       },
-      "Estilo padrão",
+      t("inspector.defaultStyle"),
     );
     const anim = CAPTION_ANIMATIONS.find((a) => a.id === st.animation);
 
     return [
       this.section(
         [
-          "Estilo das legendas",
-          "A animação vale só para as legendas de uma transcrição (com o tempo de cada palavra): escolha e ajuste na tela da transcrição (botão direito no clipe › Editar transcrição). Arraste a legenda no preview para mudar a posição de todas.",
+          t("inspector.captionStyle"),
+          t("inspector.captionStyleHint"),
         ],
-        h("div", { class: "f" }, h("span", {}, "Animação"), h("span", { class: "val" }, anim ? anim.label : "Nenhuma"), reset),
-        h("label", { class: "f" }, h("span", {}, "Fonte"), font, fontList),
-        this.slider("Tamanho", st.fontSize, (v) => setStyle({ fontSize: Math.max(8, v) }), { min: 16, max: 200, step: 1, suffix: "px" }),
-        h("div", { class: "row" }, check("Negrito", st.bold, (v) => setStyle({ bold: v })), check("Itálico", st.italic, (v) => setStyle({ italic: v }))),
-        this.color("Cor do texto", st.color, (v) => setStyle({ color: v })),
-        this.color("Contorno", st.outlineColor, (v) => setStyle({ outlineColor: v })),
-        this.slider("Espessura", st.outlineWidth, (v) => setStyle({ outlineWidth: Math.max(0, v) }), { min: 0, max: 20, step: 0.5, suffix: "px" }),
-        check("Caixa atrás do texto", !!st.backgroundColor, (v) => setStyle({ backgroundColor: v ? "#000000" : undefined })),
-        st.backgroundColor ? this.color("Cor da caixa", st.backgroundColor, (v) => setStyle({ backgroundColor: v })) : null,
-        st.backgroundColor ? this.slider("Opacidade caixa", st.backgroundOpacity, (v) => setStyle({ backgroundOpacity: v }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
-        h("div", { class: "f" }, h("span", {}, "Alinhamento"), alignSel),
+        h("div", { class: "f" }, h("span", {}, t("captionStyle.animation")), h("span", { class: "val" }, anim ? anim.label : t("inspector.none")), reset),
+        h("label", { class: "f" }, h("span", {}, t("captionStyle.font")), font, fontList),
+        this.slider(t("captionStyle.size"), st.fontSize, (v) => setStyle({ fontSize: Math.max(8, v) }), { min: 16, max: 200, step: 1, suffix: "px" }),
+        h("div", { class: "row" }, check(t("inspector.bold"), st.bold, (v) => setStyle({ bold: v })), check(t("inspector.italic"), st.italic, (v) => setStyle({ italic: v }))),
+        this.color(t("captionStyle.color"), st.color, (v) => setStyle({ color: v })),
+        this.color(t("inspector.outline"), st.outlineColor, (v) => setStyle({ outlineColor: v })),
+        this.slider(t("inspector.thickness"), st.outlineWidth, (v) => setStyle({ outlineWidth: Math.max(0, v) }), { min: 0, max: 20, step: 0.5, suffix: "px" }),
+        check(t("inspector.box"), !!st.backgroundColor, (v) => setStyle({ backgroundColor: v ? "#000000" : undefined })),
+        st.backgroundColor ? this.color(t("inspector.boxColor"), st.backgroundColor, (v) => setStyle({ backgroundColor: v })) : null,
+        st.backgroundColor ? this.slider(t("inspector.boxOpacity"), st.backgroundOpacity, (v) => setStyle({ backgroundOpacity: v }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
+        h("div", { class: "f" }, h("span", {}, t("inspector.align")), alignSel),
         this.num("X", st.x ?? frame.width / 2, (v) => setStyle({ x: v }), { suffix: "px" }),
-        this.num("Y (base)", st.y ?? Math.round(frame.height * 0.8), (v) => setStyle({ y: v }), { suffix: "px" }),
-        this.num("Largura máx.", st.maxWidth ?? Math.round(frame.width * 0.85), (v) => setStyle({ maxWidth: Math.max(50, v) }), { suffix: "px" }),
+        this.num(t("inspector.yBase"), st.y ?? Math.round(frame.height * 0.8), (v) => setStyle({ y: v }), { suffix: "px" }),
+        this.num(t("inspector.maxWidth"), st.maxWidth ?? Math.round(frame.width * 0.85), (v) => setStyle({ maxWidth: Math.max(50, v) }), { suffix: "px" }),
       ),
     ];
   }
@@ -749,14 +750,14 @@ export class Inspector {
       if (!f) return;
       try {
         const items = parseSrt(await f.text());
-        if (!items.length) throw new Error("nenhuma legenda encontrada no arquivo");
-        if (p.subtitles.items.length && !confirm(`Substituir as ${p.subtitles.items.length} legendas atuais por ${items.length} do arquivo?`)) return;
+        if (!items.length) throw new Error(t("inspector.srtEmpty"));
+        if (p.subtitles.items.length && !confirm(t("inspector.srtReplace", { current: p.subtitles.items.length, incoming: items.length }))) return;
         const next = structuredClone(this.store.project);
         next.subtitles.items = items;
         next.subtitles.source = f.name;
         this.apply(next);
       } catch (e) {
-        alert(`Não foi possível ler o SRT: ${(e as Error).message}`);
+        alert(t("inspector.srtError", { message: (e as Error).message }));
       }
     });
     const exportSrt = () => {
@@ -784,12 +785,12 @@ export class Inspector {
     );
     return [
       this.section(
-        `Legendas (${p.subtitles.items.length})`,
+        t("inspector.captionsCount", { count: p.subtitles.items.length }),
         h(
           "div",
           { class: "row" },
-          h("button", { class: "btn sm", onclick: () => file.click() }, "Importar SRT…"),
-          h("button", { class: "btn sm", onclick: exportSrt, disabled: !p.subtitles.items.length }, "Exportar SRT"),
+          h("button", { class: "btn sm", onclick: () => file.click() }, t("inspector.importSrt")),
+          h("button", { class: "btn sm", onclick: exportSrt, disabled: !p.subtitles.items.length }, t("inspector.exportSrt")),
           file,
         ),
         list,

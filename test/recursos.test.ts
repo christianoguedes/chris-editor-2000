@@ -17,6 +17,7 @@ import { fakeAgent } from "./fake-agent.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ProjectSnapshot } from "../src/server/types.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -88,15 +89,15 @@ describe("music catalog", () => {
   it("searches Kevin MacLeod's index by words, mood, genre and length", async () => {
     const c = new MusicCatalog(path.join(dir, "cache1"), fakeFetch as never);
     let r = await c.search({ provider: "incompetech", q: "piano" });
-    expect(r.tracks.map((t) => t.title)).toEqual(["Corporate Rise", "Dark Hall"]);
-    r = await c.search({ provider: "incompetech", q: "alegre" }); // Portuguese mood label
-    expect(r.tracks.map((t) => t.title)).toEqual(["Sunny Walk"]);
+    expect(r.tracks.map((tt) => tt.title)).toEqual(["Corporate Rise", "Dark Hall"]);
+    r = await c.search({ provider: "incompetech", q: "bright" }); // mood label
+    expect(r.tracks.map((tt2) => tt2.title)).toEqual(["Sunny Walk"]);
     r = await c.search({ provider: "incompetech", mood: "Uplifting", length: "medium" });
-    expect(r.tracks.map((t) => t.title).sort()).toEqual(["Corporate Rise", "Sunny Walk"]);
+    expect(r.tracks.map((tt3) => tt3.title).sort()).toEqual(["Corporate Rise", "Sunny Walk"]);
     r = await c.search({ provider: "incompetech", genre: "23" });
-    expect(r.tracks[0]).toMatchObject({ title: "Tiny Sting", duration: 8, genres: ["Vinhetas curtas"], license: "CC BY 4.0", commercial: true });
+    expect(r.tracks[0]).toMatchObject({ title: "Tiny Sting", duration: 8, genres: [t("music.g.stingers")], license: "CC BY 4.0", commercial: true });
     expect(r.tracks[0].credit).toContain('"Tiny Sting" Kevin MacLeod (incompetech.com)');
-    expect(r.moods.find((m) => m.id === "Uplifting")).toMatchObject({ label: "Inspiradora", count: 2 });
+    expect(r.moods.find((m) => m.id === "Uplifting")).toMatchObject({ label: t("music.m.uplifting"), count: 2 });
     // The index is fetched once and cached on disk.
     const n = fetched.filter((u) => u.endsWith("pieces.json")).length;
     await new MusicCatalog(path.join(dir, "cache1"), fakeFetch as never).search({ provider: "incompetech" });
@@ -109,7 +110,7 @@ describe("music catalog", () => {
     expect(fetched.at(-1)).toContain("license_type=commercial");
     expect(r.tracks[0]).toMatchObject({ id: "openverse:11111111-2222-3333-4444-555555555555", title: "Calm Waves", duration: 95, license: "CC BY-NC 4.0", commercial: false, moods: ["calm"] });
     ovThrottle = true;
-    await expect(c.search({ provider: "openverse", q: "other" })).rejects.toThrow(/em 42 s/);
+    await expect(c.search({ provider: "openverse", q: "other" })).rejects.toThrow(/42 s/);
     ovThrottle = false;
   });
 });
@@ -142,7 +143,7 @@ describe("placing recursos", () => {
     expect(c.start).toBeCloseTo(3.5, 3);
     expect(c.chromaKey?.color).toBe("blue"); // "azul" in the name
     expect(c.transform.fit).toBe("cover");
-    expect(r.project.tracks.find((t) => t.id === c.track)?.name).toBe("Transições");
+    expect(r.project.tracks.find((tt4) => tt4.id === c.track)?.name).toBe(t("cat.transitions"));
   });
 
   it("logo: top-right corner, ~22% of the width, whole video", () => {
@@ -153,7 +154,7 @@ describe("placing recursos", () => {
     const s = c.transform.scale!;
     expect(400 * s).toBeCloseTo(1080 * 0.22, 0);
     expect(c.transform.x! + (400 * s) / 2).toBeLessThan(1080);
-    expect(r.project.tracks.at(-1)!.name).toBe("Logos");
+    expect(r.project.tracks.at(-1)!.name).toBe(t("cat.logos"));
   });
 
   it("vinheta at the start pushes the edit (and the subtitles) later", () => {
@@ -172,7 +173,7 @@ describe("placing recursos", () => {
     const r = placeRecurso(p, media, { category: "musicas", assetId: "song", playhead: 5, duration: 10 });
     const c = r.project.clips.find((x) => x.id === r.clipId)!;
     expect(c).toMatchObject({ start: 0, out: 10, audio: { volume: 0.3 }, transitionOut: { type: "dissolve", duration: 2 } });
-    expect(r.project.tracks[0].name).toBe("Música");
+    expect(r.project.tracks[0].name).toBe(t("cat.music"));
   });
 });
 
@@ -213,7 +214,7 @@ describe("recursos and músicas in the editor", () => {
   it("creates the category folders", async () => {
     await page.click('#leftTabs button[data-tab="recursos"]');
     await page.waitForSelector(".rec-cat");
-    expect(await page.locator(".rec-cat-head .rec-toggle").allTextContents()).toEqual(["Transições", "Logos", "Vinhetas", "Músicas"]);
+    expect(await page.locator(".rec-cat-head .rec-toggle").allTextContents()).toEqual([t("cat.transitions"), t("cat.logos"), t("cat.vinhetas"), t("cat.music")]);
     expect(await page.locator('.rec-cat-head .rec-toggle[aria-expanded="true"]').count()).toBe(4);
     for (const f of ["Transições", "Logos", "Vinhetas", "Músicas"]) expect(existsSync(path.join(rec, f))).toBe(true);
   });
@@ -230,8 +231,8 @@ describe("recursos and músicas in the editor", () => {
     expect(existsSync(path.join(rec, "Músicas", "Corporate Rise - Kevin MacLeod.mp3"))).toBe(false);
     await page.click(".mus-player .mus-stop");
 
-    await page.locator(".mus-row", { hasText: "Corporate Rise" }).locator("text=Baixar e usar").click();
-    await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((t) => t.name === "Música"), null, { timeout: 20000 });
+    await page.locator(".mus-row", { hasText: "Corporate Rise" }).locator(`text=${t("music.downloadUse")}`).click();
+    await page.waitForFunction((name) => window.chrisCut.store.project.tracks.some((tt5) => tt5.name === name), t("cat.music"), { timeout: 20000 });
     expect(existsSync(path.join(rec, "Músicas", "Corporate Rise - Kevin MacLeod.mp3"))).toBe(true);
     const p = await project();
     const asset = p.assets.find((a) => a.name?.startsWith("Corporate Rise"))!;
@@ -244,7 +245,7 @@ describe("recursos and músicas in the editor", () => {
 
   it("Créditos lists the credit of the music in use", async () => {
     await page.click('#leftTabs button[data-tab="library"]');
-    await page.click("text=Créditos");
+    await page.click(`text=${t("library.credits")}`);
     expect(await page.locator("dialog.credits textarea").inputValue()).toContain("Licensed under Creative Commons: By Attribution 4.0 License");
     await page.click("dialog.credits header button");
   });
@@ -255,15 +256,15 @@ describe("recursos and músicas in the editor", () => {
     await page.click('#leftTabs button[data-tab="recursos"]');
     await page.waitForSelector('.rec-item:has-text("transicao_verde")');
     await page.evaluate(() => window.chrisCut.seek(1.9));
-    await page.locator(".rec-item", { hasText: "transicao_verde" }).locator("text=Usar").click();
-    await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((t) => t.name === "Transições"), null, { timeout: 20000 });
-    await page.locator(".rec-item", { hasText: "logo-ufcat" }).locator("text=Usar").click();
-    await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((t) => t.name === "Logos"), null, { timeout: 20000 });
+    await page.locator(".rec-item", { hasText: "transicao_verde" }).locator(`text=${t("music.use")}`).click();
+    await page.waitForFunction((name) => window.chrisCut.store.project.tracks.some((tr) => tr.name === name), t("cat.transitions"), { timeout: 20000 });
+    await page.locator(".rec-item", { hasText: "logo-ufcat" }).locator(`text=${t("music.use")}`).click();
+    await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((tt6) => tt6.name === "Logos"), null, { timeout: 20000 });
     const p = await project();
-    const trans = p.clips.find((c) => c.track === p.tracks.find((t) => t.name === "Transições")!.id)!;
+    const trans = p.clips.find((c) => c.track === p.tracks.find((tt7) => tt7.name === t("cat.transitions"))!.id)!;
     expect(trans.start).toBeCloseTo(1.5, 2); // 1 s clip centered on the cut at 2 s
     expect(trans.chromaKey?.color).toBe("green");
-    const logo = p.clips.find((c) => c.track === p.tracks.find((t) => t.name === "Logos")!.id)!;
+    const logo = p.clips.find((c) => c.track === p.tracks.find((tt8) => tt8.name === "Logos")!.id)!;
     expect(logo).toMatchObject({ start: 0, transform: { fit: "none" } });
     expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(1.9, 3);
   });
@@ -281,7 +282,7 @@ describe("recursos and músicas in the editor", () => {
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/chat")).json()) as { busy: boolean }).busy).toBe(false);
     await expect.poll(async () => (await snap()).project.assets.some((a) => a.name === "Sunny Walk - Kevin MacLeod.mp3" && a.credit?.includes("Sunny Walk")), { timeout: 20000 }).toBe(true);
     const searchResult = JSON.parse((agent.results[0][0].result as { content: { text: string }[] }).content[0].text);
-    expect(searchResult.tracks.map((t: { title: string }) => t.title)).toEqual(["Sunny Walk"]);
+    expect(searchResult.tracks.map((tt9: { title: string }) => tt9.title)).toEqual(["Sunny Walk"]);
     const s = await snap();
     expect(s.project.assets.some((a) => a.name === "Sunny Walk - Kevin MacLeod.mp3" && a.credit?.includes("Sunny Walk"))).toBe(true);
     expect(existsSync(path.join(rec, "Músicas", "Sunny Walk - Kevin MacLeod.mp3"))).toBe(true);

@@ -15,6 +15,7 @@ import { api } from "../api.js";
 import { pickFiles } from "./filebrowser.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
+import { t } from "../../../src/i18n/index.js";
 
 export interface LibraryEnv {
   time(): number;
@@ -40,18 +41,18 @@ export class Library {
     const head = h(
       "div",
       { class: "lib-head" },
-      h("b", {}, "Mídia"),
+      h("b", {}, t("library.media")),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn sm", onclick: () => this.showCredits(), title: "Créditos pedidos pelas licenças das músicas e arquivos usados" }, "Créditos"),
+      h("button", { class: "btn sm", onclick: () => this.showCredits(), title: t("library.creditsTip") }, t("library.credits")),
       h(
         "button",
         {
           class: "btn sm btn-ico",
           onclick: () => void this.openBrowser(),
-          "data-tip": "Adicionar arquivos deste computador (sem copiar)",
+          "data-tip": t("library.importTip"),
         },
         inlineIcon("plus", 13),
-        "Importar…",
+        t("library.import"),
       ),
     );
     this.root.append(
@@ -61,7 +62,7 @@ export class Library {
       h(
         "div",
         { class: "lib-drop-hint" },
-        "Arraste arquivos do Explorer para cá (cria uma cópia em media/)",
+        t("library.dropHint"),
       ),
     );
     host.appendChild(this.root);
@@ -98,7 +99,7 @@ export class Library {
         h(
           "p",
           { class: "hint" },
-          "Nenhum arquivo ainda. Use “+ Importar…” ou arraste arquivos para cá.",
+          t("library.empty"),
         ),
       );
       return;
@@ -112,16 +113,16 @@ export class Library {
           const parts: (string | Node)[][] = [];
           if (kind !== "audio") parts.push([`${m.width}×${m.height}`]);
           if (m.duration) parts.push([fmtDuration(m.duration)]);
-          if (kind === "video") parts.push(m.proxyReady ? [inlineIcon("check", 12), "proxy"] : ["proxy…"]);
+          if (kind === "video") parts.push(m.proxyReady ? [inlineIcon("check", 12), "proxy"] : [t("library.proxy")]);
           if (this.transcribed.has(a.id)) parts.push([inlineIcon("transcript", 12), "transcrito"]);
           parts.forEach((pt, i) => meta.push(...(i ? [" · "] : []), ...pt));
-        } else meta.push("arquivo não encontrado");
+        } else meta.push(t("library.missing"));
         const item = h(
           "div",
           {
             class: `lib-item${m ? "" : " missing"}${used.has(a.id) ? " used" : ""}`,
             draggable: "true",
-            title: `${a.path}\nArraste para a timeline`,
+            title: t("library.itemTip", { path: a.path }),
           },
           h("span", { class: "ico" }, inlineIcon(ICON[kind], 20)),
           h(
@@ -136,16 +137,16 @@ export class Library {
             m && kind !== "image"
               ? iconButton(
                   "transcript",
-                  this.transcribed.has(a.id) ? "Abrir a transcrição (cortes de erros, pausas…)" : "Transcrever (e sugerir cortes de erros, pausas…)",
+                  this.transcribed.has(a.id) ? t("library.openTranscript") : t("library.transcribeTip"),
                   () => this.env.transcribe(a.id),
-                  { cls: "sm flat", label: "Transcrever", data: { act: "transcribe" } },
+                  { cls: "sm flat", label: t("library.transcribe"), data: { act: "transcribe" } },
                 )
               : null,
-            iconButton("plus", "Inserir no cursor, numa trilha nova", () => this.insert(a.id), { cls: "sm flat" }),
-            iconButton("close", used.has(a.id) ? "Em uso na timeline" : "Remover do projeto (o arquivo não é apagado)", () => this.remove(a.id), {
+            iconButton("plus", t("library.insert"), () => this.insert(a.id), { cls: "sm flat" }),
+            iconButton("close", used.has(a.id) ? t("library.inUse") : t("library.removeTip"), () => this.remove(a.id), {
               cls: "sm flat",
               disabled: used.has(a.id),
-              label: "Remover do projeto",
+              label: t("library.remove"),
             }),
           ),
         );
@@ -176,13 +177,13 @@ export class Library {
     const menu = h(
       "div",
       { class: "lib-menu" },
-      h("b", {}, "Guardar em:"),
+      h("b", {}, t("library.keepIn")),
       ...(
         [
-          ["transicoes", "Transições"],
-          ["logos", "Logos"],
-          ["vinhetas", "Vinhetas"],
-          ["musicas", "Músicas"],
+          ["transicoes", t("cat.transitions")],
+          ["logos", t("cat.logos")],
+          ["vinhetas", t("cat.vinhetas")],
+          ["musicas", t("cat.music")],
         ] as const
       ).map(([id, label]) =>
         h(
@@ -192,7 +193,7 @@ export class Library {
               menu.remove();
               try {
                 await api.recursosFromAsset(id, assetId);
-                this.env.message(`Guardado em Recursos › ${label}.`, "info");
+                this.env.message(t("library.kept", { label: label }), "info");
               } catch (err) {
                 this.env.message((err as Error).message, "error");
               }
@@ -218,7 +219,7 @@ export class Library {
     const dlg = h(
       "dialog",
       { class: "credits" },
-      h("header", {}, h("h2", {}, "Créditos"), iconButton("close", "Fechar", () => dlg.close(), { cls: "flat" })),
+      h("header", {}, h("h2", {}, t("library.credits")), iconButton("close", t("common.close"), () => dlg.close(), { cls: "flat" })),
       h(
         "div",
         { class: "body" },
@@ -226,14 +227,14 @@ export class Library {
           "p",
           { class: "hint" },
           withCredit.length
-            ? "Estes arquivos usados na edição pedem crédito pela licença (por exemplo CC BY). Cole na descrição do vídeo ou ponha nos créditos finais."
-            : "Nenhum arquivo usado na edição pede crédito. Músicas baixadas pela aba Músicas trazem o crédito automaticamente.",
+            ? t("library.creditsLead")
+            : t("library.creditsNone"),
         ),
         ta,
         h(
           "div",
           { class: "row end" },
-          h("button", { class: "btn primary", disabled: !text, onclick: () => void navigator.clipboard.writeText(text).then(() => this.env.message("Créditos copiados.", "info")) }, "Copiar"),
+          h("button", { class: "btn primary", disabled: !text, onclick: () => void navigator.clipboard.writeText(text).then(() => this.env.message(t("library.copied"), "info")) }, t("common.copy")),
         ),
       ),
     );
@@ -263,7 +264,7 @@ export class Library {
       const row = h(
         "div",
         { class: "lib-upload" },
-        h("span", {}, `Enviando ${f.name}`),
+        h("span", {}, t("library.uploading", { name: f.name })),
         h("div", { class: "bar-bg" }, h("div", { class: "bar-fg" })),
       );
       this.uploads.appendChild(row);
@@ -281,7 +282,7 @@ export class Library {
   }
 
   private async openBrowser(): Promise<void> {
-    const paths = await pickFiles({ title: "Importar mídia", ok: "Importar" });
+    const paths = await pickFiles({ title: t("library.importTitle"), ok: t("library.importOk") });
     if (paths.length) await this.importPaths(paths);
   }
 }

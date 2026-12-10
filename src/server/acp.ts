@@ -20,6 +20,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import type { LaunchSpec } from "./agents.js";
+import { t } from "../i18n/index.js";
 
 export type { InitializeResponse, NewSessionResponse, SessionNotification, RequestPermissionRequest, RequestPermissionResponse, PromptResponse };
 
@@ -69,9 +70,9 @@ export class AcpConnection {
       for (const [, p] of this.pending) p.reject(err);
       this.pending.clear();
     };
-    this.proc.on("error", (e) => fail(`não consegui iniciar o agente: ${e.message}`));
+    this.proc.on("error", (e) => fail(t("acp.startError", { message: e.message })));
     this.proc.on("exit", (code) => {
-      fail(`o agente encerrou (código ${code})`);
+      fail(t("acp.exited", { code: code }));
       this.handlers.onExit?.(code);
     });
     this.proc.stdin!.on("error", () => {});
@@ -86,7 +87,7 @@ export class AcpConnection {
   }
 
   private write(msg: unknown): void {
-    if (this.exited) throw new AcpError("o agente não está rodando");
+    if (this.exited) throw new AcpError(t("acp.notRunning"));
     this.proc.stdin!.write(JSON.stringify(msg) + "\n");
   }
 
@@ -127,7 +128,7 @@ export class AcpConnection {
         const req = params as RequestPermissionRequest;
         result = this.handlers.onPermission ? await this.handlers.onPermission(req) : { outcome: { outcome: "cancelled" } };
       } else {
-        this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: `método não suportado: ${method}` } });
+        this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: t("acp.unsupported", { method: method }) } });
         return;
       }
       this.write({ jsonrpc: "2.0", id, result });
@@ -156,7 +157,7 @@ export class AcpConnection {
       });
       if (timeoutMs) timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new AcpError(`o agente não respondeu a tempo (${method})`));
+        reject(new AcpError(t("acp.timeout", { method: method })));
       }, timeoutMs);
       try {
         this.write({ jsonrpc: "2.0", id, method, params });

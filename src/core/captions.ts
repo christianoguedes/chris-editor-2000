@@ -18,6 +18,7 @@
  * Runs in the browser too: no Node imports.
  */
 import { frameSize, type Project, type SubtitleItem, type SubtitleStyle } from "../schema/project.js";
+import { t } from "../i18n/index.js";
 
 export const CAPTIONS_COMPOSITION = "main";
 /** Seconds a phrase stays after its last word. */
@@ -49,20 +50,20 @@ export type CaptionParam = "highlightColor" | "boxColor" | "dimOpacity" | "empha
 
 /** The animations offered, in menu order, with the settings each one uses. */
 export const CAPTION_ANIMATIONS: { id: Exclude<CaptionAnimation, "none">; label: string; hint: string; params: CaptionParam[] }[] = [
-  { id: "palavra", label: "Destaque", hint: "As palavras surgem com um pulo e a palavra falada ganha a cor de destaque.", params: ["highlightColor"] },
-  { id: "subir", label: "Surgir", hint: "Cada palavra aparece subindo suavemente, quando é falada.", params: [] },
-  { id: "maquina", label: "Máquina de escrever", hint: "As letras são digitadas no ritmo da fala.", params: [] },
-  { id: "negrito", label: "Negrito na fala", hint: "A frase aparece inteira e leve; cada palavra fica em negrito ao ser falada.", params: ["highlightColor", "dimOpacity"] },
-  { id: "karaoke", label: "Karaokê", hint: "A frase aparece apagada e vai se enchendo de cor conforme a fala.", params: ["highlightColor", "dimOpacity"] },
-  { id: "caixa", label: "Caixa na palavra", hint: "Uma caixa colorida acompanha a palavra que está sendo falada.", params: ["boxColor"] },
-  { id: "foco", label: "Palavra em foco", hint: "A frase aparece inteira e a palavra falada cresce na cor de destaque.", params: ["highlightColor", "emphasisScale"] },
+  { id: "palavra", get label() { return t("captions.palavra"); }, get hint() { return t("captions.palavraHint"); }, params: ["highlightColor"] },
+  { id: "subir", get label() { return t("captions.subir"); }, get hint() { return t("captions.subirHint"); }, params: [] },
+  { id: "maquina", get label() { return t("captions.maquina"); }, get hint() { return t("captions.maquinaHint"); }, params: [] },
+  { id: "negrito", get label() { return t("captions.negrito"); }, get hint() { return t("captions.negritoHint"); }, params: ["highlightColor", "dimOpacity"] },
+  { id: "karaoke", get label() { return t("captions.karaoke"); }, get hint() { return t("captions.karaokeHint"); }, params: ["highlightColor", "dimOpacity"] },
+  { id: "caixa", get label() { return t("captions.caixa"); }, get hint() { return t("captions.caixaHint"); }, params: ["boxColor"] },
+  { id: "foco", get label() { return t("captions.foco"); }, get hint() { return t("captions.focoHint"); }, params: ["highlightColor", "emphasisScale"] },
 ];
 
 export const CAPTION_PARAM_LABEL: Record<CaptionParam, string> = {
-  highlightColor: "Cor de destaque",
-  boxColor: "Cor da caixa",
-  dimOpacity: "Palavras por vir",
-  emphasisScale: "Tamanho da palavra falada",
+  get highlightColor() { return t("captions.highlightColor"); },
+  get boxColor() { return t("captions.boxColor"); },
+  get dimOpacity() { return t("captions.dimOpacity"); },
+  get emphasisScale() { return t("captions.emphasisScale"); },
 };
 
 const STOP = new Set(
@@ -78,11 +79,11 @@ export function itemWords(it: SubtitleItem): { words: CaptionWord[]; timed: bool
   const weights = parts.map((p) => Math.max(2, p.length + 1));
   const total = weights.reduce((a, b) => a + b, 0) || 1;
   const span = Math.max(0, it.end - it.start);
-  let t = it.start;
+  let tt = it.start;
   const words = parts.map((text, i) => {
     const d = (span * weights[i]) / total;
-    const w = { text, start: t, end: t + d };
-    t += d;
+    const w = { text, start: tt, end: tt + d };
+    tt += d;
     return w;
   });
   return { words, timed: false };
@@ -433,7 +434,7 @@ export function captionPlacement(project: Project, g: CaptionGroup, tarjas: { st
   const full = frameSize(project);
   const maxW = (s.maxWidth ?? full.width * 0.85) * k;
   const from = g.words[0].start;
-  const raised = tarjas.some((t) => t.start < g.end && t.end > from);
+  const raised = tarjas.some((tt) => tt.start < g.end && tt.end > from);
   const x = (g.x ?? s.x ?? full.width / 2) * k;
   const y = ((g.y ?? s.y ?? full.height * 0.8) - (raised ? full.height * TARJA_RAISE : 0)) * k;
   const left = s.align === "left" ? x : s.align === "right" ? x - maxW : x - maxW / 2;

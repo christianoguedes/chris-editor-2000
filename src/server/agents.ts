@@ -27,6 +27,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as tar from "tar";
 import type { AgentAuth, AgentId, AgentInstall, AgentSummary } from "./types.js";
+import { t } from "../i18n/index.js";
 
 const require = createRequire(import.meta.url);
 
@@ -78,7 +79,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     id: "claude",
     name: "Claude",
     vendor: "Anthropic",
-    blurb: "Claude Code, o agente da Anthropic. Funciona com a assinatura Claude (Pro/Max) ou com chave da API.",
+    get blurb() { return t("agentsSrv.blurbClaude"); },
     protocol: "claude-sdk",
     commands: ["claude"],
     acpArgs: [],
@@ -90,33 +91,33 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     id: "codex",
     name: "ChatGPT (Codex)",
     vendor: "OpenAI",
-    blurb: "O Codex da OpenAI. Entra com a conta do ChatGPT (planos pagos) ou com chave da API da OpenAI.",
+    get blurb() { return t("agentsSrv.blurbCodex"); },
     protocol: "acp",
     commands: ["codex-acp"],
     acpArgs: [],
     pkg: (p, a) => ({ name: `@zed-industries/codex-acp-${npmPlatform(p)}-${a}`, version: PINNED.codexAcp, file: `codex-acp${exeSuffix(p)}` }),
     envKeys: [{ name: "OPENAI_API_KEY", provider: "openai" }, { name: "CODEX_API_KEY", provider: "openai" }],
-    savedKey: { provider: "openai", env: "OPENAI_API_KEY", label: "Chave da API da OpenAI", url: "https://platform.openai.com/api-keys" },
+    savedKey: { provider: "openai", env: "OPENAI_API_KEY", get label() { return t("agentsSrv.keyOpenai"); }, url: "https://platform.openai.com/api-keys" },
     authFiles: (env, home) => [path.join(env.CODEX_HOME ?? path.join(home, ".codex"), "auth.json")],
   },
   gemini: {
     id: "gemini",
     name: "Gemini",
     vendor: "Google",
-    blurb: "O Gemini CLI do Google. Entra com a conta Google (tem cota gratuita) ou com chave da API do Gemini.",
+    get blurb() { return t("agentsSrv.blurbGemini"); },
     protocol: "acp",
     commands: ["gemini"],
     acpArgs: ["--acp"],
     pkg: () => ({ name: "@google/gemini-cli", version: PINNED.gemini, file: path.join("bundle", "gemini.js"), runner: "node" }),
     envKeys: [{ name: "GEMINI_API_KEY", provider: "google" }, { name: "GOOGLE_API_KEY", provider: "google" }],
-    savedKey: { provider: "google", env: "GEMINI_API_KEY", label: "Chave da API do Gemini", url: "https://aistudio.google.com/apikey" },
+    savedKey: { provider: "google", env: "GEMINI_API_KEY", get label() { return t("agentsSrv.keyGemini"); }, url: "https://aistudio.google.com/apikey" },
     authFiles: (_env, home) => [path.join(home, ".gemini", "oauth_creds.json")],
   },
   opencode: {
     id: "opencode",
     name: "OpenCode",
-    vendor: "vários modelos",
-    blurb: "Agente aberto que usa modelos de vários fornecedores (Anthropic, OpenAI, Google, OpenRouter…) com chaves de API, e tem modelos gratuitos.",
+    get vendor() { return t("agentsSrv.vendorMany"); },
+    get blurb() { return t("agentsSrv.blurbOpencode"); },
     protocol: "acp",
     commands: ["opencode"],
     acpArgs: ["acp"],
@@ -129,7 +130,7 @@ export const AGENTS: Record<AgentId, AgentDef> = {
       { name: "OPENROUTER_API_KEY", provider: "openrouter" },
     ],
     authFiles: (env, home) => [path.join(env.XDG_DATA_HOME ?? path.join(home, ".local", "share"), "opencode", "auth.json")],
-    freeTier: "modelos gratuitos do OpenCode",
+    get freeTier() { return t("agentsSrv.free"); },
   },
 };
 
@@ -293,15 +294,15 @@ export class AgentManager {
   /** Sign-in, as far as it can be seen without running the agent. */
   auth(id: AgentId): AgentAuth {
     const d = this.def(id);
-    if (d.savedKey && this.o.savedKey(d.savedKey.provider)) return { ok: true, via: "chave salva no ChrisCut" };
-    if (id === "claude" && this.o.savedKey("anthropic") && (this.o.claudeKeyActive?.() ?? true)) return { ok: true, via: "chave da API salva no ChrisCut" };
+    if (d.savedKey && this.o.savedKey(d.savedKey.provider)) return { ok: true, method: "key", via: t("agentsSrv.viaKey") };
+    if (id === "claude" && this.o.savedKey("anthropic") && (this.o.claudeKeyActive?.() ?? true)) return { ok: true, method: "key", via: t("agentsSrv.viaApiKey") };
     const hint = this.authHints.get(id);
     if (hint?.ok) return hint;
-    for (const f of d.authFiles(this.env, this.home)) if (existsSync(f)) return { ok: true, via: "conta conectada" };
+    for (const f of d.authFiles(this.env, this.home)) if (existsSync(f)) return { ok: true, method: "account", via: t("agentsSrv.viaAccount") };
     // Claude Code never takes a key from the environment (the app drops it so the account wins): offer to keep it instead.
     const envFound = d.envKeys.find((k) => this.env[k.name])?.name;
-    if (envFound && id !== "claude") return { ok: true, via: `variável ${envFound}` };
-    if (d.freeTier) return { ok: true, via: d.freeTier };
+    if (envFound && id !== "claude") return { ok: true, method: "env", via: t("agentsSrv.viaEnv", { name: envFound }) };
+    if (d.freeTier) return { ok: true, method: "free", via: d.freeTier };
     return envFound ? { ok: false, envFound } : { ok: false };
   }
 
@@ -353,7 +354,7 @@ export class AgentManager {
   /** Command line that starts the agent in ACP mode. */
   async launch(id: AgentId, base: Record<string, string>): Promise<LaunchSpec> {
     const inst = await this.locate(id);
-    if (!inst) throw new Error(`${this.def(id).name} não está instalado`);
+    if (!inst) throw new Error(t("agentsSrv.notInstalled", { name: this.def(id).name }));
     const env = this.agentEnv(id, base);
     const args = this.def(id).acpArgs;
     if (inst.runner === "node") {
@@ -365,9 +366,9 @@ export class AgentManager {
 
   /** Downloads the pinned version into the app's folder (checked against the registry's sha512). */
   async install(id: AgentId): Promise<AgentInstall> {
-    if (this.installing.has(id)) throw new Error("já está baixando");
+    if (this.installing.has(id)) throw new Error(t("agentsSrv.downloading"));
     const pkg = this.def(id).pkg(this.platform, this.arch);
-    if (!pkg) throw new Error("não há versão para este sistema");
+    if (!pkg) throw new Error(t("agentsSrv.noBuild"));
     this.errors.delete(id);
     this.installing.set(id, { received: 0, total: 0 });
     this.changed();
@@ -376,15 +377,15 @@ export class AgentManager {
     try {
       const metaUrl = `${this.registry}/${pkg.name.replace("/", "%2F")}/${pkg.version}`;
       const metaRes = await this.fetchFn(metaUrl);
-      if (!metaRes.ok) throw new Error(`registro do npm respondeu ${metaRes.status} para ${pkg.name}@${pkg.version}`);
+      if (!metaRes.ok) throw new Error(t("agentsSrv.registry", { status: metaRes.status, name: pkg.name, version: pkg.version }));
       const meta = (await metaRes.json()) as { dist?: { tarball?: string; integrity?: string } };
       const url = meta.dist?.tarball;
       const integrity = meta.dist?.integrity;
-      if (!url || !integrity?.startsWith("sha512-")) throw new Error("o registro não informou o arquivo ou a assinatura (sha512)");
+      if (!url || !integrity?.startsWith("sha512-")) throw new Error(t("agentsSrv.noIntegrity"));
       await mkdir(tmp, { recursive: true });
       const tgz = path.join(tmp, "pkg.tgz");
       const res = await this.fetchFn(url);
-      if (!res.ok || !res.body) throw new Error(`download falhou (${res.status})`);
+      if (!res.ok || !res.body) throw new Error(t("agentsSrv.downloadFailed", { status: res.status }));
       const total = Number(res.headers.get("content-length") ?? 0);
       const progress = { received: 0, total };
       this.installing.set(id, progress);
@@ -402,12 +403,12 @@ export class AgentManager {
       await pipeline(Readable.fromWeb(res.body.pipeThrough(counter) as never), createWriteStream(tgz));
       const hash = createHash("sha512");
       await pipeline(createReadStream(tgz), hash);
-      if (`sha512-${hash.digest("base64")}` !== integrity) throw new Error("o arquivo baixado não confere com a assinatura do registro; nada foi instalado");
+      if (`sha512-${hash.digest("base64")}` !== integrity) throw new Error(t("agentsSrv.badIntegrity"));
       const out = path.join(tmp, "pkg");
       await mkdir(out, { recursive: true });
       await tar.x({ file: tgz, cwd: out, strip: 1 });
       const file = await findFile(out, pkg.file);
-      if (!file) throw new Error(`o pacote não tem ${pkg.file}`);
+      if (!file) throw new Error(t("agentsSrv.noFile", { file: pkg.file }));
       if (this.platform !== "win32" && !pkg.runner) await chmod(file, 0o755);
       const final = path.join(dir, pkg.version);
       await rm(final, { recursive: true, force: true });

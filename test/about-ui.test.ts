@@ -9,6 +9,7 @@ import { makeSample } from "../examples/make-sample.js";
 import { generate } from "../scripts/licenses.mjs";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 let srv: RunningServer;
 let browser: Browser;
@@ -38,12 +39,12 @@ describe("about dialog", () => {
     await page.click("#about");
     const dlg = page.locator("dialog.about");
     await dlg.waitFor();
-    expect(await dlg.locator("h2").textContent()).toBe("Sobre o ChrisCut");
+    expect(await dlg.locator("h2").textContent()).toBe(t("desktop.mAbout"));
     expect(await dlg.locator(".about-author").textContent()).toBe("Christiano Guedes");
     const repo = dlg.locator("a.about-repo");
     expect(await repo.getAttribute("href")).toBe("https://github.com/christianoguedes/chris-editor-2000");
     expect(await repo.getAttribute("target")).toBe("_blank");
-    expect(await dlg.locator(".about-version").textContent()).toMatch(/^versão \d+\.\d+\.\d+$/);
+    expect(await dlg.locator(".about-version").textContent()).toMatch(/^version \d+\.\d+\.\d+$/);
 
     // License list: bundled components and npm packages, filtered by the search box.
     const express = dlg.locator(".about-lic", { has: page.locator("a", { hasText: /^express$/ }) });
@@ -53,7 +54,7 @@ describe("about dialog", () => {
     await dlg.locator('input[type="search"]').fill("apache");
     expect(await express.isVisible()).toBe(false);
     expect(await dlg.locator('.about-lic[data-search^="hyperframes "]').first().isVisible()).toBe(true);
-    expect(await dlg.locator(".about-group h4").first().textContent()).toMatch(/^Componentes embutidos\d+ de \d+$/);
+    expect(await dlg.locator(".about-group h4").first().textContent()).toMatch(/^Bundled components\d+ of \d+$/);
     expect(await dlg.locator('a[href="/api/about/notices"]').count()).toBe(1);
     if (process.env.ABOUT_SHOT) await dlg.screenshot({ path: process.env.ABOUT_SHOT });
 

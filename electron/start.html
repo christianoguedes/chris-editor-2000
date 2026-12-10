@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
@@ -34,20 +34,27 @@
     <main>
       <h1><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><linearGradient id="gs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB24A"/><stop offset="1" stop-color="#FC5C1E"/></linearGradient></defs><rect x="64" y="64" width="896" height="896" rx="200" fill="#16181C"/><g transform="skewX(-12) translate(105 0)"><path d="M720 300 H370 Q290 300 290 380 V644 Q290 724 370 724 H720" fill="none" stroke="url(#gs)" stroke-width="112"/></g><path d="M480 410 L640 512 L480 614 Z" fill="#fff" stroke="#fff" stroke-width="28" stroke-linejoin="round"/></svg>
 Chris<span>Cut</span></h1>
-      <p class="sub">Editor de vídeo com preview leve, render em qualidade máxima e o Claude junto.</p>
+      <p class="sub" data-i18n="start.sub">Video editor with a light preview, full-quality render and Claude by your side.</p>
       <div class="actions">
-        <button class="primary" id="new"><b>Novo projeto</b><small>Escolha ou crie uma pasta para ele</small></button>
-        <button id="open"><b>Abrir projeto…</b><small>Um arquivo .chris (ou um project.json antigo)</small></button>
+        <button class="primary" id="new"><b data-i18n="start.new">New project</b><small data-i18n="start.newHint">Choose or create a folder for it</small></button>
+        <button id="open"><b data-i18n="start.open">Open project…</b><small data-i18n="start.openHint">A .chris file (or an old project.json)</small></button>
       </div>
       <div class="actions" style="margin-top: -20px">
-        <button id="drive"><b>Abrir do Google Drive…</b><small>Baixa um projeto do seu Drive e abre</small></button>
+        <button id="drive"><b data-i18n="start.drive">Open from Google Drive…</b><small data-i18n="start.driveHint">Downloads a project from your Drive and opens it</small></button>
       </div>
-      <h2>Recentes</h2>
-      <ul id="recent"><li class="empty">Nenhum projeto ainda.</li></ul>
+      <h2 data-i18n="start.recent">Recent</h2>
+      <ul id="recent"><li class="empty" data-i18n="start.empty">No projects yet.</li></ul>
       <footer id="version"></footer>
     </main>
     <script>
       const d = window.chrisDesktop;
+      // Texts in the app's language (the main process holds the messages).
+      let msgs = {};
+      const strings = d.strings().then((r) => {
+        msgs = r.messages;
+        document.documentElement.lang = r.locale;
+        for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = msgs[el.dataset.i18n] ?? el.textContent;
+      });
       document.getElementById("new").onclick = () => d.newProject();
       document.getElementById("open").onclick = () => d.openProject();
       document.getElementById("drive").onclick = () => d.driveImport();
@@ -74,7 +81,7 @@ Chris<span>Cut</span></h1>
           }),
         );
       });
-      d.version().then((v) => (document.getElementById("version").textContent = `versão ${v}`));
+      Promise.all([d.version(), strings]).then(([v]) => (document.getElementById("version").textContent = (msgs["start.version"] ?? "version {v}").replace("{v}", v)));
     </script>
   </body>
 </html>

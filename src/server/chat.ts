@@ -58,20 +58,21 @@ import type {
   ChatState,
   JobSummary,
 } from "./types.js";
+import { getLocale, localeEnglishName, t, tn } from "../i18n/index.js";
 
 export const CHAT_MODELS: ChatModelOption[] = [
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", note: "padrão: rápido e bom para editar" },
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5", note: "mais cuidadoso nos pedidos difíceis" },
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", note: "o mais rápido, para pedidos simples" },
-  { id: "claude-fable-5-2", label: "Claude Fable 5.2", note: "o mais capaz" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", get note() { return t("chatSrv.noteSonnet"); } },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5", get note() { return t("chatSrv.noteOpus"); } },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", get note() { return t("chatSrv.noteHaiku"); } },
+  { id: "claude-fable-5-2", label: "Claude Fable 5.2", get note() { return t("chatSrv.noteFable"); } },
 ];
 
 export const CHAT_EFFORTS: ChatState["efforts"] = [
-  { id: "low", label: "Baixo" },
-  { id: "medium", label: "Médio" },
-  { id: "high", label: "Alto" },
-  { id: "xhigh", label: "Muito alto" },
-  { id: "max", label: "Máximo" },
+  { id: "low", get label() { return t("chatSrv.effortLow"); } },
+  { id: "medium", get label() { return t("chatSrv.effortMedium"); } },
+  { id: "high", get label() { return t("chatSrv.effortHigh"); } },
+  { id: "xhigh", get label() { return t("chatSrv.effortXhigh"); } },
+  { id: "max", get label() { return t("chatSrv.effortMax"); } },
 ];
 
 /** What the agent needs from the server. */
@@ -476,10 +477,12 @@ function projectFileNote(file: string): string {
 function systemPrompt(h: ChatHost, memory: { global: string; project: string }): string {
   const manual = existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "";
   const mf = h.memoryFiles();
-  return `
+  // The app's language: the user reads it in the interface, so the answers follow it.
+  const lang = `\n## Idioma\n\nO aplicativo está em ${localeEnglishName()} (${getLocale()}). Responda ao usuário em ${localeEnglishName()}, a menos que ele escreva em outra língua; textos que você criar no vídeo (legendas, tarjas) seguem a língua do vídeo.\n`;
+  return lang + `
 # ChrisCut
 
-Você é o Claude Code rodando dentro do ChrisCut, um editor de vídeo no computador do usuário (normalmente Windows). O usuário conversa com você pelo painel de chat do editor, em português do Brasil. Você tem autonomia: pode criar arquivos, rodar comandos, baixar coisas e usar a internet para cumprir o pedido. Apagar arquivos e mexer fora da pasta do projeto, da pasta de recursos e das suas memórias pedem a aprovação do usuário no painel (ele vê um pedido e clica em Permitir); se ele negar, siga sem aquilo.
+Você é o Claude Code rodando dentro do ChrisCut, um editor de vídeo no computador do usuário (normalmente Windows). O usuário conversa com você pelo painel de chat do editor. Você tem autonomia: pode criar arquivos, rodar comandos, baixar coisas e usar a internet para cumprir o pedido. Apagar arquivos e mexer fora da pasta do projeto, da pasta de recursos e das suas memórias pedem a aprovação do usuário no painel (ele vê um pedido e clica em Permitir); se ele negar, siga sem aquilo.
 
 ## O projeto
 - Pasta do projeto (diretório atual): ${h.dir()}
@@ -588,15 +591,15 @@ export function needsApproval(toolName: string, input: Record<string, unknown>, 
   if (toolName.startsWith(`mcp__${EDITOR_SERVER}__`) || READ_ONLY_TOOLS.has(toolName)) return null;
   if (WRITE_TOOLS.has(toolName)) {
     const file = String(input.file_path ?? input.notebook_path ?? blockedPath ?? "");
-    return file && !inside(file, allowed) ? `Alterar um arquivo fora da pasta do projeto: ${file}` : null;
+    return file && !inside(file, allowed) ? t("chatSrv.permFile", { file: file }) : null;
   }
   if (SHELL_TOOLS.has(toolName)) {
     const cmd = String(input.command ?? "");
-    if (DELETES.test(cmd)) return `Rodar um comando que apaga arquivos:\n${cmd}`;
-    if (blockedPath && !inside(blockedPath, allowed)) return `Rodar um comando que mexe fora da pasta do projeto (${blockedPath}):\n${cmd}`;
+    if (DELETES.test(cmd)) return t("chatSrv.permDelete", { cmd: cmd });
+    if (blockedPath && !inside(blockedPath, allowed)) return t("chatSrv.permOutside", { blockedPath: blockedPath, cmd: cmd });
     return null;
   }
-  if (blockedPath && !inside(blockedPath, allowed)) return `${toolName} fora da pasta do projeto: ${blockedPath}`;
+  if (blockedPath && !inside(blockedPath, allowed)) return t("chatSrv.permTool", { toolName: toolName, blockedPath: blockedPath });
   return null;
 }
 
@@ -744,7 +747,7 @@ export class ChatSession {
     if (this.acp && this.acp.agent === this.agent && this.acp.conn.alive) return this.acp;
     this.closeAcp();
     const agents = this.runtime.agents;
-    if (!agents) throw new Error("assistentes indisponíveis");
+    if (!agents) throw new Error(t("chatSrv.noAgents"));
     const st = await openAcpSession(this.acpHost(), this.acpSaved[this.agent] ?? {});
     this.acp = st;
     this.acpSaved[this.agent] = { ...this.acpSaved[this.agent], sessionId: st.sessionId };
@@ -793,7 +796,7 @@ export class ChatSession {
   async configure(o: { model?: string; effort?: string; agent?: string }): Promise<ChatState> {
     if (!this.loaded) await this.load();
     if (o.agent !== undefined && o.agent !== this.agent) {
-      if (this.abort) throw new Error("espere a resposta terminar para trocar de assistente");
+      if (this.abort) throw new Error(t("chatSrv.waitSwitch"));
       if (!AGENT_IDS.includes(o.agent as AgentId)) throw new Error(`assistente desconhecido: ${o.agent}`);
       this.closeAcp();
       this.agent = o.agent as AgentId;
@@ -813,7 +816,7 @@ export class ChatSession {
       }
     }
     if (o.effort !== undefined) {
-      if (!CHAT_EFFORTS.some((e) => e.id === o.effort)) throw new Error(`esforço desconhecido: ${o.effort}`);
+      if (!CHAT_EFFORTS.some((e) => e.id === o.effort)) throw new Error(t("chatSrv.badEffort", { effort: o.effort }));
       this.effort = o.effort as ChatEffort;
     }
     await this.save();
@@ -855,7 +858,7 @@ export class ChatSession {
   /** The user's answer to a permission request shown in the panel. */
   answer(id: string, allow: boolean): void {
     const r = this.pending.get(id);
-    if (!r) throw new Error("esse pedido já foi respondido");
+    if (!r) throw new Error(t("chatSrv.answered"));
     r(allow);
   }
 
@@ -879,7 +882,7 @@ export class ChatSession {
     const def = this.tools[name];
     if (!def) return { isError: true, content: [{ type: "text", text: `ferramenta desconhecida: ${name}` }] };
     const parsed = z.object(def.shape).safeParse(input ?? {});
-    if (!parsed.success) return { isError: true, content: [{ type: "text", text: `entrada inválida: ${JSON.stringify(parsed.error.issues)}` }] };
+    if (!parsed.success) return { isError: true, content: [{ type: "text", text: t("chatSrv.badInput", { input: JSON.stringify(parsed.error.issues) }) }] };
     try {
       return await def.run(parsed.data as Record<string, unknown>);
     } catch (e) {
@@ -946,7 +949,7 @@ export class ChatSession {
   /** Sends a message and runs the agent to the end of its turn. */
   async send(userText: string, context?: ChatContext, files: string[] = []): Promise<void> {
     if (!this.loaded) await this.load();
-    if (this.abort) throw new Error("o assistente ainda está respondendo");
+    if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
     this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}) });
@@ -962,9 +965,9 @@ export class ChatSession {
         const intro = st.fresh ? `[Instruções do editor ChrisCut, valem para toda a conversa]\n${systemPrompt(this.host, memory)}\n\n` : "";
         const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + contextBlock(this.host, context) + attachedNote + userText, abort.signal);
         this.handoffFrom = undefined;
-        if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: "O assistente parou no limite desta rodada. Peça para continuar se precisar." });
-        else if (stop === "refusal") this.push({ kind: "error", text: "O assistente recusou este pedido." });
-        else if (stop === "cancelled" || abort.signal.aborted) this.push({ kind: "error", text: "Interrompido." });
+        if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: t("chatSrv.maxTurns") });
+        else if (stop === "refusal") this.push({ kind: "error", text: t("chatSrv.refused") });
+        else if (stop === "cancelled" || abort.signal.aborted) this.push({ kind: "error", text: t("chatSrv.interrupted") });
         return;
       }
       const options: Options = {
@@ -994,7 +997,7 @@ export class ChatSession {
       await this.consume(run({ prompt: handoff + contextBlock(this.host, context) + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) }), abort.signal);
       this.handoffFrom = undefined;
     } catch (e) {
-      if (abort.signal.aborted) this.push({ kind: "error", text: "Interrompido." });
+      if (abort.signal.aborted) this.push({ kind: "error", text: t("chatSrv.interrupted") });
       else this.push({ kind: "error", text: friendlyError(e, this.stderr) });
     } finally {
       this.abort = null;
@@ -1071,7 +1074,7 @@ export class ChatSession {
         this.sessionId = m.session_id || this.sessionId;
         if (m.subtype !== "success") {
           const errs = "errors" in m && Array.isArray(m.errors) ? m.errors.join("\n") : "";
-          if (m.subtype === "error_max_turns") this.push({ kind: "error", text: "Parei no limite de rodadas. Peça para continuar se precisar." });
+          if (m.subtype === "error_max_turns") this.push({ kind: "error", text: t("chatSrv.maxTurns2") });
           else if (!signal.aborted) this.push({ kind: "error", text: friendlyError(new Error(errs || m.subtype), this.stderr) });
         } else if (m.is_error && m.result) this.push({ kind: "error", text: friendlyError(new Error(m.result), this.stderr) });
       }
@@ -1090,73 +1093,73 @@ export function describeCall(name: string, input: unknown): string {
   const n = name.startsWith(`mcp__${EDITOR_SERVER}__`) ? name.slice(`mcp__${EDITOR_SERVER}__`.length) : name;
   switch (n) {
     case "get_project":
-      return "Leu o projeto";
+      return t("chatSrv.toolGet");
     case "patch_project": {
       const k = Array.isArray(i.ops) ? i.ops.length : 0;
-      return `Editou o projeto (${k} ${k === 1 ? "mudança" : "mudanças"})`;
+      return t("chatSrv.toolPatch", { changes: tn("chatSrv.changes", k) });
     }
     case "update_project":
-      return "Reescreveu o projeto";
+      return t("chatSrv.toolUpdate");
     case "screenshot":
-      return typeof i.time === "number" ? `Olhou o quadro em ${i.time.toFixed(2)} s` : i.phrase ? `Olhou o quadro em “${short(i.phrase, 40)}”` : "Olhou o quadro no cursor";
+      return typeof i.time === "number" ? t("chatSrv.toolShotTime", { time: i.time.toFixed(2) }) : i.phrase ? t("chatSrv.toolShotPhrase", { short: short(i.phrase, 40) }) : t("chatSrv.toolShotCursor");
     case "import_media":
-      return `Importou ${Array.isArray(i.paths) ? i.paths.length : 0} arquivo(s)`;
+      return t("chatSrv.toolImport", { files: tn("common.files", Array.isArray(i.paths) ? i.paths.length : 0) });
     case "add_hyperframes":
-      return `Pôs a animação ${base(i.path)} na timeline`;
+      return t("chatSrv.toolHf", { base: base(i.path) });
     case "hyperframes_status":
-      return "Conferiu o render das animações";
+      return t("chatSrv.toolHfStatus");
     case "list_recursos":
-      return "Olhou a pasta de recursos";
+      return t("chatSrv.toolRecursos");
     case "search_music":
-      return `Buscou músicas${i.q ? `: “${i.q}”` : ""}${i.mood ? ` (${i.mood})` : ""}`;
+      return t("chatSrv.toolMusic", { q: i.q ? `: “${i.q}”` : "", mood: i.mood ? ` (${i.mood})` : "" });
     case "use_music":
-      return "Colocou uma música de fundo";
+      return t("chatSrv.toolUseMusic");
     case "use_recurso":
-      return `Usou o recurso ${base(i.path)}`;
+      return t("chatSrv.toolUseRecurso", { base: base(i.path) });
     case "transcribe_video":
-      return `Começou a transcrever ${short(i.asset, 40)}`;
+      return t("chatSrv.toolTranscribe", { short: short(i.asset, 40) });
     case "read_transcript":
-      return `Leu a transcrição de ${short(i.asset, 40)}`;
+      return t("chatSrv.toolReadTranscript", { short: short(i.asset, 40) });
     case "apply_transcript_cuts":
-      return `Inseriu ${short(i.asset, 40)} já cortado na timeline`;
+      return t("chatSrv.toolInsert", { short: short(i.asset, 40) });
     case "render_video":
-      return i.draft === false ? "Começou o render final" : "Começou um render rascunho";
+      return i.draft === false ? t("chatSrv.toolRenderFinal") : t("chatSrv.toolRenderDraft");
     case "Bash":
     case "PowerShell":
-      return `Rodou: ${short(i.command)}`;
+      return t("chatSrv.toolBash", { short: short(i.command) });
     case "Write":
-      return `Criou ${base(i.file_path)}`;
+      return t("chatSrv.toolWrite", { base: base(i.file_path) });
     case "Edit":
     case "MultiEdit":
-      return `Editou ${base(i.file_path)}`;
+      return t("chatSrv.toolEdit", { base: base(i.file_path) });
     case "Read":
-      return `Leu ${base(i.file_path)}`;
+      return t("chatSrv.toolRead", { base: base(i.file_path) });
     case "Glob":
     case "Grep":
-      return `Procurou ${short(i.pattern, 40)}`;
+      return t("chatSrv.toolSearch", { short: short(i.pattern, 40) });
     case "WebFetch":
-      return `Abriu ${short(i.url, 60)}`;
+      return t("chatSrv.toolFetch", { short: short(i.url, 60) });
     case "WebSearch":
-      return `Pesquisou “${short(i.query, 50)}”`;
+      return t("chatSrv.toolWebSearch", { short: short(i.query, 50) });
     case "Skill":
-      return `Usou a skill ${short(i.skill ?? i.command, 40)}`;
+      return t("chatSrv.toolSkill", { short: short(i.skill ?? i.command, 40) });
     case "Task":
     case "Agent":
-      return `Delegou: ${short(i.description, 50)}`;
+      return t("chatSrv.toolTask", { short: short(i.description, 50) });
     case "TodoWrite":
-      return "Atualizou a lista de tarefas";
+      return t("chatSrv.toolTodo");
     default:
       return n;
   }
 }
 
 const LOGIN_HELP =
-  "O Claude Code não está conectado à sua conta. Abra as Configurações (⚙) e clique em “Entrar com a conta Claude” (ou escolha usar uma chave da API).";
+  t("chatSrv.notConnected");
 
 export function friendlyError(e: unknown, stderr = ""): string {
   const m = `${(e as Error)?.message ?? String(e)}\n${stderr}`;
   if (/auth|login|logged in|401|invalid api key|oauth/i.test(m)) return LOGIN_HELP;
-  if (/rate.?limit|usage limit|429/i.test(m)) return "Limite de uso da sua conta atingido. Espere um pouco e tente de novo.";
-  if (/ENOENT|not found.*claude|spawn/i.test(m)) return `Não consegui iniciar o Claude Code: ${(e as Error)?.message ?? m}`;
+  if (/rate.?limit|usage limit|429/i.test(m)) return t("chatSrv.rateLimit");
+  if (/ENOENT|not found.*claude|spawn/i.test(m)) return t("chatSrv.startError", { message: (e as Error)?.message ?? m });
   return ((e as Error)?.message ?? String(e)).slice(0, 1000);
 }

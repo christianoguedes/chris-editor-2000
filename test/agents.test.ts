@@ -20,6 +20,7 @@ import { UserSettings } from "../src/server/settings.js";
 import { chromium } from "playwright";
 import type { ChatState } from "../src/server/types.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const FAKE = path.resolve(import.meta.dirname, "fake-acp-agent.mjs");
 let dir: string;
@@ -55,18 +56,18 @@ describe("detection", () => {
     await mkdir(path.join(home, ".codex"), { recursive: true });
     await writeFile(path.join(home, ".codex", "auth.json"), "{}");
     s = await m.summary("codex");
-    expect(s.auth).toEqual({ ok: true, via: "conta conectada" });
+    expect(s.auth).toMatchObject({ ok: true, via: t("agentsSrv.viaAccount") });
     expect(s.ready).toBe(true);
 
     // …or an environment variable, or a key saved in the app.
     const g = new AgentManager({ dir: path.join(dir, "ag1"), savedKey: (p) => keys[p], env: { PATH: bin, GEMINI_API_KEY: "x" }, home, searchSystem: false });
-    expect((await g.summary("gemini")).auth).toEqual({ ok: true, via: "variável GEMINI_API_KEY" });
+    expect((await g.summary("gemini")).auth).toMatchObject({ ok: true, via: t("agentsSrv.viaEnv", { name: "GEMINI_API_KEY" }) });
     keys.google = "k";
-    expect((await g.summary("gemini")).auth.via).toBe("chave salva no ChrisCut");
+    expect((await g.summary("gemini")).auth.via).toBe(t("agentsSrv.viaKey"));
     expect(g.agentEnv("gemini", {}).GEMINI_API_KEY).toBe("k");
     // OpenCode works without any sign-in (free models).
     const o = new AgentManager({ dir: path.join(dir, "ag1"), savedKey: () => undefined, env: {}, home, searchSystem: false });
-    expect((await o.summary("opencode")).auth).toEqual({ ok: true, via: "modelos gratuitos do OpenCode" });
+    expect((await o.summary("opencode")).auth).toMatchObject({ ok: true, via: t("agentsSrv.free") });
   });
 });
 
@@ -116,9 +117,9 @@ describe("download", () => {
     integrity = `sha512-${createHash("sha512").update("outra coisa").digest("base64")}`;
     try {
       const m = new AgentManager({ dir: path.join(dir, "ag3"), savedKey: () => undefined, registry: base, searchSystem: false, env: {} });
-      await expect(m.install("gemini")).rejects.toThrow(/não confere/);
+      await expect(m.install("gemini")).rejects.toThrow(/does not match/);
       expect(await m.locate("gemini")).toBeNull();
-      expect((await m.summary("gemini")).error).toMatch(/não confere/);
+      expect((await m.summary("gemini")).error).toMatch(/does not match/);
     } finally {
       integrity = good;
     }
@@ -129,9 +130,9 @@ describe("permission brakes for ACP tool calls", () => {
   const h = { allowedDirs: () => ["/proj"], needsApproval: (_t: string, i: Record<string, unknown>) => (/\brm\b/.test(String(i.command)) ? `apaga: ${i.command}` : null) };
   const req = (toolCall: object) => ({ sessionId: "s", toolCall, options: [] }) as never;
   it("asks for deletes, edits outside the project and deleting commands; allows the rest", () => {
-    expect(acpApproval(req({ toolCallId: "1", kind: "delete", locations: [{ path: "/proj/a" }] }), h)).toMatch(/Apagar/);
+    expect(acpApproval(req({ toolCallId: "1", kind: "delete", locations: [{ path: "/proj/a" }] }), h)).toMatch(/Delete/);
     expect(acpApproval(req({ toolCallId: "1", kind: "edit", locations: [{ path: "/proj/a.txt" }] }), h)).toBeNull();
-    expect(acpApproval(req({ toolCallId: "1", kind: "edit", locations: [{ path: "/etc/hosts" }] }), h)).toMatch(/fora da pasta/);
+    expect(acpApproval(req({ toolCallId: "1", kind: "edit", locations: [{ path: "/etc/hosts" }] }), h)).toMatch(/outside the project folder/);
     expect(acpApproval(req({ toolCallId: "1", kind: "execute", rawInput: { command: ["rm", "-rf", "x"] } }), h)).toMatch(/apaga/);
     expect(acpApproval(req({ toolCallId: "1", kind: "execute", rawInput: { command: "ls" } }), h)).toBeNull();
     expect(acpApproval(req({ toolCallId: "1", kind: "read" }), h)).toBeNull();
@@ -243,7 +244,7 @@ describe("chat with an ACP agent", () => {
     await until(async () => (await state()).items.some((i) => i.kind === "assistant" && /\.\.\./.test(i.text)));
     await post("/api/chat/stop");
     const st = await idle();
-    expect(st.items.at(-1)).toMatchObject({ kind: "error", text: "Interrompido." });
+    expect(st.items.at(-1)).toMatchObject({ kind: "error", text: t("chatSrv.interrupted") });
   });
 
   it("back to Claude: the new assistant gets the last messages (handoff)", async () => {
@@ -276,7 +277,7 @@ describe("first-run setup (onboarding)", () => {
       await page.waitForSelector('.ag-card[data-agent="opencode"]');
       expect(await page.locator(".ag-card").count()).toBe(4);
       await page.waitForSelector(".ob-found > span");
-      expect(await page.textContent(".ob-found")).toContain("ChatGPT (Codex): variável OPENAI_API_KEY");
+      expect(await page.textContent(".ob-found")).toContain("ChatGPT (Codex): OPENAI_API_KEY variable");
       // Claude Code does not read ANTHROPIC_API_KEY by itself: the setup offers to keep it.
       await page.click('.ag-card[data-agent="claude"] [data-act="env-key"]');
       await page.waitForSelector('.ag-card[data-agent="claude"].ready');
@@ -288,9 +289,9 @@ describe("first-run setup (onboarding)", () => {
       await page.click("#next");
       await page.click("#next");
       await page.waitForSelector(".ob-summary");
-      expect(await page.textContent(".ob-summary li:first-child")).toContain("Claude no chat");
+      expect(await page.textContent(".ob-summary li:first-child")).toContain("Claude in the chat");
       await page.click("#next");
-      await page.waitForSelector("text=Configuração salva");
+      await page.waitForSelector(`text=${t("onboarding.savedTitle")}`);
       expect(settings.value.onboarded).toBe(true);
       expect(errors).toEqual([]);
     } finally {

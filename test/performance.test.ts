@@ -6,6 +6,7 @@
  * checked without one.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { t } from "../src/i18n/index.js";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -168,7 +169,7 @@ describe("graphics card (GPU) or processor (CPU)", () => {
     });
     expect(used).toEqual(["h264_nvenc", "libx264"]);
     expect(r).toMatchObject({ value: "ok", encoder: "libx264" });
-    expect(r.warning).toMatch(/placa de vídeo \(NVIDIA \(NVENC\)\) falhou \(OpenEncodeSessionEx failed: out of memory\); o vídeo foi feito pelo processador/);
+    expect(r.warning).toContain(t("gpu.fellBack", { encoder: "NVIDIA (NVENC)", why: " (OpenEncodeSessionEx failed: out of memory)" }));
 
     const ac = new AbortController();
     ac.abort();
@@ -195,7 +196,7 @@ describe("graphics card (GPU) or processor (CPU)", () => {
     expect(existsSync(out)).toBe(true);
     expect((await probe(out)).duration).toBeCloseTo(1, 1);
     expect(r.performance).toBe("balanced");
-    if (r.encoder === "libx264") expect(r.warnings.join("\n")).toMatch(/placa de vídeo \(NVIDIA \(NVENC\)\) falhou/);
+    if (r.encoder === "libx264") expect(r.warnings.join("\n")).toContain(t("gpu.fellBack", { encoder: "NVIDIA (NVENC)", why: "" }).split(";")[0]);
     else expect(r.encoder).toBe("h264_nvenc"); // a machine with a working NVIDIA card
   }, 300_000); // lower priority ("Equilibrado"): slow on a busy test machine
 });

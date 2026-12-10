@@ -46,6 +46,7 @@ import { compositionEntry } from "../core/hyperframes.js";
 import { ProbeCache } from "../core/probe.js";
 import { ensureWaveform } from "../core/waveform.js";
 import { assetPath, portablePath, type LoadedProject } from "../core/project-io.js";
+import { t } from "../i18n/index.js";
 
 const require = createRequire(import.meta.url);
 
@@ -110,21 +111,21 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
   const fileOf = (assetId: string, rel: unknown): string => {
     const lp = ctx.project();
     const asset = lp.project.assets.find((a) => a.id === assetId);
-    if (!asset) throw new RouteError(404, "asset não existe");
-    if (asset.type !== "hyperframes") throw new RouteError(400, "o asset não é uma animação HyperFrames");
+    if (!asset) throw new RouteError(404, t("server.noAsset"));
+    if (asset.type !== "hyperframes") throw new RouteError(400, t("seqSrv.notHf"));
     const entry = compositionEntry(assetPath(lp.dir, asset.path));
     if (rel === undefined || rel === null || rel === "") return entry;
     const root = path.dirname(entry);
     const file = path.resolve(root, String(rel));
     const inside = path.relative(root, file);
-    if (inside.startsWith("..") || path.isAbsolute(inside) || !/\.html?$/i.test(file)) throw new RouteError(400, "arquivo fora da pasta da animação");
+    if (inside.startsWith("..") || path.isAbsolute(inside) || !/\.html?$/i.test(file)) throw new RouteError(400, t("seqSrv.outside"));
     return file;
   };
   const read = async (file: string): Promise<string> => {
     try {
       return await readFile(file, "utf8");
     } catch {
-      throw new RouteError(404, "arquivo da composição não encontrado");
+      throw new RouteError(404, t("seqSrv.noComposition"));
     }
   };
   const modelOf = (text: string) => {
@@ -149,7 +150,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     const root = path.dirname(fileOf(assetId, undefined));
     const file = path.resolve(root, ...parts);
     const inside = path.relative(root, file);
-    if (!inside || inside.startsWith("..") || path.isAbsolute(inside) || parts.some((p) => p.startsWith("."))) throw new RouteError(404, "arquivo não encontrado");
+    if (!inside || inside.startsWith("..") || path.isAbsolute(inside) || parts.some((p) => p.startsWith("."))) throw new RouteError(404, t("server.notFound"));
     return file;
   };
 
@@ -170,23 +171,23 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     if (typeof rel !== "string" || !rel.trim()) throw new RouteError(400, "falta `path`");
     const parts = rel.split(/[\\/]+/);
     if (path.isAbsolute(rel) || /^[a-z]:/i.test(rel) || parts.some((p) => !p || p === "." || p === ".." || p.startsWith(".") || p.includes("\0")))
-      throw new RouteError(400, "caminho inválido: só arquivos dentro da pasta da animação");
-    if (!TEXT_FILE.test(rel)) throw new RouteError(400, "só arquivos de texto (.html, .css, .js, .json, .svg, .md, .txt)");
+      throw new RouteError(400, t("seqSrv.badPath"));
+    if (!TEXT_FILE.test(rel)) throw new RouteError(400, t("seqSrv.textOnly"));
     const file = path.resolve(root, ...parts);
     const inside = path.relative(root, file);
-    if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) throw new RouteError(400, "caminho inválido: só arquivos dentro da pasta da animação");
-    if (!own && path.resolve(file) !== path.resolve(entry)) throw new RouteError(403, "a animação não está numa pasta própria: só o HTML dela pode ser editado");
+    if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) throw new RouteError(400, t("seqSrv.badPath"));
+    if (!own && path.resolve(file) !== path.resolve(entry)) throw new RouteError(403, t("seqSrv.noFolder"));
     let real: string;
     try {
       real = await realpath(file);
     } catch {
-      throw new RouteError(404, "arquivo não encontrado");
+      throw new RouteError(404, t("server.notFound"));
     }
     const realInside = path.relative(await realpath(root), real);
-    if (!realInside || realInside.startsWith("..") || path.isAbsolute(realInside)) throw new RouteError(400, "caminho inválido: o arquivo aponta para fora da pasta da animação");
+    if (!realInside || realInside.startsWith("..") || path.isAbsolute(realInside)) throw new RouteError(400, t("seqSrv.linkOut"));
     const st = await stat(real);
-    if (!st.isFile()) throw new RouteError(404, "arquivo não encontrado");
-    if (st.size > CODE_FILE_MAX) throw new RouteError(413, "arquivo grande demais para o editor de código (máximo 1 MB)");
+    if (!st.isFile()) throw new RouteError(404, t("server.notFound"));
+    if (st.size > CODE_FILE_MAX) throw new RouteError(413, t("seqSrv.tooBig"));
     return { file, path: relOf(root, file) };
   };
 
@@ -236,11 +237,11 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       const f = await codeFile(String(req.params.assetId), req.body?.path);
       const text = req.body?.text;
       if (typeof text !== "string") throw new RouteError(400, "falta `text`");
-      if (Buffer.byteLength(text, "utf8") > CODE_FILE_MAX) throw new RouteError(413, "arquivo grande demais para o editor de código (máximo 1 MB)");
+      if (Buffer.byteLength(text, "utf8") > CODE_FILE_MAX) throw new RouteError(413, t("seqSrv.tooBig"));
       const result = await serial(f.file, async () => {
         const current = await read(f.file);
         const hash = sequenceHash(current);
-        if (req.body?.hash !== hash) throw new RouteError(409, "o arquivo foi alterado por outro programa", { hash, text: current });
+        if (req.body?.hash !== hash) throw new RouteError(409, t("seqSrv.fileChanged"), { hash, text: current });
         if (text !== current) await writeAtomic(f.file, text);
         return { hash: sequenceHash(text) };
       });
@@ -253,7 +254,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     "/api/sequence/:assetId/waveform",
     wrap(async (req, res) => {
       const file = folderFile(String(req.params.assetId), String(req.query.src ?? "").split(/[\\/]+/).filter(Boolean));
-      if (!existsSync(file)) throw new RouteError(404, "arquivo não encontrado");
+      if (!existsSync(file)) throw new RouteError(404, t("server.notFound"));
       const info = await probes.get(file);
       res.set("cache-control", "no-cache").json(await ensureWaveform(ctx.project().dir, info));
     }),
@@ -265,7 +266,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       const lp = ctx.project();
       const entry = fileOf(String(req.params.assetId), undefined);
       const folder = path.dirname(entry);
-      if (path.resolve(folder) === path.resolve(lp.dir)) throw new RouteError(422, "a animação não está numa pasta própria; não dá para separar");
+      if (path.resolve(folder) === path.resolve(lp.dir)) throw new RouteError(422, t("seqSrv.cantDetach"));
       let n = 2;
       let dest = `${folder}-${n}`;
       while (existsSync(dest)) dest = `${folder}-${++n}`;
@@ -292,7 +293,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       const result = await serial(file, async () => {
         const before = await read(file);
         const hash = sequenceHash(before);
-        if (req.body?.hash !== hash) throw new RouteError(409, "a animação foi alterada por outro programa", { hash, text: before, model: modelOf(before) });
+        if (req.body?.hash !== hash) throw new RouteError(409, t("seqSrv.animChanged"), { hash, text: before, model: modelOf(before) });
         const after = applySequenceOp(before, op);
         if (after !== before) await writeAtomic(file, after);
         return { hash: sequenceHash(after), before, after, model: modelOf(after) };
@@ -311,7 +312,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       const result = await serial(file, async () => {
         const current = await read(file);
         const hash = sequenceHash(current);
-        if (req.body?.hash !== hash) throw new RouteError(409, "a animação foi alterada por outro programa", { hash, text: current, model: modelOf(current) });
+        if (req.body?.hash !== hash) throw new RouteError(409, t("seqSrv.animChanged"), { hash, text: current, model: modelOf(current) });
         if (text !== current) await writeAtomic(file, text);
         return { hash: sequenceHash(text), model };
       });

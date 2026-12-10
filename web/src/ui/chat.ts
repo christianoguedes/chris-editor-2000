@@ -10,6 +10,7 @@ import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { AgentStatus, ChatContext, ChatEvent, ChatItem, ChatState } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { h } from "./dom.js";
+import { t } from "../../../src/i18n/index.js";
 
 export interface ChatEnv {
   context(): ChatContext;
@@ -23,12 +24,12 @@ const CONFIGURE = "__configurar";
 export class ChatPanel {
   private root = h("div", { class: "chat" });
   private list = h("div", { class: "chat-list" });
-  private input = h("textarea", { rows: 2, placeholder: "Peça uma edição ao Claude…" });
-  private send = iconButton("send", "Enviar", () => void (this.state?.busy ? api.chatStop() : this.submit()), { cls: "primary chat-send", key: "Enter" });
-  private agent = h("select", { class: "chat-agent", "data-tip": "Assistente" });
+  private input = h("textarea", { rows: 2, placeholder: t("chat.placeholder") });
+  private send = iconButton("send", t("chat.send"), () => void (this.state?.busy ? api.chatStop() : this.submit()), { cls: "primary chat-send", key: "Enter" });
+  private agent = h("select", { class: "chat-agent", "data-tip": t("chat.assistant") });
   private title = h("span", { class: "chat-title-name" }, "Claude");
-  private model = h("select", { class: "chat-model", "data-tip": "Modelo" });
-  private effort = h("select", { class: "chat-effort", "data-tip": "Esforço: quanto o modelo pensa antes de agir (mais esforço = mais lento e mais caro)" });
+  private model = h("select", { class: "chat-model", "data-tip": t("chat.model") });
+  private effort = h("select", { class: "chat-effort", "data-tip": t("chat.effortTip") });
   private files = h("input", { type: "file", multiple: true, hidden: true });
   private chips = h("div", { class: "chat-files", hidden: true });
   /** Files attached to the next message (uploaded to <project>/anexos). */
@@ -45,7 +46,7 @@ export class ChatPanel {
       { class: "chat-head" },
       h("span", { class: "chat-title" }, inlineIcon("spark", 15), this.title),
       h("div", { class: "spacer" }),
-      iconButton("newChat", "Nova conversa (apaga esta)", () => void this.reset(), { cls: "sm flat" }),
+      iconButton("newChat", t("chat.newChat"), () => void this.reset(), { cls: "sm flat" }),
     );
     this.agent.addEventListener("change", () => void this.switchAgent(this.agent.value));
     this.model.addEventListener("change", () => void this.configure({ model: this.model.value }));
@@ -76,7 +77,7 @@ export class ChatPanel {
       h(
         "div",
         { class: "chat-bar" },
-        iconButton("attach", "Anexar arquivos (ou arraste para cá)", () => this.files.click(), { cls: "sm flat chat-attach" }),
+        iconButton("attach", t("chat.attach"), () => this.files.click(), { cls: "sm flat chat-attach" }),
         this.agent,
         this.model,
         this.effort,
@@ -122,7 +123,7 @@ export class ChatPanel {
         const r = await api.chatAttach(f);
         this.attached.push({ path: r.path, name: r.name });
       } catch (e) {
-        this.env.message(`Anexo ${f.name}: ${(e as Error).message}`, "error");
+        this.env.message(t("chat.attachError", { name: f.name, message: (e as Error).message }), "error");
       } finally {
         this.uploading--;
         this.renderChips();
@@ -140,13 +141,13 @@ export class ChatPanel {
           { class: "chat-file", title: f.path },
           inlineIcon(/\.(png|jpe?g|gif|webp)$/i.test(f.name) ? "image" : /\.(mp4|mov|webm|mkv)$/i.test(f.name) ? "video" : "transcript", 13),
           h("span", { class: "n" }, f.name),
-          iconButton("close", "Tirar o anexo", () => {
+          iconButton("close", t("chat.removeAttachment"), () => {
             this.attached.splice(i, 1);
             this.renderChips();
           }, { cls: "sm flat" }),
         ),
       ),
-      this.uploading ? h("span", { class: "chat-file up" }, "Enviando…") : "",
+      this.uploading ? h("span", { class: "chat-file up" }, t("chat.sending")) : "",
     );
     this.send.disabled = this.uploading > 0;
   }
@@ -159,7 +160,7 @@ export class ChatPanel {
     try {
       this.setState(await api.chat());
     } catch (e) {
-      this.env.message(`Chat: ${(e as Error).message}`, "error");
+      this.env.message(t("chat.error", { message: (e as Error).message }), "error");
     }
     void api.agent().then((s) => this.onAgent(s), () => {});
   }
@@ -190,8 +191,8 @@ export class ChatPanel {
     this.loginNote.hidden = !out;
     if (out)
       this.loginNote.replaceChildren(
-        h("span", {}, s.error ? `Claude Code: ${s.error}` : "O Claude Code ainda não está conectado à sua conta Claude."),
-        h("button", { class: "btn sm primary", onclick: () => this.openSettings() }, "Entrar"),
+        h("span", {}, s.error ? t("chat.claudeCodeError", { error: s.error }) : t("chat.claudeNotConnected")),
+        h("button", { class: "btn sm primary", onclick: () => this.openSettings() }, t("chat.signIn")),
       );
   }
 
@@ -226,15 +227,15 @@ export class ChatPanel {
     const s = this.state!;
     const shown = s.agents.filter((a) => a.ready || a.id === s.agent);
     this.agent.replaceChildren(
-      ...shown.map((a) => h("option", { value: a.id, selected: a.id === s.agent }, a.ready ? a.name : `${a.name} (não configurado)`)),
-      h("option", { value: CONFIGURE }, "Configurar assistentes…"),
+      ...shown.map((a) => h("option", { value: a.id, selected: a.id === s.agent }, a.ready ? a.name : t("chat.notConfigured", { name: a.name }))),
+      h("option", { value: CONFIGURE }, t("chat.configureAssistants")),
     );
     this.agent.title = `${s.agents.find((a) => a.id === s.agent)?.vendor ?? ""}`;
     this.title.textContent = this.agentName();
     // The top bar's chat button carries the assistant's name too.
     const top = document.querySelector("#chatToggle .chat-toggle-name");
     if (top) top.textContent = this.agentName();
-    this.input.placeholder = `Peça uma edição ao ${this.agentName()}…`;
+    this.input.placeholder = t("chat.placeholderAgent", { agentName: this.agentName() });
   }
 
   private async switchAgent(id: string): Promise<void> {
@@ -252,7 +253,7 @@ export class ChatPanel {
       try {
         this.setState(await api.chatPrepare());
       } catch (e) {
-        this.env.message(`Chat: ${(e as Error).message}`, "error");
+        this.env.message(t("chat.error", { message: (e as Error).message }), "error");
       } finally {
         this.model.disabled = false;
       }
@@ -278,18 +279,18 @@ export class ChatPanel {
     return h(
       "div",
       { class: "chat-empty" },
-      h("p", { class: "chat-lead" }, `O ${this.agentName()} roda no seu computador e edita junto com você:`),
+      h("p", { class: "chat-lead" }, t("chat.lead", { agentName: this.agentName() })),
       h(
         "ul",
         { class: "chat-can" },
         ...(
           [
-            ["select", "Altera o projeto na hora", "Ctrl+Z desfaz"],
-            ["motion", "Cria animações HyperFrames", ""],
-            ["download", "Baixa arquivos e músicas", ""],
-            ["eye", "Olha os quadros do vídeo", ""],
-            ["render", "Começa renders", ""],
-            ["lock", "Pede permissão para apagar", "ou sair da pasta"],
+            ["select", t("chat.canEdit"), t("chat.canUndo")],
+            ["motion", t("chat.canMotion"), ""],
+            ["download", t("chat.canDownload"), ""],
+            ["eye", t("chat.canLook"), ""],
+            ["render", t("chat.canRender"), ""],
+            ["lock", t("chat.canAsk"), t("chat.canAskSub")],
           ] as const
         ).map(([ic, t, sub]) => h("li", {}, inlineIcon(ic, 14), h("span", {}, t, sub ? h("em", {}, ` · ${sub}`) : null))),
       ),
@@ -301,16 +302,16 @@ export class ChatPanel {
           "span",
           {},
           this.state?.agent === "opencode"
-            ? "Os modelos gratuitos do OpenCode não custam nada; os outros consomem créditos da conta do fornecedor."
-            : `Cada mensagem consome créditos da sua conta ${this.state?.agents.find((a) => a.id === this.state!.agent)?.vendor ?? ""} (da API ou do limite do seu plano).`,
+            ? t("chat.costOpencode")
+            : t("chat.cost", { vendor: this.state?.agents.find((a) => a.id === this.state!.agent)?.vendor ?? "" }),
         ),
       ),
-      h("p", { class: "chat-lead" }, "Experimente:"),
+      h("p", { class: "chat-lead" }, t("chat.tryThis")),
       ...[
-        "Cria uma tarja com o nome Ana Souza, Reitora, aparecendo aqui por 4 segundos",
-        "Deixa as legendas da transcrição com a animação Karaokê",
-        "Coloca uma fusão de 0,5 s entre todos os cortes da trilha de baixo",
-        "Confere se o logo está cobrindo alguma legenda",
+        t("chat.example1"),
+        t("chat.example2"),
+        t("chat.example3"),
+        t("chat.example4"),
       ].map((t) => h("button", { class: "chat-example", onclick: () => ((this.input.value = t), this.input.focus()) }, t)),
     );
   }
@@ -334,8 +335,8 @@ export class ChatPanel {
     const busy = !!this.state?.busy;
     this.root.classList.toggle("busy", busy);
     setIcon(this.send, busy ? "stop" : "send");
-    this.send.dataset.tip = busy ? `Interromper o ${this.agentName()}` : "Enviar";
-    this.send.setAttribute("aria-label", busy ? "Parar" : "Enviar");
+    this.send.dataset.tip = busy ? t("chat.stopAgent", { agentName: this.agentName() }) : t("chat.send");
+    this.send.setAttribute("aria-label", busy ? t("chat.stop") : t("chat.send"));
   }
 
   private async submit(): Promise<void> {
@@ -347,10 +348,10 @@ export class ChatPanel {
     this.attached = [];
     this.renderChips();
     try {
-      await api.chatSend(text || "Veja os arquivos anexados.", this.env.context(), files);
+      await api.chatSend(text || t("chat.seeAttached"), this.env.context(), files);
     } catch (e) {
       this.input.value = text;
-      this.env.message(`Chat: ${(e as Error).message}`, "error");
+      this.env.message(t("chat.error", { message: (e as Error).message }), "error");
     }
   }
 
@@ -358,12 +359,12 @@ export class ChatPanel {
     try {
       this.setState(await api.chatConfig(o));
     } catch (e) {
-      this.env.message(`Chat: ${(e as Error).message}`, "error");
+      this.env.message(t("chat.error", { message: (e as Error).message }), "error");
     }
   }
 
   private async reset(): Promise<void> {
-    if (this.state?.items.length && !confirm("Apagar esta conversa e começar outra?")) return;
+    if (this.state?.items.length && !confirm(t("chat.clearConfirm"))) return;
     await api.chatReset();
   }
 }
@@ -386,7 +387,7 @@ function itemEl(item: ChatItem): HTMLElement {
       return d;
     }
     case "thinking": {
-      const d = h("details", { class: "msg thinking" }, h("summary", {}, "Raciocínio"));
+      const d = h("details", { class: "msg thinking" }, h("summary", {}, t("chat.thinking")));
       d.append(h("div", {}, item.text));
       return d;
     }
@@ -403,14 +404,14 @@ function itemEl(item: ChatItem): HTMLElement {
       return h(
         "div",
         { class: `msg permission ${item.status}` },
-        h("div", { class: "perm-q" }, item.status === "pending" ? "O assistente quer:" : item.status === "allowed" ? "Permitido:" : "Não permitido:"),
+        h("div", { class: "perm-q" }, item.status === "pending" ? t("chat.permWants") : item.status === "allowed" ? t("chat.permAllowed") : t("chat.permDenied")),
         h("pre", {}, item.summary),
         item.status === "pending"
           ? h(
               "div",
               { class: "perm-actions" },
-              h("button", { class: "btn sm primary", onclick: () => void api.chatPermission(item.id, true) }, "Permitir"),
-              h("button", { class: "btn sm", onclick: () => void api.chatPermission(item.id, false) }, "Negar"),
+              h("button", { class: "btn sm primary", onclick: () => void api.chatPermission(item.id, true) }, t("chat.allow")),
+              h("button", { class: "btn sm", onclick: () => void api.chatPermission(item.id, false) }, t("chat.deny")),
             )
           : null,
       );
@@ -419,7 +420,7 @@ function itemEl(item: ChatItem): HTMLElement {
         "div",
         { class: "msg error" },
         item.text,
-        /Configurações/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, "Abrir Configurações")) : null,
+        /Configurações/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, t("chat.openSettings"))) : null,
       );
   }
 }

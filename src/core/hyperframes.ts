@@ -19,6 +19,7 @@ import path from "node:path";
 import { ffmpegPath, ffprobePath } from "./ffmpeg.js";
 import { getAcceleration, type Acceleration } from "./gpu.js";
 import { hyperframesWorkers, lowerPriority, type PerformanceMode } from "./performance.js";
+import { t } from "../i18n/index.js";
 
 const require = createRequire(import.meta.url);
 
@@ -55,14 +56,14 @@ function attr(tag: string, name: string): string | undefined {
 /** Size, duration and frame rate from the root element (data-composition-id with data-width/height/duration). */
 export function parseComposition(html: string): CompositionInfo {
   const tags = html.match(/<[a-z][^>]*data-composition-id[^>]*>/gi) ?? [];
-  const tag = tags.find((t) => attr(t, "data-width") && attr(t, "data-duration")) ?? tags[0];
-  if (!tag) throw new Error("não é uma composição HyperFrames: falta o elemento com data-composition-id");
+  const tag = tags.find((tt) => attr(tt, "data-width") && attr(tt, "data-duration")) ?? tags[0];
+  if (!tag) throw new Error(t("hf.noId"));
   const width = Number(attr(tag, "data-width"));
   const height = Number(attr(tag, "data-height"));
   const duration = Number(attr(tag, "data-duration"));
   const fps = Number(attr(tag, "data-fps") ?? attr(html.match(/<html[^>]*>/i)?.[0] ?? "", "data-fps") ?? 30) || 30;
-  if (!(width > 0 && height > 0)) throw new Error("composição HyperFrames sem data-width/data-height");
-  if (!(duration > 0)) throw new Error("composição HyperFrames sem data-duration");
+  if (!(width > 0 && height > 0)) throw new Error(t("hf.noSize"));
+  if (!(duration > 0)) throw new Error(t("hf.noDuration"));
   return { width, height, duration, fps };
 }
 
@@ -157,7 +158,7 @@ export function hyperframesPerfArgs(o: Pick<HyperframesRenderOptions, "performan
 /** Renders a composition to a WebM with transparency. */
 export async function renderHyperframes(entry: string, out: string, o: HyperframesRenderOptions = {}): Promise<void> {
   const r = getHyperframesRunner();
-  if (!r) throw new Error("o HyperFrames não está configurado neste editor");
+  if (!r) throw new Error(t("hf.notConfigured"));
   const dir = path.dirname(entry);
   await mkdir(path.dirname(out), { recursive: true });
   const tmp = out.replace(/\.webm$/, `.part-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.webm`);
@@ -232,7 +233,7 @@ function runOnce(command: string, args: string[], dir: string, env: Record<strin
       o.signal?.removeEventListener("abort", abort);
       if (o.signal?.aborted) return reject(new Error("cancelado"));
       if (code === 0 && existsSync(tmp)) return resolve();
-      reject(new Error(`HyperFrames falhou (${code}): ${errorMessage(log)}`));
+      reject(new Error(t("hf.failed", { code: code, message: errorMessage(log) })));
     });
   }).catch(async (e) => {
     await rm(tmp, { force: true });

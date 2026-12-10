@@ -9,6 +9,7 @@
 import { clipDuration, type KeyProp as Animatable, type Asset, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track } from "../schema/project.js";
 import { valueAt } from "./animation.js";
 import type { SourceInfo } from "./timeline.js";
+import { t } from "../i18n/index.js";
 
 export type Sources = Map<string, SourceInfo> | Record<string, SourceInfo>;
 
@@ -25,17 +26,17 @@ function clone(p: Project): Project {
 }
 
 /** Rounds a time to the nearest frame (and drops float noise). */
-export function snapFrame(t: number, fps: number): number {
-  return Math.round(t * fps) / fps;
+export function snapFrame(tt: number, fps: number): number {
+  return Math.round(tt * fps) / fps;
 }
 
-function round(t: number): number {
-  return Math.round(t * 1e6) / 1e6;
+function round(tt: number): number {
+  return Math.round(tt * 1e6) / 1e6;
 }
 
 function findClip(p: Project, id: string): Clip {
   const c = p.clips.find((c) => c.id === id);
-  if (!c) throw new Error(`clip "${id}" não existe`);
+  if (!c) throw new Error(t("edit.noClip", { id: id }));
   return c;
 }
 
@@ -75,8 +76,8 @@ export interface AddClipOptions {
 export function addClip(p: Project, sources: Sources, o: AddClipOptions): { project: Project; clipId: string } {
   const next = clone(p);
   const asset = next.assets.find((a) => a.id === o.assetId);
-  if (!asset) throw new Error(`asset "${o.assetId}" não existe`);
-  if (!next.tracks.some((t) => t.id === o.trackId)) throw new Error(`trilha "${o.trackId}" não existe`);
+  if (!asset) throw new Error(t("edit.noAsset", { assetId: o.assetId }));
+  if (!next.tracks.some((tt) => tt.id === o.trackId)) throw new Error(t("server.noTrack", { trackId: o.trackId }));
   const info = src(sources, asset.id);
   const fps = next.format.fps;
   const id = nextId("c", next.clips.map((c) => c.id));
@@ -106,7 +107,7 @@ export function moveClip(p: Project, id: string, start: number, trackId?: string
   const c = findClip(next, id);
   c.start = snapFrame(Math.max(0, start), next.format.fps);
   if (trackId !== undefined) {
-    if (!next.tracks.some((t) => t.id === trackId)) throw new Error(`trilha "${trackId}" não existe`);
+    if (!next.tracks.some((tt) => tt.id === trackId)) throw new Error(t("server.noTrack", { trackId: trackId }));
     c.track = trackId;
   }
   return next;
@@ -116,13 +117,13 @@ export function moveClip(p: Project, id: string, start: number, trackId?: string
  * Drags the LEFT edge of a clip to timeline time `t`: start and `in` move
  * together so the content under the right edge stays put.
  */
-export function trimStart(p: Project, sources: Sources, id: string, t: number): Project {
+export function trimStart(p: Project, sources: Sources, id: string, tt: number): Project {
   const next = clone(p);
   const fps = next.format.fps;
   const c = findClip(next, id);
   const kind = src(sources, c.asset)?.kind;
   const end = c.start + lengthOf(c, sources, next.assets);
-  let start = snapFrame(t, fps);
+  let start = snapFrame(tt, fps);
   // Videos cannot start before the beginning of the file.
   if (kind !== "image") start = Math.max(start, c.start - c.in);
   start = Math.max(0, Math.min(start, end - MIN_FRAMES / fps));
@@ -136,12 +137,12 @@ export function trimStart(p: Project, sources: Sources, id: string, t: number): 
 }
 
 /** Drags the RIGHT edge of a clip to timeline time `t`. */
-export function trimEnd(p: Project, sources: Sources, id: string, t: number): Project {
+export function trimEnd(p: Project, sources: Sources, id: string, tt: number): Project {
   const next = clone(p);
   const fps = next.format.fps;
   const c = findClip(next, id);
   const info = src(sources, c.asset);
-  let end = snapFrame(t, fps);
+  let end = snapFrame(tt, fps);
   end = Math.max(end, c.start + MIN_FRAMES / fps);
   // Videos cannot run past the end of the file.
   if (info && info.kind !== "image" && info.duration > 0) end = Math.min(end, c.start + (info.duration - c.in));
@@ -150,11 +151,11 @@ export function trimEnd(p: Project, sources: Sources, id: string, t: number): Pr
 }
 
 /** Cuts a clip in two at timeline time t. Returns the id of the new (right) piece. */
-export function splitClip(p: Project, sources: Sources, id: string, t: number): { project: Project; newId: string | null } {
+export function splitClip(p: Project, sources: Sources, id: string, tt: number): { project: Project; newId: string | null } {
   const fps = p.format.fps;
   const c0 = findClip(p, id);
   const len = lengthOf(c0, sources, p.assets);
-  const at = snapFrame(t, fps);
+  const at = snapFrame(tt, fps);
   if (at <= c0.start + 1e-6 || at >= c0.start + len - 1e-6) return { project: p, newId: null };
   const next = clone(p);
   const left = findClip(next, id);
@@ -245,10 +246,10 @@ export function rippleDelete(p: Project, sources: Sources, id: string): Project 
  * Ripple trim to the playhead (Q / W): cuts the part of the clip before (Q)
  * or after (W) time t and pulls everything after it on the track left.
  */
-export function rippleTrim(p: Project, sources: Sources, id: string, t: number, side: "start" | "end"): Project {
+export function rippleTrim(p: Project, sources: Sources, id: string, tt: number, side: "start" | "end"): Project {
   const c = findClip(p, id);
   const len = lengthOf(c, sources, p.assets);
-  const at = snapFrame(t, p.format.fps);
+  const at = snapFrame(tt, p.format.fps);
   if (at <= c.start + 1e-6 || at >= c.start + len - 1e-6) return p;
   const removed = side === "start" ? at - c.start : c.start + len - at;
   const oldEnd = c.start + len - 1e-6;
@@ -265,7 +266,7 @@ export function pasteClip(p: Project, clip: Clip, start: number, trackId?: strin
   copy.id = nextId(`${clip.id.replace(/_\d+$/, "")}_`, next.clips.map((x) => x.id));
   copy.start = snapFrame(Math.max(0, start), next.format.fps);
   const track = trackId ?? copy.track;
-  copy.track = next.tracks.some((t) => t.id === track) ? track : (next.tracks[0]?.id ?? track);
+  copy.track = next.tracks.some((tt) => tt.id === track) ? track : (next.tracks[0]?.id ?? track);
   next.clips.push(copy);
   return { project: next, clipId: copy.id };
 }
@@ -297,9 +298,9 @@ export function applyDissolve(p: Project, sources: Sources, id: string, side: Si
   const next = clone(p);
   const c = findClip(next, owner);
   // Cross only when a clip touches this edge now; a fade stays a fade if a clip is placed here later.
-  const t = { type: "dissolve" as const, duration: round(duration), cross: Boolean(left) };
-  if (ownerSide === "in") c.transitionIn = t;
-  else c.transitionOut = t;
+  const tt = { type: "dissolve" as const, duration: round(duration), cross: Boolean(left) };
+  if (ownerSide === "in") c.transitionIn = tt;
+  else c.transitionOut = tt;
   if (left) delete findClip(next, left).transitionOut;
   return { project: next, clipId: owner, side: ownerSide };
 }
@@ -315,7 +316,7 @@ export function setTransition(p: Project, id: string, side: Side, duration: numb
 }
 
 /** Clip edges within `tolerance` seconds of time t (for Ctrl+D without a selection). */
-export function edgesNear(p: Project, sources: Sources, t: number, tolerance: number): { clipId: string; side: Side; distance: number }[] {
+export function edgesNear(p: Project, sources: Sources, tt: number, tolerance: number): { clipId: string; side: Side; distance: number }[] {
   const out: { clipId: string; side: Side; distance: number }[] = [];
   for (const c of p.clips) {
     let len: number;
@@ -324,8 +325,8 @@ export function edgesNear(p: Project, sources: Sources, t: number, tolerance: nu
     } catch {
       continue;
     }
-    const ds = Math.abs(c.start - t);
-    const de = Math.abs(c.start + len - t);
+    const ds = Math.abs(c.start - tt);
+    const de = Math.abs(c.start + len - tt);
     if (ds <= tolerance) out.push({ clipId: c.id, side: "in", distance: ds });
     if (de <= tolerance) out.push({ clipId: c.id, side: "out", distance: de });
   }
@@ -344,9 +345,9 @@ function setStatic(c: Clip, prop: Animatable, value: number): void {
 }
 
 /** Current value of a property at local time t (keyframes or static). */
-export function propValue(c: Clip, prop: Animatable, t: number, frame: { width: number; height: number }): number {
+export function propValue(c: Clip, prop: Animatable, tt: number, frame: { width: number; height: number }): number {
   const k = c.keyframes?.[prop];
-  return k?.length ? valueAt(k, t) : fallbackValue(c, prop, frame.width, frame.height);
+  return k?.length ? valueAt(k, tt) : fallbackValue(c, prop, frame.width, frame.height);
 }
 
 /**
@@ -354,7 +355,7 @@ export function propValue(c: Clip, prop: Animatable, t: number, frame: { width: 
  * at t (Premiere's behaviour once the stopwatch is on); without, changes the
  * static value.
  */
-export function setPropAt(p: Project, id: string, prop: Animatable, t: number, value: number): Project {
+export function setPropAt(p: Project, id: string, prop: Animatable, time: number, value: number): Project {
   const next = clone(p);
   const c = findClip(next, id);
   const list = c.keyframes?.[prop];
@@ -362,7 +363,7 @@ export function setPropAt(p: Project, id: string, prop: Animatable, t: number, v
     setStatic(c, prop, value);
     return next;
   }
-  const tt = snapFrame(t, next.format.fps);
+  const tt = snapFrame(time, next.format.fps);
   const half = 0.5 / next.format.fps;
   const hit = list.find((k) => Math.abs(k.t - tt) <= half);
   if (hit) hit.v = value;
@@ -383,12 +384,12 @@ export function setPropAt(p: Project, id: string, prop: Animatable, t: number, v
 }
 
 /** Stopwatch: turns animation of a property on (first keyframe at t) or off (keeps the value at t). */
-export function setAnimated(p: Project, id: string, prop: Animatable, t: number, on: boolean, frame: { width: number; height: number }): Project {
+export function setAnimated(p: Project, id: string, prop: Animatable, tt: number, on: boolean, frame: { width: number; height: number }): Project {
   const next = clone(p);
   const c = findClip(next, id);
-  const value = propValue(c, prop, t, frame);
+  const value = propValue(c, prop, tt, frame);
   if (on) {
-    c.keyframes = { ...c.keyframes, [prop]: [{ t: snapFrame(t, next.format.fps), v: value, ease: "linear" }] };
+    c.keyframes = { ...c.keyframes, [prop]: [{ t: snapFrame(tt, next.format.fps), v: value, ease: "linear" }] };
   } else {
     setStatic(c, prop, value);
     if (c.keyframes) {
@@ -400,17 +401,17 @@ export function setAnimated(p: Project, id: string, prop: Animatable, t: number,
 }
 
 /** Adds a keyframe at t with the current value, or removes the one there (the ◆ button / Alt+K). */
-export function toggleKeyframe(p: Project, id: string, prop: Animatable, t: number, frame: { width: number; height: number }): Project {
+export function toggleKeyframe(p: Project, id: string, prop: Animatable, tt: number, frame: { width: number; height: number }): Project {
   const c = findClip(p, id);
   const list = c.keyframes?.[prop];
-  if (!list?.length) return setAnimated(p, id, prop, t, true, frame);
+  if (!list?.length) return setAnimated(p, id, prop, tt, true, frame);
   const half = 0.5 / p.format.fps;
-  const i = list.findIndex((k) => Math.abs(k.t - t) <= half);
-  if (i < 0) return setPropAt(p, id, prop, t, propValue(c, prop, t, frame));
+  const i = list.findIndex((k) => Math.abs(k.t - tt) <= half);
+  if (i < 0) return setPropAt(p, id, prop, tt, propValue(c, prop, tt, frame));
   const next = clone(p);
   const nc = findClip(next, id);
   const nl = nc.keyframes![prop]!;
-  if (nl.length === 1) return setAnimated(p, id, prop, t, false, frame);
+  if (nl.length === 1) return setAnimated(p, id, prop, tt, false, frame);
   nl.splice(i, 1);
   return next;
 }
@@ -422,9 +423,9 @@ export function keyframeTimes(c: Clip, prop?: Animatable): number[] {
 }
 
 /** Changes the interpolation from the keyframe at t to the next. */
-export function setKeyframeEase(p: Project, id: string, prop: Animatable, t: number, ease: Ease): Project {
+export function setKeyframeEase(p: Project, id: string, prop: Animatable, tt: number, ease: Ease): Project {
   const next = clone(p);
-  const k = findClip(next, id).keyframes?.[prop]?.find((k) => Math.abs(k.t - t) <= 0.5 / next.format.fps);
+  const k = findClip(next, id).keyframes?.[prop]?.find((k) => Math.abs(k.t - tt) <= 0.5 / next.format.fps);
   if (k) k.ease = ease;
   return next;
 }
@@ -475,15 +476,15 @@ export function setClipVariable(p: Project, id: string, varId: string, value: st
 
 export function addTrack(p: Project, name?: string): { project: Project; trackId: string } {
   const next = clone(p);
-  const id = nextId("v", next.tracks.map((t) => t.id));
-  next.tracks.push({ id, name: name ?? `Trilha ${next.tracks.length + 1}`, hidden: false, muted: false, locked: false });
+  const id = nextId("v", next.tracks.map((tt) => tt.id));
+  next.tracks.push({ id, name: name ?? t("edit.trackN", { n: next.tracks.length + 1 }), hidden: false, muted: false, locked: false });
   return { project: next, trackId: id };
 }
 
 /** Removes a track and every clip on it. */
 export function removeTrack(p: Project, id: string): Project {
   const next = clone(p);
-  next.tracks = next.tracks.filter((t) => t.id !== id);
+  next.tracks = next.tracks.filter((tt) => tt.id !== id);
   next.clips = next.clips.filter((c) => c.track !== id);
   return next;
 }
@@ -491,7 +492,7 @@ export function removeTrack(p: Project, id: string): Project {
 /** Moves a track up (+1 = drawn more on top) or down (-1). */
 export function moveTrack(p: Project, id: string, dir: 1 | -1): Project {
   const next = clone(p);
-  const i = next.tracks.findIndex((t) => t.id === id);
+  const i = next.tracks.findIndex((tt) => tt.id === id);
   const j = i + dir;
   if (i < 0 || j < 0 || j >= next.tracks.length) return p;
   [next.tracks[i], next.tracks[j]] = [next.tracks[j], next.tracks[i]];
@@ -500,9 +501,9 @@ export function moveTrack(p: Project, id: string, dir: 1 | -1): Project {
 
 export function updateTrack(p: Project, id: string, patch: Partial<Track>): Project {
   const next = clone(p);
-  const t = next.tracks.find((t) => t.id === id);
-  if (!t) throw new Error(`trilha "${id}" não existe`);
-  Object.assign(t, patch);
+  const tt = next.tracks.find((tt) => tt.id === id);
+  if (!tt) throw new Error(t("edit.noTrackId", { id: id }));
+  Object.assign(tt, patch);
   return next;
 }
 
@@ -511,7 +512,7 @@ export function updateTrack(p: Project, id: string, patch: Partial<Track>): Proj
 export function updateSubtitle(p: Project, index: number, patch: Partial<SubtitleItem>): Project {
   const next = clone(p);
   const it = next.subtitles.items[index];
-  if (!it) throw new Error(`legenda ${index} não existe`);
+  if (!it) throw new Error(t("edit.noCaption", { index: index }));
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) delete (it as Record<string, unknown>)[k];
     else (it as Record<string, unknown>)[k] = typeof v === "number" && (k === "start" || k === "end") ? snapFrame(v, next.format.fps) : v;
@@ -531,7 +532,7 @@ export function moveSubtitle(p: Project, index: number, start: number): Project 
   return updateSubtitle(p, index, { start: s, end: s + len, ...(words ? { words } : {}) });
 }
 
-export function addSubtitle(p: Project, start: number, text = "Nova legenda", duration = 2): { project: Project; index: number } {
+export function addSubtitle(p: Project, start: number, text = t("edit.newCaption"), duration = 2): { project: Project; index: number } {
   const next = clone(p);
   const fps = next.format.fps;
   const s = snapFrame(Math.max(0, start), fps);
@@ -572,10 +573,10 @@ export function snapPoints(p: Project, sources: Sources, opts: { playhead?: numb
 }
 
 /** Snaps t to the closest point within `tolerance` seconds; returns the point used (or null). */
-export function snapTo(t: number, points: number[], tolerance: number): { t: number; snapped: number | null } {
+export function snapTo(tt: number, points: number[], tolerance: number): { t: number; snapped: number | null } {
   let best: number | null = null;
-  for (const p of points) if (Math.abs(p - t) <= tolerance && (best === null || Math.abs(p - t) < Math.abs(best - t))) best = p;
-  return best === null ? { t, snapped: null } : { t: best, snapped: best };
+  for (const p of points) if (Math.abs(p - tt) <= tolerance && (best === null || Math.abs(p - tt) < Math.abs(best - tt))) best = p;
+  return best === null ? { t: tt, snapped: null } : { t: best, snapped: best };
 }
 
 // ---------------------------------------------------------------- linked captions
@@ -647,7 +648,7 @@ export function syncLinked(before: Project, after: Project): Project {
       continue;
     }
     // Timeline time in the old clip → source time → timeline time in the clip that plays it now.
-    const srcOf = (t: number) => t - bc.start + bc.in;
+    const srcOf = (tt: number) => tt - bc.start + bc.in;
     const candidates = [after.clips.find((c) => c.id === bc.id), ...after.clips.filter((c) => !beforeClips.has(c.id) && c.asset === bc.asset)].filter(
       (c): c is Clip => !!c,
     );
@@ -681,7 +682,7 @@ export function syncLinked(before: Project, after: Project): Project {
     if (parts.length > 1 || words?.length !== parts[0].words?.length) changed = true;
     parts.forEach((part, k) => {
       const { home } = part;
-      const map = (t: number) => round(srcOf(t) - home.in + home.start);
+      const map = (tt: number) => round(srcOf(tt) - home.in + home.start);
       const lo = home.start;
       const hi = home.start + knownLength(home);
       const moved: SubtitleItem = { ...structuredClone(it0), start: Math.max(lo, map(part.from)), end: Math.min(hi, map(part.to)), clip: home.id };

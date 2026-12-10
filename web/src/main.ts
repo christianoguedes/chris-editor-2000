@@ -27,6 +27,7 @@ import { SequenceEditor } from "./ui/sequence.js";
 import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { KEYFRAME_PROPS as ANIMATABLE } from "../../src/schema/project.js";
 import type { JobSummary } from "../../src/server/types.js";
+import { t } from "../../src/i18n/index.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 applyIcons();
@@ -34,7 +35,7 @@ installTooltips();
 
 const store = new EditorStore();
 store.onConflict = () =>
-  showMessage("O arquivo do projeto foi alterado por outro programa (por exemplo, uma IA) enquanto você editava. A tela mostra a versão nova; Ctrl+Z traz a sua alteração de volta.", "warn");
+  showMessage(t("main.fileChangedOutside"), "warn");
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));
 watchUserActivity();
 
@@ -154,7 +155,7 @@ function setPanelCollapsed(side: "left" | "right", collapsed: boolean): void {
   const open = side === "left" ? "nextFrame" : "prevFrame";
   const close = side === "left" ? "prevFrame" : "nextFrame";
   setIcon(b, collapsed ? open : close);
-  b.dataset.tip = collapsed ? "Mostrar o painel" : "Recolher o painel";
+  b.dataset.tip = collapsed ? t("main.showPanel") : t("main.collapsePanel");
   b.setAttribute("aria-label", b.dataset.tip);
   b.setAttribute("aria-expanded", String(!collapsed));
   fit();
@@ -234,12 +235,12 @@ let fileError = "";
 function updateHeader(): void {
   const p = store.project;
   $("projectName").textContent = p.name ?? store.snapshot.file;
-  document.title = `${p.name ?? "projeto"} — ChrisCut`;
+  document.title = `${p.name ?? t("main.untitled")} — ChrisCut`;
   for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.aspect === p.format.aspect);
   if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
-  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? `Arquivos não encontrados: ${store.snapshot.missing.join(", ")}` : ""].filter(Boolean);
+  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.join(", ") }) : ""].filter(Boolean);
   if (problems.length) showMessage(problems.join("\n"), "error");
   else if (engine.timeline?.warnings.length) showMessage(engine.timeline.warnings.join("\n"), "warn");
   else hideMessage("auto");
@@ -249,8 +250,8 @@ function updateSaveState(): void {
   const el = $("save");
   const s = store.saveState;
   el.className = `save ${s}`;
-  el.textContent = { saved: "Salvo", pending: "Alterado…", saving: "Salvando…", error: "Erro ao salvar" }[s];
-  el.title = s === "error" ? store.saveError : "As alterações são salvas automaticamente no arquivo do projeto";
+  el.textContent = { saved: t("main.saved"), pending: t("main.changed"), saving: t("main.saving"), error: t("main.saveError") }[s];
+  el.title = s === "error" ? store.saveError : t("main.autosaveTip");
   if (s === "error") showMessage(store.saveError, "error");
 }
 
@@ -367,7 +368,7 @@ function toggleKeyframesAtPlayhead(): void {
   if (!c || !tl) return;
   const props = ANIMATABLE.filter((p) => c.keyframes?.[p]?.length);
   if (!props.length) {
-    showMessage("Ative a animação (o cronômetro) de uma propriedade no inspetor para criar keyframes.", "info");
+    showMessage(t("main.keyframeHint"), "info");
     return;
   }
   let p = store.project;
@@ -544,18 +545,18 @@ function showJob(job: JobSummary): void {
     job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? "preparando proxies" : job.type === "proxy" ? "proxy" : "render";
   el.className = `job ${job.status}`;
   const title =
-    job.type === "proxy" ? `Proxy: ${job.label}` : job.type === "transcribe" ? `Transcrição: ${job.label}` : job.type === "export" ? `Exportar projeto: ${job.label}` : job.label === "render (draft)" ? "Render rascunho" : "Render final";
+    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
   let body = "";
   if (job.status === "done" && job.type === "render") {
     const out = (job.result as { output?: string })?.output ?? "";
-    body = `<div>Pronto: <a href="${api.outputUrl(job.id)}" target="_blank">abrir vídeo</a></div><div class="path" title="${escapeHtml(out)}">${escapeHtml(out.split(/[\\/]/).pop() ?? "")}</div>`;
+    body = `<div>${t("main.ready")} <a href="${api.outputUrl(job.id)}" target="_blank">${t("main.openVideo")}</a></div><div class="path" title="${escapeHtml(out)}">${escapeHtml(out.split(/[\\/]/).pop() ?? "")}</div>`;
   } else if (job.status === "error") {
-    body = `<div>${escapeHtml(job.error ?? "erro")}</div>`;
+    body = `<div>${escapeHtml(job.error ?? t("main.error"))}</div>`;
   } else if (job.status === "running" || job.status === "queued") {
     body = `<div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div>`;
   }
   el.innerHTML = `<div class="row"><b>${title}</b><span>${job.status === "running" ? `${stage} ${pct}%` : statusLabel(job.status)}</span>
-    <button class="x ib sm flat" data-tip="${job.status === "running" || job.status === "queued" ? "Cancelar" : "Fechar"}" aria-label="${job.status === "running" || job.status === "queued" ? "Cancelar" : "Fechar"}">${icon("close")}</button></div>${body}`;
+    <button class="x ib sm flat" data-tip="${job.status === "running" || job.status === "queued" ? t("common.cancel") : t("common.close")}" aria-label="${job.status === "running" || job.status === "queued" ? t("common.cancel") : t("common.close")}">${icon("close")}</button></div>${body}`;
   el.querySelector<HTMLButtonElement>(".x")!.onclick = () => {
     if (job.status === "running" || job.status === "queued") void api.cancel(job.id);
     else {
@@ -571,7 +572,7 @@ function showJob(job: JobSummary): void {
   }
 }
 function statusLabel(s: JobSummary["status"]): string {
-  return { queued: "na fila", running: "", done: "concluído", error: "erro", canceled: "cancelado" }[s];
+  return { queued: t("main.queued"), running: "", done: t("main.done"), error: t("main.error"), canceled: t("main.canceled") }[s];
 }
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -603,12 +604,12 @@ connectEvents(
     else if (ev.type === "drive") notifyDrive();
     else if (ev.type === "error") showMessage(ev.message, "error");
     else if (ev.type === "file-error") {
-      fileError = ev.message ? `O arquivo do projeto no disco tem um erro; a tela continua na última versão válida.\n${ev.message}` : "";
+      fileError = ev.message ? t("main.fileError", { message: ev.message }) : "";
       updateHeader();
     }
   },
   (on) => {
-    $("status").innerHTML = `<span class="dot ${on ? "on" : ""}"></span>${on ? "conectado" : "sem conexão com o servidor"}`;
+    $("status").innerHTML = `<span class="dot ${on ? "on" : ""}"></span>${on ? t("main.connected") : t("main.disconnected")}`;
     if (on) {
       void chat.load();
       loadTranscripts();
@@ -625,7 +626,7 @@ const booted = api.project().then(async (s) => {
   store.receive(s);
   fit();
 });
-booted.catch((e: Error) => showMessage(`Não foi possível carregar o projeto: ${e.message}`, "error"));
+booted.catch((e: Error) => showMessage(t("main.loadError", { message: e.message }), "error"));
 window.addEventListener("beforeunload", (e) => {
   if (store.saveState === "pending" || store.saveState === "saving") {
     void store.flush();

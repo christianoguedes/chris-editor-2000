@@ -14,6 +14,7 @@ import path from "node:path";
 import type { AgentId, AgentManager } from "./agents.js";
 import { AcpConnection, AcpError, isAuthError, type NewSessionResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "./acp.js";
 import type { ChatItem, ChatModelOption } from "./types.js";
+import { t } from "../i18n/index.js";
 
 export interface AcpTurnHost {
   agents: AgentManager;
@@ -71,10 +72,10 @@ export function acpApproval(req: RequestPermissionRequest, h: Pick<AcpTurnHost, 
   const kind = tc.kind ?? "other";
   const title = tc.title ?? "";
   const paths = (tc.locations ?? []).map((l) => l.path).filter(Boolean);
-  if (kind === "delete") return `Apagar: ${paths.join(", ") || title}`;
+  if (kind === "delete") return t("acp.permDelete", { path: paths.join(", ") || title });
   if (kind === "edit" || kind === "move") {
     const out = paths.filter((p) => !inside(p, h.allowedDirs()));
-    return out.length ? `Alterar um arquivo fora da pasta do projeto: ${out.join(", ")}` : null;
+    return out.length ? t("chatSrv.permFile", { file: out.join(", ") }) : null;
   }
   if (kind === "execute") {
     const raw = tc.rawInput?.command;
@@ -123,7 +124,7 @@ export async function openAcpSession(h: AcpTurnHost, saved: { sessionId?: string
         const vars = (m as { vars?: { name: string }[] }).vars;
         return vars?.some((v) => spec.env[v.name]) || (/api-key/.test(m.id) && Object.keys(spec.env).some((k) => /API_KEY$/.test(k) && h.agents.def(h.agent).envKeys.some((x) => x.name === k)));
       });
-      if (!method) throw new AcpError(`Entre na sua conta ${h.agents.def(h.agent).name} (Configurações › Assistentes de IA) ou informe uma chave da API.`, -32000);
+      if (!method) throw new AcpError(t("acp.signIn", { name: h.agents.def(h.agent).name }), -32000);
       await conn.authenticate(method.id, 60_000);
       opened = await open();
     }

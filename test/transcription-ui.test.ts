@@ -14,6 +14,7 @@ import type { Project } from "../src/schema/project.js";
 import type { ElevenLabsKeySummary, JobSummary } from "../src/server/types.js";
 import { pauseCuts, type TranscriptBundle } from "../src/core/transcript.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 /** Set to a file path to save a screenshot of the transcription screen. */
@@ -164,21 +165,21 @@ describe("ElevenLabs keys and starting a transcription", () => {
     await libItem("broll").hover();
     await libItem("broll").locator('[data-act="transcribe"]').click();
     const dlg = page.locator("dialog.transcricao");
-    await expect.poll(() => dlg.textContent()).toContain("adicione uma chave do ElevenLabs");
-    await dlg.getByRole("button", { name: /Abrir Configurações/ }).click();
+    await expect.poll(() => dlg.textContent()).toContain("add an ElevenLabs key");
+    await dlg.getByRole("button", { name: /Open Settings/ }).click();
 
     const set = page.locator("dialog.settings");
     await set.waitFor();
-    expect(await set.locator("#set-transcricao").textContent()).toBe("Transcrição (ElevenLabs)");
-    expect(await set.textContent()).toContain("As chaves são tentadas em ordem; se uma ficar sem crédito, o app passa para a próxima.");
+    expect(await set.locator("#set-transcricao").textContent()).toBe(t("settings.elWhat"));
+    expect(await set.textContent()).toContain("The keys are tried in order; if one runs out of credit, the app moves to the next.");
     expect(await set.locator(".set-eleven-empty").count()).toBe(1);
 
     const keyInput = set.locator('.set-eleven-add input[type="password"]');
     await keyInput.fill("sk_live_aaaa1111");
     await set.locator(".set-eleven-label").fill("conta 1");
-    await set.getByRole("button", { name: "Adicionar" }).click();
+    await set.getByRole("button", { name: t("recursos.add") }).click();
     await keyInput.fill("sk_broke_bbbb2222");
-    await set.getByRole("button", { name: "Adicionar" }).click();
+    await set.getByRole("button", { name: t("recursos.add") }).click();
     await expect.poll(() => set.locator(".set-eleven-key").count()).toBe(2);
     // The key itself never comes back: only its hint.
     expect(await set.locator(".set-eleven").textContent()).not.toContain("sk_live");
@@ -187,23 +188,23 @@ describe("ElevenLabs keys and starting a transcription", () => {
     expect(await set.locator(".set-eleven-key").nth(1).locator(".err").textContent()).toBe("sem créditos");
 
     // Reorder: the second goes up.
-    await set.locator(".set-eleven-key").nth(1).locator("[aria-label^=Subir]").click();
+    await set.locator(".set-eleven-key").nth(1).locator("[aria-label^='Move up']").click();
     await expect.poll(() => set.locator(".set-eleven-key").nth(0).textContent()).toContain("…2222");
     expect(keys.map((k) => k.hint)).toEqual(["…2222", "…1111"]);
 
     // Test both.
-    await set.locator(".set-eleven-key").nth(1).getByRole("button", { name: "Testar" }).click();
+    await set.locator(".set-eleven-key").nth(1).getByRole("button", { name: t("settings.test") }).click();
     await expect.poll(() => set.locator(".set-eleven-key").nth(1).locator(".set-eleven-result").textContent()).toContain("9.500 créditos");
-    await set.locator(".set-eleven-key").nth(0).getByRole("button", { name: "Testar" }).click();
+    await set.locator(".set-eleven-key").nth(0).getByRole("button", { name: t("settings.test") }).click();
     await expect.poll(() => set.locator(".set-eleven-key").nth(0).locator(".set-eleven-result").textContent()).toContain("Sem créditos");
 
     // Remove the broken one.
-    await set.locator(".set-eleven-key").nth(0).getByRole("button", { name: "Remover" }).click();
+    await set.locator(".set-eleven-key").nth(0).getByRole("button", { name: t("common.remove") }).click();
     await expect.poll(() => set.locator(".set-eleven-key").count()).toBe(1);
     expect(keys.map((k) => k.hint)).toEqual(["…1111"]);
 
     // Closing settings goes back to the screen, which now starts the transcription.
-    await set.locator("header .ib[aria-label=Fechar]").click();
+    await set.locator("header .ib[aria-label=Close]").click();
     await expect.poll(() => started.length).toBe(1);
     expect(started[0]).toEqual({ assetId: "broll", body: { force: false } });
     await expect.poll(() => dlg.locator(".tr-stage").textContent()).toBe("Extraindo o áudio");
@@ -218,7 +219,7 @@ describe("ElevenLabs keys and starting a transcription", () => {
       window.chrisCut.transcription.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "error", progress: 0.42, error: "Todas as chaves estão sem crédito.", createdAt: 0 }),
     );
     expect(await dlg.locator(".tr-error").textContent()).toBe("Todas as chaves estão sem crédito.");
-    await dlg.locator("header .ib[aria-label=Fechar]").click();
+    await dlg.locator("header .ib[aria-label=Close]").click();
     expect(errors).toEqual([]);
   });
 });
@@ -244,7 +245,7 @@ describe.skipIf(!implemented)("transcription screen", () => {
     expect(await cutIds("off")).toEqual(["c3"]);
     expect(await dlg().locator(".tr-w.ev").textContent()).toBe("(risos)");
     // The default rule (5 s) keeps the 3.2 s pause; 1 s cuts it.
-    const pause = dlg().locator(".tr-pause-mark", { hasText: "3,2 s" });
+    const pause = dlg().locator(".tr-pause-mark", { hasText: "3.2 s" });
     expect(await pause.getAttribute("class")).not.toContain("cut");
     expect(await dlg().locator(".tr-presets button.on").textContent()).toBe("5 s");
     await dlg().locator('.tr-presets [data-pause="1"]').click();
@@ -265,12 +266,12 @@ describe.skipIf(!implemented)("transcription screen", () => {
     // Pause rule: 5 s keeps the 3.2 s pause; off disables the controls.
     const before = await dlg().locator(".tr-counters").textContent();
     await dlg().locator('.tr-presets [data-pause="5"]').click();
-    expect(await dlg().locator(".tr-pause-mark", { hasText: "3,2 s" }).getAttribute("class")).not.toContain("cut");
+    expect(await dlg().locator(".tr-pause-mark", { hasText: "3.2 s" }).getAttribute("class")).not.toContain("cut");
     expect(await dlg().locator(".tr-counters").textContent()).not.toBe(before);
     await dlg().locator(".tr-pause-n").fill("2");
     await dlg().locator(".tr-pause-n").press("Enter");
     await dlg().locator(".tr-pause-n").blur();
-    expect(await dlg().locator(".tr-pause-mark", { hasText: "3,2 s" }).getAttribute("class")).toContain("cut on");
+    expect(await dlg().locator(".tr-pause-mark", { hasText: "3.2 s" }).getAttribute("class")).toContain("cut on");
     await dlg().locator(".tr-pause input[type=checkbox]").uncheck();
     expect(await dlg().locator(".tr-pause-n").isDisabled()).toBe(true);
     expect(await dlg().locator(".tr-pause-mark.cut").count()).toBe(0);
@@ -290,7 +291,7 @@ describe.skipIf(!implemented)("transcription screen", () => {
     if (SHOT) await page.screenshot({ path: SHOT });
 
     // Choices are remembered per asset.
-    await dlg().locator("header .ib[aria-label=Fechar]").click();
+    await dlg().locator("header .ib[aria-label=Close]").click();
     await libItem("bruto").hover();
     await libItem("bruto").locator('[data-act="transcribe"]').click();
     await dlg().locator(".tr-grid .tr-said").first().waitFor();
@@ -336,10 +337,10 @@ describe.skipIf(!implemented)("transcription screen", () => {
     const t1 = await tlTime();
     await dlg().locator(".tr-said > .tr-w").nth(6).click();
     await expect.poll(tlTime).not.toBe(t1);
-    await dlg().locator(".tr-transport .ib[aria-label=Pausar]").click();
-    await dlg().getByRole("button", { name: "Aprovar e inserir na timeline" }).click();
+    await dlg().locator(".tr-transport .ib[aria-label=Pause]").click();
+    await dlg().getByRole("button", { name: t("transcription.approve") }).click();
     await expect.poll(() => dlg().count()).toBe(0);
-    expect(await page.locator("#message").textContent()).toContain("Ctrl+Z desfaz");
+    expect(await page.locator("#message").textContent()).toContain(t("chat.canUndo"));
     const after = await project();
     expect(after.subtitles.style.animation).toBe("karaoke");
     const group = after.clips.find((c) => c.asset === "bruto" && c.transcript)!.transcript!;
@@ -351,10 +352,10 @@ describe.skipIf(!implemented)("transcription screen", () => {
     // Right click › Editar transcrição: redo the cut in place.
     const first = groupClips.reduce((a, b) => (a.start <= b.start ? a : b));
     await page.locator(`[data-clip="${first.id}"]`).click({ button: "right" });
-    await page.locator(".ctx-menu .ctx-item", { hasText: "Editar transcrição" }).click();
+    await page.locator(".ctx-menu .ctx-item", { hasText: t("timeline.editTranscript") }).click();
     await dlg().locator(".tr-grid .tr-said").first().waitFor();
     await dlg().locator('.tr-cut[data-cut="c1"] .tr-chip').click();
-    await dlg().getByRole("button", { name: "Atualizar na timeline" }).click();
+    await dlg().getByRole("button", { name: t("transcription.update") }).click();
     await expect.poll(() => dlg().count()).toBe(0);
     const redone = await project();
     const newClips = redone.clips.filter((c) => c.transcript === group);

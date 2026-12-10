@@ -19,6 +19,7 @@ import { render } from "../src/render/render.js";
 import { buildExport } from "../src/server/export-project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const src = (kind: "video" | "audio" | "image", duration: number) => ({ kind, duration, width: 100, height: 100, hasAudio: kind !== "image" });
 
@@ -186,7 +187,7 @@ describe("export (files)", () => {
     const r = await api("/api/export/plan", { options: { groups: { audio: false } } });
     expect(r.status).toBe(200);
     const s = (await r.json()) as ExportPlanSummary;
-    expect(s.defaultFolderName).toBe("Exemplo - exportado");
+    expect(s.defaultFolderName).toBe(t("exportSrv.name", { name: "Exemplo" }));
     const g = Object.fromEntries(s.groups.map((x) => [x.key, x]));
     expect(g.video).toMatchObject({ count: 3, empty: false, selected: true, usedAssets: 3 });
     expect(g.image).toMatchObject({ count: 1, usedAssets: 1 }); // the unused PNG stays out
@@ -201,7 +202,7 @@ describe("export (files)", () => {
       ["render.mp4", true],
       ["antigo.mp4", false],
     ]);
-    expect(s.warnings.join("\n")).toMatch(/Áudios\/músicas não serão levados/);
+    expect(s.warnings.join("\n")).toMatch(/Audio\/music won't be taken/);
     expect(s.files.some((f) => f.group === "audio")).toBe(false);
     expect(s.totalBytes).toBe(s.files.reduce((n, f) => n + f.bytes, 0));
 
@@ -218,7 +219,7 @@ describe("export (files)", () => {
     const done = await waitJob(job.id);
     expect(done.status, done.error).toBe("done");
     const res = done.result as Required<ExportResult>;
-    expect(res.dir).toBe(path.join(dest, "Exemplo - exportado"));
+    expect(res.dir).toBe(path.join(dest, t("exportSrv.name", { name: "Exemplo" })));
     expect(res.zip).toBeUndefined();
     // The exported project file is "<project name>.chris".
     expect(res.project).toBe(path.join(res.dir, "Exemplo.chris"));
@@ -251,7 +252,7 @@ describe("export (files)", () => {
 
     // A second export never overwrites the first one.
     const again = await waitJob((await (await api("/api/export", { dest, options: { groups: { renders: false } } })).json()).id);
-    expect((again.result as ExportResult).dir).toBe(path.join(dest, "Exemplo - exportado (2)"));
+    expect((again.result as ExportResult).dir).toBe(path.join(dest, "Exemplo - exported (2)"));
   });
 
   it("trims media to the used parts plus the margin and keeps the edit identical", async () => {
@@ -355,7 +356,7 @@ describe("export (files)", () => {
     const built = await buildExport(lp, new ProbeCache(), { groups: { video: false } });
     const bruto = built.project.assets.find((a) => a.id === "bruto")!;
     expect(bruto.path).toBe(path.join(lp.dir, "media", "bruto.mp4"));
-    expect(built.summary.warnings.some((w) => w.startsWith("Vídeos não serão levados: 3"))).toBe(true);
+    expect(built.summary.warnings.some((w) => w.startsWith("Videos won't be taken: 3"))).toBe(true);
   });
 
   it("refuses an export without a destination", async () => {

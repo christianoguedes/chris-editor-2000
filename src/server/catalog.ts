@@ -13,6 +13,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CatalogQuery, CatalogResult, CatalogTrack } from "./types.js";
 import { netFetch } from "./net.js";
+import { t } from "../i18n/index.js";
 
 const INCOMPETECH = "https://incompetech.com/music/royalty-free/";
 const OPENVERSE = "https://api.openverse.org/v1/audio/";
@@ -31,28 +32,28 @@ export class CatalogError extends Error {
 // ------------------------------------------------------------------ labels
 
 const GENRES: Record<string, string> = {
-  "2": "Africana", "3": "Blues", "4": "Clássica", "5": "Contemporânea", "6": "Disco", "7": "Eletrônica", "8": "Funk",
-  "9": "Festas de fim de ano", "10": "Terror", "11": "Jazz", "12": "Latina", "13": "Moderna", "14": "Musical", "15": "Polca",
-  "16": "Pop", "18": "Reggae", "19": "Rock", "20": "Cinema mudo", "21": "Ska", "22": "Trilha sonora", "23": "Vinhetas curtas",
-  "24": "Outros", "25": "Mundo", "26": "Urbana",
+  get "2"() { return t("music.g.african"); }, get "3"() { return t("music.g.blues"); }, get "4"() { return t("music.g.classical"); }, get "5"() { return t("music.g.contemporary"); }, get "6"() { return t("music.g.disco"); }, get "7"() { return t("music.g.electronic"); }, get "8"() { return t("music.g.funk"); },
+  get "9"() { return t("music.g.holiday"); }, get "10"() { return t("music.g.horror"); }, get "11"() { return t("music.g.jazz"); }, get "12"() { return t("music.g.latin"); }, get "13"() { return t("music.g.modern"); }, get "14"() { return t("music.g.musical"); }, get "15"() { return t("music.g.polka"); },
+  get "16"() { return t("music.g.pop"); }, get "18"() { return t("music.g.reggae"); }, get "19"() { return t("music.g.rock"); }, get "20"() { return t("music.g.silent"); }, get "21"() { return t("music.g.ska"); }, get "22"() { return t("music.g.soundtrack"); }, get "23"() { return t("music.g.stingers"); },
+  get "24"() { return t("music.g.other"); }, get "25"() { return t("music.g.world"); }, get "26"() { return t("music.g.urban"); },
 };
 
 const MOODS: Record<string, string> = {
-  Uplifting: "Inspiradora", Bright: "Alegre", Bouncy: "Animada", Calming: "Calma", Relaxed: "Relaxante", Grooving: "Dançante",
-  Driving: "Enérgica", Epic: "Épica", Action: "Ação", Intense: "Intensa", Humorous: "Engraçada", Mysterious: "Misteriosa",
-  Mystical: "Mística", Somber: "Melancólica", Dark: "Sombria", Suspenseful: "Suspense", Eerie: "Assombrada",
-  Unnerving: "Inquietante", Aggressive: "Agressiva",
+  get Uplifting() { return t("music.m.uplifting"); }, get Bright() { return t("music.m.bright"); }, get Bouncy() { return t("music.m.bouncy"); }, get Calming() { return t("music.m.calm"); }, get Relaxed() { return t("music.m.relaxed"); }, get Grooving() { return t("music.m.grooving"); },
+  get Driving() { return t("music.m.driving"); }, get Epic() { return t("music.m.epic"); }, get Action() { return t("music.m.action"); }, get Intense() { return t("music.m.intense"); }, get Humorous() { return t("music.m.humorous"); }, get Mysterious() { return t("music.m.mysterious"); },
+  get Mystical() { return t("music.m.mystical"); }, get Somber() { return t("music.m.somber"); }, get Dark() { return t("music.m.dark"); }, get Suspenseful() { return t("music.m.suspense"); }, get Eerie() { return t("music.m.eerie"); },
+  get Unnerving() { return t("music.m.unnerving"); }, get Aggressive() { return t("music.m.aggressive"); },
 };
 
 /** Openverse has no fixed genre list: these are common Jamendo genres for background music. */
 const OV_GENRES: Record<string, string> = {
-  corporate: "Corporativa", ambient: "Ambiente", cinematic: "Cinematográfica", acoustic: "Acústica", pop: "Pop", rock: "Rock",
-  electronic: "Eletrônica", lounge: "Lounge", hiphop: "Hip hop", jazz: "Jazz", classical: "Clássica", piano: "Piano",
-  folk: "Folk", world: "Mundo", latin: "Latina",
+  get corporate() { return t("music.g.corporate"); }, get ambient() { return t("music.g.ambient"); }, get cinematic() { return t("music.g.cinematic"); }, get acoustic() { return t("music.g.acoustic"); }, get pop() { return t("music.g.pop"); }, get rock() { return t("music.g.rock"); },
+  get electronic() { return t("music.g.electronic"); }, get lounge() { return t("music.g.lounge"); }, get hiphop() { return t("music.g.hiphop"); }, get jazz() { return t("music.g.jazz"); }, get classical() { return t("music.g.classical"); }, get piano() { return t("music.g.piano"); },
+  get folk() { return t("music.g.folk"); }, get world() { return t("music.g.world"); }, get latin() { return t("music.g.latin"); },
 };
 const OV_MOODS: Record<string, string> = {
-  happy: "Alegre", uplifting: "Inspiradora", calm: "Calma", relaxing: "Relaxante", energetic: "Enérgica", epic: "Épica",
-  romantic: "Romântica", sad: "Melancólica", dark: "Sombria", funny: "Engraçada", motivational: "Motivacional", inspiring: "Inspiradora (inspiring)",
+  get happy() { return t("music.m.bright"); }, get uplifting() { return t("music.m.uplifting"); }, get calm() { return t("music.m.calm"); }, get relaxing() { return t("music.m.relaxed"); }, get energetic() { return t("music.m.driving"); }, get epic() { return t("music.m.epic"); },
+  get romantic() { return t("music.m.romantic"); }, get sad() { return t("music.m.somber"); }, get dark() { return t("music.m.dark"); }, get funny() { return t("music.m.humorous"); }, get motivational() { return t("music.m.motivational"); }, get inspiring() { return t("music.m.inspiring"); },
 };
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -120,8 +121,8 @@ interface OvResult {
 }
 
 function ovLicense(code: string, version: string | null): string {
-  if (code === "cc0") return "CC0 (domínio público)";
-  if (code === "pdm") return "Domínio público";
+  if (code === "cc0") return t("music.cc0");
+  if (code === "pdm") return t("music.publicDomain");
   return `CC ${code.toUpperCase()}${version ? ` ${version}` : ""}`;
 }
 
@@ -130,7 +131,7 @@ function ovTrack(r: OvResult): CatalogTrack {
   return {
     id: `openverse:${r.id}`,
     provider: "openverse",
-    title: r.title ?? "(sem título)",
+    title: r.title ?? t("music.untitled"),
     artist: r.creator ?? "",
     duration: (r.duration ?? 0) / 1000,
     genres: r.genres ?? [],
@@ -179,7 +180,7 @@ export class MusicCatalog {
         return data;
       } catch (e) {
         if (st) return JSON.parse(await readFile(file, "utf8")) as Piece[]; // offline: use the old copy
-        throw new CatalogError(`Não foi possível baixar o catálogo do incompetech.com (${(e as Error).message}). Confira a internet.`);
+        throw new CatalogError(t("music.incompetechError", { message: (e as Error).message }));
       }
     })().finally(() => (this.loading = null));
     this.pieces = await this.loading;
@@ -268,14 +269,14 @@ export class MusicCatalog {
       try {
         r = await this.fetchFn(url, { signal: AbortSignal.timeout(20_000), headers: { accept: "application/json" } });
       } catch (e) {
-        throw new CatalogError(`Sem conexão com o Openverse (${(e as Error).message}).`);
+        throw new CatalogError(t("music.ovOffline", { message: (e as Error).message }));
       }
       const body = (await r.json().catch(() => ({}))) as { detail?: string; result_count?: number; page_count?: number; results?: OvResult[] };
       if (r.status === 429) {
         const wait = /(\d+) seconds/.exec(body.detail ?? "")?.[1];
-        throw new CatalogError(`O Openverse limita as buscas sem cadastro. Tente de novo ${wait ? `em ${wait} s` : "daqui a pouco"}.`, 429);
+        throw new CatalogError(t("music.ovRate", { wait: wait ? t("music.ovWaitS", { wait: wait }) : t("music.ovWaitSoon") }), 429);
       }
-      if (!r.ok) throw new CatalogError(`Openverse respondeu ${r.status}: ${body.detail ?? ""}`);
+      if (!r.ok) throw new CatalogError(t("music.ovStatus", { status: r.status, detail: body.detail ?? "" }));
       data = { at: Date.now(), data: { result_count: body.result_count ?? 0, page_count: body.page_count ?? 0, results: body.results ?? [] } };
       this.ovCache.set(url, data);
     }
@@ -303,28 +304,28 @@ export class MusicCatalog {
     const [provider, key] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
     if (provider === "incompetech") {
       const p = (await this.loadPieces()).find((x) => x.filename === key);
-      if (!p) throw new CatalogError("música não encontrada no catálogo", 404);
+      if (!p) throw new CatalogError(t("music.notInCatalog"), 404);
       return { track: pieceTrack(p), audio: { url: `${INCOMPETECH}mp3-royaltyfree/${encodeURIComponent(p.filename)}`, ext: "mp3" } };
     }
     if (provider === "openverse") {
       const seen = this.ovSeen.get(id);
       if (seen) return seen;
-      if (!/^[0-9a-f-]{36}$/.test(key)) throw new CatalogError("id inválido", 400);
+      if (!/^[0-9a-f-]{36}$/.test(key)) throw new CatalogError(t("music.badId"), 400);
       const r = await this.fetchFn(`${OPENVERSE}${key}/`, { signal: AbortSignal.timeout(20_000) });
-      if (!r.ok) throw new CatalogError(`Openverse respondeu ${r.status}`, r.status === 404 ? 404 : 502);
+      if (!r.ok) throw new CatalogError(t("music.ovStatus2", { status: r.status }), r.status === 404 ? 404 : 502);
       const o = (await r.json()) as OvResult;
       const v = { track: ovTrack(o), audio: { url: o.url, ext: ext(o.filetype, o.url) } };
       this.ovSeen.set(id, v);
       return v;
     }
-    throw new CatalogError("catálogo desconhecido", 400);
+    throw new CatalogError(t("music.unknownCatalog"), 400);
   }
 
   /** Streams the remote audio (forwarding Range, so the player can seek). */
   async open(id: string, range?: string): Promise<Response> {
     const { audio } = await this.get(id);
     const r = await this.fetchFn(audio.url, { headers: range ? { range } : {} });
-    if (!r.ok) throw new CatalogError(`o servidor da música respondeu ${r.status}`);
+    if (!r.ok) throw new CatalogError(t("music.serverStatus", { status: r.status }));
     return r;
   }
 }

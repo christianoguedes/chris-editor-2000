@@ -1,20 +1,20 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Abrir do Google Drive — ChrisCut</title>
+    <title data-i18n="drivePage.title">Open from Google Drive — ChrisCut</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body class="drive-page">
     <main class="drive-page-main">
       <h1>Chris<span>Cut</span></h1>
-      <p class="hint">Abrir um projeto do Google Drive</p>
+      <p class="hint" data-i18n="drivePage.lead">Open a project from Google Drive</p>
       <div class="drive-page-actions">
-        <button class="btn primary" id="again">Escolher projeto…</button>
-        <button class="btn" id="back">Voltar à tela inicial</button>
+        <button class="btn primary" id="again" data-i18n="drivePage.again">Choose project…</button>
+        <button class="btn" id="back" data-i18n="drivePage.back">Back to the start screen</button>
       </div>
     </main>
-    <script type="module" src="./src/drive-page.ts"></script>
+    <script type="module" src="./src/boot-drive-page.ts"></script>
   </body>
 </html>

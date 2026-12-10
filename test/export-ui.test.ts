@@ -13,6 +13,7 @@ import { makeSample } from "../examples/make-sample.js";
 import { loadProject } from "../src/core/project-io.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 let srv: RunningServer;
@@ -46,10 +47,10 @@ describe("export dialog", () => {
     const dlg = page.locator("dialog.exportar");
     await dlg.locator('input[data-group="video"]').waitFor();
     await expect.poll(() => dlg.locator(".ex-dest").inputValue()).toBe(dir);
-    expect(await dlg.locator(".ex-folder").inputValue()).toBe("Exemplo - exportado");
+    expect(await dlg.locator(".ex-folder").inputValue()).toBe(t("exportSrv.name", { name: "Exemplo" }));
     // Empty groups are only listed in one line; the single render is a plain row, checked.
     expect(await dlg.locator('input[data-group="hyperframes"]').count()).toBe(0);
-    expect(await dlg.locator(".ex-empty").textContent()).toContain("Animações HyperFrames");
+    expect(await dlg.locator(".ex-empty").textContent()).toContain(t("exportPlan.hyperframes"));
     expect(await dlg.locator('input[data-group="renders"]').isChecked()).toBe(true);
     // Whole files is the default; the other modes sit under "Mais opções", closed.
     expect(await dlg.locator('input[value="copy"]').isChecked()).toBe(true);
@@ -67,7 +68,7 @@ describe("export dialog", () => {
 
     // Leaving the images out warns that the logo keeps its original path.
     await dlg.locator('input[data-group="image"]').uncheck();
-    await expect.poll(() => dlg.locator(".ex-warnings").textContent()).toMatch(/Imagens não serão levados/);
+    await expect.poll(() => dlg.locator(".ex-warnings").textContent()).toMatch(/Images won't be taken/);
     await dlg.locator('input[data-group="image"]').check();
     await expect.poll(() => dlg.locator(".ex-warnings").textContent()).toBe("");
 
@@ -77,11 +78,11 @@ describe("export dialog", () => {
     await dlg.locator(".ex-margin").fill("0.5");
     const zip = dlg.locator(".ex-zip input");
     expect(await zip.isChecked()).toBe(false);
-    expect(await dlg.locator(".ex-zip").textContent()).toContain("Exportar como .zip");
-    expect(await dlg.locator(".ex-folder-label").textContent()).toBe("Nome da pasta");
+    expect(await dlg.locator(".ex-zip").textContent()).toContain("Export as .zip");
+    expect(await dlg.locator(".ex-folder-label").textContent()).toBe(t("export.folderName"));
     await zip.check();
-    expect(await dlg.locator(".ex-folder-label").textContent()).toBe("Nome do arquivo");
-    await expect.poll(() => dlg.locator(".ex-total").textContent()).toMatch(/^~.*em um \.zip$/);
+    expect(await dlg.locator(".ex-folder-label").textContent()).toBe(t("export.fileName"));
+    await expect.poll(() => dlg.locator(".ex-total").textContent()).toMatch(/^~.*in a \.zip$/);
     await page.waitForTimeout(400); // the margin is debounced
     await dlg.screenshot({ path: path.join(dir, "dialog.png") });
     await page.screenshot({ path: path.join(dir, "page.png") });
@@ -106,8 +107,8 @@ describe("export dialog", () => {
     expect(lp.project.clips.find((c) => c.id === "c3")).toMatchObject({ in: 0.5, out: 2.5 });
 
     // The job also shows in the jobs list; closing the dialog leaves the editor as it was.
-    await page.locator(".job", { hasText: "Exportar projeto" }).waitFor();
-    await dlg.locator("footer .btn", { hasText: "Fechar" }).click();
+    await page.locator(".job", { hasText: t("export.title") }).waitFor();
+    await dlg.locator("footer .btn", { hasText: t("common.close") }).click();
     await expect.poll(() => page.locator("dialog.exportar").count()).toBe(0);
   });
 });

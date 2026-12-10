@@ -21,6 +21,7 @@ import type { ElevenFetch } from "./elevenlabs.js";
 import { netFetch } from "./net.js";
 import { defaultRecursosDir } from "./recursos.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
+import { followLocaleSetting } from "./locale.js";
 import type { UserSettings } from "./settings.js";
 
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
@@ -39,6 +40,7 @@ export interface SetupServerOptions {
 
 export async function startSetupServer(o: SetupServerOptions): Promise<{ url: string; agents: AgentManager; close: () => Promise<void> }> {
   const { settings } = o;
+  followLocaleSetting(settings);
   const app = express();
   app.use(express.json({ limit: "1mb" }));
   if (existsSync(WEB_DIR)) app.use(express.static(WEB_DIR, { index: "onboarding.html" }));

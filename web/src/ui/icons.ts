@@ -34,6 +34,7 @@ function spark(): string {
 
 const PATHS: Record<string, string> = {
   // ----- top bar
+  globe: `<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5Z"/>`,
   undo: `<path d="M9 14.5 4.5 10 9 5.5"/><path d="M4.5 10H14a5 5 0 0 1 0 10h-3"/>`,
   redo: `<path d="m15 14.5 4.5-4.5L15 5.5"/><path d="M19.5 10H10a5 5 0 0 0 0 10h3"/>`,
   portrait: `<rect x="7.25" y="3.5" width="9.5" height="17" rx="2"/><path d="M10.75 17.5h2.5"/>`,

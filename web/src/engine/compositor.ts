@@ -8,6 +8,7 @@
  */
 import { CHROMA_GLSL, keyColorUV } from "../../../src/core/chroma.js";
 import type { ClipPlacement } from "../../../src/core/layout.js";
+import { t } from "../../../src/i18n/index.js";
 
 export type Drawable = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageBitmap;
 
@@ -73,7 +74,7 @@ export class Compositor {
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, alpha: false, preserveDrawingBuffer: true, antialias: true });
-    if (!gl) throw new Error("WebGL2 indisponível neste navegador");
+    if (!gl) throw new Error(t("engine.noWebgl"));
     this.gl = gl;
     this.prog = this.link(VERT, FRAG);
     gl.useProgram(this.prog);

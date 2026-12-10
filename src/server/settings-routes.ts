@@ -17,6 +17,8 @@ import { checkElevenLabsKey, ElevenLabsError, type ElevenFetch } from "./elevenl
 import { checkApiKey, type SettingsPatch, type UserSettings } from "./settings.js";
 import type { AccelerationView, SettingsView } from "./types.js";
 import { APP_VERSION } from "./version.js";
+import { getLocale, isLocale } from "../i18n/index.js";
+import { t } from "../i18n/index.js";
 
 class RouteError extends Error {
   constructor(
@@ -64,6 +66,8 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       agentAuth: v.agentAuth,
       agent: v.agent,
       onboarded: v.onboarded,
+      locale: v.locale,
+      activeLocale: getLocale(),
       models: CHAT_MODELS,
       efforts: CHAT_EFFORTS,
       elevenLabsKeys: settings.elevenLabsSummary(),
@@ -73,6 +77,11 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       desktop: !!o.desktop,
     };
   }
+
+  /** The language of the pages (web/src/i18n.ts asks before anything else). */
+  app.get("/api/locale", (_req, res) => {
+    res.json({ locale: getLocale() });
+  });
 
   app.get("/api/settings", (_req, res) => {
     res.json(view());
@@ -99,18 +108,19 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.effort === "string") patch.effort = b.effort as SettingsPatch["effort"];
       if (typeof b.proxySize === "number") patch.proxySize = b.proxySize as SettingsPatch["proxySize"];
       if (b.acceleration !== undefined) {
-        if (!isAcceleration(b.acceleration)) throw new RouteError(400, `opção de desempenho desconhecida: ${String(b.acceleration)}`);
+        if (!isAcceleration(b.acceleration)) throw new RouteError(400, t("settingsSrv.badAccel", { acceleration: String(b.acceleration) }));
         patch.acceleration = b.acceleration;
       }
       if (typeof b.recursosDir === "string") {
         const dir = b.recursosDir.trim();
-        if (dir && !path.isAbsolute(dir)) throw new RouteError(400, "use o caminho completo da pasta (por exemplo D:\\Recursos)");
+        if (dir && !path.isAbsolute(dir)) throw new RouteError(400, t("settingsSrv.fullPath"));
         patch.recursosDir = dir;
       }
       if (b.apiKey === null || typeof b.apiKey === "string") patch.apiKey = b.apiKey as string | null;
       if (b.agentAuth === "subscription" || b.agentAuth === "apiKey") patch.agentAuth = b.agentAuth;
       if (typeof b.agent === "string") patch.agent = b.agent as SettingsPatch["agent"];
       if (typeof b.onboarded === "boolean") patch.onboarded = b.onboarded;
+      if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
       try {
         await settings.update(patch);
       } catch (e) {
@@ -125,7 +135,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
     "/api/settings/check-key",
     wrap(async (req, res) => {
       const key = typeof req.body?.apiKey === "string" && req.body.apiKey.trim() ? req.body.apiKey.trim() : settings.apiKey;
-      if (!key) throw new RouteError(400, "Nenhuma chave salva para testar.");
+      if (!key) throw new RouteError(400, t("settingsSrv.noKeyToTest"));
       try {
         await (o.keyCheck ?? checkApiKey)(key, settings.value.model);
       } catch (e) {
@@ -142,8 +152,8 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       try {
         // {fromEnv: true}: keep the key of ELEVENLABS_API_KEY (offered by the setup when it finds one).
         if (req.body?.fromEnv === true) {
-          if (!env.ELEVENLABS_API_KEY) throw new Error("a variável ELEVENLABS_API_KEY não está definida");
-          await settings.addElevenLabsKey(env.ELEVENLABS_API_KEY.trim(), "variável ELEVENLABS_API_KEY");
+          if (!env.ELEVENLABS_API_KEY) throw new Error(t("settingsSrv.noElEnv"));
+          await settings.addElevenLabsKey(env.ELEVENLABS_API_KEY.trim(), "ELEVENLABS_API_KEY");
         } else await settings.addElevenLabsKey(String(req.body?.key ?? ""), typeof req.body?.label === "string" ? req.body.label : undefined);
       } catch (e) {
         throw new RouteError(400, (e as Error).message);
@@ -179,7 +189,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
     "/api/settings/elevenlabs-keys/:id/test",
     wrap(async (req, res) => {
       const k = settings.elevenLabsKeys.find((x) => x.id === req.params.id);
-      if (!k) throw new RouteError(404, "essa chave não existe");
+      if (!k) throw new RouteError(404, t("settingsSrv.noSuchKey"));
       try {
         const r = await checkElevenLabsKey(o.elevenFetch, k.key);
         await settings.markElevenLabsKey(k.id, { ok: true });
@@ -188,9 +198,9 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
         if (e instanceof ElevenLabsError) {
           // Only problems of the key itself are recorded on it (not an outage of the service).
           if (e.nextKey) await settings.markElevenLabsKey(k.id, { error: e.message });
-          throw new RouteError(400, e.nextKey ? `Chave com problema: ${e.message}.` : `Não deu para testar: ${e.message}.`);
+          throw new RouteError(400, e.nextKey ? t("settingsSrv.keyProblem", { message: e.message }) : t("settingsSrv.cantTest", { message: e.message }));
         }
-        throw new RouteError(502, `Não consegui falar com a ElevenLabs: ${(e as Error).message}`);
+        throw new RouteError(502, t("settingsSrv.elUnreachable", { message: (e as Error).message }));
       }
     }),
   );

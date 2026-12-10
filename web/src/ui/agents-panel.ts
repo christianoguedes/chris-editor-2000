@@ -14,6 +14,7 @@ import type { AgentId, AgentStatus, AgentSummary } from "../../../src/server/typ
 import { api } from "../api.js";
 import { h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
+import { t } from "../../../src/i18n/index.js";
 
 export interface AgentsPanelOptions {
   message(text: string, kind?: "error" | "warn" | "info" | "ok"): void;
@@ -43,15 +44,15 @@ export function agentsClaudeStatus(s: AgentStatus): void {
 
 /** Sign-in button labels by assistant. */
 const SIGN_IN: Partial<Record<AgentId, string>> = {
-  claude: "Entrar com a conta Claude",
-  codex: "Entrar com a conta ChatGPT",
-  gemini: "Entrar com a conta Google",
+  claude: t("agents.signInClaude"),
+  codex: t("agents.signInChatgpt"),
+  gemini: t("agents.signInGoogle"),
 };
 /** Monogram of each assistant (no vendor logos). */
 const MARK: Record<AgentId, string> = { claude: "C", codex: "G", gemini: "G", opencode: "O" };
 
 export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
-  const el = h("div", { class: "ag-list" }, h("p", { class: "ag-loading" }, "Procurando assistentes neste computador…"));
+  const el = h("div", { class: "ag-list" }, h("p", { class: "ag-loading" }, t("agents.searching")));
   let list: AgentSummary[] = [];
   let def: AgentId = "claude";
   let claude: AgentStatus | null = null;
@@ -79,7 +80,7 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
       render();
       o.onUpdate?.(list, def);
     } catch (e) {
-      el.replaceChildren(h("p", { class: "ag-error" }, `Não consegui ler os assistentes: ${(e as Error).message}`));
+      el.replaceChildren(h("p", { class: "ag-error" }, t("agents.readError", { message: (e as Error).message })));
     }
     schedule();
   }
@@ -110,7 +111,7 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
         await api.saveSettings({ agent: a.id });
         def = a.id;
         o.onDefault?.(a.id);
-      }, `${a.name} é o assistente padrão do chat.`);
+      }, t("agents.isDefault", { name: a.name }));
 
     // ---- installation line
     let install: HTMLElement;
@@ -124,29 +125,29 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
         h(
           "span",
           { class: "ag-progress-wrap" },
-          h("span", {}, total ? `Baixando… ${mb(received)} de ${mb(total)}` : `Baixando… ${mb(received)}`),
+          h("span", {}, total ? t("agents.downloadingOf", { received: mb(received), total: mb(total) }) : t("agents.downloading", { received: mb(received) })),
           h("span", { class: "ag-progress" }, h("span", { style: `width:${pct}%` })),
         ),
       );
     } else if (a.install) {
-      const where = a.install.source === "app" ? "baixado pelo ChrisCut" : "já estava neste computador";
+      const where = a.install.source === "app" ? t("agents.byApp") : t("agents.already");
       install = h(
         "li",
         { class: "ok" },
         h("span", { class: "ag-ico" }, inlineIcon("check", 14)),
-        h("span", { title: a.install.path }, `Instalado${a.install.version ? ` (versão ${a.install.version})` : ""}, ${where}`),
+        h("span", { title: a.install.path }, t("agents.installed", { version: a.install.version ? t("agents.installedVersion", { version: a.install.version }) : "", where: where })),
       );
     } else {
-      install = h("li", { class: "todo" }, h("span", { class: "ag-ico" }, inlineIcon("download", 14)), h("span", {}, "Não instalado"));
+      install = h("li", { class: "todo" }, h("span", { class: "ag-ico" }, inlineIcon("download", 14)), h("span", {}, t("agents.notInstalled")));
     }
 
     // ---- sign-in line
     const signingIn = a.login?.status === "running" || (a.id === "claude" && claude?.login.state === "waiting");
     const auth = a.auth.ok
-      ? h("li", { class: "ok" }, h("span", { class: "ag-ico" }, inlineIcon("check", 14)), h("span", {}, `Conectado: ${a.auth.via ?? "pronto"}`))
+      ? h("li", { class: "ok" }, h("span", { class: "ag-ico" }, inlineIcon("check", 14)), h("span", {}, t("agents.connected", { via: a.auth.via ?? t("agents.ready") })))
       : signingIn
-        ? h("li", { class: "busy" }, h("span", { class: "ag-ico spin" }, inlineIcon("refresh", 14)), h("span", {}, "Esperando você entrar no navegador…"))
-        : h("li", { class: "todo" }, h("span", { class: "ag-ico" }, inlineIcon("lock", 14)), h("span", {}, "Falta entrar na conta ou usar uma chave"));
+        ? h("li", { class: "busy" }, h("span", { class: "ag-ico spin" }, inlineIcon("refresh", 14)), h("span", {}, t("agents.waitingBrowser")))
+        : h("li", { class: "todo" }, h("span", { class: "ag-ico" }, inlineIcon("lock", 14)), h("span", {}, t("agents.needAuth")));
 
     // ---- actions
     const actions = h("div", { class: "ag-actions" });
@@ -156,10 +157,10 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
           "button",
           { class: "btn primary sm", "data-act": "install", onclick: () => void act(() => api.agentInstall(a.id)) },
           inlineIcon("download", 14),
-          a.error ? "Tentar de novo" : "Baixar e instalar",
+          a.error ? t("common.tryAgain") : t("agents.install"),
         ),
       );
-    const keyInfo = a.id === "claude" ? { provider: "anthropic", label: "Chave da API da Anthropic", url: "https://console.anthropic.com/settings/keys" } : a.savedKey;
+    const keyInfo = a.id === "claude" ? { provider: "anthropic", label: t("agents.anthropicKey"), url: "https://console.anthropic.com/settings/keys" } : a.savedKey;
     if (installed && !a.auth.ok && !signingIn && SIGN_IN[a.id])
       actions.append(
         h(
@@ -180,9 +181,9 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
       );
     if (signingIn)
       actions.append(
-        h("button", { class: "btn sm", onclick: () => void act(() => (a.id === "claude" ? api.agentLoginCancel() : api.agentSignInCancel(a.id))) }, "Cancelar"),
+        h("button", { class: "btn sm", onclick: () => void act(() => (a.id === "claude" ? api.agentLoginCancel() : api.agentSignInCancel(a.id))) }, t("common.cancel")),
       );
-    if (keyInfo && (!a.auth.ok || /chave/.test(a.auth.via ?? "")))
+    if (keyInfo && (!a.auth.ok || a.auth.method === "key"))
       actions.append(
         h(
           "button",
@@ -197,7 +198,7 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
             },
           },
           inlineIcon("lock", 13),
-          a.auth.ok ? "Chave da API" : "Usar uma chave da API",
+          a.auth.ok ? t("agents.apiKey") : t("agents.useApiKey"),
         ),
       );
     if (a.install?.source === "app" && !a.installing)
@@ -207,17 +208,17 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
           {
             class: "btn sm flat ag-remove",
             onclick: () => {
-              if (confirm(`Remover o ${a.name} baixado pelo ChrisCut?`)) void act(() => api.agentUninstall(a.id), `${a.name} removido.`);
+              if (confirm(t("agents.removeConfirm", { name: a.name }))) void act(() => api.agentUninstall(a.id), t("agents.removed", { name: a.name }));
             },
           },
-          "Remover",
+          t("common.remove"),
         ),
       );
 
     // ---- Claude: the code the browser shows
     const extra: HTMLElement[] = [];
     if (a.id === "claude" && claude?.login.state === "waiting") {
-      const code = h("input", { type: "text", placeholder: "código mostrado no navegador (se pedir)", autocomplete: "off", spellcheck: false, value: codeDraft.value });
+      const code = h("input", { type: "text", placeholder: t("agents.codePlaceholder"), autocomplete: "off", spellcheck: false, value: codeDraft.value });
       code.oninput = () => (codeDraft.value = code.value);
       const url = claude.login.url;
       extra.push(
@@ -236,16 +237,16 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
                   codeDraft.value = "";
                 }),
             },
-            "Enviar código",
+            t("agents.sendCode"),
           ),
         ),
-        url ? h("p", { class: "ag-hint" }, "O navegador não abriu? ", h("a", { href: url, target: "_blank", rel: "noreferrer" }, "Abrir a página de login")) : h("span", {}),
+        url ? h("p", { class: "ag-hint" }, t("agents.browserDidntOpen"), h("a", { href: url, target: "_blank", rel: "noreferrer" }, t("agents.openLogin"))) : h("span", {}),
       );
     }
     if (a.login?.status === "running" && a.login.url)
-      extra.push(h("p", { class: "ag-hint" }, "O navegador não abriu? ", h("a", { href: a.login.url, target: "_blank", rel: "noreferrer" }, "Abrir a página de login")));
-    if (a.id === "claude" && claude?.login.state === "error") extra.push(h("p", { class: "ag-error" }, `Login falhou: ${claude.login.message}`));
-    if (a.login?.status === "error") extra.push(h("p", { class: "ag-error" }, `Login falhou: ${a.login.message ?? "tente de novo"}`));
+      extra.push(h("p", { class: "ag-hint" }, t("agents.browserDidntOpen"), h("a", { href: a.login.url, target: "_blank", rel: "noreferrer" }, t("agents.openLogin"))));
+    if (a.id === "claude" && claude?.login.state === "error") extra.push(h("p", { class: "ag-error" }, t("agents.loginFailed", { message: claude.login.message })));
+    if (a.login?.status === "error") extra.push(h("p", { class: "ag-error" }, t("agents.loginFailed", { message: a.login.message ?? t("agents.tryAgainLower") })));
     if (a.error && !a.installing) extra.push(h("p", { class: "ag-error" }, a.error));
     if (!a.auth.ok && a.auth.envFound && keyInfo)
       extra.push(
@@ -253,51 +254,51 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
           "div",
           { class: "ag-found" },
           inlineIcon("spark", 14),
-          h("span", {}, "Achei uma chave na variável ", h("code", {}, a.auth.envFound), " deste computador."),
+          h("span", {}, t("agents.foundKey1"), h("code", {}, a.auth.envFound), t("agents.foundKey2")),
           h(
             "button",
-            { class: "btn sm primary", "data-act": "env-key", onclick: () => void act(() => api.agentKeyFromEnv(keyInfo.provider, a.auth.envFound!), "Chave guardada no ChrisCut.") },
-            "Usar essa chave",
+            { class: "btn sm primary", "data-act": "env-key", onclick: () => void act(() => api.agentKeyFromEnv(keyInfo.provider, a.auth.envFound!), t("agents.keyKept")) },
+            t("agents.useThisKey"),
           ),
         ),
       );
 
     // ---- API key
     if (keyInfo && keyOpen.has(a.id)) {
-      const saved = a.id === "claude" ? /chave/.test(a.auth.via ?? "") : !!a.savedKey?.saved;
+      const saved = a.id === "claude" ? a.auth.method === "key" : !!a.savedKey?.saved;
       const input = h("input", { type: "password", placeholder: keyInfo.label, autocomplete: "off", spellcheck: false, value: keyDraft.get(a.id) ?? "" });
       input.oninput = () => keyDraft.set(a.id, input.value);
       const save = () =>
         void act(async () => {
           const k = input.value.trim();
-          if (!k) throw new Error("Cole a chave no campo.");
+          if (!k) throw new Error(t("agents.pasteKey"));
           // An Anthropic key is tried before it is kept (a cheap call to the API).
           if (keyInfo.provider === "anthropic") await api.checkKey(k);
           await api.agentKey(keyInfo.provider, k);
           keyDraft.delete(a.id);
           keyOpen.delete(a.id);
           input.blur();
-        }, "Chave salva neste computador.");
+        }, t("agents.keySaved"));
       input.onkeydown = (e) => e.key === "Enter" && save();
       extra.push(
         h(
           "div",
           { class: "ag-key" },
           input,
-          h("button", { class: "btn primary sm", onclick: save }, "Salvar"),
-          saved ? h("button", { class: "btn sm", onclick: () => void act(() => api.agentKey(keyInfo.provider, null), "Chave removida.") }, "Remover chave") : null,
+          h("button", { class: "btn primary sm", onclick: save }, t("common.save")),
+          saved ? h("button", { class: "btn sm", onclick: () => void act(() => api.agentKey(keyInfo.provider, null), t("agents.keyRemoved")) }, t("agents.removeKey")) : null,
         ),
         h(
           "p",
           { class: "ag-hint" },
-          "Cobrada por uso na conta do fornecedor. ",
-          h("a", { href: keyInfo.url, target: "_blank", rel: "noreferrer" }, "Criar uma chave"),
-          ". Fica guardada só neste computador.",
+          t("agents.keyBilled"),
+          h("a", { href: keyInfo.url, target: "_blank", rel: "noreferrer" }, t("agents.createKey")),
+          t("agents.keyLocal"),
         ),
       );
     }
     if (a.id === "opencode" && !installed)
-      extra.push(h("p", { class: "ag-hint" }, "Funciona sem conta, com os modelos gratuitos do OpenCode. As chaves salvas nos outros assistentes também valem aqui."));
+      extra.push(h("p", { class: "ag-hint" }, t("agents.opencodeFree")));
 
     return h(
       "div",
@@ -311,14 +312,14 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
           { class: "ag-title" },
           h("b", {}, a.name),
           h("span", { class: "ag-vendor" }, a.vendor),
-          a.ready ? h("span", { class: "ag-badge ok" }, "Pronto") : null,
+          a.ready ? h("span", { class: "ag-badge ok" }, t("agents.ready")) : null,
         ),
         h("p", { class: "ag-blurb" }, a.blurb),
         h("ul", { class: "ag-checks" }, install, auth),
         actions,
         ...extra,
       ),
-      h("label", { class: "ag-default", "data-tip": a.ready ? "Assistente das conversas novas" : "Instale e entre na conta para usar" }, radio, h("span", {}, "Padrão")),
+      h("label", { class: "ag-default", "data-tip": a.ready ? t("agents.defaultTip") : t("agents.installFirst") }, radio, h("span", {}, t("agents.default"))),
     );
   }
 

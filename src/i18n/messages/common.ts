@@ -1,0 +1,27 @@
+import type { Msgs } from "./types.js";
+
+export default {
+  "common.language": { en: "Language", pt: "Idioma", es: "Idioma", zh: "语言" },
+  "common.languageAuto": { en: "Automatic (system language)", pt: "Automático (idioma do sistema)", es: "Automático (idioma del sistema)", zh: "自动（跟随系统语言）" },
+  "common.cancel": { en: "Cancel", pt: "Cancelar", es: "Cancelar", zh: "取消" },
+  "common.close": { en: "Close", pt: "Fechar", es: "Cerrar", zh: "关闭" },
+  "common.nothingFound": { en: "Nothing found.", pt: "Nada encontrado.", es: "No se encontró nada.", zh: "未找到任何内容。" },
+  "common.nOfTotal": { en: "{n} of {length}", pt: "{n} de {length}", es: "{n} de {length}", zh: "{n} / {length}" },
+  "common.loading": { en: "Loading…", pt: "Carregando…", es: "Cargando…", zh: "正在加载…" },
+  "common.download": { en: "Download", pt: "Baixar", es: "Descargar", zh: "下载" },
+  "common.tryAgain": { en: "Try again", pt: "Tentar de novo", es: "Intentar de nuevo", zh: "重试" },
+  "common.remove": { en: "Remove", pt: "Remover", es: "Quitar", zh: "移除" },
+  "common.save": { en: "Save", pt: "Salvar", es: "Guardar", zh: "保存" },
+  "common.copy": { en: "Copy", pt: "Copiar", es: "Copiar", zh: "复制" },
+  "common.choose": { en: "Choose…", pt: "Escolher…", es: "Elegir…", zh: "选择…" },
+  "common.saveIn": { en: "Save in", pt: "Salvar em", es: "Guardar en", zh: "保存到" },
+  "common.queued": { en: "Queued…", pt: "Na fila…", es: "En cola…", zh: "排队中…" },
+  "common.errorMsg": { en: "Error: {error}", pt: "Erro: {error}", es: "Error: {error}", zh: "错误：{error}" },
+  "common.showInFolder": { en: "Show in folder", pt: "Mostrar na pasta", es: "Mostrar en la carpeta", zh: "在文件夹中显示" },
+  "common.pathCopied": { en: "Path copied.", pt: "Caminho copiado.", es: "Ruta copiada.", zh: "路径已复制。" },
+  "common.copyPath": { en: "Copy path", pt: "Copiar caminho", es: "Copiar ruta", zh: "复制路径" },
+  "common.chooseFolder": { en: "Choose this folder", pt: "Escolher esta pasta", es: "Elegir esta carpeta", zh: "选择此文件夹" },
+  "common.files.one": { en: "{n} file", pt: "{n} arquivo", es: "{n} archivo", zh: "{n} 个文件" },
+  "common.files.other": { en: "{n} files", pt: "{n} arquivos", es: "{n} archivos", zh: "{n} 个文件" },
+  "common.back": { en: "Back", pt: "Voltar", es: "Volver", zh: "返回" },
+} satisfies Msgs;

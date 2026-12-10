@@ -13,6 +13,7 @@ import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import { FakeGoogle } from "./fake-google.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 let srv: RunningServer;
@@ -73,8 +74,8 @@ describe("Google Drive UI", () => {
     const r = await fetch(fake.authorize(consent.url()));
     expect(r.status).toBe(200);
     await consent.close();
-    await expect.poll(() => dlg.locator(".drive-acct").textContent(), { timeout: 10_000 }).toContain(`Conectado como ${fake.email}`);
-    await dlg.locator("header .ib[aria-label=Fechar]").click();
+    await expect.poll(() => dlg.locator(".drive-acct").textContent(), { timeout: 10_000 }).toContain(`Connected as ${fake.email}`);
+    await dlg.locator("header .ib[aria-label=Close]").click();
   });
 
   it("exports to a new folder in Drive", async () => {
@@ -95,12 +96,12 @@ describe("Google Drive UI", () => {
     await dlg.locator(".ex-folder").fill("Para o cliente");
     await dlg.locator("footer .btn.primary").click();
     await dlg.locator(".drive-result").waitFor({ timeout: 120_000 });
-    expect(await dlg.locator(".drive-result").textContent()).toContain("Enviado para o Google Drive: Para o cliente");
+    expect(await dlg.locator(".drive-result").textContent()).toContain("Sent to Google Drive: Para o cliente");
     const entregas = [...fake.files.values()].find((f) => f.name === "Entregas")!;
     const sent = fake.childrenOf(entregas.id);
     expect(sent.map((f) => f.name)).toEqual(["Para o cliente"]);
     expect(fake.childrenOf(sent[0].id).map((f) => f.name)).toContain("Exemplo.chris");
-    await dlg.locator("footer .btn", { hasText: "Fechar" }).click();
+    await dlg.locator("footer .btn", { hasText: t("common.close") }).click();
   });
 
   it("a Picker choice the app cannot read explains the .zip", async () => {
@@ -123,9 +124,9 @@ describe("Google Drive UI", () => {
     await dlg.locator(".tr-error").waitFor({ timeout: 10_000 });
     expect(await dlg.locator(".tr-error").textContent()).toMatch(/\.zip/);
     await picker.close();
-    await dlg.locator("footer .btn", { hasText: "Voltar" }).click();
+    await dlg.locator("footer .btn", { hasText: t("common.back") }).click();
     await dlg.locator(".drive-project").first().waitFor();
-    await dlg.locator("header .ib[aria-label=Fechar]").click();
+    await dlg.locator("header .ib[aria-label=Close]").click();
     await expect.poll(() => page.locator("dialog.drive-import").count()).toBe(0);
   });
 

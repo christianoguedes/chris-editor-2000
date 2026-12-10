@@ -179,7 +179,7 @@ describe("project file → editor (an agent edits the file)", () => {
   it("a broken file keeps the last good state on screen and says what is wrong", async () => {
     const before = (await inUi()).clips.length;
     await writeFile(file, '{ "clips": [ ');
-    await expect.poll(() => page.locator("#message").textContent(), { timeout: 10000 }).toMatch(/arquivo do projeto no disco tem um erro/);
+    await expect.poll(() => page.locator("#message").textContent(), { timeout: 10000 }).toMatch(/project file on disk has an error/);
     expect((await inUi()).clips.length).toBe(before);
     expect(await page.evaluate(() => window.chrisCut.state().clips)).toBeGreaterThan(0);
   });

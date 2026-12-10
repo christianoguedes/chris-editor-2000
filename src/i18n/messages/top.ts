@@ -1,0 +1,21 @@
+import type { Msgs } from "./types.js";
+
+export default {
+  "top.undoRedo": { en: "Undo and redo", pt: "Desfazer e refazer", es: "Deshacer y rehacer", zh: "撤销和重做" },
+  "top.vertical": { en: "Vertical 9:16 (Reels, Stories)", pt: "Vertical 9:16 (Reels, Stories)", es: "Vertical 9:16 (Reels, Stories)", zh: "竖屏 9:16（Reels、Stories）" },
+  "top.verticalShort": { en: "Vertical 9:16", pt: "Vertical 9:16", es: "Vertical 9:16", zh: "竖屏 9:16" },
+  "top.horizontal": { en: "Horizontal 16:9", pt: "Horizontal 16:9", es: "Horizontal 16:9", zh: "横屏 16:9" },
+  "top.hqTip": { en: "Original when paused: shows the frame from the original file instead of the proxy", pt: "Original ao pausar: mostra o quadro do arquivo original em vez do proxy", es: "Original al pausar: muestra el fotograma del archivo original en lugar del proxy", zh: "暂停时显示原始画面：显示原始文件的画面而不是代理文件" },
+  "top.hq": { en: "Original when paused", pt: "Original ao pausar", es: "Original al pausar", zh: "暂停时显示原始画面" },
+  "top.exportTip": { en: "Export project (folder or .zip with all the media)", pt: "Exportar projeto (pasta ou .zip com todas as mídias)", es: "Exportar proyecto (carpeta o .zip con todos los medios)", zh: "导出项目（包含全部媒体的文件夹或 .zip）" },
+  "top.aboutTip": { en: "About ChrisCut (version, author and licenses)", pt: "Sobre o ChrisCut (versão, autor e licenças)", es: "Acerca de ChrisCut (versión, autor y licencias)", zh: "关于 ChrisCut（版本、作者和许可证）" },
+  "top.renderTip": { en: "Render the video: high quality or draft (Ctrl+Shift+M: quick draft)", pt: "Renderizar o vídeo: alta qualidade ou rascunho (Ctrl+Shift+M: rascunho rápido)", es: "Renderizar el video: alta calidad o borrador (Ctrl+Shift+M: borrador rápido)", zh: "渲染视频：高质量或草稿（Ctrl+Shift+M：快速草稿）" },
+  "top.chatTip": { en: "Chat with the AI assistant", pt: "Conversar com o assistente de IA", es: "Conversar con el asistente de IA", zh: "与 AI 助手对话" },
+  "top.mediaTab": { en: "This project's files", pt: "Arquivos deste projeto", es: "Archivos de este proyecto", zh: "本项目的文件" },
+  "top.recursosTab": { en: "Transitions, logos, bumpers and music kept to use in any project", pt: "Transições, logos, vinhetas e músicas guardadas para usar em qualquer projeto", es: "Transiciones, logos, cortinillas y música guardados para usar en cualquier proyecto", zh: "保存下来可用于任何项目的转场、标志、片头片尾和音乐" },
+  "top.musicTab": { en: "Search free background music, listen and download", pt: "Buscar músicas de fundo livres, ouvir e baixar", es: "Buscar música de fondo libre, escuchar y descargar", zh: "搜索免费背景音乐、试听和下载" },
+  "top.start": { en: "Start", pt: "Início", es: "Inicio", zh: "开头" },
+  "top.prevFrame": { en: "Previous frame", pt: "Quadro anterior", es: "Fotograma anterior", zh: "上一帧" },
+  "top.nextFrame": { en: "Next frame", pt: "Próximo quadro", es: "Fotograma siguiente", zh: "下一帧" },
+  "top.end": { en: "End", pt: "Fim", es: "Fin", zh: "结尾" },
+} satisfies Msgs;

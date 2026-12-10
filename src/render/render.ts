@@ -17,6 +17,7 @@ import { buildRenderPlan, shiftSubtitles, type RenderPlan } from "./plan.js";
 import { animatedCaptions, tarjaSpans } from "../core/captions.js";
 import { ensureCaptionsVideo } from "./captions.js";
 import { customValues } from "../core/hf-variables.js";
+import { t } from "../i18n/index.js";
 
 
 export interface RenderOptions {
@@ -64,7 +65,7 @@ export interface RenderResult {
 
 export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {}) {
   const { timeline, media } = await resolveLoaded(lp, opts.probeCache);
-  if (timeline.duration <= 0) throw new Error("nothing to render: the project has no clips or subtitles");
+  if (timeline.duration <= 0) throw new Error(t("renderSrv.nothing"));
 
   const output = path.resolve(
     lp.dir,
@@ -102,7 +103,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     const vars = clipVars.get(c.clip.id);
     if (!info || !vars) continue;
 
-    opts.onProgress?.(0, "animações");
+    opts.onProgress?.(0, t("renderSrv.stageAnimations"));
     const file = await ensureProxy(lp.dir, info, undefined, opts.signal, { ...perf, variables: vars });
     if (file) clipInputs.set(c.clip.id, file);
   }

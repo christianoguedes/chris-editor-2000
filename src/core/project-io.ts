@@ -14,6 +14,7 @@ import { safeFileName } from "./export-plan.js";
 import { parseProject, type Project, type ProjectInput } from "../schema/project.js";
 import { ProbeCache, type MediaInfo } from "./probe.js";
 import { resolveTimeline, type ResolvedTimeline } from "./timeline.js";
+import { t } from "../i18n/index.js";
 
 export interface LoadedProject {
   file: string;
@@ -57,7 +58,7 @@ export function resolveProjectPath(p: string): string {
   try {
     if (statSync(abs).isDirectory()) {
       const found = findProjectFile(abs);
-      if (!found) throw new Error(`nenhum projeto (*${PROJECT_EXT} ou ${LEGACY_PROJECT_FILE}) em ${abs}`);
+      if (!found) throw new Error(t("projectIo.none", { ext: PROJECT_EXT, legacy: LEGACY_PROJECT_FILE, dir: abs }));
       return found;
     }
   } catch (e) {

@@ -1,4 +1,5 @@
-/**
+
+import { t } from "../../../src/i18n/index.js";/**
  * A HyperFrames composition running live in a same-origin iframe (no render).
  *
  * The server serves the animation's folder at /hf/<assetId>/… with the
@@ -109,7 +110,7 @@ export class LiveComposition {
             return resolve();
           }
           if (performance.now() - started > 8000) {
-            this.onError?.("A animação não respondeu (o runtime do HyperFrames não iniciou).");
+            this.onError?.(t("engine.animationNoResponse"));
             return resolve();
           }
           setTimeout(wait, 30);

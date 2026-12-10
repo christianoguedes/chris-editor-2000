@@ -16,6 +16,7 @@ import { fmtBytes, h } from "./dom.js";
 import { pickFolder } from "./filebrowser.js";
 import { DriveExportTarget, driveResultView } from "./drive.js";
 import type { DriveUploadResult } from "../../../src/server/drive-types.js";
+import { fmtDate as fmtLocaleDate, t, tn } from "../../../src/i18n/index.js";
 
 async function post<T>(url: string, body: unknown): Promise<T> {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -26,15 +27,15 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 
 /** Shown as the row's tooltip. */
 const GROUP_HINT: Partial<Record<string, string>> = {
-  hyperframes: "a pasta inteira de cada animação",
-  subtitles: "gerada das legendas do projeto",
-  fonts: "a pasta fonts/ do projeto",
+  hyperframes: t("export.whatAnim"),
+  subtitles: t("export.whatCaptions"),
+  fonts: t("export.whatFonts"),
   transcripts: ".chris-cache/transcricoes",
   memory: "memoria.md",
 };
 
 const fmtDate = (ms: number) =>
-  new Date(ms).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  fmtLocaleDate(ms, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export class ExportDialog {
   private dlg: HTMLDialogElement | null = null;
@@ -48,7 +49,7 @@ export class ExportDialog {
 
   private dest = h("input", { type: "text", class: "ex-dest", spellcheck: false });
   private folder = h("input", { type: "text", class: "ex-folder", spellcheck: false });
-  private folderLabel = h("span", { class: "ex-folder-label" }, "Nome da pasta");
+  private folderLabel = h("span", { class: "ex-folder-label" }, t("export.folderName"));
   private groupsEl = h("div", { class: "ex-groups" });
   private all = h("input", { type: "checkbox", class: "ex-all-box" });
   private more = h("details", { class: "ex-more" });
@@ -61,8 +62,8 @@ export class ExportDialog {
   private warnings = h("div", { class: "ex-warnings" });
   private progress = h("div", { class: "ex-progress", hidden: true });
   private result = h("div", { class: "ex-result", hidden: true });
-  private go = h("button", { class: "btn primary" }, "Exportar");
-  private closeBtn = h("button", { class: "btn" }, "Cancelar");
+  private go = h("button", { class: "btn primary" }, t("export.export"));
+  private closeBtn = h("button", { class: "btn" }, t("common.cancel"));
   /** "Este computador | Google Drive". */
   private target: DriveExportTarget;
   private destRow = h("div", { class: "set-row" });
@@ -83,7 +84,7 @@ export class ExportDialog {
         if (Number.isFinite(v)) o.margin = Math.min(10, Math.max(0, v));
       }, 300);
     this.zip.onchange = () => {
-      this.folderLabel.textContent = this.zip.checked ? "Nome do arquivo" : "Nome da pasta";
+      this.folderLabel.textContent = this.zip.checked ? t("export.fileName") : t("export.folderName");
       this.change((o) => (o.zip = this.zip.checked));
     };
     this.go.onclick = () => void this.start();
@@ -107,37 +108,37 @@ export class ExportDialog {
     this.result.hidden = true;
     this.go.disabled = true;
     this.go.hidden = false;
-    this.closeBtn.textContent = "Cancelar";
-    this.groupsEl.replaceChildren(h("p", { class: "hint" }, "Calculando…"));
-    const choose = h("button", { class: "btn sm", onclick: () => void this.chooseDest() }, "Escolher…");
-    this.destRow.replaceChildren(h("span", {}, "Salvar em"), h("div", { class: "set-field" }, this.dest, choose));
+    this.closeBtn.textContent = t("common.cancel");
+    this.groupsEl.replaceChildren(h("p", { class: "hint" }, t("export.computing")));
+    const choose = h("button", { class: "btn sm", onclick: () => void this.chooseDest() }, t("common.choose"));
+    this.destRow.replaceChildren(h("span", {}, t("common.saveIn")), h("div", { class: "set-field" }, this.dest, choose));
     this.target.reset();
     this.more.open = false;
     this.more.replaceChildren(
-      h("summary", {}, "Mais opções"),
-      h("label", { class: "ex-check" }, this.modeCopy, " Copiar os vídeos e áudios inteiros"),
-      h("label", { class: "ex-check" }, this.modeTrim, " Levar só o trecho usado de cada um, com margem de ", this.margin, " s"),
-      h("p", { class: "hint ex-sub" }, "Recodifica os trechos em alta qualidade; o projeto exportado já aponta para eles."),
-      h("label", { class: "ex-check" }, this.unused, " Incluir também mídias da biblioteca que não estão na timeline"),
+      h("summary", {}, t("export.moreOptions")),
+      h("label", { class: "ex-check" }, this.modeCopy, t("export.copyWhole")),
+      h("label", { class: "ex-check" }, this.modeTrim, t("export.trimTo"), this.margin, " s"),
+      h("p", { class: "hint ex-sub" }, t("export.trimHint")),
+      h("label", { class: "ex-check" }, this.unused, t("export.unused")),
     );
     const dlg = h(
       "dialog",
       { class: "exportar" },
-      h("header", {}, h("h2", {}, "Exportar projeto"), iconButton("close", "Fechar", () => this.close(), { cls: "flat", key: "Esc" })),
+      h("header", {}, h("h2", {}, t("export.title")), iconButton("close", t("common.close"), () => this.close(), { cls: "flat", key: "Esc" })),
       h(
         "div",
         { class: "body" },
         this.target.el,
         this.destRow,
         h("div", { class: "set-row" }, this.folderLabel, h("div", { class: "set-field" }, this.folder)),
-        h("div", { class: "ex-head" }, h("label", { class: "ex-all" }, this.all, h("span", {}, "O que levar")), h("span", { class: "spacer" }), this.total),
+        h("div", { class: "ex-head" }, h("label", { class: "ex-all" }, this.all, h("span", {}, t("export.what"))), h("span", { class: "spacer" }), this.total),
         this.groupsEl,
         this.warnings,
         this.more,
         this.progress,
         this.result,
       ),
-      h("footer", {}, h("label", { class: "ex-check ex-zip" }, this.zip, " Exportar como .zip"), h("span", { class: "spacer" }), this.closeBtn, this.go),
+      h("footer", {}, h("label", { class: "ex-check ex-zip" }, this.zip, t("export.asZip")), h("span", { class: "spacer" }), this.closeBtn, this.go),
     );
     dlg.addEventListener("cancel", (e) => {
       e.preventDefault();
@@ -176,14 +177,14 @@ export class ExportDialog {
     if (job.status === "running" || job.status === "queued") {
       this.progress.hidden = false;
       this.progress.replaceChildren(
-        h("div", { class: "ex-stage" }, job.status === "queued" ? "Na fila…" : `${pct}% — ${job.stage === "zip" ? "gerando o .zip" : (job.stage ?? "")}`),
+        h("div", { class: "ex-stage" }, job.status === "queued" ? t("common.queued") : `${pct}% — ${job.stage === "zip" ? t("export.zipping") : (job.stage ?? "")}`),
         h("div", { class: "bar-bg" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })),
       );
       return;
     }
     this.progress.hidden = true;
     this.running = false;
-    this.closeBtn.textContent = "Fechar";
+    this.closeBtn.textContent = t("common.close");
     this.go.disabled = false;
     this.setBusy(false);
     if (job.status === "done") {
@@ -194,7 +195,7 @@ export class ExportDialog {
       this.jobId = "";
       this.result.hidden = false;
       this.result.className = "ex-result error";
-      this.result.textContent = job.status === "canceled" ? "Exportação cancelada." : `Erro: ${job.error ?? "falhou"}`;
+      this.result.textContent = job.status === "canceled" ? t("export.canceled") : t("common.errorMsg", { error: job.error ?? "falhou" });
     }
   }
 
@@ -214,14 +215,14 @@ export class ExportDialog {
           { class: "set-field" },
           input,
           desktop
-            ? h("button", { class: "btn sm", onclick: () => void desktop!.showInFolder(p) }, "Mostrar na pasta")
-            : h("button", { class: "btn sm", onclick: () => void navigator.clipboard?.writeText(p).then(() => this.env.message("Caminho copiado.", "info")) }, "Copiar caminho"),
+            ? h("button", { class: "btn sm", onclick: () => void desktop!.showInFolder(p) }, t("common.showInFolder"))
+            : h("button", { class: "btn sm", onclick: () => void navigator.clipboard?.writeText(p).then(() => this.env.message(t("common.pathCopied"), "info")) }, t("common.copyPath")),
         ),
       );
     };
     this.result.replaceChildren(
-      h("b", {}, r.zip ? `Pronto: ${r.files} arquivo(s) num .zip.` : `Pronto: ${r.files} arquivo(s), ${fmtBytes(r.bytes)}.`),
-      r.zip ? row(".zip", r.zip) : row("Pasta", (desktop ? r.project : r.dir) ?? ""),
+      h("b", {}, r.zip ? t("export.doneZip", { files: tn("common.files", r.files) }) : t("export.doneDir", { files: tn("common.files", r.files), size: fmtBytes(r.bytes) })),
+      r.zip ? row(".zip", r.zip) : row(t("export.folder"), (desktop ? r.project : r.dir) ?? ""),
     );
   }
 
@@ -233,7 +234,7 @@ export class ExportDialog {
   }
 
   private async chooseDest(): Promise<void> {
-    const p = await pickFolder({ title: "Onde salvar o projeto exportado", ok: "Escolher esta pasta", start: this.dest.value || this.plan?.defaultDest });
+    const p = await pickFolder({ title: t("export.whereTitle"), ok: t("common.chooseFolder"), start: this.dest.value || this.plan?.defaultDest });
     if (p) this.dest.value = p;
   }
 
@@ -268,14 +269,14 @@ export class ExportDialog {
     if (document.activeElement !== this.margin) this.margin.value = String(o.margin);
     this.margin.disabled = o.mode !== "trim";
     this.zip.checked = o.zip;
-    this.folderLabel.textContent = o.zip ? "Nome do arquivo" : "Nome da pasta";
+    this.folderLabel.textContent = o.zip ? t("export.fileName") : t("export.folderName");
     const full = plan.groups.filter((g) => !g.empty);
     const empty = plan.groups.filter((g) => g.empty);
     const on = full.filter((g) => o.groups[g.key] ?? g.selected).length;
     this.all.checked = full.length > 0 && on === full.length;
     this.all.indeterminate = on > 0 && on < full.length;
     this.all.disabled = !full.length;
-    const files = (n: number) => `${n} ${n === 1 ? "arquivo" : "arquivos"}`;
+    const files = (n: number) => tn("common.files", n);
     this.groupsEl.replaceChildren(
       ...full.map((g) => {
         const box = h("input", { type: "checkbox", checked: g.selected });
@@ -319,10 +320,10 @@ export class ExportDialog {
         );
         return h("div", {}, row, list);
       }),
-      ...(empty.length ? [h("p", { class: "hint ex-empty" }, `Nada para levar: ${empty.map((g) => g.label).join(", ")}.`)] : []),
+      ...(empty.length ? [h("p", { class: "hint ex-empty" }, t("export.nothing", { groups: empty.map((g) => g.label).join(", ") }))] : []),
     );
-    this.total.textContent = `${plan.estimated ? "~" : ""}${fmtBytes(plan.totalBytes)} · ${files(plan.files.length + 1)}${o.zip ? " em um .zip" : ""}`;
-    this.total.title = plan.estimated ? "Tamanho estimado (os trechos ainda vão ser recodificados)" : "";
+    this.total.textContent = `${plan.estimated ? "~" : ""}${fmtBytes(plan.totalBytes)} · ${files(plan.files.length + 1)}${o.zip ? t("export.inZip") : ""}`;
+    this.total.title = plan.estimated ? t("export.estimated") : "";
     this.warnings.replaceChildren(...plan.warnings.map((w) => h("p", { class: "tr-warn" }, inlineIcon("warning", 13), w)));
     this.go.disabled = this.running;
   }
@@ -331,12 +332,12 @@ export class ExportDialog {
     if (!this.options) return;
     const drive = this.target.isDrive;
     if (drive && !this.target.ready) {
-      this.env.message("Conecte sua conta do Google antes de exportar para o Drive.", "warn");
+      this.env.message(t("export.googleFirst"), "warn");
       return;
     }
     const dest = drive ? "" : this.dest.value.trim();
     if (!dest && !drive) {
-      this.env.message("Escolha a pasta onde salvar.", "warn");
+      this.env.message(t("export.chooseFolder"), "warn");
       return;
     }
     this.result.hidden = true;
@@ -348,7 +349,7 @@ export class ExportDialog {
       this.jobId = job.id;
       this.running = true;
       this.setBusy(true);
-      this.closeBtn.textContent = "Cancelar exportação";
+      this.closeBtn.textContent = t("export.cancelExport");
       this.onJob(job);
     } catch (e) {
       this.go.disabled = false;

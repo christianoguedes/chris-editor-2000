@@ -18,6 +18,7 @@ import { coerceValue, customValues, declaredVariables, parseDeclarations, values
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { CAIXA, TARJA } from "./fixtures/hf-sequences.js";
 import { freshDir, near, pixelAt } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const require = createRequire(import.meta.url);
 // HyperFrames renders one at a time per user account (other test files, other checkouts): this file's
@@ -59,7 +60,7 @@ describe("sequence: reading", () => {
       { time: 0.5, values: {} },
     ]);
     // The hold that sets the timeline length is not an element's tween.
-    expect(m.otherTweens.map((t) => t.selector)).toEqual(["dwell/hold"]);
+    expect(m.otherTweens.map((tt) => tt.selector)).toEqual(["dwell/hold"]);
     expect(m.otherTweens[0].editable).toBe(false);
   });
 
@@ -83,14 +84,14 @@ describe("sequence: reading", () => {
     expect(ponto).toMatchObject({ idSource: "computed", cssAnimations: [".ponto"] });
     expect(ponto.selector).toBe(`[data-hf-id="${ponto.id}"]`);
     // Literal tweens are editable; the forEach exit is read-only, on both elements it animates.
-    expect(el(m, "barra").tweens.map((t) => [t.method, t.props, t.editable])).toEqual([["from", ["scaleX"], true]]);
+    expect(el(m, "barra").tweens.map((tt2) => [tt2.method, tt2.props, tt2.editable])).toEqual([["from", ["scaleX"], true]]);
     const cargo = el(m, "cargo").tweens;
     expect(cargo[0]).toMatchObject({ format: "percentage", start: 0.5, duration: 0.5, editable: true });
     expect(cargo[0].keyframes).toEqual([
       { time: 0.5, values: { y: 30, opacity: 0 } },
       { time: 1, values: { y: 0, opacity: 1 } },
     ]);
-    expect(cargo[1]).toMatchObject({ props: ["opacity"], editable: false, reason: "Gerado dentro de um laço.", targets: ["nome", "cargo"] });
+    expect(cargo[1]).toMatchObject({ props: ["opacity"], editable: false, reason: t("hfEdit.inLoop"), targets: ["nome", "cargo"] });
     expect(el(m, "nome").tweens[1].id).toBe(cargo[1].id);
   });
 
@@ -102,8 +103,8 @@ describe("sequence: reading", () => {
     expect(m.elements.map((e) => e.id)).toEqual(["g0", "g0w0", "g0w1"]);
     expect(el(m, "g0w1")).toMatchObject({ text: "dia", parent: "g0" });
     expect(m.otherTweens).toHaveLength(1);
-    expect(m.otherTweens[0]).toMatchObject({ editable: false, reason: expect.stringMatching(/Desenhado por código.*modifiers/) });
-    expect(m.warnings.join(" ")).toMatch(/desenhada por código/);
+    expect(m.otherTweens[0]).toMatchObject({ editable: false, reason: expect.stringMatching(/Drawn by code.*modifiers/) });
+    expect(m.warnings.join(" ")).toMatch(/drawn by code/);
   });
 
   it("not a composition", () => {
@@ -214,7 +215,7 @@ describe("sequence: edits change only what they need", () => {
     expect(two).toBe(edited(one, ['tl.set("#barra", { y: -20 }, 2);', 'tl.to("#barra", { keyframes: { "0%": { y: -20 }, "100%": { y: 0 }, easeEach: "none" }, duration: 1, ease: "none" }, 2);']));
     // The inspector rule: y is animated now, so editing it at 2.5 s adds a keyframe there.
     const three = apply(two, { op: "props", element: "barra", time: 2.5, values: { y: -5 } });
-    expect(el(readSequence(three), "barra").tweens.find((t) => t.props.includes("y"))!.keyframes.map((k) => [k.time, k.values.y])).toEqual([
+    expect(el(readSequence(three), "barra").tweens.find((tt3) => tt3.props.includes("y"))!.keyframes.map((k) => [k.time, k.values.y])).toEqual([
       [2, -20],
       [2.5, -5],
       [3, 0],
@@ -227,30 +228,30 @@ describe("sequence: edits change only what they need", () => {
     const both = apply(fadeIn, { op: "dissolve", element: "barra", edge: "out", duration: 0.5 });
     const m = readSequence(both);
     expect(el(m, "barra").dissolve).toMatchObject({ in: { duration: 0.4 }, out: { duration: 0.5 } });
-    expect(el(m, "barra").tweens.find((t) => t.dissolve === "out")!.start).toBe(4.5);
+    expect(el(m, "barra").tweens.find((tt4) => tt4.dissolve === "out")!.start).toBe(4.5);
     // Update: duration and position literals only.
     expect(apply(both, { op: "dissolve", element: "barra", edge: "out", duration: 1 })).toBe(edited(both, ['duration: 0.5, ease: "none", data: "chris-dissolve-out" }, 4.5)', 'duration: 1, ease: "none", data: "chris-dissolve-out" }, 4)']));
     // Shortening the element moves the dissolve out to the new end.
     const short = apply(both, { op: "timing", element: "barra", duration: 3 });
     expect(el(readSequence(short), "barra").dissolve.out).toMatchObject({ duration: 0.5 });
-    expect(el(readSequence(short), "barra").tweens.find((t) => t.dissolve === "out")!.start).toBe(2.5);
+    expect(el(readSequence(short), "barra").tweens.find((tt5) => tt5.dissolve === "out")!.start).toBe(2.5);
     // Remove.
     expect(apply(fadeIn, { op: "dissolve", element: "barra", edge: "in", duration: null })).not.toContain("chris-dissolve-in");
   });
 
   it("read-only targets are refused with a clear message", () => {
-    rejects(TARJA, { op: "props", element: "nome", time: 1, values: { opacity: 0.5 } }, /somente leitura: Gerado dentro de um laço/);
-    rejects(TARJA, { op: "timing", element: "nome", start: 1 }, /animação somente leitura/);
-    rejects(TARJA, { op: "dissolve", element: "cargo", edge: "in", duration: 0.3 }, /já anima a opacidade/);
+    rejects(TARJA, { op: "props", element: "nome", time: 1, values: { opacity: 0.5 } }, /read only: Generated inside a loop/);
+    rejects(TARJA, { op: "timing", element: "nome", start: 1 }, /read-only animation/);
+    rejects(TARJA, { op: "dissolve", element: "cargo", edge: "in", duration: 0.3 }, /already animates the opacity/);
     rejects(TARJA, { op: "keyframe", element: "barra", time: 0.2, values: { scale: 1.2 } }, /scaleX\/scaleY/);
-    rejects(TARJA, { op: "media", element: "nome", volume: 0.5 }, /não é áudio nem vídeo/);
-    rejects(TARJA, { op: "track", element: "nada", track: 1 }, /não existe/);
-    rejects(TARJA, { op: "base", element: "cargo", values: { y: 3 } }, /é animado/);
-    rejects(TARJA, { op: "keyframe", element: "cargo", time: 1, values: { opacity: 2 } }, /opacidade vai de 0 a 1/);
-    rejects(TARJA, { op: "variable", id: "cor", value: "x" }, /não declarada/);
-    rejects(TARJA, { op: "remove-keyframe", element: "cargo", time: 3 }, /não há keyframe/);
+    rejects(TARJA, { op: "media", element: "nome", volume: 0.5 }, /neither audio nor video/);
+    rejects(TARJA, { op: "track", element: "nada", track: 1 }, /does not exist/);
+    rejects(TARJA, { op: "base", element: "cargo", values: { y: 3 } }, /is animated/);
+    rejects(TARJA, { op: "keyframe", element: "cargo", time: 1, values: { opacity: 2 } }, /opacity goes from 0 to 1/);
+    rejects(TARJA, { op: "variable", id: "cor", value: "x" }, /not declared/);
+    rejects(TARJA, { op: "remove-keyframe", element: "cargo", time: 3 }, /there is no keyframe/);
     const p = parseProject({ format: { aspect: "9:16" }, subtitles: { style: ufcatCaptionStyle(1080, 1920), items: [{ start: 0, end: 1, text: "Bom dia" }] } });
-    rejects(captionsHtml(p, { duration: 2, gsapUrl: "gsap.min.js", fonts: [] }), { op: "text", element: "g0", text: "x" }, /não é simples/);
+    rejects(captionsHtml(p, { duration: 2, gsapUrl: "gsap.min.js", fonts: [] }), { op: "text", element: "g0", text: "x" }, /is not simple/);
   });
 
   it("every result still reads, and the rest of the file is byte-identical", () => {
@@ -299,16 +300,16 @@ describe("sequence: text variables ($nome)", () => {
 
   it("without declarations: the attribute is created on the root; a label is kept; an element without id gets one written", () => {
     const html = CAIXA.replace('<div id="box"></div>', '<div id="box"></div><p class="t" data-start="0">Olá "mundo" d\'água</p>');
-    const t = readSequence(html).elements.find((e) => e.tag === "p")!;
-    const out = apply(html, { op: "bind-variable", element: t.id, id: "titulo", label: "Título" });
+    const tt6 = readSequence(html).elements.find((e) => e.tag === "p")!;
+    const out = apply(html, { op: "bind-variable", element: tt6.id, id: "titulo", label: "Título" });
     const m = readSequence(out);
     expect(m.variables).toEqual([{ id: "titulo", type: "string", label: "Título", default: 'Olá "mundo" d\'água' }]);
     const bound = m.elements.find((e) => e.variable === "titulo")!;
-    expect(bound).toMatchObject({ id: t.id, text: 'Olá "mundo" d\'água' });
+    expect(bound).toMatchObject({ id: tt6.id, text: 'Olá "mundo" d\'água' });
     expect(out).toContain(`data-composition-variables='[{"id":"titulo","type":"string","label":"Título","default":"Olá \\"mundo\\" d&#39;água"}]'`);
     // Removing it brings the original back.
-    const back = apply(out, { op: "unbind-variable", element: t.id });
-    expect(back).toBe(html.replace('<p class="t" data-start="0">', `<p class="t" data-start="0" data-hf-id="${t.id}">`));
+    const back = apply(out, { op: "unbind-variable", element: tt6.id });
+    expect(back).toBe(html.replace('<p class="t" data-start="0">', `<p class="t" data-start="0" data-hf-id="${tt6.id}">`));
   });
 
   it("texts the AI bound already show as variables; unbinding writes the default as the static text", () => {
@@ -324,11 +325,11 @@ describe("sequence: text variables ($nome)", () => {
   it("a declaration still used elsewhere (CSS var) is kept; invalid names and non-text variables are refused", () => {
     const html = TARJA.replace('data-track-index="2">Reitora', 'data-track-index="2" data-var-text="cargo">Reitora').replace("color: #fc831e; }", "color: #fc831e; --x: var(--cargo); }");
     expect(readSequence(apply(html, { op: "unbind-variable", element: "cargo" })).variables.map((v) => v.id)).toEqual(["nome", "cargo"]);
-    rejects(TARJA, { op: "bind-variable", element: "nome", id: "1abc" }, /nome de variável inválido/);
-    rejects(TARJA, { op: "bind-variable", element: "nome", id: "a b" }, /nome de variável inválido/);
-    rejects(TARJA, { op: "unbind-variable", element: "nome" }, /não é uma variável/);
+    rejects(TARJA, { op: "bind-variable", element: "nome", id: "1abc" }, /invalid variable name/);
+    rejects(TARJA, { op: "bind-variable", element: "nome", id: "a b" }, /invalid variable name/);
+    rejects(TARJA, { op: "unbind-variable", element: "nome" }, /is not a variable/);
     const num = TARJA.replace('"label":"Cargo","default":"Reitora"}', '"label":"Cargo","default":"Reitora"},{"id":"n","type":"number","label":"N","default":2}');
-    rejects(num, { op: "bind-variable", element: "nome", id: "n" }, /não é de texto/);
+    rejects(num, { op: "bind-variable", element: "nome", id: "n" }, /is not text/);
   });
 });
 
@@ -369,7 +370,7 @@ describe("sequence: server", () => {
     // A read-only target: 422 with the message.
     const ro = await api("/api/sequence/tarja/op", { hash: j1.hash, op: { op: "props", element: "nome", time: 1, values: { opacity: 0.5 } } });
     expect(ro.status).toBe(422);
-    expect((await ro.json()).error).toMatch(/somente leitura/);
+    expect((await ro.json()).error).toMatch(/read only/);
     // Undo: writes "before" while the file is still "after".
     const undo = await api("/api/sequence/tarja", { hash: j1.hash, text: j1.before }, "PUT");
     expect(undo.status).toBe(200);

@@ -14,6 +14,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 
 | Recurso | Status |
 |---|---|
+| Interface em inglês (EUA), português (Brasil), espanhol e chinês simplificado | ✅ |
 | Vários vídeos e PNGs em camadas (trilhas) | ✅ |
 | Posição no tempo, trecho do arquivo (`in`/`out`) | ✅ |
 | Posição, zoom, rotação, opacidade, modos `contain`/`cover`/`fill`/`none` | ✅ |
@@ -372,6 +373,7 @@ Onde colocar:
 
 O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferências que valem para todos os projetos:
 
+- **Idioma** (em Geral): inglês (EUA), português (Brasil), espanhol ou chinês simplificado; **Automático** segue o idioma do sistema (sem um deles, inglês). Também dá para escolher na primeira tela da configuração inicial. O assistente responde no idioma da interface, a menos que você escreva em outro.
 - **Assistentes de IA**: para cada um (Claude, ChatGPT, Gemini, OpenCode), se está instalado (e onde), baixar ou remover, entrar com a conta ou usar uma chave da API (as chaves nunca voltam para a tela), e qual é o padrão do chat. No Claude, também se ele entra com a conta ou com a chave.
 - **Transcrição (ElevenLabs)**: a lista de chaves, em ordem (adicionar, remover, reordenar, testar).
 - **Google Drive**: o cliente OAuth, a chave do Google Picker, conectar e desconectar (veja [Google Drive](#google-drive)).

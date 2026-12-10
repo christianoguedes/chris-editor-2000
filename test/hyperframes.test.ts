@@ -24,6 +24,7 @@ import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ProjectSnapshot } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir, near, pixelAt } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
@@ -81,7 +82,7 @@ describe("animated subtitles: grouping (UFCAT rules)", () => {
   const w = (text: string, start: number, end = start + 0.3) => ({ text, start, end });
 
   it("phrases of up to N words; never ending on an article or preposition", () => {
-    const words = ["A", "universidade", "transforma", "a", "nossa", "região", "todos", "os", "dias"].map((t, i) => w(t, i * 0.3, i * 0.3 + 0.28));
+    const words = ["A", "universidade", "transforma", "a", "nossa", "região", "todos", "os", "dias"].map((tt, i) => w(tt, i * 0.3, i * 0.3 + 0.28));
     const g = groupWords(words, 3, 100).map((x) => x.map((y) => y.text).join(" "));
     expect(g).toEqual(["A universidade transforma", "a nossa região", "todos os dias"]);
     const g4 = groupWords(words, 4, 100).map((x) => x.map((y) => y.text).join(" "));
@@ -172,7 +173,7 @@ describe("HyperFrames in the editor (real renders)", () => {
     expect(asset).toMatchObject({ name: "caixa", path: path.join("animacoes", "caixa", "index.html") });
     const clip = s0.project.clips.find((c) => c.asset === asset.id)!;
     expect(clip).toMatchObject({ start: 0.5, role: "tarja", name: "Caixa" });
-    expect(s0.project.tracks.find((t) => t.id === clip.track)!.name).toBe("Tarja");
+    expect(s0.project.tracks.find((tt2) => tt2.id === clip.track)!.name).toBe(t("server.trackLowerThird"));
     expect(s0.media[asset.id]).toMatchObject({ kind: "video", duration: 2, width: 1080, height: 1920, alpha: true });
 
     // The block shows on the timeline (rendering, then ready).
@@ -184,7 +185,7 @@ describe("HyperFrames in the editor (real renders)", () => {
     agent.script.push([{ text: "ok" }]);
     await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "e agora?", context: { time: 1.5 } }) });
     await expect.poll(() => agent.calls.length).toBe(2);
-    expect(agent.calls[1].prompt).toMatch(/clipe "[^"]+", animação HyperFrames "caixa", trilha "Tarja", 0\.5–2\.5 s.*papel: tarja/);
+    expect(agent.calls[1].prompt).toMatch(/clipe "[^"]+", animação HyperFrames "caixa", trilha "Lower third", 0\.5–2\.5 s.*papel: tarja/);
   });
 
   it("the final render overlays the animation (its transparent parts show what is below)", async () => {

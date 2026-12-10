@@ -31,10 +31,11 @@ import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { iconButton, inlineIcon } from "./icons.js";
+import { t, tn } from "../../../src/i18n/index.js";
 
 export interface TimelineEnv {
   time(): number;
-  seek(t: number): void;
+  seek(tt: number): void;
   /** Open the subtitle text editor (double click on a subtitle). */
   editSubtitle(index: number): void;
   /** The resolved timeline the preview uses (transitions, handles). */
@@ -163,8 +164,8 @@ export class TimelineView {
     this.updateZoomBar();
   }
 
-  setTime(t: number, follow = false): void {
-    const x = t * this.pps;
+  setTime(tt: number, follow = false): void {
+    const x = tt * this.pps;
     this.playhead.style.left = `${x}px`;
     if (follow) {
       const { scrollLeft, clientWidth } = this.scroll;
@@ -200,13 +201,13 @@ export class TimelineView {
    */
   splitAtPlayhead(all = false): void {
     const s = this.store.selection;
-    const t = this.env.time();
+    const tt = this.env.time();
     if (!all && s?.kind === "clip") return this.splitSelected();
     let p = this.store.project;
     const locked = new Set(p.tracks.filter((tr) => tr.locked).map((tr) => tr.id));
     for (const c of [...p.clips]) {
       if (locked.has(c.track)) continue;
-      p = splitClip(p, this.store.media, c.id, t).project;
+      p = splitClip(p, this.store.media, c.id, tt).project;
     }
     if (p !== this.store.project) this.store.apply(p);
   }
@@ -226,11 +227,11 @@ export class TimelineView {
       this.store.select({ kind: "subtitle", index });
       const owner = it.clip ? p.clips.find((c) => c.id === it.clip) : undefined;
       openMenu(e.clientX, e.clientY, [
-        { label: "Editar texto", icon: "caption", run: () => this.env.editSubtitle(index) },
-        owner?.transcript ? { label: "Editar transcrição…", icon: "transcript", run: () => this.env.editTranscript(owner.id) } : "-",
-        owner ? { label: "Desvincular do vídeo", icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [owner.id])) } : "-",
+        { label: t("timeline.editText"), icon: "caption", run: () => this.env.editSubtitle(index) },
+        owner?.transcript ? { label: t("timeline.editTranscript"), icon: "transcript", run: () => this.env.editTranscript(owner.id) } : "-",
+        owner ? { label: t("timeline.unlinkVideo"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [owner.id])) } : "-",
         "-",
-        { label: "Excluir legenda", icon: "trash", key: "Delete", danger: true, run: () => this.deleteSelected() },
+        { label: t("timeline.deleteCaption"), icon: "trash", key: "Delete", danger: true, run: () => this.deleteSelected() },
       ]);
       return;
     }
@@ -240,30 +241,30 @@ export class TimelineView {
     this.store.select({ kind: "clip", id });
     const linked = hasLinkedCaptions(p, id);
     const kind = this.store.media[c.asset]?.kind;
-    const t = this.env.time();
+    const tt = this.env.time();
     let len = 0;
     try {
       len = lengthOf(c, this.store.media, p.assets);
     } catch {
       /* unknown length */
     }
-    const under = t > c.start + 1e-3 && t < c.start + len - 1e-3;
+    const under = tt > c.start + 1e-3 && tt < c.start + len - 1e-3;
     openMenu(e.clientX, e.clientY, [
-      p.assets.find((a) => a.id === c.asset)?.type === "hyperframes" ? { label: "Abrir sequência", icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
-      c.transcript ? { label: "Editar transcrição…", icon: "transcript", run: () => this.env.editTranscript(id) } : "-",
-      linked ? { label: "Desvincular legenda", icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
+      p.assets.find((a) => a.id === c.asset)?.type === "hyperframes" ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
+      c.transcript ? { label: t("timeline.editTranscript"), icon: "transcript", run: () => this.env.editTranscript(id) } : "-",
+      linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
       kind !== "image"
         ? {
-            label: c.audio.muted ? "Ativar o som" : "Silenciar",
+            label: c.audio.muted ? t("timeline.unmute") : t("timeline.mute"),
             icon: c.audio.muted ? "volume" : "mute",
             run: () => this.store.apply(updateClip(this.store.project, id, { audio: { ...c.audio, muted: !c.audio.muted } })),
           }
         : "-",
-      { label: "Dividir no cursor", icon: "split", key: "Ctrl+K", disabled: !under, run: () => this.splitSelected() },
-      { label: "Duplicar", icon: "duplicate", key: "Ctrl+Shift+D", run: () => this.duplicateSelected() },
+      { label: t("timeline.split"), icon: "split", key: "Ctrl+K", disabled: !under, run: () => this.splitSelected() },
+      { label: t("timeline.duplicate"), icon: "duplicate", key: "Ctrl+Shift+D", run: () => this.duplicateSelected() },
       "-",
-      { label: linked ? "Excluir (com a legenda)" : "Excluir", icon: "trash", key: "Delete", danger: true, run: () => this.deleteSelected() },
+      { label: linked ? t("timeline.deleteWithCaption") : t("timeline.delete"), icon: "trash", key: "Delete", danger: true, run: () => this.deleteSelected() },
     ]);
   }
 
@@ -285,19 +286,19 @@ export class TimelineView {
 
   /** Q / W: ripple trim the start/end of the clip under the playhead (selected one first). */
   rippleTrimAtPlayhead(side: "start" | "end"): void {
-    const t = this.env.time();
+    const tt = this.env.time();
     const p = this.store.project;
     const s = this.store.selection;
     const under = p.clips.filter((c) => {
       try {
-        return t > c.start && t < c.start + lengthOf(c, this.store.media, p.assets);
+        return tt > c.start && tt < c.start + lengthOf(c, this.store.media, p.assets);
       } catch {
         return false;
       }
     });
     const target = (s?.kind === "clip" && under.find((c) => c.id === s.id)) || under.sort((a, b) => trackIndex(p, b.track) - trackIndex(p, a.track))[0];
     if (!target) return;
-    this.store.apply(rippleTrim(p, this.store.media, target.id, t, side));
+    this.store.apply(rippleTrim(p, this.store.media, target.id, tt, side));
     if (side === "start") this.env.seek(target.start);
   }
 
@@ -332,7 +333,7 @@ export class TimelineView {
    */
   applyDefaultDissolve(): void {
     const p = this.store.project;
-    const t = this.env.time();
+    const tt = this.env.time();
     const s = this.store.selection;
     if (s?.kind === "clip") {
       if (!p.clips.some((c) => c.id === s.id)) return;
@@ -341,7 +342,7 @@ export class TimelineView {
       this.store.apply(next);
       return;
     }
-    const edges = edgesNear(p, this.store.media, t, Math.max(0.25, 12 / this.pps));
+    const edges = edgesNear(p, this.store.media, tt, Math.max(0.25, 12 / this.pps));
     // Prefer the top track, and the incoming clip of a cut.
     edges.sort((a, b) => a.distance - b.distance || trackOf(p, b.clipId) - trackOf(p, a.clipId) || (a.side === "in" ? -1 : 1));
     const target = edges[0];
@@ -352,7 +353,7 @@ export class TimelineView {
 
   /** ↑ / ↓: playhead to the previous / next edit point (clip edges). */
   goToEdit(dir: -1 | 1): void {
-    const t = this.env.time();
+    const tt = this.env.time();
     const p = this.store.project;
     const pts = [
       ...new Set(
@@ -366,7 +367,7 @@ export class TimelineView {
       ),
     ].sort((a, b) => a - b);
     const half = 0.5 / p.format.fps;
-    const to = dir > 0 ? pts.find((x) => x > t + half) : [...pts].reverse().find((x) => x < t - half);
+    const to = dir > 0 ? pts.find((x) => x > tt + half) : [...pts].reverse().find((x) => x < tt - half);
     if (to !== undefined) this.env.seek(to);
   }
 
@@ -449,20 +450,20 @@ export class TimelineView {
   private buildToolbar(): void {
     const btn = (name: string, tip: string, fn: () => void, cls = "", key?: string) => iconButton(name, tip, fn, { cls: `tb-i ${cls}`, key });
     this.toolbar.append(
-      btn("select", "Ferramenta de seleção", () => this.setTool("select"), "tool-select", "V"),
-      btn("razor", "Lâmina: clique num clipe para cortar ali", () => this.setTool("razor"), "tool-razor", "C"),
+      btn("select", t("shortcuts.select"), () => this.setTool("select"), "tool-select", "V"),
+      btn("razor", t("timeline.razor"), () => this.setTool("razor"), "tool-razor", "C"),
       sep(),
-      btn("split", "Cortar no cursor: o clipe selecionado, ou todos sob o cursor", () => this.splitAtPlayhead(), "split", "Ctrl+K"),
-      btn("duplicate", "Duplicar o clipe selecionado (ou Alt+arrastar)", () => this.duplicateSelected(), "needs-clip", "Ctrl+Shift+D"),
+      btn("split", t("timeline.cut"), () => this.splitAtPlayhead(), "split", "Ctrl+K"),
+      btn("duplicate", t("timeline.dupTip"), () => this.duplicateSelected(), "needs-clip", "Ctrl+Shift+D"),
       this.dissolveChip(),
-      btn("trash", "Excluir a seleção (Shift+Delete fecha o buraco)", () => this.deleteSelected(), "needs-sel", "Delete"),
+      btn("trash", t("timeline.deleteTip"), () => this.deleteSelected(), "needs-sel", "Delete"),
       sep(),
-      btn("magnet", "Ímã: encaixe nas bordas e no cursor (segure Alt no arraste para soltar)", () => this.toggleMagnet(), "magnet", "S"),
+      btn("magnet", t("timeline.snapTip"), () => this.toggleMagnet(), "magnet", "S"),
       sep(),
-      btn("addTrack", "Nova trilha por cima das outras", () => {
+      btn("addTrack", t("timeline.newTrack"), () => {
         this.store.apply(addTrack(this.store.project).project);
       }, "add-track"),
-      btn("caption", "Nova legenda no cursor", () => {
+      btn("caption", t("timeline.newCaption"), () => {
         const { project, index } = addSubtitle(this.store.project, this.env.time());
         if (this.store.apply(project)) {
           this.store.select({ kind: "subtitle", index });
@@ -470,10 +471,10 @@ export class TimelineView {
         }
       }, "add-sub"),
       div("tb-spacer"),
-      btn("laneHeight", "Altura das trilhas (onda do som maior)", () => this.cycleLaneHeight(), "flat lane-h", "Alt+roda"),
-      btn("zoomOut", "Diminuir zoom", () => this.zoomOut(), "flat", "−"),
-      btn("fit", "Mostrar o projeto inteiro", () => this.zoomFit(), "flat", "\\"),
-      btn("zoomIn", "Aumentar zoom", () => this.zoomIn(), "flat", "="),
+      btn("laneHeight", t("shortcuts.trackHeight"), () => this.cycleLaneHeight(), "flat lane-h", t("timeline.keyAltWheel")),
+      btn("zoomOut", t("timeline.zoomOut"), () => this.zoomOut(), "flat", "−"),
+      btn("fit", t("timeline.zoomFit"), () => this.zoomFit(), "flat", "\\"),
+      btn("zoomIn", t("timeline.zoomIn"), () => this.zoomIn(), "flat", "="),
     );
   }
 
@@ -498,22 +499,22 @@ export class TimelineView {
     const r = div("tl-ruler");
     const minPx = 70;
     const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * this.pps >= minPx) ?? 600;
-    for (let t = 0; t <= duration + TAIL_S; t += step) {
+    for (let tt = 0; tt <= duration + TAIL_S; tt += step) {
       const tick = div("tl-tick");
-      tick.style.left = `${t * this.pps}px`;
-      tick.textContent = fmtRuler(t, step);
+      tick.style.left = `${tt * this.pps}px`;
+      tick.textContent = fmtRuler(tt, step);
       r.appendChild(tick);
     }
     const m = this.env.marks();
     if (m.in !== undefined || m.out !== undefined) {
       const range = div("tl-marks");
       place(range, m.in ?? 0, m.out ?? duration, this.pps);
-      range.title = "Trecho marcado (I / O): os renders usam só este trecho";
+      range.title = t("timeline.range");
       r.appendChild(range);
     }
     const end = div("tl-end");
     end.style.left = `${duration * this.pps}px`;
-    end.title = "Fim do vídeo";
+    end.title = t("timeline.videoEnd");
     r.appendChild(end);
     return r;
   }
@@ -526,7 +527,7 @@ export class TimelineView {
       const b = div(`tl-clip tl-sub${sel?.kind === "subtitle" && sel.index === i ? " sel" : ""}${s.clip && sel?.kind === "clip" && sel.id === s.clip ? " sel-linked" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
       b.dataset.sub = String(i);
       place(b, s.start, s.end, this.pps);
-      b.title = `${s.text}\n${fmtRuler(s.start, 0.1)} → ${fmtRuler(s.end, 0.1)}\nDuplo clique para editar o texto`;
+      b.title = t("timeline.captionTip", { text: s.text, from: fmtRuler(s.start, 0.1), to: fmtRuler(s.end, 0.1) });
       b.append(div("tl-edge l"), text(s.text.replace(/\n/g, " ")), div("tl-edge r"));
       lane.appendChild(b);
     });
@@ -561,15 +562,15 @@ export class TimelineView {
         const hfNote = live
           ? ""
           : hf?.status === "rendering"
-            ? " · renderizando…"
+            ? t("timeline.hfRendering")
             : hf?.status === "pending"
-              ? " · aguardando render"
+              ? t("timeline.hfPending")
               : hf?.status === "error"
-                ? " · erro no render"
+                ? t("timeline.hfError")
                 : "";
         if (hf && hf.status !== "ready" && !live) b.classList.add(`tl-hf-${hf.status === "pending" ? "rendering" : hf.status}`);
-        const liveNote = live ? (hf!.status === "ready" ? "\nvídeo pronto" : hf!.status === "rendering" ? "\nao vivo; renderizando o vídeo para a exportação" : "\nao vivo; o vídeo é renderizado quando o editor fica parado") : "";
-        b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})${hf ? "\nanimação HyperFrames" : ""}${hf?.error ? `\n${hf.error}` : hfNote}${liveNote}\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
+        const liveNote = live ? (hf!.status === "ready" ? t("timeline.liveReady") : hf!.status === "rendering" ? t("timeline.liveRendering") : t("timeline.liveIdle")) : "";
+        b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})${hf ? t("timeline.hfNote") : ""}${hf?.error ? `\n${hf.error}` : hfNote}${liveNote}\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
         const m = this.store.media[c.asset];
         const sound = !!m?.hasAudio && kind !== "image";
         if (sound) {
@@ -584,11 +585,11 @@ export class TimelineView {
         if (hasLinkedCaptions(p, c.id)) {
           label.prepend(inlineIcon("link", 11));
           b.classList.add("tl-linked");
-          b.title += "\nLegenda ligada a este vídeo (botão direito › Desvincular legenda)";
+          b.title += t("timeline.linkedNote");
         }
         b.append(div("tl-edge l"), label, div("tl-edge r"));
         if (sound && len * this.pps > 46) {
-          const mute = iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? "Ativar o som do clipe" : "Silenciar o clipe", () =>
+          const mute = iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? t("timeline.unmuteClip") : t("timeline.muteClip"), () =>
             this.store.apply(updateClip(this.store.project, c.id, { audio: { ...c.audio, muted: !c.audio.muted } })),
           { cls: `tl-mute${c.audio.muted ? " on" : ""}`, data: { mute: c.id } });
           b.appendChild(mute);
@@ -599,7 +600,7 @@ export class TimelineView {
             const d = div("tl-kf");
             d.style.left = `${kt * this.pps}px`;
             d.dataset.kf = String(c.start + kt);
-            d.title = `Keyframe em ${fmtRuler(c.start + kt, 0.1)} (clique para ir)`;
+            d.title = t("timeline.kfTip", { time: fmtRuler(c.start + kt, 0.1) });
             b.appendChild(d);
           }
         }
@@ -620,17 +621,17 @@ export class TimelineView {
     const fin = Math.min(c.audio.fadeIn ?? 0, len);
     const fout = Math.min(c.audio.fadeOut ?? 0, len);
     // Gain at local time t, drawn so that 100% sits at 30% from the top of the wave and 200% at the top.
-    const level = (t: number) => {
-      const v = volumeAt(c, t);
-      const fade = Math.min(1, fin > 0 ? t / fin : 1, fout > 0 ? (len - t) / fout : 1);
+    const level = (tt: number) => {
+      const v = volumeAt(c, tt);
+      const fade = Math.min(1, fin > 0 ? tt / fin : 1, fout > 0 ? (len - tt) / fout : 1);
       return Math.max(0, v * Math.max(0, fade));
     };
     const y = (g: number) => Math.max(1, Math.min(waveH - 1, waveH * (1 - Math.min(2, g) * 0.35)));
     const pts: string[] = [];
     const steps = Math.min(400, Math.max(8, Math.round(w / 4)));
     for (let i = 0; i <= steps; i++) {
-      const t = (i / steps) * len;
-      pts.push(`${((t / len) * w).toFixed(1)},${y(level(t)).toFixed(1)}`);
+      const tt = (i / steps) * len;
+      pts.push(`${((tt / len) * w).toFixed(1)},${y(level(tt)).toFixed(1)}`);
     }
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
@@ -650,7 +651,7 @@ export class TimelineView {
       hd.dataset.fade = `${c.id}:${side}`;
       hd.style.bottom = `${waveH - 5}px`;
       hd.style[side === "in" ? "left" : "right"] = `${Math.max(0, d * this.pps) - 5}px`;
-      hd.title = `${side === "in" ? "Fade in" : "Fade out"} do som${d > 0 ? `: ${d.toFixed(2)}s` : ""}\nArraste para ${d > 0 ? "mudar" : "criar"} (independente do dissolve)`;
+      hd.title = t(d > 0 ? "timeline.fadeTipChange" : "timeline.fadeTipCreate", { fade: side === "in" ? t("timeline.fadeIn") : t("timeline.fadeOut"), dur: d.toFixed(2) });
       return hd;
     };
     return [wrap, handle("in"), handle("out")];
@@ -665,7 +666,7 @@ export class TimelineView {
       const b = div(`tl-trans${dissolve ? " cross" : side === "in" ? " fade-in" : " fade-out"}${sel?.kind === "transition" && sel.clipId === clipId && sel.side === side ? " sel" : ""}`);
       b.dataset.trans = `${clipId}:${side}`;
       place(b, from, to, this.pps);
-      b.title = `${dissolve ? "Cross dissolve" : side === "in" ? "Aparecer (dissolve)" : "Sumir (dissolve)"} · ${dur.toFixed(2)}s\nArraste as bordas para mudar a duração · Delete remove`;
+      b.title = t("timeline.transTip", { name: dissolve ? t("timeline.crossDissolve") : side === "in" ? t("timeline.dissolveIn") : t("timeline.dissolveOut"), dur: dur.toFixed(2) });
       const mark = div("label tl-trans-ico");
       mark.append(inlineIcon(dissolve ? "dissolve" : side === "in" ? "fadeIn" : "fadeOut", 12));
       b.append(div("tl-edge l"), mark, div("tl-edge r"));
@@ -705,18 +706,18 @@ export class TimelineView {
   private dropLane(): HTMLElement {
     const d = div("tl-lane tl-drop");
     d.dataset.lane = "new";
-    d.textContent = "Solte um arquivo aqui para criar uma trilha nova";
+    d.textContent = t("timeline.dropNew");
     return d;
   }
 
   private headRows(p: Project): HTMLElement[] {
     const rows: HTMLElement[] = [div("tl-head tl-head-ruler")];
     const subs = div("tl-head");
-    const subsName = text("Legendas");
+    const subsName = text(t("timeline.captions"));
     subsName.className = "name";
     subs.append(
       subsName,
-      iconBtn(p.subtitles.hidden ? "eyeOff" : "eye", p.subtitles.hidden ? "Mostrar legendas" : "Ocultar legendas", () => {
+      iconBtn(p.subtitles.hidden ? "eyeOff" : "eye", p.subtitles.hidden ? t("timeline.showCaptions") : t("timeline.hideCaptions"), () => {
         const next = structuredClone(this.store.project);
         next.subtitles.hidden = !next.subtitles.hidden;
         this.store.apply(next);
@@ -729,32 +730,32 @@ export class TimelineView {
     rows.push(subs);
 
     for (let i = p.tracks.length - 1; i >= 0; i--) {
-      const t = p.tracks[i];
-      const h = div(`tl-head${t.id === this.activeTrack ? " active" : ""}`);
-      h.dataset.track = t.id;
+      const tt = p.tracks[i];
+      const h = div(`tl-head${tt.id === this.activeTrack ? " active" : ""}`);
+      h.dataset.track = tt.id;
       h.onclick = (e) => {
         if ((e.target as HTMLElement).closest("button, input")) return;
-        this.setActiveTrack(t.id);
+        this.setActiveTrack(tt.id);
       };
       let name: HTMLElement;
-      if (this.renaming?.id === t.id) {
-        name = this.renameInput(t.id);
+      if (this.renaming?.id === tt.id) {
+        name = this.renameInput(tt.id);
       } else {
-        name = text(t.name ?? t.id);
+        name = text(tt.name ?? tt.id);
         name.className = "name";
-        name.title = "Clique para ativar a trilha · duplo clique para renomear";
+        name.title = t("timeline.trackTip");
       }
-      const n = p.clips.filter((c) => c.track === t.id).length;
+      const n = p.clips.filter((c) => c.track === tt.id).length;
       h.append(
         name,
-        iconBtn(t.hidden ? "eyeOff" : "eye", t.hidden ? "Mostrar trilha" : "Ocultar trilha", () => this.store.apply(updateTrack(this.store.project, t.id, { hidden: !t.hidden })), t.hidden),
-        iconBtn(t.muted ? "mute" : "volume", t.muted ? "Ativar som" : "Silenciar trilha", () => this.store.apply(updateTrack(this.store.project, t.id, { muted: !t.muted })), t.muted),
-        iconBtn(t.locked ? "lock" : "unlock", t.locked ? "Destravar" : "Travar (impede mover/aparar)", () => this.store.apply(updateTrack(this.store.project, t.id, { locked: !t.locked })), t.locked),
-        iconBtn("up", "Subir (fica mais por cima)", () => this.store.apply(moveTrack(this.store.project, t.id, 1)), false, i === p.tracks.length - 1),
-        iconBtn("down", "Descer (fica mais por baixo)", () => this.store.apply(moveTrack(this.store.project, t.id, -1)), false, i === 0),
-        iconBtn("close", "Excluir trilha", () => {
-          if (n && !confirm(`Excluir a trilha "${t.name ?? t.id}" e seus ${n} clipe(s)?`)) return;
-          this.store.apply(removeTrack(this.store.project, t.id));
+        iconBtn(tt.hidden ? "eyeOff" : "eye", tt.hidden ? t("timeline.showTrack") : t("timeline.hideTrack"), () => this.store.apply(updateTrack(this.store.project, tt.id, { hidden: !tt.hidden })), tt.hidden),
+        iconBtn(tt.muted ? "mute" : "volume", tt.muted ? t("timeline.unmuteTrack") : t("timeline.muteTrack"), () => this.store.apply(updateTrack(this.store.project, tt.id, { muted: !tt.muted })), tt.muted),
+        iconBtn(tt.locked ? "lock" : "unlock", tt.locked ? t("timeline.unlock") : t("timeline.lock"), () => this.store.apply(updateTrack(this.store.project, tt.id, { locked: !tt.locked })), tt.locked),
+        iconBtn("up", t("timeline.up"), () => this.store.apply(moveTrack(this.store.project, tt.id, 1)), false, i === p.tracks.length - 1),
+        iconBtn("down", t("timeline.down"), () => this.store.apply(moveTrack(this.store.project, tt.id, -1)), false, i === 0),
+        iconBtn("close", t("timeline.deleteTrack"), () => {
+          if (n && !confirm(t("timeline.deleteTrackConfirm", { name: tt.name ?? tt.id, clips: tn("timeline.clips", n) }))) return;
+          this.store.apply(removeTrack(this.store.project, tt.id));
         }),
       );
       rows.push(h);
@@ -855,8 +856,8 @@ export class TimelineView {
       return;
     }
     if (clipEl && this.tool === "razor") {
-      const t = this.magnet && !e.altKey ? snapTo(this.timeAt(e.clientX), [this.env.time()], SNAP_PX / this.pps).t : this.timeAt(e.clientX);
-      const { project, newId } = splitClip(p, this.store.media, clipEl.dataset.clip!, t);
+      const tt = this.magnet && !e.altKey ? snapTo(this.timeAt(e.clientX), [this.env.time()], SNAP_PX / this.pps).t : this.timeAt(e.clientX);
+      const { project, newId } = splitClip(p, this.store.media, clipEl.dataset.clip!, tt);
       if (newId) this.store.apply(project);
       e.preventDefault();
       return;
@@ -874,7 +875,7 @@ export class TimelineView {
       let id = clipEl.dataset.clip!;
       let base = p;
       const c0 = p.clips.find((c) => c.id === id)!;
-      if (p.tracks.find((t) => t.id === c0.track)?.locked) {
+      if (p.tracks.find((tt) => tt.id === c0.track)?.locked) {
         this.store.select({ kind: "clip", id });
         return;
       }
@@ -932,7 +933,7 @@ export class TimelineView {
     }
     if (Math.abs(e.clientX - d.x0) < 3 && d.mode === "move" && d.kind === "clip" && this.laneAt(e.clientY) === null) return;
 
-    const t = this.timeAt(e.clientX);
+    const tt = this.timeAt(e.clientX);
     const useSnap = this.magnet && !e.altKey;
     const tol = SNAP_PX / this.pps;
     const pts = useSnap
@@ -947,7 +948,7 @@ export class TimelineView {
     if (d.kind === "clip") {
       let next: Project;
       if (d.mode === "move") {
-        let start = d.start0 + (t - d.t0);
+        let start = d.start0 + (tt - d.t0);
         if (useSnap) {
           const a = snapTo(start, pts, tol);
           const b = snapTo(start + d.len, pts, tol);
@@ -964,7 +965,7 @@ export class TimelineView {
         const track = lane && d.base.tracks.some((tr) => tr.id === lane && !tr.locked) ? lane : undefined;
         next = moveClip(d.base, d.id, start, track);
       } else {
-        const s = useSnap ? snapTo(t, pts, tol) : { t, snapped: null };
+        const s = useSnap ? snapTo(tt, pts, tol) : { t: tt, snapped: null };
         guide = s.snapped;
         next = d.mode === "start" ? trimStart(d.base, this.store.media, d.id, s.t) : trimEnd(d.base, this.store.media, d.id, s.t);
       }
@@ -972,7 +973,7 @@ export class TimelineView {
     } else {
       let next: Project;
       if (d.mode === "move") {
-        let start = d.start0 + (t - d.t0);
+        let start = d.start0 + (tt - d.t0);
         const len = d.end0 - d.start0;
         if (useSnap) {
           const a = snapTo(start, pts, tol);
@@ -982,7 +983,7 @@ export class TimelineView {
         }
         next = moveSubtitle(d.base, d.index, start);
       } else {
-        const s = useSnap ? snapTo(t, pts, tol) : { t, snapped: null };
+        const s = useSnap ? snapTo(tt, pts, tol) : { t: tt, snapped: null };
         guide = s.snapped;
         next = updateSubtitle(d.base, d.index, d.mode === "start" ? { start: Math.min(s.t, d.end0 - 0.04) } : { end: Math.max(s.t, d.start0 + 0.04) });
       }
@@ -999,9 +1000,9 @@ export class TimelineView {
     if (!d) return;
   }
 
-  private showGuide(t: number | null): void {
-    this.guide.style.display = t === null ? "none" : "block";
-    if (t !== null) this.guide.style.left = `${t * this.pps}px`;
+  private showGuide(tt: number | null): void {
+    this.guide.style.display = tt === null ? "none" : "block";
+    if (tt !== null) this.guide.style.left = `${tt * this.pps}px`;
   }
 
   private onWheel(e: WheelEvent): void {
@@ -1035,7 +1036,7 @@ export class TimelineView {
     const key = c ? `${c.id}@${c.track}` : "";
     if (c && key !== this.lastSelClip) this.activeTrack = c.track;
     this.lastSelClip = key;
-    if (this.activeTrack && !p.tracks.some((t) => t.id === this.activeTrack)) this.activeTrack = null;
+    if (this.activeTrack && !p.tracks.some((tt) => tt.id === this.activeTrack)) this.activeTrack = null;
   }
 
   /** Clicking a track header makes it the working track (highlighted). */
@@ -1051,10 +1052,10 @@ export class TimelineView {
 
   /** Double click on a track name: edit it in place (Enter/blur saves, Esc cancels). */
   startRename(id: string): void {
-    const t = this.store.project.tracks.find((t) => t.id === id);
-    if (!t) return;
+    const tt = this.store.project.tracks.find((tt) => tt.id === id);
+    if (!tt) return;
     this.activeTrack = id;
-    this.renaming = { id, value: t.name ?? t.id, focus: true };
+    this.renaming = { id, value: tt.name ?? tt.id, focus: true };
     this.render();
   }
 
@@ -1062,7 +1063,7 @@ export class TimelineView {
     const input = document.createElement("input");
     input.className = "rename";
     input.value = this.renaming!.value;
-    input.title = "Enter salva · Esc cancela";
+    input.title = t("timeline.enterEsc");
     input.oninput = () => this.renaming && (this.renaming.value = input.value);
     input.onkeydown = (e) => {
       e.stopPropagation();
@@ -1085,10 +1086,10 @@ export class TimelineView {
     const r = this.renaming;
     if (!r) return;
     this.renaming = null;
-    const t = this.store.project.tracks.find((t) => t.id === r.id);
+    const tt = this.store.project.tracks.find((tt) => tt.id === r.id);
     const name = r.value.trim() || undefined;
-    const unchanged = name === t?.name || (!t?.name && name === t?.id);
-    if (save && t && !unchanged) {
+    const unchanged = name === tt?.name || (!tt?.name && name === tt?.id);
+    if (save && tt && !unchanged) {
       if (this.store.apply(updateTrack(this.store.project, r.id, { name }))) return;
     }
     this.render();
@@ -1100,7 +1101,7 @@ export class TimelineView {
     const pad = div("tl-zb-pad");
     pad.style.width = `${HEAD_W}px`;
     this.zbThumb.innerHTML = `<i class="tl-zb-h l" data-zb="l"></i><i class="tl-zb-h r" data-zb="r"></i>`;
-    this.zbThumb.title = "Arraste para rolar · arraste as pontas para dar zoom · duplo clique ajusta ao projeto";
+    this.zbThumb.title = t("timeline.zoomBar");
     this.zbTrack.appendChild(this.zbThumb);
     this.zoombar.append(pad, this.zbTrack);
     this.zbTrack.addEventListener("pointerdown", (e) => {
@@ -1183,9 +1184,9 @@ export class TimelineView {
   private dissolveChip(): HTMLButtonElement {
     const b = iconButton(
       "dissolve",
-      "Dissolve: arraste até o início ou o fim de um clipe (1 s).\nClique: na entrada e na saída do clipe selecionado; sem seleção, no corte mais perto do cursor",
+      t("timeline.dissolveTool"),
       () => this.applyDefaultDissolve(),
-      { cls: "tb-i dz-chip", key: "Ctrl+D", label: "Dissolve" },
+      { cls: "tb-i dz-chip", key: "Ctrl+D", label: t("timeline.dissolve") },
     );
     b.addEventListener("pointerdown", (e) => this.beginDissolveDrag(e));
     return b;
@@ -1207,7 +1208,7 @@ export class TimelineView {
       if (!ghost) {
         if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
         ghost = div("dz-ghost");
-        ghost.replaceChildren(inlineIcon("dissolve", 13), "Dissolve");
+        ghost.replaceChildren(inlineIcon("dissolve", 13), t("timeline.dissolve"));
         document.body.appendChild(ghost);
         document.body.classList.add("dz-dragging");
       }
@@ -1215,7 +1216,7 @@ export class TimelineView {
       ghost.style.top = `${ev.clientY + 10}px`;
       target = this.dissolveTargetAt(ev.clientX, ev.clientY);
       ghost.classList.toggle("ok", !!target);
-      ghost.replaceChildren(inlineIcon("dissolve", 13), target ? `Dissolve · ${target.side === "in" ? "início" : "fim"}` : "Dissolve");
+      ghost.replaceChildren(inlineIcon("dissolve", 13), target ? t("timeline.dissolveSide", { side: target.side === "in" ? t("timeline.sideStart") : t("timeline.sideEnd") }) : t("timeline.dissolve"));
       this.showDropZone(target);
     };
     const end = (apply: boolean) => {
@@ -1249,9 +1250,9 @@ export class TimelineView {
     if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null;
     const p = this.store.project;
     const lane = this.laneAt(clientY);
-    const track = p.tracks.find((t) => t.id === lane);
+    const track = p.tracks.find((tt) => tt.id === lane);
     if (!track || track.locked) return null;
-    const t = this.timeAt(clientX);
+    const tt = this.timeAt(clientX);
     for (const c of [...p.clips].reverse()) {
       if (c.track !== track.id || this.store.media[c.asset]?.kind === "audio") continue;
       let len: number;
@@ -1260,34 +1261,34 @@ export class TimelineView {
       } catch {
         continue;
       }
-      if (t < c.start || t > c.start + len) continue;
-      return { clipId: c.id, side: t < c.start + len / 2 ? "in" : "out", track: track.id, start: c.start, end: c.start + len };
+      if (tt < c.start || tt > c.start + len) continue;
+      return { clipId: c.id, side: tt < c.start + len / 2 ? "in" : "out", track: track.id, start: c.start, end: c.start + len };
     }
     return null;
   }
 
   /** Lights the half of the clip that would get the dissolve, with the 1 s transition drawn on its edge. */
-  private showDropZone(t: DissolveTarget | null): void {
-    if (!t) {
+  private showDropZone(tt: DissolveTarget | null): void {
+    if (!tt) {
       this.dzHalf.remove();
       this.dzBox.remove();
       return;
     }
-    const lane = this.content.querySelector<HTMLElement>(`[data-lane="${CSS.escape(t.track)}"]`);
+    const lane = this.content.querySelector<HTMLElement>(`[data-lane="${CSS.escape(tt.track)}"]`);
     if (!lane) return;
-    const mid = (t.start + t.end) / 2;
-    place(this.dzHalf, t.side === "in" ? t.start : mid, t.side === "in" ? mid : t.end, this.pps);
+    const mid = (tt.start + tt.end) / 2;
+    place(this.dzHalf, tt.side === "in" ? tt.start : mid, tt.side === "in" ? mid : tt.end, this.pps);
     const p = this.store.project;
-    const nb = neighbors(p, this.store.media, t.clipId);
-    const cross = t.side === "in" ? !!nb.prev : !!nb.next;
-    const d = Math.min(DEFAULT_TRANSITION_SECONDS, t.end - t.start);
-    const cut = t.side === "in" ? t.start : t.end;
-    const [a, b] = cross ? [cut - d / 2, cut + d / 2] : t.side === "in" ? [t.start, t.start + d] : [t.end - d, t.end];
+    const nb = neighbors(p, this.store.media, tt.clipId);
+    const cross = tt.side === "in" ? !!nb.prev : !!nb.next;
+    const d = Math.min(DEFAULT_TRANSITION_SECONDS, tt.end - tt.start);
+    const cut = tt.side === "in" ? tt.start : tt.end;
+    const [a, b] = cross ? [cut - d / 2, cut + d / 2] : tt.side === "in" ? [tt.start, tt.start + d] : [tt.end - d, tt.end];
     place(this.dzBox, a, b, this.pps);
-    this.dzBox.className = `tl-dz-box${cross ? " cross" : t.side === "in" ? " fade-in" : " fade-out"}`;
-    this.dzBox.replaceChildren(inlineIcon(cross ? "dissolve" : t.side === "in" ? "fadeIn" : "fadeOut", 12), cross ? "cross dissolve 1 s" : t.side === "in" ? "aparecer 1 s" : "sumir 1 s");
-    this.dzHalf.dataset.side = t.side;
-    this.dzHalf.dataset.target = `${t.clipId}:${t.side}`;
+    this.dzBox.className = `tl-dz-box${cross ? " cross" : tt.side === "in" ? " fade-in" : " fade-out"}`;
+    this.dzBox.replaceChildren(inlineIcon(cross ? "dissolve" : tt.side === "in" ? "fadeIn" : "fadeOut", 12), cross ? "cross dissolve 1 s" : tt.side === "in" ? "aparecer 1 s" : "sumir 1 s");
+    this.dzHalf.dataset.side = tt.side;
+    this.dzHalf.dataset.target = `${tt.clipId}:${tt.side}`;
     if (this.dzHalf.parentElement !== lane) lane.append(this.dzHalf, this.dzBox);
   }
 
@@ -1297,8 +1298,8 @@ export class TimelineView {
       e.preventDefault();
       const { path, category } = JSON.parse(rec) as { path: string; category: string };
       const lane = this.laneAt(e.clientY);
-      const t = this.magnet ? snapTo(this.timeAt(e.clientX), snapPoints(this.store.project, this.store.media, { playhead: this.env.time() }), SNAP_PX / this.pps).t : this.timeAt(e.clientX);
-      this.env.dropRecurso(path, category, lane && lane !== "subs" && lane !== "new" ? lane : undefined, t);
+      const tt = this.magnet ? snapTo(this.timeAt(e.clientX), snapPoints(this.store.project, this.store.media, { playhead: this.env.time() }), SNAP_PX / this.pps).t : this.timeAt(e.clientX);
+      this.env.dropRecurso(path, category, lane && lane !== "subs" && lane !== "new" ? lane : undefined, tt);
       return;
     }
     const assetId = e.dataTransfer?.getData("application/x-chris-asset");
@@ -1327,13 +1328,13 @@ function div(cls: string): HTMLDivElement {
   return d;
 }
 function text(s: string): HTMLSpanElement {
-  const t = document.createElement("span");
-  t.className = "label";
-  t.textContent = s;
-  return t;
+  const tt = document.createElement("span");
+  tt.className = "label";
+  tt.textContent = s;
+  return tt;
 }
 function trackIndex(p: Project, trackId: string): number {
-  return p.tracks.findIndex((t) => t.id === trackId);
+  return p.tracks.findIndex((tt) => tt.id === trackId);
 }
 function trackOf(p: Project, clipId: string): number {
   const c = p.clips.find((c) => c.id === clipId);
@@ -1357,17 +1358,17 @@ function place(b: HTMLElement, start: number, end: number, pps: number): void {
   b.style.left = `${start * pps}px`;
   b.style.width = `${Math.max(4, (end - start) * pps)}px`;
 }
-function fmtRuler(t: number, step: number): string {
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
+function fmtRuler(tt: number, step: number): string {
+  const m = Math.floor(tt / 60);
+  const s = tt - m * 60;
   const sec = step < 1 ? s.toFixed(1) : String(Math.round(s));
   return `${m}:${sec.padStart(step < 1 ? 4 : 2, "0")}`;
 }
 
-export function fmtTime(t: number, fps: number): string {
-  const m = Math.floor(t / 60);
-  const s = Math.floor(t % 60);
-  const f = Math.floor((t - Math.floor(t)) * fps + 1e-6);
+export function fmtTime(tt: number, fps: number): string {
+  const m = Math.floor(tt / 60);
+  const s = Math.floor(tt % 60);
+  const f = Math.floor((tt - Math.floor(tt)) * fps + 1e-6);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}:${String(f).padStart(2, "0")}`;
 }
 

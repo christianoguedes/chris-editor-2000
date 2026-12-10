@@ -12,6 +12,7 @@
 import { addClip, insertGap, lengthOf } from "./edit.js";
 import { frameSize, type Project } from "../schema/project.js";
 import type { ProjectSnapshot, RecursoCategory } from "../server/types.js";
+import { t } from "../i18n/index.js";
 
 type Sources = ProjectSnapshot["media"];
 
@@ -28,27 +29,27 @@ export interface PlaceOptions {
   start?: number;
 }
 
-const TRACK_NAMES: Partial<Record<RecursoCategory, string>> = { transicoes: "Transições", logos: "Logos", musicas: "Música" };
+const TRACK_NAMES: Partial<Record<RecursoCategory, string>> = { transicoes: t("cat.transitions"), logos: t("cat.logos"), musicas: t("cat.music") };
 
 function trackFor(p: Project, category: RecursoCategory): { project: Project; trackId: string } {
   const name = TRACK_NAMES[category]!;
-  const existing = p.tracks.find((t) => t.name === name);
+  const existing = p.tracks.find((tt) => tt.name === name);
   if (existing) return { project: p, trackId: existing.id };
   const next = structuredClone(p);
   let n = 1;
-  while (next.tracks.some((t) => t.id === `r${n}`)) n++;
+  while (next.tracks.some((tt) => tt.id === `r${n}`)) n++;
   const track = { id: `r${n}`, name, hidden: false, muted: false, locked: false };
   if (category === "musicas") next.tracks.unshift(track); // audio: at the bottom, out of the way
   else if (category === "transicoes") {
     // Under the logos (if any), above the video.
-    const logos = next.tracks.findIndex((t) => t.name === "Logos" || t.name === "Logo");
+    const logos = next.tracks.findIndex((tt) => tt.name === "Logos" || tt.name === "Logo");
     next.tracks.splice(logos >= 0 ? logos : next.tracks.length, 0, track);
   } else next.tracks.push(track);
   return { project: next, trackId: track.id };
 }
 
 /** The clip edge (cut) nearest to t, within `range` seconds. */
-function nearestCut(p: Project, sources: Sources, t: number, range: number): number | undefined {
+function nearestCut(p: Project, sources: Sources, tt: number, range: number): number | undefined {
   let best: number | undefined;
   for (const c of p.clips) {
     if (sources[c.asset]?.kind === "audio") continue;
@@ -58,7 +59,7 @@ function nearestCut(p: Project, sources: Sources, t: number, range: number): num
     } catch {
       continue;
     }
-    for (const e of [c.start, end]) if (e > 0.01 && Math.abs(e - t) <= range && (best === undefined || Math.abs(e - t) < Math.abs(best - t))) best = e;
+    for (const e of [c.start, end]) if (e > 0.01 && Math.abs(e - tt) <= range && (best === undefined || Math.abs(e - tt) < Math.abs(best - tt))) best = e;
   }
   return best;
 }

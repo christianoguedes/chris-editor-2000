@@ -3,6 +3,7 @@ import { iconButton, inlineIcon } from "./icons.js";
 import { desktop } from "../desktop.js";
 import { api, type FsListing } from "../api.js";
 import { fmtBytes, h } from "./dom.js";
+import { t } from "../../../src/i18n/index.js";
 
 export interface PickOptions {
   title: string;
@@ -16,9 +17,9 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
     return desktop.pickFiles({
       title: o.title,
       filters: [
-        { name: "Vídeo, áudio e imagem", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mp3", "wav", "m4a", "aac", "ogg", "flac", "png", "jpg", "jpeg", "webp"] },
-        { name: "Animação HyperFrames (index.html)", extensions: ["html", "htm"] },
-        { name: "Todos os arquivos", extensions: ["*"] },
+        { name: t("filebrowser.filterMedia"), extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mp3", "wav", "m4a", "aac", "ogg", "flac", "png", "jpg", "jpeg", "webp"] },
+        { name: t("filebrowser.filterHf"), extensions: ["html", "htm"] },
+        { name: t("filebrowser.filterAll"), extensions: ["*"] },
       ],
     });
   let done: (paths: string[]) => void = () => {};
@@ -100,14 +101,14 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
         return row;
       }),
       ...(!l.dirs.length && !l.files.length
-        ? [h("p", { class: "hint" }, "Nenhuma pasta ou arquivo de mídia aqui.")]
+        ? [h("p", { class: "hint" }, t("filebrowser.empty"))]
         : []),
     );
   };
   const update = () => {
     count.textContent = selected.size
-      ? `${selected.size} arquivo(s) selecionado(s)`
-      : "Selecione um ou mais arquivos";
+      ? t("filebrowser.selected", { size: selected.size })
+      : t("filebrowser.selectHint");
     ok.disabled = !selected.size;
   };
   const finish = async () => {
@@ -126,7 +127,7 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
       "div",
       { class: "fs-head" },
       h("b", {}, o.title),
-      iconButton("close", "Fechar", close, { cls: "sm flat" }),
+      iconButton("close", t("common.close"), close, { cls: "sm flat" }),
     ),
     h(
       "div",
@@ -135,7 +136,7 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
       h(
         "button",
         { class: "btn sm", onclick: () => void go(pathInput.value) },
-        "Ir",
+        t("filebrowser.go"),
       ),
     ),
     h("div", { class: "fs-main" }, places, listing),
@@ -144,7 +145,7 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
       { class: "fs-foot" },
       count,
       h("span", { class: "spacer" }),
-      h("button", { class: "btn", onclick: close }, "Cancelar"),
+      h("button", { class: "btn", onclick: close }, t("common.cancel")),
       ok,
     ),
   );
@@ -187,21 +188,21 @@ export async function pickFolder(o: PickOptions & { start?: string }): Promise<s
     listing.replaceChildren(
       ...(l.parent ? [h("div", { class: "fs-row dir", onclick: () => void go(l.parent!) }, inlineIcon("folderUp", 14), "..")] : []),
       ...l.dirs.map((d) => h("div", { class: "fs-row dir", onclick: () => void go(join(d)) }, inlineIcon("folder", 14), d)),
-      ...(!l.dirs.length ? [h("p", { class: "hint" }, "Nenhuma subpasta aqui.")] : []),
+      ...(!l.dirs.length ? [h("p", { class: "hint" }, t("filebrowser.noSubfolders"))] : []),
     );
   };
   ok.onclick = () => current && close(current);
   pathInput.addEventListener("keydown", (e) => e.key === "Enter" && void go(pathInput.value));
   dlg.append(
-    h("div", { class: "fs-head" }, h("b", {}, o.title), iconButton("close", "Fechar", () => close(null), { cls: "sm flat" })),
-    h("div", { class: "fs-bar" }, pathInput, h("button", { class: "btn sm", onclick: () => void go(pathInput.value) }, "Ir")),
+    h("div", { class: "fs-head" }, h("b", {}, o.title), iconButton("close", t("common.close"), () => close(null), { cls: "sm flat" })),
+    h("div", { class: "fs-bar" }, pathInput, h("button", { class: "btn sm", onclick: () => void go(pathInput.value) }, t("filebrowser.go"))),
     h("div", { class: "fs-main" }, places, listing),
     h(
       "div",
       { class: "fs-foot" },
-      h("span", { class: "fs-count" }, "Entre na pasta e clique no botão para escolhê-la"),
+      h("span", { class: "fs-count" }, t("filebrowser.folderHint")),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn", onclick: () => close(null) }, "Cancelar"),
+      h("button", { class: "btn", onclick: () => close(null) }, t("common.cancel")),
       ok,
     ),
   );

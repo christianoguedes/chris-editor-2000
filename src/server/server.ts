@@ -85,12 +85,14 @@ import { registerAboutRoutes } from "./about.js";
 import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
+import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
 import type { CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest } from "./types.js";
 import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
+import { t } from "../i18n/index.js";
 
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
@@ -167,6 +169,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const proxyJobs = new Map<string, Job>(); // asset path → running proxy job
   let watcher: FSWatcher | undefined;
   const settings = opts.settings ?? (await new UserSettings().load());
+  followLocaleSetting(settings);
   setProxyShortSide(settings.value.proxySize);
   setAcceleration(settings.value.acceleration);
   if (opts.encoderProbe) setEncoderProbe(opts.encoderProbe);
@@ -305,7 +308,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const info = infos.find((m) => hfRenderKey(m) === a.key)!;
     const dir = lp.dir;
     const key = a.key;
-    const job = jobs.add("proxy", `animação ${path.basename(path.dirname(info.path))}`, ({ progress, signal }) =>
+    const job = jobs.add("proxy", t("server.jobAnimation", { name: path.basename(path.dirname(info.path)) }), ({ progress, signal }) =>
       ensureProxy(dir, info, (f) => progress(f), signal)
         .then(() => void hfErrors.delete(info.path))
         .catch((e: Error) => {
@@ -547,11 +550,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     wrap(async (req, res) => {
       const asset = lp.project.assets.find((a) => a.id === req.params.assetId);
       const info = asset && media.get(asset.id);
-      if (!asset || asset.type !== "hyperframes" || !info?.hyperframes) throw new HttpError(404, "animação desconhecida");
+      if (!asset || asset.type !== "hyperframes" || !info?.hyperframes) throw new HttpError(404, t("server.unknownAnim"));
       const root = path.dirname(info.hyperframes.entry);
       const rest = (req.params as unknown as { rest: string[] | string }).rest;
       const file = resolveInside(root, Array.isArray(rest) ? rest : String(rest).split("/"));
-      if (!file || !existsSync(file) || !(await stat(file)).isFile()) throw new HttpError(404, "arquivo não encontrado");
+      if (!file || !existsSync(file) || !(await stat(file)).isFile()) throw new HttpError(404, t("server.notFound"));
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("X-Content-Type-Options", "nosniff");
       if (/\.html?$/i.test(file)) {
@@ -562,7 +565,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const v = JSON.parse(req.query.vars) as unknown;
             if (v && typeof v === "object" && !Array.isArray(v)) variables = v as Record<string, unknown>;
           } catch {
-            throw new HttpError(400, "vars inválido");
+            throw new HttpError(400, t("server.badVars"));
           }
         }
         res.type("html").send(injectLive(await readFile(file, "utf8"), { runtimeUrl: "/hf/_lib/runtime.js", variables }));
@@ -608,7 +611,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const base = req.get("x-chris-base");
       if (base && base !== contentKey(lp.project)) {
         const incoming = parseProject(req.body);
-        if (contentKey(incoming) !== base) throw new HttpError(409, "o arquivo do projeto foi alterado por outro programa", snapshot());
+        if (contentKey(incoming) !== base) throw new HttpError(409, t("server.conflict"), snapshot());
         const merged = { ...lp.project, editor: incoming.editor };
         if (fileError) lp = { ...lp, project: merged };
         else await writeProject(merged, "put");
@@ -644,10 +647,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   async function importFiles(files: string[]): Promise<string[]> {
     const infos: MediaInfo[] = [];
     for (const file of files) {
-      if (!existsSync(file)) throw new HttpError(400, `arquivo não encontrado: ${file}`);
+      if (!existsSync(file)) throw new HttpError(400, t("server.fileNotFound", { file: file }));
       infos.push(
         await probes.get(file).catch((e: Error) => {
-          throw new HttpError(400, `não é um arquivo de mídia válido: ${path.basename(file)} (${e.message.split("\n")[0]})`);
+          throw new HttpError(400, t("server.badMedia", { name: path.basename(file), reason: e.message.split("\n")[0] }));
         }),
       );
     }
@@ -716,7 +719,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     wrap(async (req, res) => {
       const raw = String(req.query.name ?? "");
       const name = path.basename(raw).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
-      if (!name || !MEDIA_EXT.test(name)) throw new HttpError(400, `tipo de arquivo não suportado: ${raw}`);
+      if (!name || !MEDIA_EXT.test(name)) throw new HttpError(400, t("server.badType", { raw: raw }));
       const dir = path.join(lp.dir, "media");
       await mkdir(dir, { recursive: true });
       let file = path.join(dir, name);
@@ -738,7 +741,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   async function listDir(requested?: string) {
     const dir = path.resolve(lp.dir, requested ?? lp.dir);
     const st = await stat(dir).catch(() => null);
-    if (!st?.isDirectory()) throw new HttpError(404, `pasta não encontrada: ${dir}`);
+    if (!st?.isDirectory()) throw new HttpError(404, t("server.dirNotFound", { dir: dir }));
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     const dirs: string[] = [];
     const files: { name: string; size: number }[] = [];
@@ -765,8 +768,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   function places(): { label: string; path: string }[] {
     const out = [
-      { label: "Pasta do projeto", path: lp.dir },
-      { label: "Início", path: os.homedir() },
+      { label: t("server.placeProject"), path: lp.dir },
+      { label: t("server.placeHome"), path: os.homedir() },
     ];
     for (const sub of ["Videos", "Vídeos", "Downloads", "Desktop", "Área de Trabalho"]) {
       const p = path.join(os.homedir(), sub);
@@ -789,7 +792,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     "/api/waveform/:assetId",
     wrap(async (req, res) => {
       const info = media.get(String(req.params.assetId));
-      if (!info) throw new HttpError(404, "asset sem mídia");
+      if (!info) throw new HttpError(404, t("server.noMedia"));
       const w = await ensureWaveform(lp.dir, info);
       res.set("cache-control", "no-cache").json(w);
     }),
@@ -807,7 +810,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // An animation only plays from its render.
         const info = media.get(asset.id);
         const out = info && proxyPath(lp.dir, info);
-        if (!out || !existsSync(out)) throw new HttpError(404, "animação ainda renderizando");
+        if (!out || !existsSync(out)) throw new HttpError(404, t("server.hfRendering"));
         res.setHeader("Cache-Control", "no-cache");
         res.sendFile(out, { dotfiles: "allow", acceptRanges: true });
         return;
@@ -830,7 +833,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     "/media/:assetId/sound/:index",
     wrap(async (req, res) => {
       const s = media.get(String(req.params.assetId))?.sounds?.[Number(req.params.index)];
-      if (!s || !existsSync(s.file)) throw new HttpError(404, "som não encontrado");
+      if (!s || !existsSync(s.file)) throw new HttpError(404, t("server.soundNotFound"));
       res.setHeader("Cache-Control", "no-cache");
       res.sendFile(s.file, { dotfiles: "allow", acceptRanges: true });
     }),
@@ -916,7 +919,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     "/api/recursos/file",
     rwrap(async (req, res) => {
       const file = recursos.resolve(String(req.query.path ?? ""));
-      if (!existsSync(file)) throw new HttpError(404, "arquivo não encontrado");
+      if (!existsSync(file)) throw new HttpError(404, t("server.notFound"));
       res.setHeader("Cache-Control", "no-cache");
       res.sendFile(file, { dotfiles: "allow", acceptRanges: true });
     }),
@@ -943,7 +946,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     "/api/recursos/from-asset",
     rwrap(async (req, res) => {
       const asset = lp.project.assets.find((a) => a.id === req.body?.assetId);
-      if (!asset) throw new HttpError(404, "asset não existe");
+      if (!asset) throw new HttpError(404, t("server.noAsset"));
       const added = await recursos.addFiles(String(req.body?.category ?? ""), [assetPath(lp.dir, asset.path)]);
       recursosChanged();
       res.status(201).json({ paths: added });
@@ -960,7 +963,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Adds a recurso to the project (by path, no copy), with its credit and license. */
   async function importRecurso(rel: string): Promise<string> {
     const file = recursos.resolve(rel);
-    if (!existsSync(file)) throw new HttpError(404, "arquivo não encontrado");
+    if (!existsSync(file)) throw new HttpError(404, t("server.notFound"));
     const [id] = await importFiles([file]);
     const meta = await recursos.meta(rel);
     if (meta.credit || meta.license || meta.source) {
@@ -1085,7 +1088,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       captureWindow: opts.captureWindow,
       addHyperframes: async (o) => {
         const abs = path.resolve(lp.dir, o.path);
-        if (!isHyperframesPath(abs)) throw new Error(`não é uma composição HyperFrames (pasta com index.html ou arquivo .html): ${o.path}`);
+        if (!isHyperframesPath(abs)) throw new Error(t("server.notHf", { path: o.path }));
         const [assetId] = await importFiles([abs]);
         let clipId: string | undefined;
         const already = lp.project.clips.find((c) => c.asset === assetId);
@@ -1094,9 +1097,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           await updateProject((project) => {
             let p = project;
             let trackId = o.track;
-            if (trackId && !p.tracks.some((t) => t.id === trackId)) throw new Error(`trilha "${trackId}" não existe`);
+            if (trackId && !p.tracks.some((t) => t.id === trackId)) throw new Error(t("server.noTrack", { trackId: trackId }));
             if (!trackId) {
-              const r = addTrack(p, o.role === "tarja" ? "Tarja" : "Animações");
+              const r = addTrack(p, o.role === "tarja" ? t("server.trackLowerThird") : t("server.trackAnimations"));
               p = r.project;
               trackId = r.trackId;
             }
@@ -1116,21 +1119,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           clipId,
           status:
             st?.status === "ready"
-              ? "pronta: já aparece no preview"
+              ? t("server.hfReady")
               : st?.status === "error"
-                ? `o render falhou: ${st.error}`
-                : "já aparece no preview ao vivo; o vídeo para a exportação é renderizado quando o editor fica parado (use hyperframes_status para acompanhar)",
+                ? t("server.hfFailed", { error: st.error })
+                : t("server.hfLive"),
         };
       },
       hyperframesStatus: async () => {
         const snap = snapshot();
         return lp.project.assets
           .filter((a) => a.type === "hyperframes")
-          .map((a) => ({ asset: a.id, path: a.path, clips: lp.project.clips.filter((c) => c.asset === a.id).map((c) => c.id), ...(snap.media[a.id]?.hyperframes ?? { status: "error", error: "arquivo não encontrado" }) }));
+          .map((a) => ({ asset: a.id, path: a.path, clips: lp.project.clips.filter((c) => c.asset === a.id).map((c) => c.id), ...(snap.media[a.id]?.hyperframes ?? { status: "error", error: t("server.notFound") }) }));
       },
       startTranscription: (assetId, o) => transcripts.start(assetId, o),
       transcript: async (assetId) => {
-        if (!lp.project.assets.some((a) => a.id === assetId)) throw new TranscriptError(404, `asset "${assetId}" não existe no projeto`);
+        if (!lp.project.assets.some((a) => a.id === assetId)) throw new TranscriptError(404, t("server.assetMissing", { assetId: assetId }));
         return { bundle: await transcripts.read(assetId), job: transcripts.job(assetId) };
       },
       memoryFiles: () => memoryFiles(path.dirname(settings.file), lp.dir),
@@ -1253,7 +1256,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     wrap(async (req, res) => {
       const text = String(req.body?.text ?? "").trim();
       if (!text) throw new HttpError(400, "mensagem vazia");
-      if ((await chat.state()).busy) throw new HttpError(409, "o Claude ainda está respondendo");
+      if ((await chat.state()).busy) throw new HttpError(409, t("server.chatBusy"));
       const files = Array.isArray(req.body?.files) ? (req.body.files as unknown[]).filter((f): f is string => typeof f === "string" && !f.includes("..")).slice(0, 20) : [];
       void chat.send(text, req.body?.context, files).catch((e: Error) => broadcast({ type: "error", message: e.message }));
       res.status(202).json({ ok: true });
@@ -1265,7 +1268,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     wrap(async (req, res) => {
       const raw = String(req.query.name ?? "");
       const name = path.basename(raw).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120);
-      if (!name || name.startsWith(".")) throw new HttpError(400, `nome de arquivo inválido: ${raw}`);
+      if (!name || name.startsWith(".")) throw new HttpError(400, t("server.badName", { raw: raw }));
       const dir = path.join(lp.dir, "anexos");
       await mkdir(dir, { recursive: true });
       let file = path.join(dir, name);

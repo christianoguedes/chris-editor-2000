@@ -7,6 +7,7 @@
 import { CAPTION_ANIMATIONS, CAPTION_PARAM_LABEL, type CaptionParam } from "../../../src/core/captions.js";
 import type { SubtitleStyle } from "../../../src/schema/project.js";
 import { h } from "./dom.js";
+import { t } from "../../../src/i18n/index.js";
 
 export const CAPTION_FONTS = ["Work Sans", "Inter", "Montserrat", "Poppins", "Roboto", "Open Sans", "Arial", "Impact"];
 
@@ -15,7 +16,7 @@ export function captionStyleControls(st: SubtitleStyle, change: (patch: Partial<
   const cards = h(
     "div",
     { class: "cs-anims" },
-    ...[{ id: "none" as const, label: "Sem animação", hint: "Texto parado, a frase inteira." }, ...CAPTION_ANIMATIONS].map((a) =>
+    ...[{ id: "none" as const, label: t("captionStyle.noAnimation"), hint: t("captionStyle.noAnimationHint") }, ...CAPTION_ANIMATIONS].map((a) =>
       h(
         "button",
         {
@@ -61,13 +62,13 @@ export function captionStyleControls(st: SubtitleStyle, change: (patch: Partial<
   return h(
     "div",
     { class: "cs" },
-    h("div", { class: "cs-label" }, "Animação"),
+    h("div", { class: "cs-label" }, t("captionStyle.animation")),
     cards,
     params.length ? h("div", { class: "cs-params" }, ...params.map(param)) : null,
-    h("div", { class: "cs-label" }, "Texto"),
-    h("label", { class: "f" }, h("span", {}, "Fonte"), font),
-    h("label", { class: "f slider" }, h("span", {}, "Tamanho"), size, sizeOut),
-    h("label", { class: "f" }, h("span", {}, "Cor do texto"), color),
-    st.animation !== "none" ? h("label", { class: "f slider" }, h("span", {}, "Palavras por frase"), words, wordsOut) : null,
+    h("div", { class: "cs-label" }, t("captionStyle.text")),
+    h("label", { class: "f" }, h("span", {}, t("captionStyle.font")), font),
+    h("label", { class: "f slider" }, h("span", {}, t("captionStyle.size")), size, sizeOut),
+    h("label", { class: "f" }, h("span", {}, t("captionStyle.color")), color),
+    st.animation !== "none" ? h("label", { class: "f slider" }, h("span", {}, t("captionStyle.wordsPerLine")), words, wordsOut) : null,
   );
 }

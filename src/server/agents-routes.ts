@@ -18,6 +18,7 @@ import { AGENT_IDS, type AgentId, type AgentManager } from "./agents.js";
 import { authStatus, LoginFlow, logout } from "./claude-code.js";
 import type { UserSettings } from "./settings.js";
 import type { AgentStatus } from "./types.js";
+import { t } from "../i18n/index.js";
 
 class RouteError extends Error {
   constructor(
@@ -94,7 +95,7 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
     "/api/agents/:id/login",
     wrap(async (req, res) => {
       const id = agentId(req);
-      if (agents.def(id).protocol !== "acp") throw new RouteError(400, "use /api/agent/login para o Claude");
+      if (agents.def(id).protocol !== "acp") throw new RouteError(400, t("agentsSrv.claudeLogin"));
       loginConns.get(id)?.close();
       const spec = await agents.launch(id, o.env()).catch((e: Error) => {
         throw new RouteError(409, e.message);
@@ -125,7 +126,7 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
           const methods = (info.authMethods ?? []).map((m) => m.id);
           const want = String(req.body?.method ?? "");
           const method = (want && methods.includes(want) ? want : undefined) ?? PREFERRED_LOGIN[id]?.find((m) => methods.includes(m)) ?? methods[0];
-          if (!method) throw new Error("este assistente não oferece login por aqui; use uma chave da API");
+          if (!method) throw new Error(t("agentsSrv.noLogin"));
           await conn.authenticate(method, 10 * 60_000);
           agents.logins.delete(id);
         } catch (e) {
@@ -161,7 +162,7 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
       if (typeof req.body?.fromEnv === "string") {
         const known = AGENT_IDS.some((id) => agents.def(id).envKeys.some((k) => k.name === req.body.fromEnv && k.provider === provider));
         const v = known ? agents.env[req.body.fromEnv] : undefined;
-        if (!v) throw new RouteError(400, `a variável ${String(req.body.fromEnv)} não está definida`);
+        if (!v) throw new RouteError(400, t("agentsSrv.noEnv", { fromEnv: String(req.body.fromEnv) }));
         key = v.trim();
       }
       try {
@@ -186,9 +187,9 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
       ? await o.claudeStatus()
       : exe
         ? await authStatus(exe, o.env())
-        : { loggedIn: false, error: "O Claude Code não está instalado: instale em Configurações › Assistentes de IA." };
+        : { loggedIn: false, error: t("agentsSrv.claudeMissing") };
     const was = agents.authHints.get("claude")?.ok ?? false;
-    if (st.loggedIn) agents.authHints.set("claude", { ok: true, via: st.email ? `conta Claude (${st.email})` : "conta Claude" });
+    if (st.loggedIn) agents.authHints.set("claude", { ok: true, method: "account", via: st.email ? t("agentsSrv.viaClaudeEmail", { email: st.email }) : t("agentsSrv.viaClaude") });
     else agents.authHints.delete("claude");
     if (was !== st.loggedIn) agents.changed();
     return { ...st, agentAuth: settings.value.agentAuth, login: login.current };
@@ -205,7 +206,7 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
     wrap(async (_req, res) => {
       await agents.locate("claude");
       const exe = agents.claudeExecutable();
-      if (!exe && !o.claudeStatus) throw new RouteError(409, "Instale o Claude Code antes de entrar.");
+      if (!exe && !o.claudeStatus) throw new RouteError(409, t("agentsSrv.installFirst"));
       login.start(exe, o.env(), o.openExternal);
       res.json(await claudeStatus());
     }),
@@ -214,7 +215,7 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
     "/api/agent/login/code",
     wrap(async (req, res) => {
       const code = String(req.body?.code ?? "").trim();
-      if (!code) throw new RouteError(400, "cole o código mostrado no navegador");
+      if (!code) throw new RouteError(400, t("agentsSrv.pasteCode"));
       try {
         login.sendCode(code);
       } catch (e) {

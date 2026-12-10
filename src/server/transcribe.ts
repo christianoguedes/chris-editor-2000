@@ -32,6 +32,7 @@ import type { Job, JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
 import { analyzeTranscript } from "./transcript-analysis.js";
 import type { JobSummary, ServerEvent } from "./types.js";
+import { t } from "../i18n/index.js";
 
 export const TRANSCRIPTS_DIR = "transcricoes";
 
@@ -78,7 +79,7 @@ export class Transcripts {
 
   private asset(assetId: string) {
     const a = this.host.project().assets.find((x) => x.id === assetId);
-    if (!a) throw new TranscriptError(404, `asset "${assetId}" não existe no projeto`);
+    if (!a) throw new TranscriptError(404, t("server.assetMissing", { assetId: assetId }));
     return a;
   }
 
@@ -135,15 +136,15 @@ export class Transcripts {
 
   private label(assetId: string): string {
     const a = this.asset(assetId);
-    return `Transcrição: ${a.name ?? path.basename(a.path)}`;
+    return t("main.jobTranscribe", { label: a.name ?? path.basename(a.path) });
   }
 
   private checkMedia(assetId: string): MediaInfo {
     const a = this.asset(assetId);
-    if (a.type !== "video" && a.type !== "audio") throw new TranscriptError(400, "só dá para transcrever vídeos e áudios");
+    if (a.type !== "video" && a.type !== "audio") throw new TranscriptError(400, t("transcribeSrv.onlyAv"));
     const info = this.host.media(assetId);
-    if (!info) throw new TranscriptError(404, `o arquivo de "${assetId}" não foi encontrado`);
-    if (!info.hasAudio) throw new TranscriptError(400, "esse arquivo não tem áudio");
+    if (!info) throw new TranscriptError(404, t("transcribeSrv.fileMissing", { assetId: assetId }));
+    if (!info.hasAudio) throw new TranscriptError(400, t("transcribeSrv.noAudio"));
     return info;
   }
 
@@ -165,7 +166,7 @@ export class Transcripts {
         await this.write(bundle);
       }
       if (bundle.analysis && !o.force) {
-        progress(1, "Pronto");
+        progress(1, t("agents.ready"));
         return { assetId, analysis: true };
       }
       return this.runAnalysis(bundle, undefined, progress, signal);
@@ -177,16 +178,16 @@ export class Transcripts {
   /** Re-runs only Claude's analysis of the stored transcript. */
   async analyze(assetId: string, o: { instructions?: string } = {}): Promise<JobSummary> {
     this.asset(assetId);
-    if (this.job(assetId)) throw new TranscriptError(409, "a transcrição desse vídeo ainda está rodando");
+    if (this.job(assetId)) throw new TranscriptError(409, t("transcribeSrv.running"));
     const bundle = await this.read(assetId);
-    if (!bundle) throw new TranscriptError(404, "esse vídeo ainda não foi transcrito");
+    if (!bundle) throw new TranscriptError(404, t("transcribeSrv.notYet"));
     const job = this.host.jobs.add("transcribe", this.label(assetId), ({ progress, signal }) => this.runAnalysis(bundle, o.instructions, progress, signal), { assetId });
     this.running.set(assetId, job);
     return job;
   }
 
   private async transcribe(assetId: string, info: MediaInfo, language: string | undefined, progress: (f: number, stage?: string) => void, signal: AbortSignal): Promise<Transcript> {
-    progress(0, "Extraindo o áudio");
+    progress(0, t("transcribeSrv.stageAudio"));
     const key = (await this.currentKey(assetId)) ?? mediaKey(info);
     await mkdir(this.folder(), { recursive: true });
     const audio = path.join(this.folder(), `${assetId}.${process.pid}.m4a`);
@@ -194,9 +195,9 @@ export class Transcripts {
       await runFfmpeg(["-i", info.path, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "48k", audio], {
         signal,
         totalSeconds: info.duration || undefined,
-        onProgress: (f) => progress(f * 0.15, "Extraindo o áudio"),
+        onProgress: (f) => progress(f * 0.15, t("transcribeSrv.stageAudio")),
       });
-      progress(0.2, "Transcrevendo (ElevenLabs)");
+      progress(0.2, t("transcribeSrv.stageStt"));
       const data = await readFile(audio);
       const r = await withKeyFailover(
         this.host.settings,
@@ -218,14 +219,14 @@ export class Transcripts {
   }
 
   private async runAnalysis(bundle: TranscriptBundle, instructions: string | undefined, progress: (f: number, stage?: string) => void, signal: AbortSignal) {
-    progress(0.6, "Analisando com o Claude");
+    progress(0.6, t("transcribeSrv.stageAnalysis"));
     const s = this.host.settings.value;
     const next: TranscriptBundle = { transcript: bundle.transcript, analysis: bundle.analysis };
     try {
       next.analysis = await analyzeTranscript(
         bundle.transcript,
         { ...this.host.agent, model: s.model, effort: s.effort, cwd: this.host.dir() },
-        { instructions, signal, onProgress: (f) => progress(0.6 + f * 0.4, "Analisando com o Claude") },
+        { instructions, signal, onProgress: (f) => progress(0.6 + f * 0.4, t("transcribeSrv.stageAnalysis")) },
       );
     } catch (e) {
       if (signal.aborted) throw e;
@@ -236,7 +237,7 @@ export class Transcripts {
   }
 }
 
-export function registerTranscriptRoutes(app: Express, t: Transcripts): void {
+export function registerTranscriptRoutes(app: Express, tt: Transcripts): void {
   const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
     fn(req, res).catch((e: unknown) => {
       if (e instanceof TranscriptError) res.status(e.status).json({ error: e.message });
@@ -247,28 +248,28 @@ export function registerTranscriptRoutes(app: Express, t: Transcripts): void {
   app.get(
     "/api/transcripts",
     wrap(async (_req, res) => {
-      res.json(await t.list());
+      res.json(await tt.list());
     }),
   );
   app.get(
     "/api/transcripts/:assetId",
     wrap(async (req, res) => {
-      const b = await t.read(String(req.params.assetId));
-      if (!b) throw new TranscriptError(404, "esse vídeo ainda não foi transcrito");
+      const b = await tt.read(String(req.params.assetId));
+      if (!b) throw new TranscriptError(404, t("transcribeSrv.notYet"));
       res.json(b);
     }),
   );
   app.post(
     "/api/transcripts/:assetId",
     wrap(async (req, res) => {
-      res.status(202).json(await t.start(String(req.params.assetId), { force: req.body?.force === true, language: lang(req.body?.language) }));
+      res.status(202).json(await tt.start(String(req.params.assetId), { force: req.body?.force === true, language: lang(req.body?.language) }));
     }),
   );
   app.post(
     "/api/transcripts/:assetId/analyze",
     wrap(async (req, res) => {
       const instructions = typeof req.body?.instructions === "string" ? req.body.instructions.slice(0, 2000) : undefined;
-      res.status(202).json(await t.analyze(String(req.params.assetId), { instructions }));
+      res.status(202).json(await tt.analyze(String(req.params.assetId), { instructions }));
     }),
   );
 }

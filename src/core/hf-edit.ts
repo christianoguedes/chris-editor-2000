@@ -33,6 +33,7 @@ import { assignHfIds, EXCLUDED_TAGS } from "@hyperframes/parsers/hf-ids";
 import { decodeAuthoredAttribute, scanHtmlOpeningTags, type HtmlOpeningTagSpan } from "@hyperframes/parsers/html-attribute-spans";
 import { parseHTML } from "@hyperframes/parsers/linkedom";
 import { VARIABLE_ID } from "./hf-variables.js";
+import { t } from "../i18n/index.js";
 
 
 // ---------------------------------------------------------------------------
@@ -235,8 +236,8 @@ function kindOf(el: Element, root: Element): SequenceElementKind {
 function simpleText(el: Element): string | undefined {
   if (el.children.length) return undefined;
   if (["script", "style", "audio", "video", "img", "template", "textarea"].includes(el.localName.toLowerCase())) return undefined;
-  const t = el.textContent ?? "";
-  return t.trim() ? t : undefined;
+  const tt = el.textContent ?? "";
+  return tt.trim() ? tt : undefined;
 }
 
 /** Reads a composition into a sequence model. Throws when it is not a HyperFrames composition. */
@@ -248,21 +249,21 @@ function load(html: string): Loaded {
   const { document: doc } = parseHTML(html);
   const roots = Array.from(doc.querySelectorAll("[data-composition-id]"));
   const root = roots.find((r) => r.hasAttribute("data-width") && r.hasAttribute("data-height")) ?? roots[0];
-  if (!root) throw new SequenceEditError("não é uma composição HyperFrames: falta o elemento com data-composition-id");
+  if (!root) throw new SequenceEditError(t("hf.noId"));
   const warnings: string[] = [];
   const tags = scanHtmlOpeningTags(html);
   const aligned = alignSpans(doc, tags);
-  if (!aligned) warnings.push("O HTML tem marcação que o leitor não consegue mapear no código: a sequência fica somente leitura.");
+  if (!aligned) warnings.push(t("hfEdit.unmapped"));
   const spans = aligned ?? new Map<Element, HtmlOpeningTagSpan>();
   const computed = new Set<Element>();
   for (const el of inDocumentOrder(doc.documentElement)) if (!attr(el, "id") && !attr(el, "data-hf-id")) computed.add(el);
   if (doc.body) assignHfIds(doc.body);
 
   // Timeline script: the first inline script that declares a timeline, else the first with tweens.
-  const inline = tags.filter((t) => t.name.toLowerCase() === "script" && t.rawTextEnd !== null && !t.attributes.some((a) => a.name.toLowerCase() === "src"));
+  const inline = tags.filter((tt2) => tt2.name.toLowerCase() === "script" && tt2.rawTextEnd !== null && !tt2.attributes.some((a) => a.name.toLowerCase() === "src"));
   let script: Loaded["script"];
   let parsed: ParsedGsapAcornForWrite | null = null;
-  const candidates = inline.map((t) => ({ start: t.end, end: t.rawTextEnd!, text: html.slice(t.end, t.rawTextEnd!) }));
+  const candidates = inline.map((tt3) => ({ start: tt3.end, end: tt3.rawTextEnd!, text: html.slice(tt3.end, tt3.rawTextEnd!) }));
   const withTl = candidates.find((c) => /gsap\s*\.\s*timeline\s*\(/.test(c.text)) ?? candidates.find((c) => /\.\s*(to|from|fromTo|set)\s*\(/.test(c.text));
   if (withTl) {
     script = withTl;
@@ -271,9 +272,9 @@ function load(html: string): Loaded {
     } catch {
       parsed = null;
     }
-    if (!parsed) warnings.push("O script da animação não pôde ser lido: as animações ficam somente leitura.");
+    if (!parsed) warnings.push(t("hfEdit.scriptUnreadable"));
   }
-  if (candidates.filter((c) => /gsap\s*\.\s*timeline\s*\(/.test(c.text)).length > 1) warnings.push("Há mais de um script com timeline: só o primeiro é editável.");
+  if (candidates.filter((c) => /gsap\s*\.\s*timeline\s*\(/.test(c.text)).length > 1) warnings.push(t("hfEdit.manyScripts"));
 
   const width = num(attr(root, "data-width")) ?? 0;
   const height = num(attr(root, "data-height")) ?? 0;
@@ -377,7 +378,7 @@ function load(html: string): Loaded {
     if (text !== undefined) e.text = text;
     const bound = attr(el, "data-var-text")?.trim();
     if (bound) e.variable = bound;
-    if (!spans.has(el)) e.readOnly = "O elemento não pôde ser localizado no código.";
+    if (!spans.has(el)) e.readOnly = t("hfEdit.notLocated");
     byId.set(id, el);
     info.set(id, e);
     elementOf.set(el, e);
@@ -404,35 +405,35 @@ function load(html: string): Loaded {
       const over = loops.find((r) => r.selectors && r.start <= l.call.node.start && l.call.node.end <= r.end);
       if (over) found = [...new Set(over.selectors!.flatMap(targetsOf))];
     }
-    const targets = found.map((t) => elementOf.get(t)).filter((x): x is SequenceElement => !!x);
-    const t = toTween(a, l.call.node, loops, targets.map((x) => x.id), elementOf.size ? fps : 30);
+    const targets = found.map((tt4) => elementOf.get(tt4)).filter((x): x is SequenceElement => !!x);
+    const tt5 = toTween(a, l.call.node, loops, targets.map((x) => x.id), elementOf.size ? fps : 30);
     if (!targets.length) {
-      if (t.editable) {
-        t.editable = false;
-        t.reason = "O alvo do tween não é um elemento da composição.";
+      if (tt5.editable) {
+        tt5.editable = false;
+        tt5.reason = t("hfEdit.badTarget");
       }
-      otherTweens.push(t);
+      otherTweens.push(tt5);
       continue;
     }
-    if (targets.length > 1 && t.editable) {
-      t.editable = false;
-      t.reason = `O tween anima ${targets.length} elementos de uma vez (seletor "${a.targetSelector}").`;
+    if (targets.length > 1 && tt5.editable) {
+      tt5.editable = false;
+      tt5.reason = t("hfEdit.manyTargets", { n: targets.length, selector: a.targetSelector });
     }
-    for (const e of targets) e.tweens.push(t);
+    for (const e of targets) e.tweens.push(tt5);
   }
   for (const e of info.values()) {
-    for (const t of e.tweens) {
-      if (t.global && t.targets.length === 1) Object.assign(e.base, t.properties);
-      const kind = dissolveKind(t, e);
-      if (kind && t.editable && t.targets.length === 1) {
-        t.dissolve = kind;
-        e.dissolve[kind] = { duration: t.duration ?? 0, tween: t.id };
+    for (const tt6 of e.tweens) {
+      if (tt6.global && tt6.targets.length === 1) Object.assign(e.base, tt6.properties);
+      const kind = dissolveKind(tt6, e);
+      if (kind && tt6.editable && tt6.targets.length === 1) {
+        tt6.dissolve = kind;
+        e.dissolve[kind] = { duration: tt6.duration ?? 0, tween: tt6.id };
       }
     }
   }
 
-  if ([...otherTweens, ...[...info.values()].flatMap((e) => e.tweens)].some((t) => t.reason?.startsWith(CODE_DRAWN)))
-    warnings.push("Parte da animação é desenhada por código a cada quadro (modifiers/onUpdate): o script pode sobrescrever mudanças feitas no editor.");
+  if ([...otherTweens, ...[...info.values()].flatMap((e) => e.tweens)].some((tt7) => tt7.reason?.startsWith(CODE_DRAWN)))
+    warnings.push(t("hfEdit.perFrame"));
   for (const [el, sels] of cssAnimated) elementOf.get(el)?.cssAnimations.push(...sels);
 
   // Declared on the root, or on <html> (both are the top-level composition's own).
@@ -443,7 +444,7 @@ function load(html: string): Loaded {
     const x = v as unknown as Record<string, unknown>;
     return { id: String(x.id), type: String(x.type), label: x.label === undefined ? undefined : String(x.label), default: x.default };
   });
-  if (!declared.complete) warnings.push("Algumas variáveis declaradas não puderam ser lidas.");
+  if (!declared.complete) warnings.push(t("hfEdit.badVars"));
 
   let duration = rootDuration;
   if (duration === null) {
@@ -530,7 +531,7 @@ function toTween(a: GsapAnimation, node: AnyNode, loops: CodeRange[], targets: s
     else if (a.method === "from") keyframes.push({ time: start, values: vals(a.properties) }, { time: r3(start + duration), values: {} });
     else keyframes.push({ time: start, values: vals(a.fromProperties) }, { time: r3(start + duration), values: vals(a.properties) });
   }
-  const t: SequenceTween = {
+  const tt8: SequenceTween = {
     id: a.id,
     selector: a.targetSelector,
     method: a.method,
@@ -545,45 +546,45 @@ function toTween(a: GsapAnimation, node: AnyNode, loops: CodeRange[], targets: s
     targets,
     editable: true,
   };
-  if (a.ease) t.ease = a.ease;
-  if (a.fromProperties) t.fromProperties = a.fromProperties;
+  if (a.ease) tt8.ease = a.ease;
+  if (a.fromProperties) tt8.fromProperties = a.fromProperties;
   const reason = readOnlyReason(a, node, loops);
   if (reason) {
-    t.editable = false;
-    t.reason = reason;
+    tt8.editable = false;
+    tt8.reason = reason;
   }
-  return t;
+  return tt8;
 }
 
 const CALLBACK_KEYS = new Set(["modifiers", "onUpdate", "onStart", "onComplete", "onRepeat"]);
-const CODE_DRAWN = "Desenhado por código a cada quadro";
+const CODE_DRAWN = t("hfEdit.drawnByCode");
 
 function readOnlyReason(a: GsapAnimation, node: AnyNode, loops: CodeRange[]): string | undefined {
-  if (a.provenance && a.provenance.kind !== "literal") return a.provenance.kind === "helper" ? `Gerado pela função "${a.provenance.fn ?? "?"}".` : "Gerado em laço ou em tempo de execução.";
+  if (a.provenance && a.provenance.kind !== "literal") return a.provenance.kind === "helper" ? t("hfEdit.byFunction", { fn: a.provenance.fn ?? "?" }) : t("hfEdit.loopOrRuntime");
   const inside = loops.find((r) => node && r.start <= node.start && node.end <= r.end);
-  if (inside) return inside.kind === "loop" ? "Gerado dentro de um laço." : "Gerado dentro de uma função.";
-  if (a.hasUnresolvedSelector || a.hasPartialSelector) return "O alvo do tween é calculado no código.";
-  if (a.hasUnresolvedKeyframes) return "Os keyframes são calculados no código.";
-  if (a.hasUnresolvedVars || a.durationUnresolved) return "Valores calculados no código.";
-  if (isRaw(a.position)) return "A posição no tempo é calculada no código.";
+  if (inside) return inside.kind === "loop" ? t("hfEdit.inLoop") : t("hfEdit.inFunction");
+  if (a.hasUnresolvedSelector || a.hasPartialSelector) return t("hfEdit.targetComputed");
+  if (a.hasUnresolvedKeyframes) return t("hfEdit.kfComputed");
+  if (a.hasUnresolvedVars || a.durationUnresolved) return t("hfEdit.valuesComputed");
+  if (isRaw(a.position)) return t("hfEdit.posComputed");
   const callbacks = Object.keys({ ...a.properties, ...a.extras }).filter((k) => CALLBACK_KEYS.has(k));
   if (callbacks.length) return `${CODE_DRAWN} (${callbacks.join(", ")}).`;
   const values = [a.properties, a.fromProperties, ...(a.keyframes?.keyframes ?? []).map((k) => k.properties)];
-  for (const v of values) for (const [k, x] of Object.entries(v ?? {})) if (isRaw(x)) return `O valor de "${k}" é calculado no código.`;
+  for (const v of values) for (const [k, x] of Object.entries(v ?? {})) if (isRaw(x)) return t("hfEdit.valueComputed", { prop: k });
   const extras = Object.keys(a.extras ?? {}).filter((k) => ["repeat", "yoyo", "stagger", "repeatDelay", "onUpdate", "modifiers"].includes(k));
-  if (extras.length) return `Usa ${extras.join(", ")}: edite pelo código.`;
-  if (a.arcPath || a.keyframes?.fromMotionPath) return "Trajetória em curva (motionPath): edite pelo código.";
+  if (extras.length) return t("hfEdit.uses", { what: extras.join(", ") });
+  if (a.arcPath || a.keyframes?.fromMotionPath) return t("hfEdit.motionPath");
   return undefined;
 }
 
-function dissolveKind(t: SequenceTween, e: SequenceElement): "in" | "out" | undefined {
-  if (t.global || t.start === null || t.duration === null || t.format !== "flat") return undefined;
-  if (t.properties.data === DISSOLVE_IN) return "in";
-  if (t.properties.data === DISSOLVE_OUT) return "out";
-  if (t.props.length !== 1 || t.props[0] !== "opacity") return undefined;
+function dissolveKind(tt9: SequenceTween, e: SequenceElement): "in" | "out" | undefined {
+  if (tt9.global || tt9.start === null || tt9.duration === null || tt9.format !== "flat") return undefined;
+  if (tt9.properties.data === DISSOLVE_IN) return "in";
+  if (tt9.properties.data === DISSOLVE_OUT) return "out";
+  if (tt9.props.length !== 1 || tt9.props[0] !== "opacity") return undefined;
   const end = e.duration === null ? null : e.start + e.duration;
-  if (t.method === "from" && Number(t.properties.opacity) === 0 && Math.abs(t.start - e.start) < EPS) return "in";
-  if (t.method === "to" && Number(t.properties.opacity) === 0 && end !== null && Math.abs(t.start + t.duration - end) < EPS) return "out";
+  if (tt9.method === "from" && Number(tt9.properties.opacity) === 0 && Math.abs(tt9.start - e.start) < EPS) return "in";
+  if (tt9.method === "to" && Number(tt9.properties.opacity) === 0 && end !== null && Math.abs(tt9.start + tt9.duration - end) < EPS) return "out";
   return undefined;
 }
 
@@ -643,7 +644,7 @@ export function applySequenceOp(html: string, op: SequenceOp): string {
     case "unbind-variable":
       return unbindTextVariable(html, op.element);
     default:
-      throw new SequenceEditError(`operação desconhecida: ${(op as { op: string }).op}`);
+      throw new SequenceEditError(t("hfEdit.unknownOp", { op: (op as { op: string }).op }));
   }
 }
 
@@ -674,9 +675,9 @@ const escapeText = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 function element(d: Loaded, id: string): { el: Element; e: SequenceElement; span: HtmlOpeningTagSpan } {
   const el = d.byId.get(id);
   const e = d.info.get(id);
-  if (!el || !e) throw new SequenceEditError(`elemento "${id}" não existe na composição`);
+  if (!el || !e) throw new SequenceEditError(t("hfEdit.noElement", { id: id }));
   const span = d.spans.get(el);
-  if (!span || e.readOnly) throw new SequenceEditError(`o elemento "${id}" é somente leitura: ${e.readOnly ?? "não foi localizado no código"}`);
+  if (!span || e.readOnly) throw new SequenceEditError(t("hfEdit.elReadOnly", { id: id, reason: e.readOnly ?? t("hfEdit.notLocatedLower") }));
   return { el, e, span };
 }
 
@@ -714,15 +715,15 @@ function finish(before: Loaded, html: string): string {
 }
 
 function withScript(d: Loaded, script: string, extra: (Splice | null)[] = []): string {
-  if (!d.script) throw new SequenceEditError("a composição não tem script de animação GSAP");
+  if (!d.script) throw new SequenceEditError(t("hfEdit.noGsap"));
   const splices = extra.filter((s): s is Splice => !!s);
   splices.push({ start: d.script.start, end: d.script.end, text: script });
   return applySplices(d.html, splices);
 }
 
 function requireScript(d: Loaded): { script: string; parsed: ParsedGsapAcornForWrite } {
-  if (!d.script) throw new SequenceEditError("a composição não tem script de animação GSAP");
-  if (!d.parsed || !d.parsed.hasTimeline) throw new SequenceEditError("o script da animação não pôde ser lido (sem gsap.timeline): edite pelo código ou peça ao Claude");
+  if (!d.script) throw new SequenceEditError(t("hfEdit.noGsap"));
+  if (!d.parsed || !d.parsed.hasTimeline) throw new SequenceEditError(t("hfEdit.noTimeline"));
   return { script: d.script.text, parsed: d.parsed };
 }
 
@@ -740,7 +741,7 @@ function assertOthersUnchanged(before: Loaded, html: string, selectors: Set<stri
       .filter((l) => !selectors.has(l.animation.targetSelector))
       .map((l) => JSON.stringify([l.animation.targetSelector, l.animation.method, l.animation.resolvedStart, l.animation.duration, l.animation.properties, l.animation.keyframes]))
       .join("\n");
-  if (sig(before) !== sig(after)) throw new SequenceEditError("a mudança deslocaria outras animações (posições relativas no script): edite pelo código ou peça ao Claude");
+  if (sig(before) !== sig(after)) throw new SequenceEditError(t("hfEdit.wouldShift"));
   return html;
 }
 
@@ -823,7 +824,7 @@ function valuesCode(values: Record<string, number | string>, colon: string, comm
 function insertStatement(script: string, parsed: ParsedGsapAcornForWrite, code: (style: { colon: string; comma: string }) => string, where: "base" | "tween"): string {
   const decl = parsed.timelineDeclaration;
   const ctx = decl ? statementAt(parsed.ast, decl.start) : null;
-  if (!ctx) throw new SequenceEditError("não encontrei onde a timeline é criada no script: edite pelo código");
+  if (!ctx) throw new SequenceEditError(t("hfEdit.noCreate"));
   const firstVars = parsed.located.find((l) => l.call.varsArg?.type === "ObjectExpression")?.call.varsArg;
   const style = firstVars ? objectStyle(script, firstVars) : { colon: ": ", comma: ", " };
   const stmt = code(style);
@@ -880,63 +881,63 @@ function baseValue(d: Loaded, e: SequenceElement, el: Element, prop: string): nu
       }
     }
   }
-  throw new SequenceEditError(`não sei o valor atual de "${prop}" do elemento "${e.id}" (defina um valor base antes)`);
+  throw new SequenceEditError(t("hfEdit.noCurrent", { prop: prop, id: e.id }));
 }
 
 function checkValues(values: SequenceValues): [SequenceProp, number][] {
   const out: [SequenceProp, number][] = [];
   for (const [k, v] of Object.entries(values)) {
-    if (!(SEQUENCE_PROPS as readonly string[]).includes(k)) throw new SequenceEditError(`propriedade "${k}" não é editável (use ${SEQUENCE_PROPS.join(", ")})`);
-    if (typeof v !== "number" || !Number.isFinite(v)) throw new SequenceEditError(`valor inválido para "${k}"`);
-    if (k === "opacity" && (v < 0 || v > 1)) throw new SequenceEditError("a opacidade vai de 0 a 1");
-    if ((k === "width" || k === "height") && v < 0) throw new SequenceEditError(`"${k}" não pode ser negativo`);
+    if (!(SEQUENCE_PROPS as readonly string[]).includes(k)) throw new SequenceEditError(t("hfEdit.notEditable", { prop: k, props: SEQUENCE_PROPS.join(", ") }));
+    if (typeof v !== "number" || !Number.isFinite(v)) throw new SequenceEditError(t("hfEdit.badValue", { prop: k }));
+    if (k === "opacity" && (v < 0 || v > 1)) throw new SequenceEditError(t("hfEdit.opacityRange"));
+    if ((k === "width" || k === "height") && v < 0) throw new SequenceEditError(t("hfEdit.negative", { prop: k }));
     out.push([k as SequenceProp, v]);
   }
-  if (!out.length) throw new SequenceEditError("nenhum valor para alterar");
+  if (!out.length) throw new SequenceEditError(t("hfEdit.nothing"));
   return out;
 }
-function checkTime(t: number, label = "tempo"): void {
-  if (typeof t !== "number" || !Number.isFinite(t) || t < 0) throw new SequenceEditError(`${label} inválido: ${t}`);
+function checkTime(tt10: number, label = "tempo"): void {
+  if (typeof tt10 !== "number" || !Number.isFinite(tt10) || tt10 < 0) throw new SequenceEditError(t("hfEdit.invalid", { label: label, value: tt10 }));
 }
 
 /** Tweens whose target the parser could not resolve may animate any element: their properties are off limits. */
 function assertNoUnresolved(d: Loaded, prop: string): void {
-  const t = d.model.otherTweens.find((x) => x.selector !== "dwell/hold" && x.props.includes(prop));
-  if (t) throw new SequenceEditError(`há uma animação de "${prop}" com alvo calculado no código (${t.reason ?? "somente leitura"}): edite pelo código ou peça ao Claude`.replace(/\s+/g, " "));
+  const tt11 = d.model.otherTweens.find((x) => x.selector !== "dwell/hold" && x.props.includes(prop));
+  if (tt11) throw new SequenceEditError(t("hfEdit.targetComputedProp", { prop: prop, reason: tt11.reason ?? "somente leitura" }).replace(/\s+/g, " "));
 }
 
 /** Timeline tweens of an element that animate `prop` (base sets and dissolves aside). */
 function tweensOn(e: SequenceElement, prop: string): SequenceTween[] {
   const related = prop === "scale" ? ["scale", "scaleX", "scaleY"] : [prop];
-  return e.tweens.filter((t) => !t.global && !t.dissolve && t.props.some((p) => related.includes(p)));
+  return e.tweens.filter((tt12) => !tt12.global && !tt12.dissolve && tt12.props.some((p) => related.includes(p)));
 }
 function requireEditable(e: SequenceElement, list: SequenceTween[], prop: string): void {
-  const ro = list.find((t) => !t.editable);
-  if (ro) throw new SequenceEditError(`a animação de "${prop}" do elemento "${e.id}" é somente leitura: ${ro.reason ?? ""} Peça ao Claude ou edite o código.`.replace(/\s+/g, " ").trim());
-  if (prop === "scale" && list.some((t) => !t.props.includes("scale"))) throw new SequenceEditError(`o elemento "${e.id}" anima scaleX/scaleY separadamente: edite pelo código ou peça ao Claude`);
-  const kf = list.find((t) => t.format === "object-array" || t.format === "simple-array");
-  if (kf) throw new SequenceEditError(`os keyframes de "${prop}" estão num formato que o editor não altera (lista): edite pelo código`);
+  const ro = list.find((tt13) => !tt13.editable);
+  if (ro) throw new SequenceEditError(t("hfEdit.animReadOnly", { prop: prop, id: e.id, reason: ro.reason ?? "" }).replace(/\s+/g, " ").trim());
+  if (prop === "scale" && list.some((tt14) => !tt14.props.includes("scale"))) throw new SequenceEditError(t("hfEdit.scaleXY", { id: e.id }));
+  const kf = list.find((tt15) => tt15.format === "object-array" || tt15.format === "simple-array");
+  if (kf) throw new SequenceEditError(t("hfEdit.kfList", { prop: prop }));
 }
 
 // --- timing, track, media ---------------------------------------------------
 
-export function setElementTiming(html: string, id: string, t: { start?: number; duration?: number }): string {
+export function setElementTiming(html: string, id: string, tt16: { start?: number; duration?: number }): string {
   const d = load(html);
   const { el, e, span } = element(d, id);
-  if (t.start === undefined && t.duration === undefined) throw new SequenceEditError("informe o início ou a duração");
-  if (t.start !== undefined) checkTime(t.start, "início");
-  if (t.duration !== undefined && !(Number.isFinite(t.duration) && t.duration > 0)) throw new SequenceEditError("a duração precisa ser maior que zero");
-  const start = t.start ?? e.start;
-  const duration = t.duration ?? e.duration;
-  if (duration === null) throw new SequenceEditError(`o elemento "${id}" não tem duração definida: informe a duração`);
+  if (tt16.start === undefined && tt16.duration === undefined) throw new SequenceEditError(t("hfEdit.startOrDuration"));
+  if (tt16.start !== undefined) checkTime(tt16.start, t("hfEdit.start"));
+  if (tt16.duration !== undefined && !(Number.isFinite(tt16.duration) && tt16.duration > 0)) throw new SequenceEditError(t("hfEdit.durationPositive"));
+  const start = tt16.start ?? e.start;
+  const duration = tt16.duration ?? e.duration;
+  if (duration === null) throw new SequenceEditError(t("hfEdit.noDuration", { id: id }));
   const splices: (Splice | null)[] = [stampSplice(d, el, e, span)];
-  if (t.start !== undefined) splices.push(attrSplice(html, span, "data-start", fmt(start)));
+  if (tt16.start !== undefined) splices.push(attrSplice(html, span, "data-start", fmt(start)));
   splices.push(attrSplice(html, span, "data-duration", fmt(duration)));
   splices.push(attrSplice(html, span, "data-end", null));
   const delta = start - e.start;
   const fixed = e.tweens.find((x) => !x.editable && !x.global);
   if (fixed && Math.abs(delta) > EPS)
-    throw new SequenceEditError(`o elemento "${id}" tem animação somente leitura (${fixed.reason ?? ""}): mover o elemento deixaria a animação fora do lugar. Peça ao Claude ou edite o código.`.replace(/\s+/g, " "));
+    throw new SequenceEditError(t("hfEdit.moveReadOnly", { id: id, reason: fixed.reason ?? "" }).replace(/\s+/g, " "));
   const oldEnd = e.duration === null ? null : e.start + e.duration;
   const newEnd = start + duration;
   // The element's tweens (and its descendants') move with it; the dissolve out follows the end.
@@ -960,8 +961,8 @@ export function setElementTiming(html: string, id: string, t: { start?: number; 
       if (Math.abs(delta) > EPS) to = (tw.start ?? 0) + delta;
       if (tw.dissolve === "out" && oldEnd !== null && Math.abs(newEnd - oldEnd) > EPS) to = newEnd - (tw.duration ?? 0);
       if (to === null) continue;
-      if (!tw.editable) throw new SequenceEditError(`o elemento "${id}" tem animação somente leitura (${tw.reason ?? ""}): mover o elemento deixaria a animação fora do lugar. Peça ao Claude ou edite o código.`);
-      if (to < -EPS) throw new SequenceEditError("a animação do elemento começaria antes do início da composição");
+      if (!tw.editable) throw new SequenceEditError(t("hfEdit.moveReadOnly", { id: id, reason: tw.reason ?? "" }));
+      if (to < -EPS) throw new SequenceEditError(t("hfEdit.beforeStart"));
       const s = positionSplice(script, l.call.node, l.call.positionArg, Math.max(0, to));
       if (s) scriptSplices.push(s);
       touched.add(a.targetSelector);
@@ -975,7 +976,7 @@ export function setElementTiming(html: string, id: string, t: { start?: number; 
 export function setElementTrack(html: string, id: string, track: number): string {
   const d = load(html);
   const { el, e, span } = element(d, id);
-  if (!Number.isInteger(track) || track < 0) throw new SequenceEditError("a camada precisa ser um inteiro maior ou igual a zero");
+  if (!Number.isInteger(track) || track < 0) throw new SequenceEditError(t("hfEdit.layerInt"));
   const splices = [stampSplice(d, el, e, span), attrSplice(html, span, "data-track-index", String(track)), attrSplice(html, span, "data-layer", null)];
   return finish(d, applySplices(html, splices.filter((s): s is Splice => !!s)));
 }
@@ -985,26 +986,26 @@ export function setMediaProps(html: string, id: string, m: { mediaStart?: number
   const { el, e, span } = element(d, id);
   const media = e.kind === "audio" || e.kind === "video";
   if (!media && !(e.kind === "composition" && m.volume === undefined && m.fadeIn === undefined && m.fadeOut === undefined))
-    throw new SequenceEditError(`o elemento "${id}" não é áudio nem vídeo`);
+    throw new SequenceEditError(t("hfEdit.notAv", { id: id }));
   const splices: (Splice | null)[] = [stampSplice(d, el, e, span)];
   const nonNeg = (v: number | null | undefined, label: string) => {
-    if (v !== null && v !== undefined && !(Number.isFinite(v) && v >= 0)) throw new SequenceEditError(`${label} inválido: ${v}`);
+    if (v !== null && v !== undefined && !(Number.isFinite(v) && v >= 0)) throw new SequenceEditError(t("hfEdit.invalid2", { label: label, value: v }));
   };
   if (m.mediaStart !== undefined) {
-    nonNeg(m.mediaStart, "início da mídia");
+    nonNeg(m.mediaStart, t("hfEdit.mediaStart"));
     const name = el.hasAttribute("data-playback-start") ? "data-playback-start" : el.hasAttribute("data-media-start") ? "data-media-start" : media ? "data-media-start" : "data-playback-start";
     splices.push(attrSplice(html, span, name, m.mediaStart === null ? null : fmt(m.mediaStart)));
   }
   if (m.volume !== undefined) {
     nonNeg(m.volume, "volume");
-    if (m.volume !== null && m.volume > 3.99) throw new SequenceEditError("volume acima do máximo (+12 dB)");
-    if (e.tweens.some((t) => t.props.includes("volume"))) throw new SequenceEditError(`o volume de "${id}" é animado no script: edite pelo código`);
+    if (m.volume !== null && m.volume > 3.99) throw new SequenceEditError(t("hfEdit.volumeMax"));
+    if (e.tweens.some((tt17) => tt17.props.includes("volume"))) throw new SequenceEditError(t("hfEdit.volumeAnimated", { id: id }));
     splices.push(attrSplice(html, span, "data-volume", m.volume === null ? null : String(Math.round(m.volume * 1e6) / 1e6)));
   }
   for (const [key, name] of [["fadeIn", "data-fade-in"], ["fadeOut", "data-fade-out"]] as const) {
     const v = m[key];
     if (v === undefined) continue;
-    nonNeg(v, key === "fadeIn" ? "fade de entrada" : "fade de saída");
+    nonNeg(v, key === "fadeIn" ? t("hfEdit.fadeIn") : t("hfEdit.fadeOut"));
     splices.push(attrSplice(html, span, name, v === null || v === 0 ? null : String(Math.round(v * 100) / 100)));
   }
   return finish(d, applySplices(html, splices.filter((s): s is Splice => !!s)));
@@ -1026,27 +1027,27 @@ const TEXT_TAGS = ["div", "span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "stro
 function textRange(d: Loaded, el: Element, e: SequenceElement, span: HtmlOpeningTagSpan): { start: number; end: number } {
   const id = e.id;
   if (e.text === undefined && (el.children.length || !TEXT_TAGS.includes(e.tag)))
-    throw new SequenceEditError(`o texto de "${id}" não é simples (tem outros elementos dentro): edite pelo código ou peça ao Claude`);
+    throw new SequenceEditError(t("hfEdit.textComplex", { id: id }));
   const close = d.html.slice(span.end).search(new RegExp(`</${span.name}\\s*>`, "i"));
-  if (close < 0) throw new SequenceEditError(`não encontrei o fim do elemento "${id}" no código`);
+  if (close < 0) throw new SequenceEditError(t("hfEdit.noEnd", { id: id }));
   const inner = d.html.slice(span.end, span.end + close);
-  if (inner.includes("<")) throw new SequenceEditError(`o texto de "${id}" não é simples: edite pelo código`);
+  if (inner.includes("<")) throw new SequenceEditError(t("hfEdit.textComplex2", { id: id }));
   return { start: span.end, end: span.end + close };
 }
 
 /** The declaration list as written (throws when it cannot be edited). */
 function declarationList(d: Loaded): { span: HtmlOpeningTagSpan; attr?: HtmlOpeningTagSpan["attributes"][number]; list: AnyNode[] } {
   const span = d.spans.get(d.declarer);
-  if (!span) throw new SequenceEditError("o elemento raiz da composição não foi localizado no código");
+  if (!span) throw new SequenceEditError(t("hfEdit.noRoot"));
   const a = span.attributes.find((x) => x.name.toLowerCase() === "data-composition-variables");
   if (!a || a.kind !== "value") return { span, attr: a, list: [] };
   let list: AnyNode;
   try {
     list = JSON.parse(decodeAuthoredAttribute(a.value));
   } catch {
-    throw new SequenceEditError("as variáveis não são um JSON válido: edite pelo código");
+    throw new SequenceEditError(t("hfEdit.varsJson"));
   }
-  if (!Array.isArray(list)) throw new SequenceEditError("as variáveis não são uma lista JSON: edite pelo código");
+  if (!Array.isArray(list)) throw new SequenceEditError(t("hfEdit.varsList"));
   return { span, attr: a, list };
 }
 
@@ -1081,13 +1082,13 @@ function labelFor(id: string): string {
  * fallback text. An existing declaration is reused as it is.
  */
 export function bindTextVariable(html: string, id: string, varId: string, o: { label?: string } = {}): string {
-  if (!VARIABLE_ID.test(varId)) throw new SequenceEditError(`nome de variável inválido: "${varId}" (use letras, números, _ e -, começando com uma letra)`);
+  if (!VARIABLE_ID.test(varId)) throw new SequenceEditError(t("hfEdit.badVarName", { varId: varId }));
   const d = load(html);
   const { el, e, span } = element(d, id);
   const range = textRange(d, el, e, span);
   if (e.variable === varId) return html;
   const existing = d.model.variables.find((v) => v.id === varId);
-  if (existing && existing.type !== "string") throw new SequenceEditError(`a variável "${varId}" já existe e não é de texto (tipo ${existing.type})`);
+  if (existing && existing.type !== "string") throw new SequenceEditError(t("hfEdit.varNotText", { varId: varId, type: existing.type }));
   const shown = (e.text ?? "").trim();
   const splices: (Splice | null)[] = [stampSplice(d, el, e, span), attrSplice(html, span, "data-var-text", varId)];
   if (!existing) {
@@ -1108,7 +1109,7 @@ export function unbindTextVariable(html: string, id: string): string {
   const d = load(html);
   const { el, e, span } = element(d, id);
   const varId = e.variable;
-  if (!varId) throw new SequenceEditError(`o texto de "${id}" não é uma variável`);
+  if (!varId) throw new SequenceEditError(t("hfEdit.notVar", { id: id }));
   const decl = d.model.variables.find((v) => v.id === varId);
   const splices: (Splice | null)[] = [stampSplice(d, el, e, span), attrSplice(html, span, "data-var-text", null)];
   if (decl && (typeof decl.default === "string" || typeof decl.default === "number") && String(decl.default) !== e.text) {
@@ -1132,20 +1133,20 @@ export function unbindTextVariable(html: string, id: string): string {
 export function setVariableDefault(html: string, varId: string, value: unknown): string {
   const d = load(html);
   const v = d.model.variables.find((x) => x.id === varId);
-  if (!v) throw new SequenceEditError(`variável "${varId}" não declarada na composição`);
+  if (!v) throw new SequenceEditError(t("hfEdit.varUndeclared", { varId: varId }));
   const typeOk =
     v.type === "number" ? typeof value === "number" && Number.isFinite(value) : v.type === "boolean" ? typeof value === "boolean" : v.type === "string" || v.type === "color" || v.type === "enum" ? typeof value === "string" : true;
-  if (!typeOk) throw new SequenceEditError(`valor inválido para a variável "${varId}" (tipo ${v.type})`);
+  if (!typeOk) throw new SequenceEditError(t("hfEdit.varBadValue", { varId: varId, type: v.type }));
   const span = d.spans.get(d.declarer);
   const a = span?.attributes
 .find((x) => x.name.toLowerCase() === "data-composition-variables");
-  if (!span || !a || a.kind !== "value") throw new SequenceEditError("as variáveis não puderam ser localizadas no código");
+  if (!span || !a || a.kind !== "value") throw new SequenceEditError(t("hfEdit.varsNotLocated"));
   const decoded = decodeAuthoredAttribute(a.value);
   let list: AnyNode;
   try {
     list = JSON.parse(decoded);
   } catch {
-    throw new SequenceEditError("as variáveis não são um JSON válido: edite pelo código");
+    throw new SequenceEditError(t("hfEdit.varsJson"));
   }
   const lit = JSON.stringify(value);
   // Without entities in the source, splice only the value inside the attribute.
@@ -1230,7 +1231,7 @@ export function setBaseValues(html: string, id: string, values: SequenceValues):
   for (const [p] of entries) {
     assertNoUnresolved(d, p);
     const list = tweensOn(e, p);
-    if (list.length) throw new SequenceEditError(`"${p}" do elemento "${id}" é animado: edite o keyframe no instante do cursor`);
+    if (list.length) throw new SequenceEditError(t("hfEdit.animatedProp", { p: p, id: id }));
   }
   return finish(d, writeBase(d, el, e, span, Object.fromEntries(entries)));
 }
@@ -1238,10 +1239,10 @@ export function setBaseValues(html: string, id: string, values: SequenceValues):
 function writeBase(d: Loaded, el: Element, e: SequenceElement, span: HtmlOpeningTagSpan, values: Record<string, number>): string {
   const { script, parsed } = requireScript(d);
   const stamp = stampSplice(d, el, e, span);
-  const sets = e.tweens.filter((t) => t.global && t.targets.length === 1);
-  const ro = sets.find((t) => !t.editable && Object.keys(values).some((k) => t.props.includes(k)));
-  if (ro) throw new SequenceEditError(`o valor base de "${e.id}" é calculado no código (${ro.reason ?? ""}): edite pelo código`);
-  const target = [...sets].reverse().find((t) => t.editable);
+  const sets = e.tweens.filter((tt18) => tt18.global && tt18.targets.length === 1);
+  const ro = sets.find((tt19) => !tt19.editable && Object.keys(values).some((k) => tt19.props.includes(k)));
+  if (ro) throw new SequenceEditError(t("hfEdit.baseComputed", { id: e.id, reason: ro.reason ?? "" }));
+  const target = [...sets].reverse().find((tt20) => tt20.editable);
   if (target) {
     const l = locate(d, target.id);
     return withScript(d, applySplices(script, objectSplices(script, l.call.varsArg, values)), [stamp]);
@@ -1281,9 +1282,9 @@ export function setKeyframe(html: string, id: string, time: number, values: Sequ
       requireEditable(e, list, p);
       if (!list.length) return null;
       if (list.length === 1) return list[0];
-      const inside = list.filter((t) => t.start !== null && t.duration !== null && t.start - EPS <= time && time <= t.start + t.duration + EPS);
+      const inside = list.filter((tt21) => tt21.start !== null && tt21.duration !== null && tt21.start - EPS <= time && time <= tt21.start + tt21.duration + EPS);
       if (inside.length === 1) return inside[0];
-      throw new SequenceEditError(`o elemento "${id}" tem mais de uma animação de "${p}": ponha o cursor dentro de uma delas`);
+      throw new SequenceEditError(t("hfEdit.manyAnims", { id: id, p: p }));
     };
     const first = pick(pending[0][0]);
     const group = pending.filter(([p]) => pick(p)?.id === first?.id);
@@ -1304,7 +1305,7 @@ export function setKeyframe(html: string, id: string, time: number, values: Sequ
 function hasKeyframeAt(d: Loaded, id: string, time: number, vals: Record<string, number>): boolean {
   const e = d.info.get(id);
   if (!e) return false;
-  return Object.entries(vals).every(([p, v]) => tweensOn(e, p).some((t) => t.keyframes.some((k) => Math.abs(k.time - time) < EPS && Math.abs(Number(k.values[p]) - r3(v)) < EPS)));
+  return Object.entries(vals).every(([p, v]) => tweensOn(e, p).some((tt22) => tt22.keyframes.some((k) => Math.abs(k.time - time) < EPS && Math.abs(Number(k.values[p]) - r3(v)) < EPS)));
 }
 
 function addSetKeyframe(d: Loaded, el: Element, e: SequenceElement, span: HtmlOpeningTagSpan, time: number, vals: Record<string, number>): string {
@@ -1314,29 +1315,29 @@ function addSetKeyframe(d: Loaded, el: Element, e: SequenceElement, span: HtmlOp
 }
 
 /** Start/end values of a flat tween (the implicit side is the element's base value). */
-function flatEnds(d: Loaded, e: SequenceElement, el: Element, t: SequenceTween): { S: Record<string, number | string>; E: Record<string, number | string> } {
-  const props = t.props;
+function flatEnds(d: Loaded, e: SequenceElement, el: Element, tt23: SequenceTween): { S: Record<string, number | string>; E: Record<string, number | string> } {
+  const props = tt23.props;
   const pick = (src: Record<string, number | string> | undefined) => Object.fromEntries(props.filter((p) => src && p in src).map((p) => [p, src![p]]));
   const base = () => Object.fromEntries(props.map((p) => [p, baseValue(d, e, el, p)]));
-  if (t.method === "to") return { S: { ...base() }, E: { ...base(), ...pick(t.properties) } };
-  if (t.method === "from") return { S: { ...base(), ...pick(t.properties) }, E: base() };
-  if (t.method === "fromTo") return { S: { ...base(), ...pick(t.fromProperties) }, E: { ...base(), ...pick(t.properties) } };
-  return { S: pick(t.properties), E: pick(t.properties) };
+  if (tt23.method === "to") return { S: { ...base() }, E: { ...base(), ...pick(tt23.properties) } };
+  if (tt23.method === "from") return { S: { ...base(), ...pick(tt23.properties) }, E: base() };
+  if (tt23.method === "fromTo") return { S: { ...base(), ...pick(tt23.fromProperties) }, E: { ...base(), ...pick(tt23.properties) } };
+  return { S: pick(tt23.properties), E: pick(tt23.properties) };
 }
 
-function keyframeOnTween(d: Loaded, el: Element, e: SequenceElement, t: SequenceTween, time: number, vals: Record<string, number>): string {
+function keyframeOnTween(d: Loaded, el: Element, e: SequenceElement, tt24: SequenceTween, time: number, vals: Record<string, number>): string {
   const { script, parsed } = requireScript(d);
-  const l = locate(d, t.id);
-  const start = t.start!;
-  const dur = t.duration!;
-  const unknown = t.props.filter((p) => !KEYFRAME_PROPS.has(p));
-  if (t.format === "flat" && t.method === "set") {
+  const l = locate(d, tt24.id);
+  const start = tt24.start!;
+  const dur = tt24.duration!;
+  const unknown = tt24.props.filter((p) => !KEYFRAME_PROPS.has(p));
+  if (tt24.format === "flat" && tt24.method === "set") {
     if (Math.abs(time - start) < EPS) return withScript(d, applySplices(script, objectSplices(script, l.call.varsArg, vals)));
-    if (unknown.length) throw new SequenceEditError(`o tween de "${e.id}" anima ${unknown.join(", ")}: edite pelo código`);
+    if (unknown.length) throw new SequenceEditError(t("hfEdit.tweenProps", { id: e.id, props: unknown.join(", ") }));
     // A lone keyframe becomes a keyframed tween between the two times.
-    const props = [...new Set([...t.props, ...Object.keys(vals)])];
+    const props = [...new Set([...tt24.props, ...Object.keys(vals)])];
     const at = (src: Record<string, number | string>, fill: (p: string) => number | string) => Object.fromEntries(props.map((p) => [p, p in src ? src[p] : fill(p)]));
-    const setVals = at(t.properties, (p) => baseValue(d, e, el, p));
+    const setVals = at(tt24.properties, (p) => baseValue(d, e, el, p));
     const newVals = at(vals, (p) => setVals[p]);
     const [s, en, a, b] = time < start ? [time, start, newVals, setVals] : [start, time, setVals, newVals];
     const style = objectStyle(script, l.call.varsArg);
@@ -1351,39 +1352,39 @@ function keyframeOnTween(d: Loaded, el: Element, e: SequenceElement, t: Sequence
     )}${style.comma}duration${style.colon}${fmt(en - s)}${style.comma}ease${style.colon}"none"${style.comma === ", " ? " " : ""}}${style.comma}${fmt(s)})`;
     return withScript(d, applySplices(script, [{ start: l.call.node.start, end: l.call.node.end, text: code }]));
   }
-  if (t.format === "flat") {
-    if (unknown.length) throw new SequenceEditError(`o tween de "${e.id}" anima ${unknown.join(", ")}: para pôr keyframes, edite pelo código`);
-    const { S, E } = flatEnds(d, e, el, t);
-    const next = replaceTweenWithKeyframesInScript(script, t.id, {
-      targetSelector: t.selector,
+  if (tt24.format === "flat") {
+    if (unknown.length) throw new SequenceEditError(t("hfEdit.tweenPropsKf", { id: e.id, props: unknown.join(", ") }));
+    const { S, E } = flatEnds(d, e, el, tt24);
+    const next = replaceTweenWithKeyframesInScript(script, tt24.id, {
+      targetSelector: tt24.selector,
       position: start,
       duration: dur,
       keyframes: [
         { percentage: 0, properties: S },
         // The converted segment keeps the tween's curve (GSAP's default ease when none is written).
-        { percentage: 100, properties: E, ease: t.ease ?? "power1.out" },
+        { percentage: 100, properties: E, ease: tt24.ease ?? "power1.out" },
       ],
       ease: "none",
       easeEach: "none",
     });
-    if (!next || next === script) throw new SequenceEditError(`não consegui converter a animação de "${e.id}" em keyframes: edite pelo código`);
+    if (!next || next === script) throw new SequenceEditError(t("hfEdit.cantConvert", { id: e.id }));
     return withScript(d, next); // the next pass adds the keyframe
   }
   // Percentage keyframes.
   if (time < start - EPS || time > start + dur + EPS) {
     const ns = Math.min(start, time);
     const ne = Math.max(start + dur, time);
-    const remap = t.keyframes.map((k) => ({ from: r3(((k.time - start) / dur) * 100), to: r3(((k.time - ns) / (ne - ns)) * 100) }));
-    const pcts = (parsedKeyframePercents(d, t.id) ?? remap.map((r) => r.from)).map((p, i) => ({ from: p, to: remap[i].to }));
-    const next = resizeKeyframedTweenInScript(script, t.id, r3(ns), r3(ne - ns), pcts);
-    if (next === script) throw new SequenceEditError(`não consegui estender a animação de "${e.id}": edite pelo código`);
+    const remap = tt24.keyframes.map((k) => ({ from: r3(((k.time - start) / dur) * 100), to: r3(((k.time - ns) / (ne - ns)) * 100) }));
+    const pcts = (parsedKeyframePercents(d, tt24.id) ?? remap.map((r) => r.from)).map((p, i) => ({ from: p, to: remap[i].to }));
+    const next = resizeKeyframedTweenInScript(script, tt24.id, r3(ns), r3(ne - ns), pcts);
+    if (next === script) throw new SequenceEditError(t("hfEdit.cantExtend", { id: e.id }));
     return withScript(d, next);
   }
   const pct = r3(((time - start) / dur) * 100);
-  const existing = (parsedKeyframePercents(d, t.id) ?? []).find((p) => Math.abs(start + (p / 100) * dur - time) < EPS);
-  const next = existing !== undefined ? updateKeyframeInScript(script, t.id, existing, vals) : addKeyframeToScript(script, t.id, Math.max(0, Math.min(100, pct)), vals);
+  const existing = (parsedKeyframePercents(d, tt24.id) ?? []).find((p) => Math.abs(start + (p / 100) * dur - time) < EPS);
+  const next = existing !== undefined ? updateKeyframeInScript(script, tt24.id, existing, vals) : addKeyframeToScript(script, tt24.id, Math.max(0, Math.min(100, pct)), vals);
   if (next === script && existing !== undefined) return d.html; // already these values
-  if (next === script) throw new SequenceEditError(`não consegui gravar o keyframe de "${e.id}": edite pelo código`);
+  if (next === script) throw new SequenceEditError(t("hfEdit.cantWriteKf", { id: e.id }));
   void parsed;
   return withScript(d, next);
 }
@@ -1396,31 +1397,31 @@ function parsedKeyframePercents(d: Loaded, id: string): number[] | null {
 /** Tween of the element with a keyframe at `time` (restricted to `props` when given). */
 function tweenWithKeyframe(e: SequenceElement, time: number, props?: SequenceProp[]): SequenceTween {
   const list = e.tweens.filter(
-    (t) => !t.global && !t.dissolve && t.keyframes.some((k) => Math.abs(k.time - time) < EPS) && (!props?.length || props.some((p) => tweensOn(e, p).includes(t))),
+    (tt25) => !tt25.global && !tt25.dissolve && tt25.keyframes.some((k) => Math.abs(k.time - time) < EPS) && (!props?.length || props.some((p) => tweensOn(e, p).includes(tt25))),
   );
-  if (!list.length) throw new SequenceEditError(`não há keyframe em ${fmt(time)} s no elemento "${e.id}"`);
-  if (list.length > 1) throw new SequenceEditError(`há keyframes de mais de uma animação em ${fmt(time)} s: informe a propriedade`);
-  const t = list[0];
-  if (!t.editable) throw new SequenceEditError(`o keyframe é somente leitura: ${t.reason ?? ""} Peça ao Claude ou edite o código.`);
-  if (t.format !== "flat" && t.format !== "percentage") throw new SequenceEditError("os keyframes estão num formato que o editor não altera (lista): edite pelo código");
-  return t;
+  if (!list.length) throw new SequenceEditError(t("hfEdit.noKfAt", { time: fmt(time), id: e.id }));
+  if (list.length > 1) throw new SequenceEditError(t("hfEdit.manyKfAt", { time: fmt(time) }));
+  const tt26 = list[0];
+  if (!tt26.editable) throw new SequenceEditError(t("hfEdit.kfReadOnly", { reason: tt26.reason ?? "" }));
+  if (tt26.format !== "flat" && tt26.format !== "percentage") throw new SequenceEditError(t("hfEdit.kfList2"));
+  return tt26;
 }
 
 export function removeKeyframe(html: string, id: string, time: number, props?: SequenceProp[]): string {
   checkTime(time);
   const d = load(html);
   const { el, e } = element(d, id);
-  const t = tweenWithKeyframe(e, time, props);
+  const tt27 = tweenWithKeyframe(e, time, props);
   const { script } = requireScript(d);
-  const l = locate(d, t.id);
+  const l = locate(d, tt27.id);
   let next: string;
-  if (t.format === "flat") {
-    if (t.method === "set") next = removeAnimationFromScript(script, t.id);
+  if (tt27.format === "flat") {
+    if (tt27.method === "set") next = removeAnimationFromScript(script, tt27.id);
     else {
-      const { S, E } = flatEnds(d, e, el, t);
-      const removingStart = Math.abs(time - t.start!) < EPS;
+      const { S, E } = flatEnds(d, e, el, tt27);
+      const removingStart = Math.abs(time - tt27.start!) < EPS;
       const keep = removingStart ? E : S;
-      const keepTime = removingStart ? t.start! + t.duration! : t.start!;
+      const keepTime = removingStart ? tt27.start! + tt27.duration! : tt27.start!;
       const isBase = Object.entries(keep).every(([p, v]) => {
         try {
           return v === baseValue(d, e, el, p);
@@ -1428,7 +1429,7 @@ export function removeKeyframe(html: string, id: string, time: number, props?: S
           return false;
         }
       });
-      if (isBase) next = removeAnimationFromScript(script, t.id);
+      if (isBase) next = removeAnimationFromScript(script, tt27.id);
       else {
         const style = objectStyle(script, l.call.varsArg);
         const target = script.slice(l.call.node.arguments[0].start, l.call.node.arguments[0].end);
@@ -1438,12 +1439,12 @@ export function removeKeyframe(html: string, id: string, time: number, props?: S
       }
     }
   } else {
-    const pcts = parsedKeyframePercents(d, t.id) ?? [];
-    const start = t.start!;
-    const dur = t.duration!;
-    const idx = t.keyframes.findIndex((k) => Math.abs(k.time - time) < EPS);
-    const rest = t.keyframes.filter((_, i) => i !== idx);
-    if (rest.length === 0) next = removeAnimationFromScript(script, t.id);
+    const pcts = parsedKeyframePercents(d, tt27.id) ?? [];
+    const start = tt27.start!;
+    const dur = tt27.duration!;
+    const idx = tt27.keyframes.findIndex((k) => Math.abs(k.time - time) < EPS);
+    const rest = tt27.keyframes.filter((_, i) => i !== idx);
+    if (rest.length === 0) next = removeAnimationFromScript(script, tt27.id);
     else if (rest.length === 1) {
       const style = objectStyle(script, l.call.varsArg);
       const target = script.slice(l.call.node.arguments[0].start, l.call.node.arguments[0].end);
@@ -1451,7 +1452,7 @@ export function removeKeyframe(html: string, id: string, time: number, props?: S
       const sp = style.comma === ", " ? " " : "";
       next = applySplices(script, [{ start: l.call.node.start, end: l.call.node.end, text: `${callee}.set(${target}${style.comma}{${sp}${valuesCode(rest[0].values, style.colon, style.comma)}${sp}}${style.comma}${fmt(rest[0].time)})` }]);
     } else {
-      next = removeKeyframeFromScript(script, t.id, pcts[idx]);
+      next = removeKeyframeFromScript(script, tt27.id, pcts[idx]);
       // Removing an end keyframe shrinks the tween to the remaining ones.
       const ns = rest[0].time;
       const ne = rest[rest.length - 1].time;
@@ -1467,8 +1468,8 @@ export function removeKeyframe(html: string, id: string, time: number, props?: S
       }
     }
   }
-  if (next === script) throw new SequenceEditError(`não consegui remover o keyframe de "${id}": edite pelo código`);
-  return finish(d, assertOthersUnchanged(d, withScript(d, next), new Set([t.selector])));
+  if (next === script) throw new SequenceEditError(t("hfEdit.cantRemoveKf", { id: id }));
+  return finish(d, assertOthersUnchanged(d, withScript(d, next), new Set([tt27.selector])));
 }
 
 export function moveKeyframe(html: string, id: string, from: number, to: number, props?: SequenceProp[]): string {
@@ -1476,22 +1477,22 @@ export function moveKeyframe(html: string, id: string, from: number, to: number,
   checkTime(to, "destino");
   const d = load(html);
   const { e } = element(d, id);
-  const t = tweenWithKeyframe(e, from, props);
+  const tt28 = tweenWithKeyframe(e, from, props);
   if (Math.abs(from - to) < EPS) return html;
   const { script } = requireScript(d);
-  const l = locate(d, t.id);
-  const start = t.start!;
-  const dur = t.duration!;
+  const l = locate(d, tt28.id);
+  const start = tt28.start!;
+  const dur = tt28.duration!;
   let splices: Splice[] = [];
   let next: string;
-  if (t.format === "flat") {
-    if (t.method === "set") splices = [positionSplice(script, l.call.node, l.call.positionArg, to)].filter((s): s is Splice => !!s);
+  if (tt28.format === "flat") {
+    if (tt28.method === "set") splices = [positionSplice(script, l.call.node, l.call.positionArg, to)].filter((s): s is Splice => !!s);
     else {
       const end = start + dur;
       const movingStart = Math.abs(from - start) < EPS;
       const ns = movingStart ? to : start;
       const ne = movingStart ? end : to;
-      if (ne - ns < EPS) throw new SequenceEditError("um keyframe não pode passar do outro");
+      if (ne - ns < EPS) throw new SequenceEditError(t("hfEdit.kfCross"));
       splices = [...durationSplices(script, l.call.varsArg, ne - ns)];
       if (movingStart) {
         const p = positionSplice(script, l.call.node, l.call.positionArg, ns);
@@ -1500,16 +1501,16 @@ export function moveKeyframe(html: string, id: string, from: number, to: number,
     }
     next = applySplices(script, splices);
   } else {
-    const times = t.keyframes.map((k) => (Math.abs(k.time - from) < EPS ? to : k.time));
-    if (new Set(times.map((x) => r3(x))).size !== times.length) throw new SequenceEditError(`já há um keyframe em ${fmt(to)} s`);
+    const times = tt28.keyframes.map((k) => (Math.abs(k.time - from) < EPS ? to : k.time));
+    if (new Set(times.map((x) => r3(x))).size !== times.length) throw new SequenceEditError(t("hfEdit.kfExists", { time: fmt(to) }));
     const ns = Math.min(...times);
     const ne = Math.max(...times);
-    const pcts = parsedKeyframePercents(d, t.id) ?? [];
+    const pcts = parsedKeyframePercents(d, tt28.id) ?? [];
     const remap = pcts.map((p, i) => ({ from: p, to: r3(((times[i] - ns) / (ne - ns)) * 100) }));
-    next = resizeKeyframedTweenInScript(script, t.id, r3(ns), r3(ne - ns), remap);
+    next = resizeKeyframedTweenInScript(script, tt28.id, r3(ns), r3(ne - ns), remap);
   }
-  if (next === script) throw new SequenceEditError(`não consegui mover o keyframe de "${id}": edite pelo código`);
-  return finish(d, assertOthersUnchanged(d, withScript(d, next), new Set([t.selector])));
+  if (next === script) throw new SequenceEditError(t("hfEdit.cantMoveKf", { id: id }));
+  return finish(d, assertOthersUnchanged(d, withScript(d, next), new Set([tt28.selector])));
 }
 
 // --- dissolve -------------------------------------------------------------------
@@ -1522,16 +1523,16 @@ export function setDissolve(html: string, id: string, edge: "in" | "out", durati
   if (duration === null) {
     if (!current) return html;
     const next = removeAnimationFromScript(script, current.tween);
-    if (next === script) throw new SequenceEditError("não consegui remover o dissolve: edite pelo código");
+    if (next === script) throw new SequenceEditError(t("hfEdit.cantRemoveDissolve"));
     return finish(d, assertOthersUnchanged(d, withScript(d, next), new Set([e.selector])));
   }
-  if (!(Number.isFinite(duration) && duration > 0)) throw new SequenceEditError("a duração do dissolve precisa ser maior que zero");
+  if (!(Number.isFinite(duration) && duration > 0)) throw new SequenceEditError(t("hfEdit.dissolvePositive"));
   const end = e.duration === null ? d.model.composition.duration : e.start + e.duration;
-  if (end === null) throw new SequenceEditError(`o elemento "${id}" não tem duração definida`);
-  if (duration > end - e.start + EPS) throw new SequenceEditError("o dissolve é mais longo que o elemento");
+  if (end === null) throw new SequenceEditError(t("hfEdit.noDuration2", { id: id }));
+  if (duration > end - e.start + EPS) throw new SequenceEditError(t("hfEdit.dissolveLong"));
   assertNoUnresolved(d, "opacity");
   const others = tweensOn(e, "opacity");
-  if (others.length) throw new SequenceEditError(`o elemento "${id}" já anima a opacidade: ajuste os keyframes de opacidade`);
+  if (others.length) throw new SequenceEditError(t("hfEdit.opacityAnimated", { id: id }));
   const at = edge === "in" ? e.start : end - duration;
   if (current) {
     const l = locate(d, current.tween);

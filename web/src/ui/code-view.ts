@@ -20,6 +20,7 @@ import { openSearchPanel } from "@codemirror/search";
 import { EditorState, Prec, Transaction, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
+import { t as tr, type MessageKey } from "../../../src/i18n/index.js";
 
 /**
  * Lezer tags → `tok-*` classes (coloured in style.css). Like Lezer's
@@ -64,37 +65,38 @@ const highlighter = tagHighlighter([
   { tag: [t.color, t.unit], class: "tok-number" },
 ]);
 
-/** Portuguese strings for CodeMirror's own panels (search, go to line, folding). */
-const PHRASES: Record<string, string> = {
-  Find: "Procurar",
-  Replace: "Substituir",
-  next: "próximo",
-  previous: "anterior",
-  all: "todos",
-  "match case": "maiúsc./minúsc.",
-  "by word": "palavra inteira",
-  regexp: "regex",
-  replace: "substituir",
-  "replace all": "substituir todos",
-  close: "fechar",
-  "current match": "resultado atual",
-  "on line": "na linha",
-  "replaced match on line $": "substituído na linha $",
-  "replaced $ matches": "$ substituições",
-  "Go to line": "Ir para a linha",
-  go: "ir",
-  "Folded lines": "Linhas recolhidas",
-  "Unfolded lines": "Linhas expandidas",
-  to: "até",
-  "folded code": "código recolhido",
-  unfold: "expandir",
-  "Fold line": "Recolher linha",
-  "Unfold line": "Expandir linha",
-  "Control character": "Caractere de controle",
-  Completions: "Sugestões",
-  Diagnostics: "Diagnósticos",
-  "No diagnostics": "Sem diagnósticos",
-};
+/** CodeMirror's own panels (search, go to line, folding) in the app's language: English text → message key. */
+const PHRASE_KEYS: [string, MessageKey][] = [
+  ["Find", "codeView.find"],
+  ["Replace", "codeView.replace"],
+  ["next", "codeView.next"],
+  ["previous", "codeView.previous"],
+  ["all", "codeView.all"],
+  ["match case", "codeView.matchCase"],
+  ["by word", "codeView.byWord"],
+  ["regexp", "codeView.regexp"],
+  ["replace", "codeView.replaceLower"],
+  ["replace all", "codeView.replaceAll"],
+  ["close", "codeView.close"],
+  ["current match", "codeView.currentMatch"],
+  ["on line", "codeView.onLine"],
+  ["replaced match on line $", "codeView.replacedMatchOnLineN"],
+  ["replaced $ matches", "codeView.replacedNMatches"],
+  ["Go to line", "codeView.goToLine"],
+  ["go", "codeView.go"],
+  ["Folded lines", "codeView.foldedLines"],
+  ["Unfolded lines", "codeView.unfoldedLines"],
+  ["to", "codeView.to"],
+  ["folded code", "codeView.foldedCode"],
+  ["unfold", "codeView.unfold"],
+  ["Fold line", "codeView.foldLine"],
+  ["Unfold line", "codeView.unfoldLine"],
+  ["Control character", "codeView.controlCharacter"],
+  ["Completions", "codeView.completions"],
+  ["Diagnostics", "codeView.diagnostics"],
+  ["No diagnostics", "codeView.noDiagnostics"],
+];
+const PHRASES: Record<string, string> = Object.fromEntries(PHRASE_KEYS.map(([en, k]) => [en, tr(k)]));
 
 function language(path: string): Extension {
   const ext = path.toLowerCase().split(".").pop() ?? "";
@@ -175,7 +177,7 @@ export class CodeView {
         theme,
         // The panel is narrow next to the preview: long lines (attributes, minified CSS) wrap.
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ "aria-label": `Código de ${path}`, spellcheck: "false" }),
+        EditorView.contentAttributes.of({ "aria-label": tr("codeView.codeOf", { path }), spellcheck: "false" }),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && u.transactions.some((t) => !t.annotation(Transaction.remote))) this.events.change();
         }),

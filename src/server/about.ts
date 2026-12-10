@@ -4,6 +4,7 @@
  * scripts/licenses.mjs into dist/ (licenses.json and THIRD-PARTY-NOTICES.txt).
  */
 import type { Express } from "express";
+import { t } from "../i18n/index.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,7 +40,7 @@ export function registerAboutRoutes(app: Express, dir: string = DEFAULT_ABOUT_DI
   app.get("/api/about/notices", (req, res) => {
     const file = path.join(dir, NOTICES);
     if (!existsSync(file)) {
-      res.status(404).type("text/plain").send('As licenças não foram geradas: rode "npm run build".');
+      res.status(404).type("text/plain").send(t("about.noLicenses"));
       return;
     }
     if (req.query.download) res.attachment(NOTICES);

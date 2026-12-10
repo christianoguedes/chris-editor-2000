@@ -15,14 +15,15 @@ import { appDocumentsDir } from "./app-dirs.js";
 import type { ProbeCache } from "../core/probe.js";
 import type { MusicCatalog } from "./catalog.js";
 import type { RecursoCategory, RecursoItem, RecursosState } from "./types.js";
+import { t } from "../i18n/index.js";
 
 export const MEDIA_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|mxf|png|jpe?g|webp|bmp|gif|tiff?|wav|mp3|m4a|aac|flac|ogg)$/i;
 
 export const CATEGORIES: { id: RecursoCategory; label: string; folder: string; hint: string }[] = [
-  { id: "transicoes", label: "Transições", folder: "Transições", hint: "Vídeos com fundo verde/azul: entram com chroma key, centrados no corte mais perto do cursor." },
-  { id: "logos", label: "Logos", folder: "Logos", hint: "PNG com fundo transparente: entram por cima de tudo, no canto, durante o vídeo inteiro." },
-  { id: "vinhetas", label: "Vinhetas", folder: "Vinhetas", hint: "Aberturas e encerramentos: entram no início ou no fim do vídeo." },
-  { id: "musicas", label: "Músicas", folder: "Músicas", hint: "Trilhas de fundo: entram numa trilha de áudio, baixas (30%) e com fade no fim. Busque mais na aba Músicas." },
+  { id: "transicoes", get label() { return t("cat.transitions"); }, folder: "Transições", get hint() { return t("recursos.hintTransicoes"); } },
+  { id: "logos", get label() { return t("cat.logos"); }, folder: "Logos", get hint() { return t("recursos.hintLogos"); } },
+  { id: "vinhetas", get label() { return t("cat.vinhetas"); }, folder: "Vinhetas", get hint() { return t("recursos.hintVinhetas"); } },
+  { id: "musicas", get label() { return t("cat.music"); }, folder: "Músicas", get hint() { return t("recursos.hintMusicas"); } },
 ];
 
 export function defaultRecursosDir(): string {
@@ -78,7 +79,7 @@ export class Recursos {
   resolve(rel: string): string {
     const abs = path.resolve(this.dir, rel);
     const r = path.relative(this.dir, abs);
-    if (!r || r.startsWith("..") || path.isAbsolute(r)) throw new RecursosError("caminho fora da pasta de recursos", 403);
+    if (!r || r.startsWith("..") || path.isAbsolute(r)) throw new RecursosError(t("recursos.outside"), 403);
     return abs;
   }
 
@@ -131,8 +132,8 @@ export class Recursos {
     await mkdir(folder, { recursive: true });
     const out: string[] = [];
     for (const f of files) {
-      if (!existsSync(f)) throw new RecursosError(`arquivo não encontrado: ${f}`);
-      if (!MEDIA_EXT.test(f)) throw new RecursosError(`tipo de arquivo não suportado: ${path.basename(f)}`);
+      if (!existsSync(f)) throw new RecursosError(t("recursos.notFound", { f: f }));
+      if (!MEDIA_EXT.test(f)) throw new RecursosError(t("recursos.badType", { name: path.basename(f) }));
       const dest = freeName(folder, path.basename(f));
       if (path.resolve(f) !== path.resolve(dest)) await copyFile(f, dest);
       out.push(this.rel(dest));
@@ -143,7 +144,7 @@ export class Recursos {
   /** Saves an uploaded stream (drag & drop from the OS) into a category. */
   async addStream(category: string, name: string, body: NodeJS.ReadableStream): Promise<string> {
     const clean = path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
-    if (!clean || !MEDIA_EXT.test(clean)) throw new RecursosError(`tipo de arquivo não suportado: ${name}`);
+    if (!clean || !MEDIA_EXT.test(clean)) throw new RecursosError(t("recursos.badType2", { name: name }));
     const folder = this.folderOf(category);
     await mkdir(folder, { recursive: true });
     const dest = freeName(folder, clean);
@@ -186,7 +187,7 @@ export class Recursos {
     const base = `${track.title}${track.artist ? ` - ${track.artist}` : ""}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120).trim();
     const dest = freeName(folder, `${base}.${audio.ext}`);
     const r = await catalog.open(id);
-    if (!r.body) throw new RecursosError("resposta vazia do servidor da música", 502);
+    if (!r.body) throw new RecursosError(t("recursos.musicEmptyResp"), 502);
     const tmp = `${dest}.download`;
     try {
       await pipeline(Readable.fromWeb(r.body as never), createWriteStream(tmp), { signal });

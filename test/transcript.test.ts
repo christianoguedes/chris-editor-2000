@@ -4,6 +4,7 @@
  * clean text, insertion with captions mapped across the cuts).
  */
 import { describe, expect, it } from "vitest";
+import { t } from "../src/i18n/index.js";
 import { captionGroups } from "../src/core/captions.js";
 import { deleteClip, moveClip, moveSubtitle, splitClip, syncLinked, trimEnd, unlinkCaptions } from "../src/core/edit.js";
 import { cleanText, insertTranscribed, keptRanges, pauseCuts, replaceTranscribed, transcriptGroup, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
@@ -21,13 +22,13 @@ function tr(words: [string, number, number, ("word" | "event")?][], duration = 1
   };
 }
 
-const cut = (id: string, from: number, to: number, t: Transcript, extra: Partial<CutSuggestion> = {}): CutSuggestion => ({
+const cut = (id: string, from: number, to: number, tt: Transcript, extra: Partial<CutSuggestion> = {}): CutSuggestion => ({
   id,
   reason: "repeticao",
   from,
   to,
-  start: t.words[from].start,
-  end: t.words[to].end,
+  start: tt.words[from].start,
+  end: tt.words[to].end,
   enabled: true,
   ...extra,
 });
@@ -136,9 +137,9 @@ describe("keptRanges", () => {
   });
 
   it("drops slivers shorter than 2 frames at 30 fps", () => {
-    const t = tr([["a", 0, 1], ["b", 1.05, 1.08], ["c", 1.1, 2]], 2);
+    const tt2 = tr([["a", 0, 1], ["b", 1.05, 1.08], ["c", 1.1, 2]], 2);
     // Cutting a and c leaves only the tiny "b" (0.06 s with padding clipped) → dropped.
-    const r = keptRanges(t, [cut("x", 0, 0, t), cut("y", 2, 2, t)], { pauseMin: null, pad: 0.01 });
+    const r = keptRanges(tt2, [cut("x", 0, 0, tt2), cut("y", 2, 2, tt2)], { pauseMin: null, pad: 0.01 });
     expect(r).toEqual([]);
   });
 
@@ -170,8 +171,8 @@ describe("keptRanges", () => {
   });
 
   it("duration 0 falls back to the end of the last word", () => {
-    const t = { ...tr([["a", 0.5, 1]]), duration: 0 };
-    expect(keptRanges(t, [], { pauseMin: 0.3, pad: 0.1 })).toEqual([{ start: 0.4, end: 1 }]);
+    const tt3 = { ...tr([["a", 0.5, 1]]), duration: 0 };
+    expect(keptRanges(tt3, [], { pauseMin: 0.3, pad: 0.1 })).toEqual([{ start: 0.4, end: 1 }]);
   });
 });
 
@@ -222,7 +223,7 @@ describe("insertTranscribed", () => {
   it("uses a free track holding video, else a new one on top", () => {
     const busy = base({ clips: [{ id: "c1", asset: "other", track: "v1", start: 0, out: 5 }] });
     const p = insertTranscribed(busy, { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 1, captions: false });
-    expect(p.tracks.map((t) => t.id)).toEqual(["v1", "v2"]);
+    expect(p.tracks.map((tt4) => tt4.id)).toEqual(["v1", "v2"]);
     expect(p.clips.filter((c) => c.asset === "v").map((c) => c.track)).toEqual(["v2"]);
     expect(p.clips.find((c) => c.id === "c2")).toMatchObject({ start: 1, in: 0, out: 9 });
     // After the existing clip: same track.
@@ -274,7 +275,7 @@ describe("insertTranscribed", () => {
   });
 
   it("captions follow wordsPerGroup and sentence ends", () => {
-    const t = tr([
+    const tt5 = tr([
       ["um", 0, 0.2],
       ["dois", 0.25, 0.5],
       ["três", 0.55, 0.8],
@@ -283,13 +284,13 @@ describe("insertTranscribed", () => {
       ["seis.", 1.45, 1.7],
       ["Sete", 1.75, 2],
     ], 2);
-    const p = insertTranscribed(base({ subtitles: { style: { wordsPerGroup: 2 } } }), { assetId: "v", transcript: t, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: true });
+    const p = insertTranscribed(base({ subtitles: { style: { wordsPerGroup: 2 } } }), { assetId: "v", transcript: tt5, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: true });
     expect(p.subtitles.items.map((i) => i.text)).toEqual(["um dois", "três quatro", "cinco seis.", "Sete"]);
   });
 
   it("words inside a removed pause range or overlapping keep order and validity", () => {
-    const t = tr([["a", 0, 0.5], ["b", 0.4, 0.6], ["c", 3, 3.5]], 4);
-    const p = insertTranscribed(base(), { assetId: "v", transcript: t, analysis: null, cuts: [], options: { pauseMin: 1, pad: 0.1 }, at: 0, captions: true });
+    const tt6 = tr([["a", 0, 0.5], ["b", 0.4, 0.6], ["c", 3, 3.5]], 4);
+    const p = insertTranscribed(base(), { assetId: "v", transcript: tt6, analysis: null, cuts: [], options: { pauseMin: 1, pad: 0.1 }, at: 0, captions: true });
     expect(() => parseProject(p)).not.toThrow();
     const ws = p.subtitles.items.flatMap((i) => i.words!);
     for (let i = 0; i + 1 < ws.length; i++) expect(ws[i].end).toBeLessThanOrEqual(ws[i + 1].start + 1e-9);
@@ -298,10 +299,10 @@ describe("insertTranscribed", () => {
   it("extends an explicit project duration; refuses images and missing assets; nothing left is an error", () => {
     const p = insertTranscribed(base({ duration: 1 }), { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false });
     expect(p.duration).toBe(9);
-    expect(() => insertTranscribed(base(), { assetId: "nope", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false })).toThrow(/não existe/);
+    expect(() => insertTranscribed(base(), { assetId: "nope", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false })).toThrow(t("edit.noAsset", { assetId: "nope" }));
     const img = base({ assets: [{ id: "v", type: "image", path: "a.png" }] });
-    expect(() => insertTranscribed(img, { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false })).toThrow(/vídeo/);
-    expect(() => insertTranscribed(base(), { assetId: "v", transcript: T, analysis: null, cuts: [cut("x", 0, 11, T)], options: { pauseMin: null }, at: 0, captions: false })).toThrow(/nada sobra/);
+    expect(() => insertTranscribed(img, { assetId: "v", transcript: T, analysis: null, cuts: [], options: { pauseMin: null }, at: 0, captions: false })).toThrow(/video/);
+    expect(() => insertTranscribed(base(), { assetId: "v", transcript: T, analysis: null, cuts: [cut("x", 0, 11, T)], options: { pauseMin: null }, at: 0, captions: false })).toThrow(/nothing of the video is left/);
   });
 });
 

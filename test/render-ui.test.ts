@@ -15,6 +15,7 @@ import { probe } from "../src/core/probe.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { JobSummary } from "../src/server/types.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 let srv: RunningServer;
 let browser: Browser;
@@ -46,7 +47,7 @@ const jobs = async () => (await (await fetch(srv.url + "/api/jobs")).json()) as 
 describe("render dialog", () => {
   it("one Renderizar button; opens with HQ, the whole timeline and Máximo", async () => {
     expect(await page.locator("#renderDraft, #renderFinal").count()).toBe(0);
-    expect(await page.locator("#render").textContent()).toBe("Renderizar");
+    expect(await page.locator("#render").textContent()).toBe(t("render.render"));
     await page.click("#render");
     await dlg().waitFor();
     expect(await dlg().locator('.rd-choice[data-value="hq"]').getAttribute("class")).toContain("on");
@@ -56,7 +57,7 @@ describe("render dialog", () => {
     expect(await dlg().locator('.rd-part input[value="marks"]').isDisabled()).toBe(true);
     await expect.poll(() => dlg().locator(".rd-name").inputValue()).toBe("render.mp4");
     expect(await dlg().locator(".rd-folder").inputValue()).toBe(path.join(dir, "proj", "out"));
-    expect(await dlg().locator(".rd-summary").textContent()).toBe("1080×1920·30 fps·0:04·originais·máximo");
+    expect(await dlg().locator(".rd-summary").textContent()).toBe("1080×1920·30 fps·0:04·originals·maximum");
     await dlg().locator("header .ib").click();
     await expect.poll(() => dlg().count()).toBe(0);
   });
@@ -71,7 +72,7 @@ describe("render dialog", () => {
     await dlg().locator('.rd-choice[data-value="balanced"]').click();
     await dlg().locator('.rd-part input[value="marks"]').check();
     expect(await dlg().locator('.rd-part-opt[data-value="marks"]').textContent()).toContain("0:01 → 0:03 (0:02)");
-    expect(await dlg().locator(".rd-summary").textContent()).toBe("480×854·30 fps·0:02·rascunho·equilibrado");
+    expect(await dlg().locator(".rd-summary").textContent()).toBe("480×854·30 fps·0:02·draft·balanced");
     await dlg().locator(".rd-folder").fill(path.join(dir, "saida"));
     await dlg().locator(".rd-name").fill("meu rascunho");
     await dlg().locator(".rd-start").click();
@@ -84,7 +85,7 @@ describe("render dialog", () => {
     expect(info.duration).toBeCloseTo(2, 1);
     expect(Math.min(info.width, info.height)).toBe(480);
     expect(await dlg().locator(".rd-path").getAttribute("title")).toBe(out);
-    expect(await dlg().locator(".rd-done").textContent()).toContain("processador");
+    expect(await dlg().locator(".rd-done").textContent()).toContain("processor");
     // In a browser there is no "Mostrar na pasta": the path can be copied; the video opens in a tab.
     expect(await dlg().locator(".rd-show").count()).toBe(0);
     expect(await dlg().locator(".rd-copy").count()).toBe(1);
@@ -92,7 +93,7 @@ describe("render dialog", () => {
     expect(await dlg().locator(".rd-open").getAttribute("href")).toBe(`/api/jobs/${job.id}/output`);
     expect(job.result).toMatchObject({ performance: "balanced", encoder: "libx264", output: out });
     // The jobs list shows it too.
-    await page.locator("#jobs .job.done", { hasText: "Render rascunho" }).waitFor();
+    await page.locator("#jobs .job.done", { hasText: t("main.jobDraft") }).waitFor();
     await dlg().locator(".rd-cancel").click();
     await expect.poll(() => dlg().count()).toBe(0);
   }, 300_000);

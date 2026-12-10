@@ -10,3 +10,6 @@ process.env.CHRISCUT_SETTINGS = path.join(tmp, `user-settings-${worker}`, "setti
 process.env.CHRISCUT_RECURSOS = path.join(tmp, `user-recursos-${worker}`);
 // Never find (or run) a real assistant CLI installed on this machine.
 process.env.CHRISCUT_AGENTS_SYSTEM = "0";
+// The interface (server, editor and app) in American English: tests compare
+// texts through the same messages (t()) the app shows.
+process.env.CHRISCUT_LOCALE = "en-US";

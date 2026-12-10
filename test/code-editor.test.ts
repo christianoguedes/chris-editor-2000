@@ -17,6 +17,7 @@ import { sequenceHash } from "../src/server/sequence.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { TARJA } from "./fixtures/hf-sequences.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const require = createRequire(import.meta.url);
 /** The lower third with an external stylesheet (a file the code editor edits besides the HTML). */
@@ -165,7 +166,7 @@ describe("code editor: panel in the sequence editor", () => {
     await page.waitForSelector(".code-pane .cm-editor .cm-content");
     await poll(async () => (await code()).file).toBe("index.html");
     expect(await page.locator(".seq-code-btn.on").count()).toBe(1);
-    const tabs = await page.locator(".code-tab").evaluateAll((ts) => ts.map((t) => (t as HTMLElement).dataset.path));
+    const tabs = await page.locator(".code-tab").evaluateAll((ts) => ts.map((tt) => (tt as HTMLElement).dataset.path));
     expect(tabs[0]).toBe("index.html");
     expect(tabs).toContain("tema.css");
     // Highlighting (the parser works in slices: wait for it): tags and attributes of the HTML,
@@ -222,16 +223,16 @@ describe("code editor: panel in the sequence editor", () => {
     await replaceInEditor(">Diretora<", ">Vice<");
     await writeFile(html, TARJA_CSS.replace(">Reitora<", ">Pró-reitora<"));
     await page.waitForSelector(".code-notice:not([hidden])", { timeout: 10_000 });
-    expect(await page.locator(".code-notice").textContent()).toMatch(/mudou fora do editor/);
+    expect(await page.locator(".code-notice").textContent()).toMatch(/changed outside the editor/);
     expect((await code()).text).toContain(">Vice<");
     expect((await code()).dirty).toBe(true);
     // Saving on the old version: refused (409), the conflict notice offers to overwrite.
     await page.locator(".code-pane .cm-content").click();
     await page.keyboard.press("Control+s");
-    await poll(() => page.locator(".code-notice").textContent()).toMatch(/Nada foi salvo/);
+    await poll(() => page.locator(".code-notice").textContent()).toMatch(/Nothing was saved/);
     expect(await readFile(html, "utf8")).toContain(">Pró-reitora<");
     await shot("code-conflict");
-    await page.locator(".code-notice button", { hasText: "Sobrescrever" }).click();
+    await page.locator(".code-notice button", { hasText: "Overwrite" }).click();
     await poll(() => readFile(html, "utf8")).toContain(">Vice<");
     await poll(async () => (await code()).dirty).toBe(false);
     expect(await page.locator(".code-notice").isHidden()).toBe(true);
@@ -254,7 +255,7 @@ describe("code editor: panel in the sequence editor", () => {
     await poll(() => readFile(css, "utf8")).toBe(TEMA);
     await poll(async () => (await code()).text).toBe(TEMA);
     // The close button hides the panel; the preview takes the room back.
-    await page.locator('.code-pane .ib[aria-label="Esconder o código"]').click();
+    await page.locator(`.code-pane .ib[aria-label="${t("codeEditor.hide")}"]`).click();
     expect(await page.locator(".code-pane").isHidden()).toBe(true);
     expect(errors).toEqual([]);
   });

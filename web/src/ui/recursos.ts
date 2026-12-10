@@ -11,6 +11,7 @@ import { fmtBytes, fmtDuration, h } from "./dom.js";
 import { pickFiles } from "./filebrowser.js";
 import { placeRecurso, type PlaceOptions } from "../../../src/core/place-recurso.js";
 import { player } from "./player.js";
+import { t } from "../../../src/i18n/index.js";
 
 export interface RecursosEnv {
   time(): number;
@@ -26,7 +27,7 @@ function waitForMedia(store: EditorStore, assetId: string, timeoutMs = 20_000): 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       off();
-      reject(new Error("o arquivo demorou demais para ser lido"));
+      reject(new Error(t("recursos.readTimeout")));
     }, timeoutMs);
     const off = store.on(() => {
       if (store.media[assetId]) {
@@ -84,7 +85,7 @@ export class RecursosPanel {
       this.state = await api.recursos();
       this.render();
     } catch (e) {
-      this.body.replaceChildren(h("p", { class: "hint" }, `Não foi possível abrir a pasta de recursos: ${(e as Error).message}`));
+      this.body.replaceChildren(h("p", { class: "hint" }, t("recursos.openError", { message: (e as Error).message })));
     }
   }
 
@@ -92,7 +93,7 @@ export class RecursosPanel {
     const s = this.state;
     if (!s) return;
     this.body.replaceChildren(
-      h("div", { class: "rec-dir", title: s.dir }, "Pasta: ", h("code", {}, s.dir)),
+      h("div", { class: "rec-dir", title: s.dir }, t("recursos.folder"), h("code", {}, s.dir)),
       ...s.categories.map((c) => {
         const sec = h("section", { class: `rec-cat${this.open.has(c.id) ? " open" : ""}`, "data-cat": c.id });
         const head = h(
@@ -101,12 +102,12 @@ export class RecursosPanel {
           h("button", { class: "rec-toggle", "aria-expanded": String(this.open.has(c.id)), onclick: () => this.toggle(c.id) }, inlineIcon(this.open.has(c.id) ? "down" : "nextFrame", 13), c.label),
           h("span", { class: "count" }, String(c.items.length)),
           h("span", { class: "spacer" }),
-          h("button", { class: "btn sm btn-ico", "data-tip": `Copiar arquivos deste computador para ${c.folder}`, onclick: () => void this.add(c.id) }, inlineIcon("plus", 13), "Adicionar…"),
+          h("button", { class: "btn sm btn-ico", "data-tip": t("recursos.addTip", { folder: c.folder }), onclick: () => void this.add(c.id) }, inlineIcon("plus", 13), t("recursos.addMenu")),
         );
         sec.append(head);
         if (this.open.has(c.id)) {
           sec.append(h("p", { class: "hint" }, c.hint));
-          if (!c.items.length) sec.append(h("p", { class: "rec-empty" }, `Vazio. Use “Adicionar…” ou arraste arquivos para cá.${c.id === "musicas" ? " Ou busque na aba Músicas." : ""}`));
+          if (!c.items.length) sec.append(h("p", { class: "rec-empty" }, t("recursos.empty", { more: c.id === "musicas" ? t("recursos.emptyMusic") : "" })));
           for (const it of c.items) sec.append(this.item(it));
         }
         // Drop files from the OS into a category.
@@ -146,7 +147,7 @@ export class RecursosPanel {
       v.addEventListener("mouseleave", () => v.pause());
       thumb = v;
     } else
-      thumb = iconButton(player.playing(`rec:${it.path}`) ? "pause" : "play", "Ouvir", () => player.toggle(`rec:${it.path}`, url, it.name), {
+      thumb = iconButton(player.playing(`rec:${it.path}`) ? "pause" : "play", t("recursos.listen"), () => player.toggle(`rec:${it.path}`, url, it.name), {
         cls: "rec-thumb play",
         data: { key: `rec:${it.path}` },
       });
@@ -154,25 +155,25 @@ export class RecursosPanel {
       it.duration ? fmtDuration(it.duration) : "",
       it.width && it.kind !== "audio" ? `${it.width}×${it.height}` : "",
       it.license ?? "",
-      it.assetId ? "no projeto" : "",
-      !it.kind ? "não é mídia válida" : fmtBytes(it.size),
+      it.assetId ? t("recursos.inProject") : "",
+      !it.kind ? t("recursos.invalid") : fmtBytes(it.size),
     ].filter(Boolean);
     const use = (label: string, title: string, extra: Pick<PlaceOptions, "where"> = {}) =>
       h("button", { class: "btn sm", title, disabled: !it.kind, onclick: () => void useRecurso(this.store, this.env, it.path, it.category, extra) }, label);
     const actions =
       it.category === "vinhetas"
-        ? [use("Início", "Coloca no começo do vídeo (empurra o resto para depois)", { where: "start" }), use("Fim", "Coloca no fim do vídeo", { where: "end" })]
-        : [use("Usar", it.category === "transicoes" ? "No corte mais perto do cursor" : it.category === "logos" ? "No canto, durante o vídeo todo" : "Trilha de fundo do vídeo todo")];
+        ? [use(t("recursos.atStart"), t("recursos.atStartTip"), { where: "start" }), use(t("recursos.atEnd"), t("recursos.atEndTip"), { where: "end" })]
+        : [use(t("music.use"), it.category === "transicoes" ? t("recursos.useTransition") : it.category === "logos" ? t("recursos.useLogo") : t("recursos.useMusic"))];
     const row = h(
       "div",
-      { class: "rec-item", draggable: "true", title: `${it.path}${it.credit ? `\n\nCrédito:\n${it.credit}` : ""}\n\nArraste para a timeline ou use os botões.` },
+      { class: "rec-item", draggable: "true", title: t("recursos.itemTip", { path: it.path, credit: it.credit ? t("recursos.credit", { credit: it.credit }) : "" }) },
       thumb,
       h("div", { class: "txt" }, h("div", { class: "name" }, it.name), h("div", { class: "meta" }, meta.join(" · "))),
       h(
         "div",
         { class: "acts" },
         ...actions,
-        iconButton("trash", "Apagar da pasta de recursos", () => void this.remove(it), { cls: "sm flat" }),
+        iconButton("trash", t("recursos.deleteTip"), () => void this.remove(it), { cls: "sm flat" }),
       ),
     );
     row.addEventListener("dragstart", (e) => {
@@ -187,7 +188,7 @@ export class RecursosPanel {
   }
 
   private async add(category: RecursoCategory): Promise<void> {
-    const paths = await pickFiles({ title: "Adicionar aos recursos", ok: "Adicionar" });
+    const paths = await pickFiles({ title: t("recursos.addTo"), ok: t("recursos.add") });
     if (!paths.length) return;
     try {
       await api.recursosAdd(category, paths);
@@ -207,7 +208,7 @@ export class RecursosPanel {
   }
 
   private async remove(it: RecursoItem): Promise<void> {
-    if (!confirm(`Apagar "${it.name}" da pasta de recursos?${it.assetId ? "\n\nEle está no projeto aberto: os clipes que usam este arquivo vão ficar sem mídia." : ""}`)) return;
+    if (!confirm(t("recursos.deleteConfirm", { name: it.name, inUse: it.assetId ? t("recursos.deleteInUse") : "" }))) return;
     try {
       await api.recursosRemove(it.path);
     } catch (e) {

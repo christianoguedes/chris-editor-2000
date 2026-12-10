@@ -23,6 +23,7 @@ import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "..
 import { resolveKeyColor, type Project } from "../schema/project.js";
 import { buildAss } from "./ass.js";
 import { h264OutputArgs, type H264Encoder } from "../core/encoders.js";
+import { t } from "../i18n/index.js";
 
 export interface PlanOptions {
   /** Absolute path of the media file to read for each asset id (original or proxy); `clipId` for per-clip renders (animation variables). */
@@ -134,7 +135,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
         last = out;
         vi++;
       } else {
-        warnings.push(`clip "${c.clip.id}" is completely outside the frame — not drawn`);
+        warnings.push(t("renderSrv.outside", { id: c.clip.id }));
       }
     }
 
@@ -148,7 +149,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
         const s = cs.sound;
         const file = opts.soundInput?.(c.asset.id, cs.index);
         if (!file) {
-          warnings.push(`clip "${c.clip.id}": sound "${s.src}" of the animation not found — left out`);
+          warnings.push(t("renderSrv.noSound", { id: c.clip.id, src: s.src }));
           continue;
         }
         const from = soundSourceTime(s, compositionTimeAt(c, a));

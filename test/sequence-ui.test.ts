@@ -16,6 +16,7 @@ import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
 import { TARJA } from "./fixtures/hf-sequences.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const require = createRequire(import.meta.url);
 let srv: RunningServer;
@@ -118,7 +119,7 @@ describe("sequence editor", () => {
   it("double click on an animation opens it as a sequence: lanes, elements (with the sound), tweens, locks, trimmed part", async () => {
     await openByDoubleClick("hf1");
     expect(await seqState()).toMatchObject({ assetId: "tarja", clipId: "hf1" });
-    await poll(() => page.locator(".seq-crumbs").textContent()).toMatch(/Projeto\s*›\s*tarja/);
+    await poll(() => page.locator(".seq-crumbs").textContent()).toMatch(/Project\s*›\s*tarja/);
     // One lane per data-track-index (3 = the sound, highest first), then the elements without timing of their own.
     const lanes = await page.locator(".tl.seq [data-lane]").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.lane));
     expect(lanes).toEqual(["3", "2", "1", "0", "inner"]);
@@ -129,7 +130,7 @@ describe("sequence editor", () => {
     // Tweens with keyframe diamonds; the loop exit is read-only with the lock tip.
     expect(await page.locator('[data-el="cargo"] ~ .seq-tween .seq-kf').count()).toBeGreaterThanOrEqual(2);
     const ro = page.locator('[data-lane="1"] .seq-tween.ro').first();
-    expect(await ro.getAttribute("title")).toContain("Peça ao Claude ou edite o código");
+    expect(await ro.getAttribute("title")).toContain(t("sequence.lockTip"));
     // The clip uses the animation from 0.2 s: the part before is shaded.
     expect(await page.locator(".seq-trimmed.before").count()).toBe(1);
     // The project timeline is hidden; the live preview replaces the main one.
@@ -144,7 +145,7 @@ describe("sequence editor", () => {
   it("the clip menu opens the sequence too; seeking moves the live page", async () => {
     const b = await box('[data-clip="hf1"]');
     await page.mouse.click(b.x + 12, b.y + b.height / 2, { button: "right" });
-    await page.locator(".ctx-item", { hasText: "Abrir sequência" }).click();
+    await page.locator(".ctx-item", { hasText: t("timeline.openSeq") }).click();
     await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
     await page.waitForFunction(() => !!(document.querySelector<HTMLIFrameElement>(".live-comp")?.contentWindow as unknown as { __player?: unknown })?.__player);
     await page.evaluate(() => window.chrisCut.sequence.seek(0.55));
@@ -233,7 +234,7 @@ describe("sequence editor", () => {
     const pps = b.width / 4.2;
     const at = { x: b.x + b.width * 0.3, y: b.y + b.height / 2 };
     await drag(at, { x: at.x + pps * 0.5, y: at.y });
-    await poll(() => page.locator("#message").textContent()).toContain("somente leitura");
+    await poll(() => page.locator("#message").textContent()).toContain("read-only");
     expect(await readHtml()).toBe(TARJA);
     // The block goes back to where the file says.
     await poll(async () => Math.round((await box('.seq-el[data-el="cargo"]')).x)).toBe(Math.round(b.x));
@@ -308,8 +309,8 @@ describe("sequence editor", () => {
   it("an animation used twice shows the bar; Separar este clipe copies it and repoints only that clip (undoable)", async () => {
     await openByDoubleClick("hf1");
     const bar = page.locator(".seq-shared");
-    await poll(() => bar.textContent()).toContain("Esta animação aparece em 2 lugares; as mudanças valem para todos.");
-    await bar.locator("button", { hasText: "Separar este clipe" }).click();
+    await poll(() => bar.textContent()).toContain(t("sequence.shared", { n: "2" }));
+    await bar.locator("button", { hasText: t("sequence.detach") }).click();
     await page.waitForFunction(() => window.chrisCut.sequence.state.assetId !== "tarja");
     expect(existsSync(path.join(dir, "animacoes", "tarja-2", "index.html"))).toBe(true);
     await page.waitForFunction(() => window.chrisCut.state().saveState === "saved");

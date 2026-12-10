@@ -21,6 +21,7 @@ import { analyzeTranscript, chunksOf } from "../src/server/transcript-analysis.j
 import type { JobSummary, ServerEvent, SettingsView } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const QUOTA = "el-quota-key-0000aaaa";
 const GOOD = "el-good-key-1111bbbb";
@@ -130,8 +131,8 @@ describe("ElevenLabs keys in the settings", () => {
   it("transcribing without a key is refused with a clear message", async () => {
     const r = await api<{ error: string }>("POST", "/api/transcripts/bruto", {});
     expect(r.status).toBe(400);
-    expect(r.json.error).toMatch(/^Nenhuma chave do ElevenLabs/);
-    expect(r.json.error).toContain("Configurações → Transcrição");
+    expect(r.json.error).toMatch(/^No ElevenLabs key/);
+    expect(r.json.error).toContain("Settings → Transcription");
     expect(calls).toEqual([]);
     const list = await api<unknown[]>("GET", "/api/transcripts");
     expect(list.status).toBe(200);
@@ -176,12 +177,12 @@ describe("ElevenLabs keys in the settings", () => {
     const ok = await api<{ ok: boolean; detail: string }>("POST", `/api/settings/elevenlabs-keys/${good.id}/test`);
     expect(ok.status).toBe(200);
     expect(ok.json.ok).toBe(true);
-    expect(ok.json.detail).toMatch(/75\.000 créditos restantes de 100\.000/);
+    expect(ok.json.detail).toMatch(/75,000 credits left of 100,000/);
     const bad = await api<{ error: string }>("POST", `/api/settings/elevenlabs-keys/${quota.id}/test`);
     expect(bad.status).toBe(400);
-    expect(bad.json.error).toContain("sem créditos");
+    expect(bad.json.error).toContain(t("eleven.noCredits"));
     const view = (await api<SettingsView>("GET", "/api/settings")).json;
-    expect(view.elevenLabsKeys[0].lastError).toBe("sem créditos");
+    expect(view.elevenLabsKeys[0].lastError).toBe(t("eleven.noCredits"));
     expect(view.elevenLabsKeys[1].lastUsedAt).toBeGreaterThan(0);
     expect((await api("POST", "/api/settings/elevenlabs-keys/nope/test")).status).toBe(404);
     calls.length = 0;
@@ -193,7 +194,7 @@ describe("transcription", () => {
     agent.script.push([{ text: "", structured: ANSWER }]);
     const r = await api<JobSummary>("POST", "/api/transcripts/bruto", {});
     expect(r.status).toBe(202);
-    expect(r.json).toMatchObject({ type: "transcribe", label: "Transcrição: bruto.mp4", assetId: "bruto" });
+    expect(r.json).toMatchObject({ type: "transcribe", label: t("main.jobTranscribe", { label: "bruto.mp4" }), assetId: "bruto" });
     expect((await api<JobSummary[]>("GET", "/api/jobs")).json.find((j) => j.id === r.json.id)?.assetId).toBe("bruto");
     const job = await waitJob(r.json.id);
     expect(job.status).toBe("done");
@@ -208,7 +209,7 @@ describe("transcription", () => {
     expect(stt[1].body).toMatch(/name="file"; filename="audio\.m4a"\r\nContent-Type: audio\/mp4/);
     expect(stt[1].body.length).toBeGreaterThan(1000); // the audio itself
     const keys = (await api<SettingsView>("GET", "/api/settings")).json.elevenLabsKeys;
-    expect(keys[0].lastError).toBe("sem créditos");
+    expect(keys[0].lastError).toBe(t("eleven.noCredits"));
     expect(keys[1].lastError).toBeUndefined();
 
     const b = (await api<TranscriptBundle>("GET", "/api/transcripts/bruto")).json;
@@ -281,7 +282,7 @@ describe("transcription", () => {
     const r = await api<JobSummary>("POST", "/api/transcripts/bruto/analyze", {});
     expect((await waitJob(r.json.id)).status).toBe("done");
     const b = (await api<TranscriptBundle>("GET", "/api/transcripts/bruto")).json;
-    expect(b.analysisError).toMatch(/formato inválido/);
+    expect(b.analysisError).toMatch(/invalid format/);
     expect(b.transcript.words).toHaveLength(6);
     expect(b.analysis?.cuts).toHaveLength(1);
   });
@@ -381,7 +382,7 @@ describe("key failover", () => {
 
   it("all keys failing: one message with every reason; a bad request is not retried", async () => {
     const s = await fakeSettings(["x", "y"]);
-    await expect(withKeyFailover(s, async () => Promise.reject(new ElevenLabsError("chave inválida", 401, true)))).rejects.toThrow(/Nenhuma chave da ElevenLabs funcionou.*chave inválida.*chave inválida/);
+    await expect(withKeyFailover(s, async () => Promise.reject(new ElevenLabsError("chave inválida", 401, true)))).rejects.toThrow(/No ElevenLabs key worked.*chave inválida.*chave inválida/);
     let n = 0;
     await expect(
       withKeyFailover(s, async () => {
@@ -422,7 +423,7 @@ describe("analysis of long transcripts", () => {
 
   it("asks Claude once per chunk and merges display and cuts (cuts across a boundary are joined)", async () => {
     const n = 3200;
-    const t: Transcript = {
+    const tt: Transcript = {
       assetId: "x",
       language: "por",
       duration: n * 0.5,
@@ -435,7 +436,7 @@ describe("analysis of long transcripts", () => {
     fa.script.push([{ structured: { display: [{ id: 1400, text: "ignorado" }, { id: 1450, text: "B" }], cuts: [{ from: 1400, to: 1435, reason: "repeticao", note: "fora do núcleo", confident: true }, { from: 1442, to: 1460, reason: "repeticao", note: "continua", confident: false }], summary: "dois" } }]);
     fa.script.push([{ structured: { display: [{ id: 3199, text: "fim." }], cuts: [], summary: "três" } }]);
     const progress: number[] = [];
-    const a = await analyzeTranscript(t, { query: fa.query, model: "m", effort: "low", cwd: dir }, { onProgress: (f) => progress.push(f) });
+    const a = await analyzeTranscript(tt, { query: fa.query, model: "m", effort: "low", cwd: dir }, { onProgress: (f) => progress.push(f) });
     expect(fa.calls).toHaveLength(3);
     expect(fa.calls[1].prompt).toContain("trecho 2 de 3");
     expect(fa.calls[1].prompt).toContain("1380 690.00-690.40 p1380");
@@ -459,7 +460,7 @@ describe("analysis of long transcripts", () => {
         yield { type: "result", subtype: "error_during_execution", errors: ["Invalid API key · Please run /login"], session_id: "s" } as never;
       })();
     };
-    const t: Transcript = { assetId: "x", language: "", duration: 1, model: "", createdAt: "", words: [{ id: 0, text: "oi", start: 0, end: 0.5, type: "word" }] };
-    await expect(analyzeTranscript(t, { query: failing, model: "m", effort: "low", cwd: dir })).rejects.toThrow(/Configurações/);
+    const tt2: Transcript = { assetId: "x", language: "", duration: 1, model: "", createdAt: "", words: [{ id: 0, text: "oi", start: 0, end: 0.5, type: "word" }] };
+    await expect(analyzeTranscript(tt2, { query: failing, model: "m", effort: "low", cwd: dir })).rejects.toThrow(/Settings/);
   });
 });

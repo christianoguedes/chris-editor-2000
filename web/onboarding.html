@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Bem-vindo ao ChrisCut</title>
+    <title data-i18n="onboarding.pageTitle">Welcome to ChrisCut</title>
     <link rel="stylesheet" href="./src/style.css" />
     <link rel="stylesheet" href="./src/onboarding.css" />
   </head>
@@ -54,49 +54,49 @@
             <rect width="270" height="480" fill="url(#ob-fade)" />
           </svg>
           <div class="ob-phone-top"><span class="ob-rec"></span>00:14:07</div>
-          <div class="ob-caption"><span>cada</span> <span>corte</span> <mark>no</mark> <span>ritmo</span></div>
+          <div class="ob-caption"><span data-i18n="onboarding.demoW1">every</span> <span data-i18n="onboarding.demoW2">cut</span> <mark data-i18n="onboarding.demoW3">on</mark> <span data-i18n="onboarding.demoW4">beat</span></div>
           <div class="ob-handle tl"></div><div class="ob-handle tr"></div><div class="ob-handle bl"></div><div class="ob-handle br"></div>
         </div>
 
         <div class="ob-card ob-chat">
-          <div class="ob-chat-head"><span class="ob-spark">✦</span><b>Assistente</b><em>no seu computador</em></div>
-          <p>Coloquei legendas animadas e uma fusão de 0,5 s entre os cortes.</p>
+          <div class="ob-chat-head"><span class="ob-spark">✦</span><b data-i18n="chat.assistant">Assistant</b><em data-i18n="onboarding.demoLocal">on your computer</em></div>
+          <p data-i18n="onboarding.demoMsg">I added animated captions and a 0.5 s dissolve between the cuts.</p>
           <ul>
-            <li><i></i>12 legendas criadas</li>
-            <li><i></i>3 transições</li>
+            <li><i></i><span data-i18n="onboarding.demoCaptions">12 captions created</span></li>
+            <li><i></i><span data-i18n="onboarding.demoTransitions">3 transitions</span></li>
           </ul>
         </div>
 
         <div class="ob-card ob-timeline">
           <div class="ob-ruler"><span>0:00</span><span>0:05</span><span>0:10</span><span>0:15</span><span>0:20</span></div>
           <div class="ob-track"><b class="c-sub" style="left:6%;width:20%"></b><b class="c-sub" style="left:30%;width:16%"></b><b class="c-sub" style="left:50%;width:22%"></b><b class="c-sub" style="left:76%;width:14%"></b></div>
-          <div class="ob-track"><b class="c-motion" style="left:22%;width:26%">título</b><b class="c-image" style="left:62%;width:20%"></b></div>
+          <div class="ob-track"><b class="c-motion" style="left:22%;width:26%" data-i18n="onboarding.demoTitle">title</b><b class="c-image" style="left:62%;width:20%"></b></div>
           <div class="ob-track"><b class="c-video" style="left:0;width:36%"></b><b class="c-video" style="left:37%;width:30%"></b><b class="c-video" style="left:68%;width:32%"></b></div>
           <div class="ob-track wave"><b class="c-audio" style="left:0;width:100%"><svg viewBox="0 0 200 20" preserveAspectRatio="none"><path d="M0 10 Q2 3 4 10 T8 10 T12 10 Q14 1 16 10 T20 10 T24 10 Q26 5 28 10 T32 10 Q34 0 36 10 T40 10 T44 10 Q46 4 48 10 T52 10 Q54 2 56 10 T60 10 T64 10 Q66 6 68 10 T72 10 Q74 1 76 10 T80 10 T84 10 Q86 3 88 10 T92 10 Q94 5 96 10 T100 10 Q102 0 104 10 T108 10 T112 10 Q114 4 116 10 T120 10 Q122 2 124 10 T128 10 T132 10 Q134 6 136 10 T140 10 Q142 1 144 10 T148 10 T152 10 Q154 3 156 10 T160 10 Q162 5 164 10 T168 10 Q170 0 172 10 T176 10 T180 10 Q182 4 184 10 T188 10 Q190 2 192 10 T196 10 T200 10" /></svg></b></div>
           <div class="ob-playhead"></div>
         </div>
 
-        <div class="ob-chip ob-chip-a"><i class="g"></i>Transcrição automática</div>
-        <div class="ob-chip ob-chip-b"><i class="o"></i>Render pela placa de vídeo</div>
+        <div class="ob-chip ob-chip-a"><i class="g"></i><span data-i18n="onboarding.demoChip1">Automatic transcription</span></div>
+        <div class="ob-chip ob-chip-b"><i class="o"></i><span data-i18n="onboarding.demoChip2">Rendering on the graphics card</span></div>
       </div>
       <div class="ob-hero-foot">
         <div class="ob-logo">Chris<span>Cut</span></div>
-        <p>Edição de vídeo vertical com um assistente de IA ao seu lado.</p>
+        <p data-i18n="onboarding.tagline">Vertical video editing with an AI assistant by your side.</p>
       </div>
     </aside>
 
     <main class="ob-panel">
       <header class="ob-top">
         <ol class="ob-steps" id="steps"></ol>
-        <button class="ob-skip" id="skip" type="button">Pular configuração</button>
+        <button class="ob-skip" id="skip" type="button" data-i18n="onboarding.skipSetup">Skip setup</button>
       </header>
       <section class="ob-body" id="body"></section>
       <footer class="ob-foot">
-        <button class="btn" id="back" type="button">Voltar</button>
+        <button class="btn" id="back" type="button" data-i18n="common.back">Back</button>
         <span class="ob-foot-status" id="status" role="status"></span>
-        <button class="btn primary ob-next" id="next" type="button">Começar</button>
+        <button class="btn primary ob-next" id="next" type="button" data-i18n="onboarding.start">Get started</button>
       </footer>
     </main>
-    <script type="module" src="./src/onboarding.ts"></script>
+    <script type="module" src="./src/boot-onboarding.ts"></script>
   </body>
 </html>

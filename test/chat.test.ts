@@ -14,6 +14,7 @@ import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ChatState, MemoryView } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const agent = fakeAgent();
@@ -75,11 +76,11 @@ describe("needsApproval", () => {
     expect(needsApproval("mcp__editor__patch_project", {}, allowed)).toBeNull();
     expect(needsApproval("Read", { file_path: "/etc/passwd" }, allowed)).toBeNull();
     expect(needsApproval("Write", { file_path: path.resolve("/proj/animacoes/a/index.html") }, allowed)).toBeNull();
-    expect(needsApproval("Write", { file_path: path.resolve("/outro/x.txt") }, allowed)).toMatch(/fora da pasta/);
+    expect(needsApproval("Write", { file_path: path.resolve("/outro/x.txt") }, allowed)).toMatch(/outside the project folder/);
     expect(needsApproval("Bash", { command: "hyperframes render animacoes/a" }, allowed)).toBeNull();
-    expect(needsApproval("Bash", { command: "rm -rf animacoes" }, allowed)).toMatch(/apaga/);
-    expect(needsApproval("PowerShell", { command: "Remove-Item x.mp4" }, allowed)).toMatch(/apaga/);
-    expect(needsApproval("Bash", { command: "cp a b" }, allowed, path.resolve("/outro/b"))).toMatch(/fora da pasta/);
+    expect(needsApproval("Bash", { command: "rm -rf animacoes" }, allowed)).toMatch(/deletes files/);
+    expect(needsApproval("PowerShell", { command: "Remove-Item x.mp4" }, allowed)).toMatch(/deletes files/);
+    expect(needsApproval("Bash", { command: "cp a b" }, allowed, path.resolve("/outro/b"))).toMatch(/outside the project folder/);
   });
 });
 
@@ -169,9 +170,9 @@ describe("chat in the editor", () => {
     await post("/api/chat", { text: "confere a legenda" });
     await idle();
     const [found, missing] = agent.results.at(-1)!.map((r) => r.result as { content: { type: string; text?: string }[]; isError?: boolean });
-    const t = Number(found.content.at(-1)!.text!.match(/Quadro em ([\d.]+) s/)![1]);
-    expect(t).toBeGreaterThan(2);
-    expect(t).toBeLessThan(3);
+    const tt = Number(found.content.at(-1)!.text!.match(/Quadro em ([\d.]+) s/)![1]);
+    expect(tt).toBeGreaterThan(2);
+    expect(tt).toBeLessThan(3);
     expect(found.content.at(-1)!.text).toContain('legenda 0 (1–3 s): "A universidade transforma a nossa região"');
     expect(missing.isError).toBe(true);
   });
@@ -191,7 +192,7 @@ describe("chat in the editor", () => {
     await page.press(".chat textarea", "Enter");
     await page.waitForSelector(".msg.permission.pending");
     expect(await page.locator(".msg.permission pre").textContent()).toContain("rm -rf renders");
-    await page.click(".msg.permission button:has-text('Negar')");
+    await page.click(`.msg.permission button:has-text('${t("chat.deny")}')`);
     await idle();
     expect(agent.results.at(-1)![0].result).toHaveProperty("denied");
     expect(await page.locator(".msg.permission.denied").count()).toBe(1);
@@ -200,7 +201,7 @@ describe("chat in the editor", () => {
     await page.fill(".chat textarea", "pode apagar o old.mp4");
     await page.press(".chat textarea", "Enter");
     await page.waitForSelector(".msg.permission.pending");
-    await page.click(".msg.permission.pending button:has-text('Permitir')");
+    await page.click(`.msg.permission.pending button:has-text('${t("chat.allow")}')`);
     await idle();
     // The harmless command did not ask.
     expect(agent.results.at(-1)!.map((r) => r.result)).toEqual([{ allowed: true }, { allowed: true }]);
@@ -225,9 +226,9 @@ describe("chat in the editor", () => {
     await page.waitForSelector("dialog.settings .set-mem textarea");
     const areas = page.locator("dialog.settings .set-mem textarea");
     await areas.nth(0).fill("- Prefiro cortes secos.");
-    await page.locator("dialog.settings .set-mem").nth(0).locator("button:has-text('Salvar')").click();
+    await page.locator("dialog.settings .set-mem").nth(0).locator(`button:has-text('${t("common.save")}')`).click();
     await areas.nth(1).fill("- Locutora: Ana Souza, reitora.");
-    await page.locator("dialog.settings .set-mem").nth(1).locator("button:has-text('Salvar')").click();
+    await page.locator("dialog.settings .set-mem").nth(1).locator(`button:has-text('${t("common.save")}')`).click();
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/memory")).json()) as MemoryView).project).toContain("Ana Souza");
     const mem = (await (await fetch(srv.url + "/api/memory")).json()) as MemoryView;
     expect(mem.global).toContain("cortes secos");
@@ -241,16 +242,16 @@ describe("chat in the editor", () => {
     expect(sys).toContain("- Locutora: Ana Souza, reitora.");
 
     page.once("dialog", (d) => void d.accept());
-    await page.locator("dialog.settings .set-mem").nth(1).locator("button:has-text('Limpar')").click();
+    await page.locator("dialog.settings .set-mem").nth(1).locator(`button:has-text('${t("settings.clear")}')`).click();
     await expect.poll(() => existsSync(path.join(dir, "memoria.md"))).toBe(false);
-    await page.click("dialog.settings header .ib[aria-label=Fechar]");
+    await page.click("dialog.settings header .ib[aria-label=Close]");
   });
 
   it("when Claude Code is not signed in, the panel offers to sign in", async () => {
     loggedIn = false;
     await page.reload();
     await page.waitForSelector(".chat-login:not([hidden])");
-    expect(await page.locator(".chat-login").textContent()).toContain("não está conectado");
+    expect(await page.locator(".chat-login").textContent()).toContain("is not connected");
     loggedIn = true;
   });
 

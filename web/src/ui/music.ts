@@ -10,20 +10,21 @@ import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { player } from "./player.js";
 import { useRecurso, type RecursosEnv } from "./recursos.js";
+import { fmtNumber, t } from "../../../src/i18n/index.js";
 
 const PROVIDERS: { id: CatalogProvider; label: string; note: string }[] = [
-  { id: "incompetech", label: "Kevin MacLeod", note: "~1.400 trilhas feitas para vídeo (incompetech.com). Licença CC BY 4.0: pode usar, inclusive comercialmente, dando o crédito." },
-  { id: "openverse", label: "Openverse", note: "Milhares de músicas Creative Commons (Jamendo e outros). Cada faixa tem sua licença: confira e dê o crédito. NC = não comercial." },
+  { id: "incompetech", label: "Kevin MacLeod", note: t("music.incompetechHint") },
+  { id: "openverse", label: "Openverse", note: t("music.openverseHint") },
 ];
 
 export class MusicPanel {
   private root = h("div", { class: "mus" });
   private provider: CatalogProvider = "incompetech";
-  private q = h("input", { type: "search", placeholder: "Buscar: alegre, piano, corporativo, épica…" });
-  private genre = h("select", { title: "Gênero" });
-  private mood = h("select", { title: "Clima" });
-  private length = h("select", { title: "Duração" });
-  private sort = h("select", { title: "Ordem" });
+  private q = h("input", { type: "search", placeholder: t("music.searchPlaceholder") });
+  private genre = h("select", { title: t("music.genre") });
+  private mood = h("select", { title: t("music.mood") });
+  private length = h("select", { title: t("music.duration") });
+  private sort = h("select", { title: t("music.order") });
   private commercial = h("input", { type: "checkbox" });
   private note = h("p", { class: "hint mus-note" });
   private list = h("div", { class: "mus-list" });
@@ -47,18 +48,18 @@ export class MusicPanel {
     );
     this.length.append(
       ...[
-        ["", "Qualquer duração"],
-        ["short", "Curta (até 1 min)"],
-        ["medium", "Média (1–3 min)"],
-        ["long", "Longa (mais de 3 min)"],
+        ["", t("music.anyLength")],
+        ["short", t("music.short")],
+        ["medium", t("music.medium")],
+        ["long", t("music.long")],
       ].map(([v, l]) => h("option", { value: v }, l)),
     );
     this.sort.append(
       ...[
-        ["", "Mais relevantes"],
-        ["newest", "Mais novas"],
-        ["title", "Título"],
-        ["duration", "Mais curtas"],
+        ["", t("music.relevant")],
+        ["newest", t("music.newest")],
+        ["title", t("music.title")],
+        ["duration", t("music.shortest")],
       ].map(([v, l]) => h("option", { value: v }, l)),
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -75,7 +76,7 @@ export class MusicPanel {
       this.mood,
       this.length,
       this.sort,
-      h("label", { class: "toggle mus-comm", title: "Só licenças que permitem uso comercial (sem NC)" }, this.commercial, "Uso comercial"),
+      h("label", { class: "toggle mus-comm", title: t("music.commercialTip") }, this.commercial, t("music.commercial")),
     );
     this.root.append(providers, this.q, filters, this.note, this.status, this.list, this.bar);
     host.appendChild(this.root);
@@ -96,8 +97,8 @@ export class MusicPanel {
     this.note.textContent = PROVIDERS.find((x) => x.id === p)!.note;
     this.root.querySelector<HTMLElement>(".mus-comm")!.hidden = p !== "openverse";
     this.sort.hidden = p === "openverse";
-    this.genre.replaceChildren(h("option", { value: "" }, "Todos os gêneros"));
-    this.mood.replaceChildren(h("option", { value: "" }, "Qualquer clima"));
+    this.genre.replaceChildren(h("option", { value: "" }, t("music.allGenres")));
+    this.mood.replaceChildren(h("option", { value: "" }, t("music.anyMood")));
     this.result = null;
     if (run) void this.search();
   }
@@ -117,7 +118,7 @@ export class MusicPanel {
 
   private async search(page = 1): Promise<void> {
     const seq = ++this.seq;
-    this.status.textContent = "Buscando…";
+    this.status.textContent = t("music.searching");
     this.status.className = "mus-status";
     try {
       const r = await api.catalogSearch(this.query(page));
@@ -125,7 +126,7 @@ export class MusicPanel {
       this.result = r;
       this.fillFilters(r);
       this.tracks = page === 1 ? r.tracks : [...this.tracks, ...r.tracks];
-      this.status.textContent = r.total ? `${r.total.toLocaleString("pt-BR")} músicas` : "Nenhuma música encontrada.";
+      this.status.textContent = r.total ? t("music.count", { count: fmtNumber(r.total) }) : t("music.none");
       this.renderList();
     } catch (e) {
       if (seq !== this.seq) return;
@@ -141,77 +142,77 @@ export class MusicPanel {
       sel.dataset.prov = r.provider;
       sel.replaceChildren(h("option", { value: "" }, first), ...opts.map((o) => h("option", { value: o.id, selected: o.id === cur }, o.count ? `${o.label} (${o.count})` : o.label)));
     };
-    fill(this.genre, "Todos os gêneros", r.genres);
-    fill(this.mood, "Qualquer clima", r.moods);
+    fill(this.genre, t("music.allGenres"), r.genres);
+    fill(this.mood, t("music.anyMood"), r.moods);
   }
 
   private renderList(): void {
-    const rows = this.tracks.map((t) => this.row(t));
+    const rows = this.tracks.map((tt) => this.row(tt));
     const more =
       this.result && this.result.page < this.result.pages
-        ? h("button", { class: "btn sm mus-more", onclick: () => void this.search(this.result!.page + 1) }, "Mais resultados")
+        ? h("button", { class: "btn sm mus-more", onclick: () => void this.search(this.result!.page + 1) }, t("music.more"))
         : null;
     this.list.replaceChildren(...rows, ...(more ? [more] : []));
   }
 
-  private row(t: CatalogTrack): HTMLElement {
-    const key = `cat:${t.id}`;
-    const tags = [...t.genres, ...t.moods].slice(0, 5);
-    const busy = this.busy.has(t.id);
+  private row(tt: CatalogTrack): HTMLElement {
+    const key = `cat:${tt.id}`;
+    const tags = [...tt.genres, ...tt.moods].slice(0, 5);
+    const busy = this.busy.has(tt.id);
     const info = h(
       "details",
       { class: "mus-info" },
-      h("summary", {}, "Detalhes e crédito"),
-      t.description ? h("p", {}, t.description) : null,
-      t.instruments ? h("p", {}, h("b", {}, "Instrumentos: "), t.instruments) : null,
-      h("pre", {}, t.credit),
-      t.source ? h("a", { href: t.source, target: "_blank", rel: "noreferrer" }, "Página da música") : null,
+      h("summary", {}, t("music.details")),
+      tt.description ? h("p", {}, tt.description) : null,
+      tt.instruments ? h("p", {}, h("b", {}, t("music.instruments")), tt.instruments) : null,
+      h("pre", {}, tt.credit),
+      tt.source ? h("a", { href: tt.source, target: "_blank", rel: "noreferrer" }, t("music.page")) : null,
     );
     return h(
       "div",
-      { class: `mus-row${player.key === key ? " current" : ""}`, "data-id": t.id },
-      iconButton(player.playing(key) ? "pause" : "play", "Ouvir antes de baixar", () => player.toggle(key, api.catalogPreviewUrl(t.id), `${t.title} — ${t.artist}`), { cls: "mus-play", data: { key } }),
+      { class: `mus-row${player.key === key ? " current" : ""}`, "data-id": tt.id },
+      iconButton(player.playing(key) ? "pause" : "play", t("music.preview"), () => player.toggle(key, api.catalogPreviewUrl(tt.id), `${tt.title} — ${tt.artist}`), { cls: "mus-play", data: { key } }),
       h(
         "div",
         { class: "txt" },
-        h("div", { class: "name", title: t.title }, t.title),
-        h("div", { class: "meta" }, [t.artist, fmtDuration(t.duration), t.bpm ? `${t.bpm} bpm` : ""].filter(Boolean).join(" · ")),
-        h("div", { class: "tags" }, ...tags.map((x) => h("span", { class: "tag" }, x)), h("span", { class: `lic${t.commercial ? "" : " nc"}`, title: t.license }, t.license)),
+        h("div", { class: "name", title: tt.title }, tt.title),
+        h("div", { class: "meta" }, [tt.artist, fmtDuration(tt.duration), tt.bpm ? `${tt.bpm} bpm` : ""].filter(Boolean).join(" · ")),
+        h("div", { class: "tags" }, ...tags.map((x) => h("span", { class: "tag" }, x)), h("span", { class: `lic${tt.commercial ? "" : " nc"}`, title: tt.license }, tt.license)),
         info,
       ),
       h(
         "div",
         { class: "acts" },
-        t.downloaded
-          ? h("button", { class: "btn sm primary", disabled: busy, title: "Já está nos recursos: colocar no vídeo como trilha de fundo", onclick: () => void this.use(t) }, busy ? "…" : "Usar")
-          : h("button", { class: "btn sm", disabled: busy, title: "Baixar para Recursos/Músicas e colocar no vídeo", onclick: () => void this.download(t, true) }, busy ? "Baixando…" : "Baixar e usar"),
-        t.downloaded
-          ? h("span", { class: "ok", "data-tip": t.downloaded }, inlineIcon("check", 13), "baixada")
-          : iconButton("download", "Só baixar (fica em Recursos/Músicas)", () => void this.download(t, false), { cls: "sm flat", disabled: busy }),
+        tt.downloaded
+          ? h("button", { class: "btn sm primary", disabled: busy, title: t("music.alreadyTip"), onclick: () => void this.use(tt) }, busy ? "…" : t("music.use"))
+          : h("button", { class: "btn sm", disabled: busy, title: t("music.downloadTip"), onclick: () => void this.download(tt, true) }, busy ? t("music.downloading") : t("music.downloadUse")),
+        tt.downloaded
+          ? h("span", { class: "ok", "data-tip": tt.downloaded }, inlineIcon("check", 13), "baixada")
+          : iconButton("download", t("music.downloadOnly"), () => void this.download(tt, false), { cls: "sm flat", disabled: busy }),
       ),
     );
   }
 
-  private async download(t: CatalogTrack, andUse: boolean): Promise<void> {
-    this.busy.add(t.id);
+  private async download(tt: CatalogTrack, andUse: boolean): Promise<void> {
+    this.busy.add(tt.id);
     this.renderList();
     try {
-      const r = await api.catalogDownload(t.id);
-      t.downloaded = r.path;
+      const r = await api.catalogDownload(tt.id);
+      tt.downloaded = r.path;
       if (andUse) await useRecurso(this.store, this.env, r.path, "musicas");
     } catch (e) {
-      this.env.message(`${t.title}: ${(e as Error).message}`, "error");
+      this.env.message(`${tt.title}: ${(e as Error).message}`, "error");
     } finally {
-      this.busy.delete(t.id);
+      this.busy.delete(tt.id);
       this.renderList();
     }
   }
 
-  private async use(t: CatalogTrack): Promise<void> {
-    this.busy.add(t.id);
+  private async use(tt: CatalogTrack): Promise<void> {
+    this.busy.add(tt.id);
     this.renderList();
-    await useRecurso(this.store, this.env, t.downloaded!, "musicas");
-    this.busy.delete(t.id);
+    await useRecurso(this.store, this.env, tt.downloaded!, "musicas");
+    this.busy.delete(tt.id);
     this.renderList();
   }
 
@@ -235,13 +236,13 @@ export class MusicPanel {
         if (Number.isFinite(a.duration)) a.currentTime = (Number(seek!.value) / 1000) * a.duration;
       });
       this.bar.replaceChildren(
-        iconButton("play", "Tocar / pausar", () => (a.paused ? void a.play().catch(() => {}) : a.pause()), { cls: "mus-play big" }),
+        iconButton("play", t("music.playPause"), () => (a.paused ? void a.play().catch(() => {}) : a.pause()), { cls: "mus-play big" }),
         h("div", { class: "pl" }, h("div", { class: "t" }), seek, h("div", { class: "time" })),
-        iconButton("stop", "Parar", () => player.stop(), { cls: "sm flat mus-stop" }),
+        iconButton("stop", t("chat.stop"), () => player.stop(), { cls: "sm flat mus-stop" }),
       );
     }
     setIcon(this.bar.querySelector<HTMLElement>(".mus-play.big")!, a.paused ? "play" : "pause");
-    this.bar.querySelector(".t")!.textContent = player.title + (!a.paused && a.readyState < 3 ? " (carregando…)" : "");
+    this.bar.querySelector(".t")!.textContent = player.title + (!a.paused && a.readyState < 3 ? t("music.loading") : "");
     this.bar.querySelector(".time")!.textContent = `${fmtDuration(a.currentTime)} / ${dur ? fmtDuration(dur) : "--:--"}`;
     if (document.activeElement !== seek && dur) seek.value = String(Math.round((a.currentTime / dur) * 1000));
   }

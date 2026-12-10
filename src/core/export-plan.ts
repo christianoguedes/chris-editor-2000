@@ -8,20 +8,21 @@
  */
 import { clipDuration, type Asset, type Clip, type Project } from "../schema/project.js";
 import { resolveTimeline, type SourceInfo } from "./timeline.js";
+import { t } from "../i18n/index.js";
 
 /** What can be taken along, as the dialog's checkboxes. */
 export type ExportGroupKey = "video" | "audio" | "image" | "hyperframes" | "subtitles" | "fonts" | "renders" | "transcripts" | "memory";
 
 export const EXPORT_GROUPS: { key: ExportGroupKey; label: string }[] = [
-  { key: "video", label: "Vídeos" },
-  { key: "audio", label: "Áudios/músicas" },
-  { key: "image", label: "Imagens" },
-  { key: "hyperframes", label: "Animações HyperFrames" },
-  { key: "subtitles", label: "Legendas (.srt)" },
-  { key: "fonts", label: "Fontes do projeto" },
-  { key: "renders", label: "Vídeos exportados" },
-  { key: "transcripts", label: "Transcrições" },
-  { key: "memory", label: "Memória do projeto" },
+  { key: "video", get label() { return t("exportPlan.video"); } },
+  { key: "audio", get label() { return t("exportPlan.audio"); } },
+  { key: "image", get label() { return t("exportPlan.image"); } },
+  { key: "hyperframes", get label() { return t("exportPlan.hyperframes"); } },
+  { key: "subtitles", get label() { return t("exportPlan.subtitles"); } },
+  { key: "fonts", get label() { return t("exportPlan.fonts"); } },
+  { key: "renders", get label() { return t("exportPlan.renders"); } },
+  { key: "transcripts", get label() { return t("exportPlan.transcripts"); } },
+  { key: "memory", get label() { return t("exportPlan.memory"); } },
 ];
 
 /** Groups that hold library assets (the others are extra files). */
@@ -165,7 +166,7 @@ export function usedSourceRanges(project: Project, sources: Map<string, SourceIn
 }
 
 const EPS = 1e-6;
-const round6 = (t: number) => Math.round(t * 1e6) / 1e6;
+const round6 = (tt: number) => Math.round(tt * 1e6) / 1e6;
 
 /**
  * Adds `margin` around each range, clamps to [0, duration], snaps the start

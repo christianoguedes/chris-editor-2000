@@ -17,6 +17,7 @@ import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
 import { driveSettingsSection } from "./drive.js";
 import { openAbout } from "./about.js";
+import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
 
 const ELEVEN_HELP = "https://elevenlabs.io/app/settings/api-keys";
 
@@ -62,24 +63,24 @@ export async function openSettings(
   const authMode = h(
     "select",
     { class: "set-auth" },
-    h("option", { value: "subscription", selected: s.agentAuth === "subscription" }, "a conta Claude (assinatura Pro/Max)"),
-    h("option", { value: "apiKey", selected: s.agentAuth === "apiKey" }, "a chave da API (cobrada por uso)"),
+    h("option", { value: "subscription", selected: s.agentAuth === "subscription" }, t("settings.authSubscription")),
+    h("option", { value: "apiKey", selected: s.agentAuth === "apiKey" }, t("settings.authApiKey")),
   );
   authMode.onchange = async () => {
-    await savePref({ agentAuth: authMode.value as SettingsView["agentAuth"] }, "Forma de entrar do Claude");
+    await savePref({ agentAuth: authMode.value as SettingsView["agentAuth"] }, t("settings.authWhat"));
     void agents.refresh();
   };
 
   // ---- Memories
-  const memGlobal = h("textarea", { rows: 6, spellcheck: false, placeholder: "(vazia) Preferências que valem para todos os projetos." });
-  const memProject = h("textarea", { rows: 6, spellcheck: false, placeholder: "(vazia) Decisões e combinados desta edição." });
+  const memGlobal = h("textarea", { rows: 6, spellcheck: false, placeholder: t("settings.memGlobalEmpty") });
+  const memProject = h("textarea", { rows: 6, spellcheck: false, placeholder: t("settings.memProjectEmpty") });
   const memInfo = h("p", { class: "hint" });
   const loadMemory = async () => {
     try {
       const m = await api.memory();
       if (document.activeElement !== memGlobal) memGlobal.value = m.global;
       if (document.activeElement !== memProject) memProject.value = m.project;
-      memInfo.textContent = `Arquivos: ${m.globalFile} e ${m.projectFile}`;
+      memInfo.textContent = t("settings.memFiles", { globalFile: m.globalFile, projectFile: m.projectFile });
     } catch (e) {
       showStatus((e as Error).message, "error");
     }
@@ -92,17 +93,17 @@ export async function openSettings(
       h("button", { class: "btn primary sm", onclick: async () => {
         try {
           await api.saveMemory({ [which]: area.value });
-          showStatus(`${label} salva.`, "ok");
+          showStatus(t("settings.memSaved", { label: label }), "ok");
         } catch (e) {
           showStatus((e as Error).message, "error");
         }
-      } }, "Salvar"),
+      } }, t("common.save")),
       h("button", { class: "btn sm", onclick: async () => {
-        if (!confirm(`Apagar tudo da ${label.toLowerCase()}?`)) return;
+        if (!confirm(t("settings.memClearConfirm", { label: label.toLowerCase() }))) return;
         area.value = "";
         await api.saveMemory({ [which]: "" });
-        showStatus(`${label} limpa.`, "ok");
-      } }, "Limpar"),
+        showStatus(t("settings.memCleared", { label: label }), "ok");
+      } }, t("settings.clear")),
     );
   void loadMemory();
 
@@ -111,19 +112,32 @@ export async function openSettings(
   const savePref = async (patch: Parameters<typeof api.saveSettings>[0], what: string) => {
     try {
       s = await api.saveSettings(patch);
-      showStatus(`${what} salvo.`, "ok");
+      showStatus(t("settings.saved", { what: what }), "ok");
       onSaved?.(s);
     } catch (e) {
       showStatus((e as Error).message, "error");
     }
   };
-  model.onchange = () => void savePref({ model: model.value }, "Modelo padrão");
-  effort.onchange = () => void savePref({ effort: effort.value as SettingsView["effort"] }, "Esforço padrão");
+  model.onchange = () => void savePref({ model: model.value }, t("settings.defaultModel"));
+  effort.onchange = () => void savePref({ effort: effort.value as SettingsView["effort"] }, t("settings.defaultEffort"));
+
+  // ---- Language: the pages reload in the new one (their texts are made once, at start).
+  const lang = h(
+    "select",
+    { class: "set-lang" },
+    h("option", { value: "auto", selected: s.locale === "auto" }, t("common.languageAuto")),
+    ...LOCALES.map((l) => h("option", { value: l.id, selected: s.locale === l.id }, l.name)),
+  );
+  lang.onchange = async () => {
+    const before = getLocale();
+    await savePref({ locale: lang.value as SettingsView["locale"] }, t("common.language"));
+    if (s.activeLocale !== before) location.reload();
+  };
 
   // ---- Media
   const dir = h("input", { type: "text", value: s.recursosDir, spellcheck: false });
   const applyDir = async (v: string) => {
-    await savePref({ recursosDir: v }, "Pasta de recursos");
+    await savePref({ recursosDir: v }, t("settings.recursosDir"));
     dir.value = s.recursosDir;
   };
   dir.addEventListener("change", () => void applyDir(dir.value));
@@ -131,25 +145,25 @@ export async function openSettings(
     ? h("button", { class: "btn sm", onclick: async () => {
         const d = await desktop!.pickFolder(dir.value);
         if (d) await applyDir(d);
-      } }, "Escolher…")
+      } }, t("common.choose"))
     : null;
-  const resetDir = h("button", { class: "btn sm", title: "Voltar para Documentos\\ChrisCut\\Recursos", onclick: () => void applyDir("") }, "Padrão");
+  const resetDir = h("button", { class: "btn sm", title: t("settings.resetDirTip"), onclick: () => void applyDir("") }, t("agents.default"));
   const proxy = h(
     "select",
     { class: "set-proxy" },
     ...[
-      [480, "Leve (480p): computadores mais fracos"],
-      [720, "Normal (720p)"],
-      [1080, "Alta (1080p): mais nítido, cópias maiores"],
+      [480, t("settings.proxyLight")],
+      [720, t("settings.proxyNormal")],
+      [1080, t("settings.proxyHigh")],
     ].map(([v, l]) => h("option", { value: String(v), selected: v === s.proxySize }, String(l))),
   );
-  proxy.onchange = () => void savePref({ proxySize: Number(proxy.value) as SettingsView["proxySize"] }, "Qualidade do preview");
+  proxy.onchange = () => void savePref({ proxySize: Number(proxy.value) as SettingsView["proxySize"] }, t("settings.proxy"));
 
   // ---- ElevenLabs keys (transcription)
   const elList = h("div", { class: "set-eleven" });
-  const elKey = h("input", { type: "password", placeholder: "chave do ElevenLabs", autocomplete: "off", spellcheck: false });
-  const elLabel = h("input", { type: "text", placeholder: "nome (opcional), ex.: conta 2", autocomplete: "off", spellcheck: false, class: "set-eleven-label" });
-  const elAdd = h("button", { class: "btn primary sm" }, "Adicionar");
+  const elKey = h("input", { type: "password", placeholder: t("settings.elKey"), autocomplete: "off", spellcheck: false });
+  const elLabel = h("input", { type: "text", placeholder: t("settings.elLabel"), autocomplete: "off", spellcheck: false, class: "set-eleven-label" });
+  const elAdd = h("button", { class: "btn primary sm" }, t("recursos.add"));
   const elUpdate = (next: SettingsView) => {
     s = next;
     showEleven();
@@ -157,7 +171,7 @@ export async function openSettings(
   const showEleven = () => {
     const keys = s.elevenLabsKeys ?? [];
     if (!keys.length) {
-      elList.replaceChildren(h("p", { class: "set-eleven-empty" }, "Nenhuma chave ainda: adicione uma para transcrever vídeos."));
+      elList.replaceChildren(h("p", { class: "set-eleven-empty" }, t("settings.elEmpty")));
       return;
     }
     elList.replaceChildren(
@@ -186,11 +200,11 @@ export async function openSettings(
             k.lastUsedAt ? h("span", { class: "used" }, `usada ${fmtWhen(k.lastUsedAt)}`) : null,
             result,
           ),
-          iconButton("up", "Subir (tentar antes)", () => void move(-1), { cls: "sm flat", disabled: i === 0 }),
-          iconButton("down", "Descer (tentar depois)", () => void move(1), { cls: "sm flat", disabled: i === keys.length - 1 }),
+          iconButton("up", t("settings.elUp"), () => void move(-1), { cls: "sm flat", disabled: i === 0 }),
+          iconButton("down", t("settings.elDown"), () => void move(1), { cls: "sm flat", disabled: i === keys.length - 1 }),
           h("button", { class: "btn sm", onclick: async () => {
             result.className = "set-eleven-result";
-            result.textContent = "testando…";
+            result.textContent = t("settings.testing");
             try {
               const r = await api.testElevenLabsKey(k.id);
               result.className = "set-eleven-result ok";
@@ -199,44 +213,44 @@ export async function openSettings(
               result.className = "set-eleven-result err";
               result.textContent = (e as Error).message;
             }
-          } }, "Testar"),
+          } }, t("settings.test")),
           h("button", { class: "btn sm", onclick: async () => {
-            if (!confirm(`Remover a chave ${k.hint}${k.label ? ` (${k.label})` : ""}?`)) return;
+            if (!confirm(t("settings.elRemoveConfirm", { hint: k.hint, label: k.label ? ` (${k.label})` : "" }))) return;
             try {
               elUpdate(await api.removeElevenLabsKey(k.id));
-              showStatus("Chave do ElevenLabs removida.");
+              showStatus(t("settings.elRemoved"));
             } catch (e) {
               showStatus((e as Error).message, "error");
             }
-          } }, "Remover"),
+          } }, t("common.remove")),
         );
       }),
     );
   };
   elAdd.onclick = async () => {
     const k = elKey.value.trim();
-    if (!k) return showStatus("Cole a chave do ElevenLabs no campo.", "error");
+    if (!k) return showStatus(t("settings.elPaste"), "error");
     try {
       elUpdate(await api.addElevenLabsKey(k, elLabel.value.trim() || undefined));
       elKey.value = "";
       elLabel.value = "";
-      showStatus("Chave do ElevenLabs adicionada.", "ok");
+      showStatus(t("settings.elAdded"), "ok");
     } catch (e) {
       showStatus((e as Error).message, "error");
     }
   };
   elKey.addEventListener("keydown", (e) => e.key === "Enter" && elAdd.click());
   showEleven();
-  const elHead = h("h3", { id: "set-transcricao" }, "Transcrição (ElevenLabs)");
+  const elHead = h("h3", { id: "set-transcricao" }, t("settings.elWhat"));
 
   // ---- Performance: graphics card or processor
-  const accelBox = h("div", { class: "set-choices", role: "radiogroup", "aria-label": "Codificar vídeo com" });
-  const accelFound = h("p", { class: "set-detect" }, "Procurando a placa de vídeo…");
+  const accelBox = h("div", { class: "set-choices", role: "radiogroup", "aria-label": t("settings.encodeWith") });
+  const accelFound = h("p", { class: "set-detect" }, t("settings.gpuSearching"));
   const accelOption = (value: SettingsView["acceleration"], ico: string, title: string, text: string) => {
     const input = h("input", { type: "radio", name: "set-accel", value, checked: s.acceleration === value });
     input.onchange = async () => {
       if (!input.checked) return;
-      await savePref({ acceleration: value }, value === "gpu" ? "Placa de vídeo" : "Processador");
+      await savePref({ acceleration: value }, value === "gpu" ? t("settings.gpuShort") : t("settings.cpuShort"));
       showAccel();
     };
     return h(
@@ -248,8 +262,8 @@ export async function openSettings(
     );
   };
   accelBox.append(
-    accelOption("gpu", "gpu", "Placa de vídeo (GPU)", "Mais rápido. Usa a placa de vídeo quando houver uma que funcione; se ela falhar, o processador termina o trabalho."),
-    accelOption("cpu", "cpu", "Processador (CPU)", "Sempre o processador: mais lento, porém o mais compatível. Deixa a placa de vídeo livre."),
+    accelOption("gpu", "gpu", t("settings.gpu"), t("settings.gpuHint")),
+    accelOption("cpu", "cpu", t("settings.cpu"), t("settings.cpuHint")),
   );
   let found: { label: string | null } | null = null;
   const showAccel = () => {
@@ -257,8 +271,8 @@ export async function openSettings(
     if (!found) return;
     accelFound.className = `set-detect ${found.label ? "ok" : "none"}`;
     accelFound.textContent = found.label
-      ? `Placa de vídeo: ${found.label}${s.acceleration === "cpu" ? " (não usada: você escolheu o processador)" : ""}.`
-      : "Placa de vídeo: nenhuma compatível encontrada — usando o processador.";
+      ? t("settings.gpuFound", { label: found.label, unused: s.acceleration === "cpu" ? t("settings.gpuUnused") : "" })
+      : t("settings.gpuNone");
   };
   showAccel();
   void api.acceleration().then(
@@ -266,7 +280,7 @@ export async function openSettings(
       found = { label: a.label };
       showAccel();
     },
-    () => (accelFound.textContent = "Não consegui verificar a placa de vídeo."),
+    () => (accelFound.textContent = t("settings.gpuError")),
   );
 
   // ---- Layout: a navigation column and the sections, one scrolling page.
@@ -293,63 +307,64 @@ export async function openSettings(
     section(
       "geral",
       "sliders",
-      "Geral",
-      title("Geral"),
-      ["Onde ficam os arquivos que você reaproveita em todos os projetos."],
-      group(row("Pasta de recursos", dir, pick, resetDir), h("p", { class: "hint" }, "Transições, logos, vinhetas e músicas guardadas para todos os projetos.")),
+      t("settings.general"),
+      title(t("settings.general")),
+      [t("settings.generalLead")],
+      group(row(t("common.language"), lang), h("p", { class: "hint" }, t("settings.languageHint"))),
+      group(row(t("settings.recursosDir"), dir, pick, resetDir), h("p", { class: "hint" }, t("settings.recursosHint"))),
     ),
     section(
       "desempenho",
       "gauge",
-      "Desempenho",
-      title("Desempenho"),
-      ["Quem faz o trabalho pesado de gerar vídeo: o render final e o rascunho, as cópias para o preview, a exportação do projeto e as animações HyperFrames."],
-      group(h("div", { class: "set-label" }, "Codificar vídeo com"), accelBox, accelFound),
+      t("render.performance"),
+      title(t("render.performance")),
+      [t("settings.perfLead")],
+      group(h("div", { class: "set-label" }, t("settings.encodeWith")), accelBox, accelFound),
       h(
         "p",
         { class: "hint" },
-        "O preview do editor sempre usa a placa de vídeo (WebGL), qualquer que seja a escolha. Quanto do computador cada render usa (Máximo ou Equilibrado) é escolhido na janela Renderizar.",
+        t("settings.perfHint"),
       ),
-      group(row("Qualidade do preview", proxy), h("p", { class: "hint" }, "Tamanho das cópias otimizadas que o editor cria para tocar o vídeo com fluidez. O render final sempre usa os originais.")),
+      group(row(t("settings.proxy"), proxy), h("p", { class: "hint" }, t("settings.proxyHint"))),
     ),
     section(
       "assistentes",
       "spark",
-      "Assistentes de IA",
-      title("Assistentes de IA"),
+      t("settings.assistants"),
+      title(t("settings.assistants")),
       [
-        "O chat roda um assistente neste computador: ele edita o projeto, cria animações e baixa arquivos sozinho, e pede permissão antes de apagar arquivos ou mexer fora da pasta do projeto. Baixe os que quiser usar; os que já estão instalados são encontrados sozinhos.",
+        t("settings.assistantsLead"),
       ],
       agents.el,
       group(
         h("div", { class: "set-label" }, "Claude"),
-        row("Claude Code entra com", authMode),
-        row("Modelo padrão", model),
-        row("Esforço padrão", effort),
-        h("p", { class: "hint" }, "O assistente, o modelo e o esforço também podem ser trocados no próprio chat; aqui fica o padrão das conversas novas."),
+        row(t("settings.claudeSignIn"), authMode),
+        row(t("settings.defaultModel"), model),
+        row(t("settings.defaultEffort"), effort),
+        h("p", { class: "hint" }, t("settings.assistantsHint")),
       ),
     ),
     section(
       "memorias",
       "bookmark",
-      "Memórias",
-      title("Memórias do Claude"),
-      ["O Claude lê as duas memórias em toda mensagem e anota sozinho o que aprender. Você pode editar ou limpar quando quiser."],
+      t("settings.memories"),
+      title(t("settings.memoriesTitle")),
+      [t("settings.memoriesLead")],
       group(
-        h("label", { class: "set-mem" }, h("span", {}, "Memória permanente (todos os projetos)"), memGlobal, memButtons("global", memGlobal, "Memória permanente")),
-        h("label", { class: "set-mem" }, h("span", {}, "Memória deste projeto"), memProject, memButtons("project", memProject, "Memória do projeto")),
+        h("label", { class: "set-mem" }, h("span", {}, t("settings.memGlobalTitle")), memGlobal, memButtons("global", memGlobal, t("settings.memGlobal"))),
+        h("label", { class: "set-mem" }, h("span", {}, t("settings.memProjectTitle")), memProject, memButtons("project", memProject, t("settings.memProject"))),
         memInfo,
       ),
     ),
     section(
       "transcricao",
       "transcript",
-      "Transcrição",
+      t("settings.transcription"),
       elHead,
       [
-        "A transcrição dos vídeos usa o ElevenLabs. As chaves são tentadas em ordem; se uma ficar sem crédito, o app passa para a próxima. Crie chaves em ",
+        t("settings.transcriptionLead1"),
         h("a", { href: ELEVEN_HELP, target: "_blank", rel: "noreferrer" }, "elevenlabs.io"),
-        ". Elas ficam guardadas só neste computador e nunca são mostradas de novo.",
+        t("settings.transcriptionLead2"),
       ],
       group(elList, h("div", { class: "set-field set-eleven-add" }, elKey, elLabel, elAdd)),
     ),
@@ -388,16 +403,16 @@ export async function openSettings(
   const dlg = h(
     "dialog",
     { class: "settings" },
-    h("header", {}, h("h2", {}, "Configurações"), iconButton("close", "Fechar", () => dlg.close(), { cls: "flat", key: "Esc" })),
+    h("header", {}, h("h2", {}, t("settings.title")), iconButton("close", t("common.close"), () => dlg.close(), { cls: "flat", key: "Esc" })),
     h(
       "div",
       { class: "body" },
       h(
         "nav",
-        { class: "set-nav", "aria-label": "Seções" },
+        { class: "set-nav", "aria-label": t("settings.sections") },
         ...navButtons,
         h("span", { class: "spacer" }),
-        h("button", { type: "button", class: "set-nav-item set-nav-about", onclick: () => (dlg.close(), void openAbout(message)) }, inlineIcon("info", 16), h("span", {}, "Sobre o ChrisCut")),
+        h("button", { type: "button", class: "set-nav-item set-nav-about", onclick: () => (dlg.close(), void openAbout(message)) }, inlineIcon("info", 16), h("span", {}, t("settings.about"))),
       ),
       main,
     ),
@@ -409,9 +424,9 @@ export async function openSettings(
         "p",
         { class: "set-foot" },
         `ChrisCut ${s.version} · `,
-        h("span", { class: "set-file", title: s.settingsFile }, `configurações em ${s.settingsFile}`),
+        h("span", { class: "set-file", title: s.settingsFile }, t("settings.fileAt", { settingsFile: s.settingsFile })),
         " · ",
-        h("button", { type: "button", class: "linkish", onclick: () => (dlg.close(), void openAbout(message)) }, "Sobre o ChrisCut"),
+        h("button", { type: "button", class: "linkish", onclick: () => (dlg.close(), void openAbout(message)) }, t("settings.about")),
       ),
     ),
   );
@@ -436,6 +451,6 @@ function fmtWhen(ms: number): string {
   const d = new Date(ms);
   const today = new Date().toDateString() === d.toDateString();
   return today
-    ? `hoje às ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
-    : `em ${d.toLocaleDateString("pt-BR")}`;
+    ? t("settings.todayAt", { time: fmtDate(d, { hour: "2-digit", minute: "2-digit" }) })
+    : t("settings.onDate", { date: fmtDate(d) });
 }

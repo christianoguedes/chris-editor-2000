@@ -22,6 +22,7 @@ import type {
   RenderRequest,
 } from "../../src/server/types.js";
 import type { TranscriptBundle } from "../../src/core/transcript.js";
+import { t } from "../../src/i18n/index.js";
 
 /** One entry of GET /api/transcripts. */
 export interface TranscriptListItem {
@@ -94,7 +95,7 @@ export const api = {
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth" | "acceleration" | "agent" | "onboarded">> & { apiKey?: string | null }) =>
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
   /** Keeps the key of the ELEVENLABS_API_KEY variable. */
@@ -160,7 +161,7 @@ export const api = {
         if (x.status >= 400) reject(new Error(data.error ?? `HTTP ${x.status}`));
         else resolve(data);
       };
-      x.onerror = () => reject(new Error("falha no envio"));
+      x.onerror = () => reject(new Error(t("api.uploadFailed")));
       x.send(file);
     }),
 };

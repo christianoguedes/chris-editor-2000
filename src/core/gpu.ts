@@ -14,6 +14,7 @@
  */
 import { ENCODER_LABEL, h264OutputArgs, hwCandidates, type H264Encoder, type HwEncoder } from "./encoders.js";
 import { ffmpegPath, run } from "./ffmpeg.js";
+import { t } from "../i18n/index.js";
 
 export type Acceleration = "gpu" | "cpu";
 
@@ -123,7 +124,7 @@ export async function withH264Encoder<T>(
     return {
       value,
       encoder: "libx264",
-      warning: `a placa de vídeo (${ENCODER_LABEL[enc]}) falhou${why ? ` (${why.slice(0, 160)})` : ""}; o vídeo foi feito pelo processador`,
+      warning: t("gpu.fellBack", { encoder: ENCODER_LABEL[enc], why: why ? ` (${why.slice(0, 160)})` : "" }),
     };
   }
 }

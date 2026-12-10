@@ -58,6 +58,7 @@ import { DriveAuthError, GoogleAuth, type GoogleFetch } from "./google-oauth.js"
 import { JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
 import { extractZip } from "./unzip.js";
+import { getLocale, t } from "../i18n/index.js";
 
 export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 export const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
@@ -89,12 +90,12 @@ async function driveError(res: Response): Promise<DriveError> {
     /* not JSON */
   }
   const s = res.status;
-  if (reason === "storageQuotaExceeded") return new DriveError("o Google Drive está sem espaço", s);
-  if (s === 404) return new DriveError("pasta ou arquivo não encontrado no Google Drive (ou sem acesso)", s);
-  if (s === 403 && /rateLimit/i.test(reason)) return new DriveError("limite de uso do Google Drive atingido; tente daqui a pouco", s);
-  if (s === 403) return new DriveError(`sem permissão no Google Drive${message ? `: ${message.slice(0, 160)}` : ""}`, s);
-  if (s >= 500) return new DriveError(`o Google Drive está com problemas (HTTP ${s})`, s);
-  return new DriveError(`o Google Drive recusou o pedido (HTTP ${s}${message ? `: ${message.slice(0, 200)}` : ""})`, s);
+  if (reason === "storageQuotaExceeded") return new DriveError(t("drive.errNoSpace"), s);
+  if (s === 404) return new DriveError(t("drive.errNotFound"), s);
+  if (s === 403 && /rateLimit/i.test(reason)) return new DriveError(t("drive.errRate"), s);
+  if (s === 403) return new DriveError(t("drive.errPerm", { message: message ? `: ${message.slice(0, 160)}` : "" }), s);
+  if (s >= 500) return new DriveError(t("drive.errServer", { status: s }), s);
+  return new DriveError(t("drive.errRefused", { status: s, message: message ? `: ${message.slice(0, 200)}` : "" }), s);
 }
 
 const MIME: Record<string, string> = {
@@ -188,8 +189,8 @@ export class DriveClient {
   private wait(attempt: number, signal?: AbortSignal): Promise<void> {
     const ms = this.backoffMs * 2 ** Math.min(attempt, 6) * (1 + Math.random() * 0.25);
     return new Promise((resolve, reject) => {
-      const t = setTimeout(resolve, ms);
-      signal?.addEventListener("abort", () => (clearTimeout(t), reject(new Error("cancelado"))), { once: true });
+      const tt = setTimeout(resolve, ms);
+      signal?.addEventListener("abort", () => (clearTimeout(tt), reject(new Error("cancelado"))), { once: true });
     });
   }
 
@@ -205,7 +206,7 @@ export class DriveClient {
       try {
         res = await this.o.fetch(url, { ...init, headers: { authorization: `Bearer ${token}`, ...init.headers } });
       } catch (e) {
-        if (init.signal?.aborted || attempt >= this.retries) throw new DriveError(`não consegui falar com o Google Drive: ${(e as Error).message}`, 502);
+        if (init.signal?.aborted || attempt >= this.retries) throw new DriveError(t("drive.errNet", { message: (e as Error).message }), 502);
         await this.wait(attempt, init.signal);
         continue;
       }
@@ -326,7 +327,7 @@ export class DriveClient {
 
   async createFolder(parent: string, name: string, signal?: AbortSignal): Promise<DriveItem> {
     const clean = name.trim();
-    if (!clean) throw new DriveError("dê um nome para a pasta", 400);
+    if (!clean) throw new DriveError(t("drive.nameFolder"), 400);
     const parentId = parent === "root" ? "root" : await this.resolveFolder(parent, signal);
     const f = await this.json<RawFile>(this.api("files", { supportsAllDrives: "true", fields: ITEM_FIELDS }), {
       method: "POST",
@@ -489,7 +490,7 @@ export class DriveClient {
       });
       if (!res.ok) throw await driveError(res);
       const loc = res.headers.get("location");
-      if (!loc) throw new DriveError("o Google Drive não abriu o envio", 502);
+      if (!loc) throw new DriveError(t("drive.errUploadStart"), 502);
       return loc;
     };
     const fh = await open(file, "r");
@@ -543,7 +544,7 @@ export class DriveClient {
         }
         if (res && res.status !== 429 && res.status < 500) throw await driveError(res);
         await res?.body?.cancel().catch(() => {});
-        if (++failures > this.retries) throw res ? await driveError(res) : new DriveError("a conexão com o Google Drive caiu durante o envio", 502);
+        if (++failures > this.retries) throw res ? await driveError(res) : new DriveError(t("drive.errUploadDrop"), 502);
         await this.wait(failures - 1, signal);
         // Ask Google how much it got, and go on from there.
         try {
@@ -616,19 +617,19 @@ const depthOf = (rel: string) => rel.split("/").length;
 
 /** The app cannot see inside a folder picked with the Picker (drive.file): suggest the .zip. */
 export const FOLDER_NOT_VISIBLE =
-  "Não consegui ver os arquivos dessa pasta: o Google só libera para o app os arquivos que ele mesmo criou ou que você escolheu. " +
-  "Para um projeto enviado à mão pelo site do Drive, envie-o como .zip (Exportar projeto → .zip) e escolha o .zip.";
+  t("drive.noFiles1") +
+  t("drive.noFiles2");
 
 export async function inspectFolder(drive: DriveClient, folderId: string, importDir = defaultImportDir()): Promise<DriveInspect> {
   const meta = await drive.getFile(folderId);
-  if (meta.mimeType !== FOLDER_MIME) throw new DriveError("escolha uma pasta do Drive", 400);
+  if (meta.mimeType !== FOLDER_MIME) throw new DriveError(t("drive.pickFolder"), 400);
   const { files, skipped } = await drive.tree(folderId);
   const projects = files
     .filter((f) => isProjectFileName(path.basename(f.rel)) && depthOf(f.rel) <= 3)
     .sort((a, b) => depthOf(a.rel) - depthOf(b.rel) || Number(/\.chris$/i.test(b.rel)) - Number(/\.chris$/i.test(a.rel)) || a.rel.localeCompare(b.rel))
     .map((f) => ({ id: f.id, rel: f.rel }));
   const zips = files.filter((f) => /\.zip$/i.test(f.rel) && depthOf(f.rel) <= 2).map((f) => ({ id: f.id, rel: f.rel, size: f.size }));
-  if (!projects.length && !zips.length) throw new DriveError(files.length ? "essa pasta do Drive não tem um projeto (.chris ou project.json) nem um .zip" : FOLDER_NOT_VISIBLE, 400);
+  if (!projects.length && !zips.length) throw new DriveError(files.length ? t("drive.noProject") : FOLDER_NOT_VISIBLE, 400);
   return {
     id: meta.id,
     name: meta.name,
@@ -665,14 +666,14 @@ export async function importFromDrive(
   ctx: { progress?: (f: number, stage?: string) => void; signal?: AbortSignal; importDir?: string } = {},
 ): Promise<DriveImportResult> {
   const id = req.zip ?? req.folderId;
-  if (!id) throw new DriveError("escolha o projeto no Drive", 400);
+  if (!id) throw new DriveError(t("drive.pickProject"), 400);
   const meta = await drive.getFile(id);
   const baseName = localName(req.zip ? meta.name.replace(/\.zip$/i, "") : meta.name);
   let dest = req.dest?.trim() ? path.resolve(req.dest.trim()) : uniqueLocalDir(ctx.importDir ?? defaultImportDir(), baseName);
   if (existsSync(dest) && (await readdir(dest)).length) dest = uniqueLocalDir(path.dirname(dest), path.basename(dest));
   const warnings: string[] = [];
   const progress = ctx.progress ?? (() => {});
-  progress(0, "Lendo o Google Drive");
+  progress(0, t("drive.stageReading"));
   await mkdir(dest, { recursive: true });
   try {
     if (req.zip) {
@@ -681,16 +682,16 @@ export async function importFromDrive(
       let got = 0;
       await drive.download(req.zip, tmp, (n) => {
         got += n;
-        progress(0.8 * (size ? Math.min(1, got / size) : 0), `Baixando ${meta.name}`);
+        progress(0.8 * (size ? Math.min(1, got / size) : 0), t("drive.stageDownloading", { name: meta.name }));
       }, ctx.signal);
       const r = await extractZip(tmp, dest, {
         stripTop: true,
         signal: ctx.signal,
-        onProgress: (b, t) => progress(0.8 + 0.2 * (t ? b / t : 1), "Extraindo o .zip"),
+        onProgress: (b, tt) => progress(0.8 + 0.2 * (tt ? b / tt : 1), t("drive.stageExtracting")),
       });
       await rm(tmp, { force: true });
       const project = await findProjectFile(dest);
-      if (!project) throw new DriveError("o .zip não tem um projeto (.chris ou project.json)", 400);
+      if (!project) throw new DriveError(t("drive.zipNoProject"), 400);
       await loadProject(project);
       progress(1, "pronto");
       return { dir: dest, project, files: r.files, bytes: r.bytes, warnings };
@@ -699,13 +700,13 @@ export async function importFromDrive(
     if (!files.length && !skipped.length) throw new DriveError(FOLDER_NOT_VISIBLE, 400);
     const candidates = files.filter((f) => isProjectFileName(path.basename(f.rel)));
     const chosen = req.project ? candidates.find((f) => f.rel === req.project) : candidates.sort((a, b) => depthOf(a.rel) - depthOf(b.rel))[0];
-    if (!chosen) throw new DriveError(req.project ? `o projeto ${req.project} não está nessa pasta` : "essa pasta do Drive não tem um projeto (.chris ou project.json)", 400);
-    if (skipped.length) warnings.push(`Arquivos do Google Docs/Planilhas/Apresentações e atalhos não foram baixados: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? "…" : ""}`);
+    if (!chosen) throw new DriveError(req.project ? t("drive.projectMissing", { project: req.project }) : t("drive.noProject"), 400);
+    if (skipped.length) warnings.push(t("drive.skippedDocs", { names: skipped.slice(0, 5).join(", "), more: skipped.length > 5 ? "…" : "" }));
     const total = Math.max(1, files.reduce((n, f) => n + f.size, 0));
     let done = 0;
     for (const [i, f] of files.entries()) {
       ctx.signal?.throwIfAborted();
-      const stage = `Baixando do Google Drive (${i + 1} de ${files.length})`;
+      const stage = t("drive.stageDownloadN", { i: i + 1, n: files.length });
       progress(done / total, stage);
       await drive.download(f.id, path.join(dest, ...f.rel.split("/")), (n) => {
         done += n;
@@ -747,7 +748,7 @@ export async function exportToDrive(
     if (result.zip && existsSync(result.zip)) {
       const size = (await stat(result.zip)).size;
       let sent = 0;
-      const stage = "Enviando para o Google Drive (1 de 1)";
+      const stage = t("drive.stageUpload1");
       progress(0, stage);
       const f = await drive.upload(result.zip, parentId, path.basename(result.zip), (n) => {
         sent += n;
@@ -755,12 +756,12 @@ export async function exportToDrive(
       }, ctx.signal);
       return { id: f.id, name: f.name, kind: "file", url: `https://drive.google.com/file/d/${f.id}/view`, files: 1, bytes: size };
     }
-    if (!result.dir) throw new DriveError("a exportação não gerou nada para enviar", 500);
+    if (!result.dir) throw new DriveError(t("drive.nothingToSend"), 500);
     return await drive.uploadTree(
       result.dir,
       parentId,
       path.basename(result.dir),
-      (i, n, b, t) => progress(t ? b / t : n ? i / n : 1, `Enviando para o Google Drive (${Math.min(i + 1, n)} de ${n})`),
+      (i, n, b, tt) => progress(tt ? b / tt : n ? i / n : 1, t("drive.stageUploadN", { i: Math.min(i + 1, n), n: n })),
       ctx.signal,
     );
   } finally {
@@ -807,28 +808,40 @@ export class PickerSessions {
   }
 }
 
+const escapeHtml = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 /** The picker page: minimal and isolated (only Google's script and this inline one). */
 function pickerPage(): string {
+  const M = JSON.stringify({
+    done: t("drivePicker.done"),
+    canceled: t("drivePicker.canceled"),
+    failed: t("drivePicker.failed"),
+    noScript: t("drivePicker.noScript"),
+    folder: t("drivePicker.chooseFolder"),
+    project: t("drivePicker.chooseProject"),
+  }).replace(/</g, "\\u003c");
+  const l = getLocale();
   return `<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><title>Escolher no Google Drive</title>
+<html lang="${l}"><head><meta charset="utf-8"><title>${escapeHtml(t("drivePicker.title"))}</title>
 <style>body{margin:0;height:100vh;display:grid;place-items:center;background:#16181c;color:#e6e8eb;font:15px system-ui,sans-serif}p{max-width:460px;text-align:center}</style>
-</head><body><p id="msg">Abrindo o Google Drive…</p>
+</head><body><p id="msg">${escapeHtml(t("drivePicker.opening"))}</p>
 <script>
 (async () => {
   const msg = document.getElementById("msg");
+  const M = ${M};
   const session = new URLSearchParams(location.search).get("session") || "";
   const done = async (docs) => {
     await fetch("/api/drive/picker/" + encodeURIComponent(session), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ docs }) }).catch(() => {});
-    msg.textContent = docs ? "Pronto. Pode fechar esta janela." : "Cancelado. Pode fechar esta janela.";
+    msg.textContent = docs ? M.done : M.canceled;
     setTimeout(() => window.close(), 300);
   };
   window.addEventListener("beforeunload", () => navigator.sendBeacon("/api/drive/picker/" + encodeURIComponent(session), new Blob([JSON.stringify({ docs: null })], { type: "application/json" })));
   const r = await fetch("/api/drive/picker/" + encodeURIComponent(session) + "/config");
   const cfg = await r.json();
-  if (!r.ok) { msg.textContent = cfg.error || "Não deu para abrir o Google Drive."; return; }
+  if (!r.ok) { msg.textContent = cfg.error || M.failed; return; }
   const s = document.createElement("script");
   s.src = "https://apis.google.com/js/api.js";
-  s.onerror = () => (msg.textContent = "Não consegui carregar o Google Picker (sem internet?).");
+  s.onerror = () => (msg.textContent = M.noScript);
   s.onload = () => gapi.load("picker", () => {
     const P = google.picker;
     const view = new P.DocsView(cfg.mode === "folder" ? P.ViewId.FOLDERS : P.ViewId.DOCS)
@@ -840,8 +853,8 @@ function pickerPage(): string {
       .setOAuthToken(cfg.token)
       .setDeveloperKey(cfg.apiKey)
       .setAppId(cfg.appId)
-      .setLocale("pt-BR")
-      .setTitle(cfg.mode === "folder" ? "Escolha a pasta de destino" : "Escolha o projeto (.zip, pasta ou arquivo .chris)")
+      .setLocale(${JSON.stringify(l === "en-US" ? "en" : l)})
+      .setTitle(cfg.mode === "folder" ? M.folder : M.project)
       .setCallback((data) => {
         if (data.action === P.Action.PICKED) done((data.docs || []).map((d) => ({ id: d.id, name: d.name, mimeType: d.mimeType, parentId: d.parentId })));
         else if (data.action === P.Action.CANCEL) done(null);
@@ -887,8 +900,8 @@ export function sendDriveError(res: ExpressResponse, e: unknown): void {
 }
 
 function needConnection(auth: GoogleAuth): void {
-  if (!auth.client()) throw new DriveAuthError("O Google Drive não está configurado: veja ⚙ Configurações → Google Drive.");
-  if (!auth.connected) throw new DriveAuthError(auth.status().error ?? "Conecte sua conta do Google em ⚙ Configurações → Google Drive.");
+  if (!auth.client()) throw new DriveAuthError(t("drive.notConfigured"));
+  if (!auth.connected) throw new DriveAuthError(auth.status().error ?? t("drive.connectAccount"));
 }
 
 const pickDoc = (d: unknown): DrivePickedDoc | null => {
@@ -911,9 +924,9 @@ export function registerDriveRoutes(app: Express, svc: DriveService, ctx: { jobs
       const b = (req.body ?? {}) as Record<string, unknown>;
       const pick = (v: unknown) => (v === null ? null : typeof v === "string" ? v : undefined);
       const clientId = pick(b.clientId);
-      if (clientId && /\s/.test(clientId.trim())) throw new DriveError("o ID do cliente não pode ter espaços", 400);
+      if (clientId && /\s/.test(clientId.trim())) throw new DriveError(t("drive.idSpaces"), 400);
       const appId = pick(b.appId);
-      if (appId && !/^\d+$/.test(appId.trim())) throw new DriveError("o número do projeto do Google Cloud tem só dígitos", 400);
+      if (appId && !/^\d+$/.test(appId.trim())) throw new DriveError(t("drive.appIdDigits"), 400);
       await auth.setClient({ clientId, clientSecret: pick(b.clientSecret), pickerApiKey: pick(b.pickerApiKey), appId });
       res.json(auth.status());
     }),
@@ -921,7 +934,7 @@ export function registerDriveRoutes(app: Express, svc: DriveService, ctx: { jobs
   app.post(
     "/api/drive/connect",
     wrap(async (_req, res) => {
-      if (!auth.client()) throw new DriveError("Informe antes o ID e o segredo do cliente OAuth (Configurações → Google Drive).", 400);
+      if (!auth.client()) throw new DriveError(t("drive.needClientSrv"), 400);
       res.json(await auth.start());
     }),
   );
@@ -962,7 +975,7 @@ export function registerDriveRoutes(app: Express, svc: DriveService, ctx: { jobs
     wrap(async (req, res) => {
       needConnection(auth);
       const id = String(req.query.folder ?? "");
-      if (!id || id === "app") throw new DriveError("escolha a pasta do projeto", 400);
+      if (!id || id === "app") throw new DriveError(t("drive.pickProjectFolder"), 400);
       res.json(await inspectFolder(drive, id, svc.importDir));
     }),
   );
@@ -973,8 +986,8 @@ export function registerDriveRoutes(app: Express, svc: DriveService, ctx: { jobs
       const b = (req.body ?? {}) as Record<string, unknown>;
       const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
       const body: ImportRequest = { folderId: str(b.folderId), dest: str(b.dest), project: str(b.project), zip: str(b.zip) };
-      if (!body.folderId && !body.zip) throw new DriveError("escolha o projeto no Drive", 400);
-      if (body.dest && !path.isAbsolute(body.dest)) throw new DriveError("use o caminho completo da pasta de destino", 400);
+      if (!body.folderId && !body.zip) throw new DriveError(t("drive.pickProject"), 400);
+      if (body.dest && !path.isAbsolute(body.dest)) throw new DriveError(t("drive.fullDest"), 400);
       const meta = await drive.getFile((body.zip ?? body.folderId)!);
       const job = ctx.jobs.add("drive", meta.name, ({ progress, signal }) => importFromDrive(drive, body, { progress, signal, importDir: svc.importDir }));
       res.status(202).json(job);
@@ -986,7 +999,7 @@ export function registerDriveRoutes(app: Express, svc: DriveService, ctx: { jobs
     "/api/drive/picker",
     wrap(async (req, res) => {
       needConnection(auth);
-      if (!auth.picker()) throw new DriveError("Para escolher outras pastas e arquivos do Drive, informe a chave de API do Google Picker e o número do projeto em ⚙ Configurações → Google Drive.", 400);
+      if (!auth.picker()) throw new DriveError(t("drive.needPicker"), 400);
       const session = pickers.create(req.body?.mode === "folder" ? "folder" : "import");
       res.json({ session, url: `/drive-picker?session=${session}` });
     }),
@@ -995,9 +1008,9 @@ export function registerDriveRoutes(app: Express, svc: DriveService, ctx: { jobs
     "/api/drive/picker/:session/config",
     wrap(async (req, res) => {
       const s = pickers.get(String(req.params.session));
-      if (!s || s.state.state !== "waiting") throw new DriveError("esta janela de escolha expirou; tente de novo", 404);
+      if (!s || s.state.state !== "waiting") throw new DriveError(t("drive.pickerExpiredRetry"), 404);
       const cfg = auth.picker();
-      if (!cfg) throw new DriveError("o Google Picker não está configurado", 400);
+      if (!cfg) throw new DriveError(t("drive.pickerNotConfigured"), 400);
       // Short-lived access token, only for this local page.
       res.setHeader("cache-control", "no-store");
       res.json({ mode: s.mode, token: await auth.accessToken(), apiKey: cfg.apiKey, appId: cfg.appId });
@@ -1005,7 +1018,7 @@ export function registerDriveRoutes(app: Express, svc: DriveService, ctx: { jobs
   );
   app.get("/api/drive/picker/:session", (req, res) => {
     const s = pickers.get(String(req.params.session));
-    if (!s) res.status(404).json({ error: "esta janela de escolha expirou" });
+    if (!s) res.status(404).json({ error: t("drive.pickerExpired") });
     else res.json(s.state);
   });
   app.post("/api/drive/picker/:session", (req, res) => {
@@ -1040,10 +1053,13 @@ export async function startDriveServer(o: { settings: UserSettings; fetch: Googl
   const jobs = new JobQueue(1);
   const svc = createDriveService(o);
   registerDriveRoutes(app, svc, { jobs });
+  app.get("/api/locale", (_req, res) => {
+    res.json({ locale: getLocale() });
+  });
   app.get("/api/jobs/:id", (req, res) => {
     const j = jobs.get(String(req.params.id));
     if (j) res.json(j);
-    else res.status(404).json({ error: "job não encontrado" });
+    else res.status(404).json({ error: t("server.jobNotFound") });
   });
   app.post("/api/jobs/:id/cancel", (req, res) => {
     res.json({ ok: jobs.cancel(String(req.params.id)) });

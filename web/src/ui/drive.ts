@@ -22,6 +22,7 @@ import type { JobSummary } from "../../../src/server/types.js";
 import { desktop } from "../desktop.js";
 import { fmtBytes, h } from "./dom.js";
 import { pickFolder } from "./filebrowser.js";
+import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 
 const CONSOLE_HELP = "https://console.cloud.google.com/apis/credentials";
 
@@ -144,10 +145,10 @@ export async function pickInGoogle(mode: "folder" | "import"): Promise<DrivePick
 export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "error" | "") => void = () => {}): HTMLElement {
   const box = h("div", { class: "drive-settings" });
   const clientId = h("input", { type: "text", placeholder: "…apps.googleusercontent.com", autocomplete: "off", spellcheck: false, class: "drive-client-id" });
-  const secret = h("input", { type: "password", placeholder: "segredo do cliente", autocomplete: "off", spellcheck: false, class: "drive-client-secret" });
-  const pickerKey = h("input", { type: "password", placeholder: "chave de API (Google Picker)", autocomplete: "off", spellcheck: false, class: "drive-picker-key" });
-  const appId = h("input", { type: "text", placeholder: "número do projeto, ex.: 123456789012", autocomplete: "off", spellcheck: false, class: "drive-app-id" });
-  const save = h("button", { class: "btn sm" }, "Salvar");
+  const secret = h("input", { type: "password", placeholder: t("drive.clientSecret"), autocomplete: "off", spellcheck: false, class: "drive-client-secret" });
+  const pickerKey = h("input", { type: "password", placeholder: t("drive.pickerKey"), autocomplete: "off", spellcheck: false, class: "drive-picker-key" });
+  const appId = h("input", { type: "text", placeholder: t("drive.projectNumber"), autocomplete: "off", spellcheck: false, class: "drive-app-id" });
+  const save = h("button", { class: "btn sm" }, t("common.save"));
   const acct = h("div", { class: "drive-acct" });
   const actions = h("div", { class: "set-field drive-actions" });
   const source = h("p", { class: "hint" });
@@ -155,43 +156,43 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
 
   const show = (s: DriveStatus) => {
     if (document.activeElement !== clientId) clientId.value = s.clientId ?? "";
-    secret.placeholder = s.clientSecretHint ? `salvo (${s.clientSecretHint}); cole outro para trocar` : "segredo do cliente";
-    pickerKey.placeholder = s.pickerApiKeyHint ? `salva (${s.pickerApiKeyHint}); cole outra para trocar` : "chave de API (Google Picker)";
+    secret.placeholder = s.clientSecretHint ? t("drive.secretSaved", { hint: s.clientSecretHint }) : t("drive.clientSecret");
+    pickerKey.placeholder = s.pickerApiKeyHint ? t("drive.keySaved", { hint: s.pickerApiKeyHint }) : t("drive.pickerKey");
     if (document.activeElement !== appId) appId.value = s.appId ?? "";
     source.textContent =
       s.source === "env"
-        ? "Usando o cliente OAuth das variáveis GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET deste computador."
+        ? t("drive.envClient")
         : s.source === "build"
-          ? "Usando o cliente OAuth que veio com o instalador. Preencha os campos só se quiser usar outro."
+          ? t("drive.builtinClient")
           : "";
     actions.replaceChildren();
     if (s.connected) {
       acct.className = "drive-acct ok";
-      acct.textContent = `Conectado${s.email ? ` como ${s.email}` : ""}.`;
+      acct.textContent = t("drive.connected", { as: s.email ? t("drive.as", { email: s.email }) : "" });
       actions.append(
         h("button", { class: "btn sm drive-disconnect", onclick: async () => {
-          if (!confirm("Desconectar o Google Drive deste computador?")) return;
+          if (!confirm(t("drive.disconnectConfirm"))) return;
           try {
             show(await driveApi.disconnect());
-            showStatus("Google Drive desconectado.");
+            showStatus(t("drive.disconnected"));
           } catch (e) {
             showStatus((e as Error).message, "error");
           }
-        } }, "Desconectar"),
+        } }, t("drive.disconnect")),
       );
     } else if (s.pending) {
       acct.className = "drive-acct";
-      acct.textContent = "Termine o login na página do Google que abriu no navegador…";
-      actions.append(h("button", { class: "btn sm", onclick: async () => show(await driveApi.cancel()) }, "Cancelar"));
+      acct.textContent = t("drive.finishLogin");
+      actions.append(h("button", { class: "btn sm", onclick: async () => show(await driveApi.cancel()) }, t("common.cancel")));
     } else {
       acct.className = "drive-acct none";
-      acct.textContent = s.error ?? (s.configured ? "Não conectado." : "Informe o ID e o segredo do cliente OAuth para conectar.");
-      const b = h("button", { class: "btn primary sm drive-connect", disabled: !s.configured }, "Conectar com o Google");
+      acct.textContent = s.error ?? (s.configured ? t("drive.notConnected") : t("drive.needClient"));
+      const b = h("button", { class: "btn primary sm drive-connect", disabled: !s.configured }, t("drive.connect"));
       b.onclick = async () => {
         try {
           const r = await connectDrive();
           show(r);
-          if (r.connected) showStatus("Google Drive conectado.", "ok");
+          if (r.connected) showStatus(t("drive.connectedOk"), "ok");
           else if (r.error) showStatus(r.error, "error");
         } catch (e) {
           showStatus((e as Error).message, "error");
@@ -209,7 +210,7 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
       show(await driveApi.setClient(patch));
       secret.value = "";
       pickerKey.value = "";
-      showStatus("Configuração do Google Drive salva.", "ok");
+      showStatus(t("drive.configSaved"), "ok");
     } catch (e) {
       showStatus((e as Error).message, "error");
     }
@@ -218,14 +219,14 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
     h(
       "p",
       { class: "hint" },
-      "Exporte projetos para o seu Google Drive e abra projetos de lá. O app só enxerga o que ele mesmo criou (a pasta ChrisCut) e o que você escolher na janela do Google. Crie o cliente OAuth (tipo \"App para computador\") em ",
+      t("drive.lead1"),
       h("a", { href: CONSOLE_HELP, target: "_blank", rel: "noreferrer" }, "console.cloud.google.com"),
-      " — o passo a passo está no README. Os segredos ficam guardados só neste computador.",
+      t("drive.lead2"),
     ),
-    row("ID do cliente OAuth", clientId),
-    row("Segredo do cliente", secret),
-    row("Chave do Google Picker", pickerKey),
-    row("Número do projeto", appId, save),
+    row(t("drive.clientId"), clientId),
+    row(t("drive.clientSecretLabel"), secret),
+    row(t("drive.pickerKeyLabel"), pickerKey),
+    row(t("drive.projectNumberLabel"), appId, save),
     source,
     acct,
     actions,
@@ -254,8 +255,8 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
   const crumbs = h("div", { class: "drive-crumbs" });
   const listing = h("div", { class: "fs-list" });
   const places = h("div", { class: "fs-places" });
-  const ok = h("button", { class: "btn primary" }, "Escolher esta pasta");
-  const info = h("span", { class: "fs-count" }, "Entre na pasta e clique no botão para escolhê-la");
+  const ok = h("button", { class: "btn primary" }, t("common.chooseFolder"));
+  const info = h("span", { class: "fs-count" }, t("filebrowser.folderHint"));
   let current: DriveListing | null = null;
   const close = (v: DriveFolder | null) => {
     dlg.close();
@@ -263,7 +264,7 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
     done(v);
   };
   const go = async (folder: string, pageToken?: string) => {
-    if (!pageToken) listing.replaceChildren(h("p", { class: "hint" }, "Carregando…"));
+    if (!pageToken) listing.replaceChildren(h("p", { class: "hint" }, t("common.loading")));
     let l: DriveListing;
     try {
       l = await driveApi.list(folder, pageToken);
@@ -283,15 +284,15 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
         ? h("div", { class: "fs-row dir", "data-id": it.id, onclick: () => void go(it.id) }, inlineIcon("folder", 14), it.name)
         : h("div", { class: "fs-row file drive-file" }, h("span", { class: "n" }, it.name), it.size !== undefined ? h("em", {}, fmtBytes(it.size)) : null),
     );
-    const more = l.nextPageToken ? h("button", { class: "btn sm", onclick: () => void go(folder, l.nextPageToken) }, "Carregar mais") : null;
+    const more = l.nextPageToken ? h("button", { class: "btn sm", onclick: () => void go(folder, l.nextPageToken) }, t("drive.loadMore")) : null;
     if (pageToken) {
       listing.querySelector(".drive-more")?.remove();
       listing.append(...rows);
-    } else listing.replaceChildren(...rows, ...(!l.items.length ? [h("p", { class: "hint" }, "Pasta vazia.")] : []));
+    } else listing.replaceChildren(...rows, ...(!l.items.length ? [h("p", { class: "hint" }, t("drive.emptyFolder"))] : []));
     if (more) listing.append(h("div", { class: "drive-more" }, more));
     ok.disabled = !l.writable;
   };
-  const other = h("button", { class: "place drive-other", disabled: !status?.picker, title: status?.picker ? "" : "Configure a chave do Google Picker em Configurações → Google Drive" }, "Outra pasta do Google Drive…");
+  const other = h("button", { class: "place drive-other", disabled: !status?.picker, title: status?.picker ? "" : t("drive.pickerFirst") }, t("drive.otherFolder"));
   other.onclick = async () => {
     try {
       const docs = await pickInGoogle("folder");
@@ -303,10 +304,10 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
   };
   places.append(h("button", { class: "place", onclick: () => void go("app") }, inlineIcon("folder", 14), "ChrisCut"), other);
   ok.onclick = () => current && close({ id: current.folder, label: crumbLabel(current.path) });
-  const newFolder = h("button", { class: "btn drive-new" }, "Nova pasta");
+  const newFolder = h("button", { class: "btn drive-new" }, t("drive.newFolder"));
   newFolder.onclick = async () => {
     if (!current) return;
-    const name = prompt("Nome da nova pasta no Google Drive:")?.trim();
+    const name = prompt(t("drive.newFolderName"))?.trim();
     if (!name) return;
     try {
       const f = await driveApi.createFolder(current.folder, name);
@@ -316,10 +317,10 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
     }
   };
   dlg.append(
-    h("div", { class: "fs-head" }, h("b", {}, o.title ?? "Pasta no Google Drive"), iconButton("close", "Fechar", () => close(null), { cls: "sm flat" })),
+    h("div", { class: "fs-head" }, h("b", {}, o.title ?? t("drive.folderTitle")), iconButton("close", t("common.close"), () => close(null), { cls: "sm flat" })),
     h("div", { class: "fs-bar" }, crumbs),
     h("div", { class: "fs-main" }, places, listing),
-    h("div", { class: "fs-foot" }, newFolder, info, h("span", { class: "spacer" }), h("button", { class: "btn", onclick: () => close(null) }, "Cancelar"), ok),
+    h("div", { class: "fs-foot" }, newFolder, info, h("span", { class: "spacer" }), h("button", { class: "btn", onclick: () => close(null) }, t("common.cancel")), ok),
   );
   dlg.addEventListener("cancel", (e) => {
     e.preventDefault();
@@ -336,7 +337,7 @@ export async function pickDriveFolder(o: { title?: string; start?: string } = {}
 /** "Este computador | Google Drive" in the export dialog. */
 export class DriveExportTarget {
   readonly el = h("div", { class: "drive-target" });
-  private local = h("button", { class: "on" }, "Este computador");
+  private local = h("button", { class: "on" }, t("drive.thisComputer"));
   private drive = h("button", { class: "drive-tab" }, "Google Drive");
   private row = h("div", { class: "set-row drive-row", hidden: true });
   private folder: DriveFolder = { id: "app", label: "ChrisCut" };
@@ -347,7 +348,7 @@ export class DriveExportTarget {
   constructor(private readonly message: (text: string, kind?: "error" | "warn" | "info") => void) {
     this.local.onclick = () => this.set(false);
     this.drive.onclick = () => this.set(true);
-    this.el.append(h("div", { class: "set-row" }, h("span", {}, "Destino"), h("div", { class: "set-field" }, h("div", { class: "seg" }, this.local, this.drive))), this.row);
+    this.el.append(h("div", { class: "set-row" }, h("span", {}, t("drive.destination")), h("div", { class: "set-field" }, h("div", { class: "seg" }, this.local, this.drive))), this.row);
     onDrive(this.el, () => void this.refresh());
   }
 
@@ -393,7 +394,7 @@ export class DriveExportTarget {
         label,
         h("button", { class: "btn sm drive-choose", onclick: async () => {
           try {
-            const f = await pickDriveFolder({ title: "Onde salvar no Google Drive", start: this.folder.id });
+            const f = await pickDriveFolder({ title: t("drive.whereTitle"), start: this.folder.id });
             if (f) {
               this.folder = f;
               label.value = f.label;
@@ -401,13 +402,13 @@ export class DriveExportTarget {
           } catch (e) {
             this.message((e as Error).message, "error");
           }
-        } }, "Escolher…"),
+        } }, t("common.choose")),
       );
     } else if (s.pending) {
-      field.append(h("span", { class: "hint" }, "Termine o login na página do Google…"));
+      field.append(h("span", { class: "hint" }, t("drive.finishLoginShort")));
     } else if (s.configured) {
       field.append(
-        h("span", { class: "hint" }, s.error ?? "Não conectado."),
+        h("span", { class: "hint" }, s.error ?? t("drive.notConnected")),
         h("button", { class: "btn primary sm drive-connect", onclick: async () => {
           try {
             const r = await connectDrive();
@@ -416,12 +417,12 @@ export class DriveExportTarget {
             this.message((e as Error).message, "error");
           }
           void this.refresh();
-        } }, "Conectar com o Google"),
+        } }, t("drive.connect")),
       );
     } else {
-      field.append(h("span", { class: "hint" }, "Configure o Google Drive em Configurações → Google Drive."));
+      field.append(h("span", { class: "hint" }, t("drive.setupFirst")));
     }
-    this.row.replaceChildren(h("span", {}, "Pasta no Drive"), field);
+    this.row.replaceChildren(h("span", {}, t("drive.driveFolder")), field);
   }
 }
 
@@ -430,9 +431,9 @@ export function driveResultView(r: DriveUploadResult): HTMLElement {
   return h(
     "div",
     { class: "drive-result" },
-    h("b", {}, `Enviado para o Google Drive: ${r.name} (${r.files} arquivo(s), ${fmtBytes(r.bytes)}).`),
+    h("b", {}, t("drive.uploaded", { name: r.name, files: tn("common.files", r.files), size: fmtBytes(r.bytes) })),
     " ",
-    h("a", { href: r.url, target: "_blank", rel: "noreferrer" }, "Abrir no Google Drive"),
+    h("a", { href: r.url, target: "_blank", rel: "noreferrer" }, t("drive.openInDrive")),
   );
 }
 
@@ -472,12 +473,12 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
     dlg.remove();
     if (!finished) env.onCancel?.();
   });
-  dlg.append(h("header", {}, h("h2", {}, "Abrir projeto do Google Drive"), iconButton("close", "Fechar", close, { cls: "flat", key: "Esc" })), body, foot);
+  dlg.append(h("header", {}, h("h2", {}, t("drive.openTitle")), iconButton("close", t("common.close"), close, { cls: "flat", key: "Esc" })), body, foot);
   document.body.appendChild(dlg);
   dlg.showModal();
 
   const error = (text: string) => h("p", { class: "tr-error" }, text);
-  const cancelBtn = () => h("button", { class: "btn", onclick: close }, "Cancelar");
+  const cancelBtn = () => h("button", { class: "btn", onclick: close }, t("common.cancel"));
 
   const start = async () => {
     let s: DriveStatus;
@@ -490,7 +491,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
     if (!s.connected) {
       // Connect right here.
       const section = driveSettingsSection((t, k) => k === "error" && env.message(t, "error"));
-      body.replaceChildren(h("p", {}, "Conecte sua conta do Google para ver os projetos do Drive."), section);
+      body.replaceChildren(h("p", {}, t("drive.connectFirst")), section);
       foot.replaceChildren(h("span", { class: "spacer" }), cancelBtn());
       onDrive(section, () =>
         void driveApi.status().then((x) => {
@@ -503,8 +504,8 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
   };
 
   const chooseProject = async (s: DriveStatus) => {
-    const list = h("div", { class: "drive-projects fs-list" }, h("p", { class: "hint" }, "Procurando projetos no Drive…"));
-    const pickBtn = h("button", { class: "btn drive-pick", disabled: !s.picker, title: s.picker ? "" : "Configure a chave do Google Picker em Configurações → Google Drive" }, "Escolher no Google Drive…");
+    const list = h("div", { class: "drive-projects fs-list" }, h("p", { class: "hint" }, t("drive.searching")));
+    const pickBtn = h("button", { class: "btn drive-pick", disabled: !s.picker, title: s.picker ? "" : t("drive.pickerFirst") }, t("drive.pickInDrive"));
     pickBtn.onclick = async () => {
       try {
         const docs = await pickInGoogle("import");
@@ -513,25 +514,25 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
         if (isZip(d)) return void confirmImport({ zip: d.id, name: d.name.replace(/\.zip$/i, "") });
         if (d.mimeType === "application/vnd.google-apps.folder") return void inspectFolder(d.id, d.name);
         if (d.parentId) return void inspectFolder(d.parentId, d.name);
-        list.replaceChildren(error("Não consegui ver a pasta desse arquivo. Escolha a pasta do projeto ou, melhor, o .zip do projeto."));
+        list.replaceChildren(error(t("drive.noParent")));
       } catch (e) {
         list.replaceChildren(error((e as Error).message));
       }
     };
     body.replaceChildren(
-      h("p", { class: "hint" }, "Projetos que o ChrisCut enviou para o Drive:"),
+      h("p", { class: "hint" }, t("drive.listLead")),
       list,
       h(
         "p",
         { class: "hint" },
-        "Para um projeto que não aparece aqui (enviado à mão pelo site do Drive), use “Escolher no Google Drive…”. O jeito mais fácil é escolher o .zip do projeto: pastas enviadas à mão podem não mostrar os arquivos para o app.",
+        t("drive.listHint"),
       ),
     );
     foot.replaceChildren(pickBtn, h("span", { class: "spacer" }), cancelBtn());
     try {
       const projects = await driveApi.projects();
       if (!projects.length) {
-        list.replaceChildren(h("p", { class: "hint" }, "Nenhum projeto ainda. Exporte um projeto para o Google Drive, ou escolha um no Drive."));
+        list.replaceChildren(h("p", { class: "hint" }, t("drive.noProjects")));
         return;
       }
       list.replaceChildren(
@@ -544,7 +545,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
               onclick: () => (p.kind === "zip" ? void confirmImport({ zip: p.fileId, name: p.name }) : void inspectFolder(p.folderId!, p.name)),
             },
             h("span", { class: "n" }, inlineIcon(p.kind === "zip" ? "archive" : "folder", 14), p.name),
-            h("em", {}, `${p.kind === "zip" ? ".zip" : "pasta"}${p.size ? ` · ${fmtBytes(p.size)}` : ""}${p.modifiedTime ? ` · ${new Date(p.modifiedTime).toLocaleDateString("pt-BR")}` : ""}`),
+            h("em", {}, `${p.kind === "zip" ? ".zip" : t("drive.folderLower")}${p.size ? ` · ${fmtBytes(p.size)}` : ""}${p.modifiedTime ? ` · ${fmtDate(new Date(p.modifiedTime))}` : ""}`),
           ),
         ),
       );
@@ -554,7 +555,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
   };
 
   const inspectFolder = async (folderId: string, name: string) => {
-    body.replaceChildren(h("p", { class: "hint" }, `Lendo a pasta “${name}”…`));
+    body.replaceChildren(h("p", { class: "hint" }, t("drive.reading", { name: name })));
     foot.replaceChildren(h("span", { class: "spacer" }), cancelBtn());
     try {
       const ins = await driveApi.inspect(folderId);
@@ -562,27 +563,27 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
       void confirmImport({ folderId, name: ins.name, projects: ins.projects.map((p) => p.rel) }, ins);
     } catch (e) {
       body.replaceChildren(error((e as Error).message));
-      foot.replaceChildren(h("button", { class: "btn", onclick: () => void start() }, "Voltar"), h("span", { class: "spacer" }), cancelBtn());
+      foot.replaceChildren(h("button", { class: "btn", onclick: () => void start() }, t("common.back")), h("span", { class: "spacer" }), cancelBtn());
     }
   };
 
   const confirmImport = (c: Choice, ins?: DriveInspect) => {
-    const dest = h("input", { type: "text", class: "drive-dest", spellcheck: false, value: ins?.defaultDest ?? "", placeholder: `Documentos/ChrisCut/Google Drive/${c.name} (padrão)` });
+    const dest = h("input", { type: "text", class: "drive-dest", spellcheck: false, value: ins?.defaultDest ?? "", placeholder: t("drive.destDefault", { name: c.name }) });
     const choose = h("button", { class: "btn sm", onclick: async () => {
-      const p = await pickFolder({ title: "Onde salvar o projeto baixado", ok: "Salvar aqui" });
+      const p = await pickFolder({ title: t("drive.downloadWhere"), ok: t("drive.saveHere") });
       if (p) dest.value = `${p}${p.endsWith("/") || p.endsWith("\\") ? "" : p.includes("\\") ? "\\" : "/"}${c.name}`;
-    } }, "Escolher…");
+    } }, t("common.choose"));
     const which = h("select", { class: "drive-which" }, ...(c.projects ?? []).map((p) => h("option", { value: p }, p)));
     const progress = h("div", { class: "ex-progress", hidden: true });
-    const go = h("button", { class: "btn primary drive-go" }, "Baixar e abrir");
+    const go = h("button", { class: "btn primary drive-go" }, t("drive.downloadOpen"));
     body.replaceChildren(
-      h("div", { class: "set-row" }, h("span", {}, "Projeto"), h("div", { class: "set-field" }, h("b", {}, c.name), c.zip ? h("span", { class: "hint" }, "(.zip: baixa e extrai)") : null)),
-      ...((c.projects?.length ?? 0) > 1 ? [h("div", { class: "set-row" }, h("span", {}, "Arquivo do projeto"), h("div", { class: "set-field" }, which))] : []),
-      ...(ins ? [h("p", { class: "hint" }, `${ins.files} arquivo(s), ${fmtBytes(ins.bytes)}${ins.skipped.length ? ` · ${ins.skipped.length} arquivo(s) do Google Docs não serão baixados` : ""}.`)] : []),
-      h("div", { class: "set-row" }, h("span", {}, "Salvar em"), h("div", { class: "set-field" }, dest, choose)),
+      h("div", { class: "set-row" }, h("span", {}, t("drive.project")), h("div", { class: "set-field" }, h("b", {}, c.name), c.zip ? h("span", { class: "hint" }, t("drive.zipHint")) : null)),
+      ...((c.projects?.length ?? 0) > 1 ? [h("div", { class: "set-row" }, h("span", {}, t("drive.projectFile")), h("div", { class: "set-field" }, which))] : []),
+      ...(ins ? [h("p", { class: "hint" }, t("drive.inspect", { files: tn("common.files", ins.files), size: fmtBytes(ins.bytes), skipped: ins.skipped.length ? t("drive.skipped", { count: ins.skipped.length }) : "" }))] : []),
+      h("div", { class: "set-row" }, h("span", {}, t("common.saveIn")), h("div", { class: "set-field" }, dest, choose)),
       progress,
     );
-    foot.replaceChildren(h("button", { class: "btn", onclick: () => void start() }, "Voltar"), h("span", { class: "spacer" }), cancelBtn(), go);
+    foot.replaceChildren(h("button", { class: "btn", onclick: () => void start() }, t("common.back")), h("span", { class: "spacer" }), cancelBtn(), go);
     go.onclick = async () => {
       go.disabled = true;
       try {
@@ -592,7 +593,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
         for (;;) {
           const pct = Math.round(job.progress * 100);
           progress.replaceChildren(
-            h("div", { class: "ex-stage" }, job.status === "queued" ? "Na fila…" : `${pct}% — ${job.stage ?? ""}`),
+            h("div", { class: "ex-stage" }, job.status === "queued" ? t("common.queued") : `${pct}% — ${job.stage ?? ""}`),
             h("div", { class: "bar-bg" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })),
           );
           if (job.status !== "running" && job.status !== "queued") break;
@@ -600,7 +601,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
           job = await driveApi.job(job.id);
         }
         jobId = "";
-        if (job.status !== "done") throw new Error(job.status === "canceled" ? "Download cancelado." : (job.error ?? "falhou"));
+        if (job.status !== "done") throw new Error(job.status === "canceled" ? t("drive.downloadCanceled") : (job.error ?? "falhou"));
         const r = job.result as DriveImportResult;
         for (const w of r.warnings) env.message(w, "warn");
         finished = true;

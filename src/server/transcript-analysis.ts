@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { CutReason, CutSuggestion, Transcript, TranscriptAnalysis } from "../core/transcript.js";
 import { friendlyError, type AgentQuery } from "./chat.js";
 import type { ChatEffort } from "./types.js";
+import { localeEnglishName, t } from "../i18n/index.js";
 
 /** Words per request, and words shared by consecutive chunks. */
 export const CHUNK_WORDS = 1500;
@@ -96,7 +97,7 @@ Regras dos cortes:
 - from e to são os ids da primeira e da última palavra cortada (inclusive). Corte sempre palavras inteiras e frases que façam sentido sozinhas: o que sobra precisa soar natural quando emendado.
 - Não sugira cortes de pausas/silêncio: isso é feito à parte.
 - Nunca corte conteúdo que muda o sentido do que a pessoa quis dizer. Na dúvida, sugira com confident=false (o usuário decide); use confident=true só quando tiver certeza de que o corte melhora o vídeo.
-- note: uma frase curta em português explicando o corte para o usuário (ex.: "repetiu a frase; ficou a 2ª tentativa", "tosse", "muleta 'tipo'").
+- note: uma frase curta, na língua da interface (indicada no pedido), explicando o corte para o usuário (ex.: "repetiu a frase; ficou a 2ª tentativa", "tosse", "muleta 'tipo'").
 - Cortes não se sobrepõem; liste em ordem.
 
 2. TEXTO "BONITO" (display) — o texto legível do que fica, para legendas:
@@ -106,27 +107,27 @@ Regras dos cortes:
 - Liste em display SOMENTE as palavras cujo texto muda ou some; as que ficam iguais à transcrição podem ser omitidas. A pontuação vai grudada na palavra (ex.: {"id": 12, "text": "ciência."}).
 - Sons [som] que ficam: omita (não entram no texto), a menos que façam sentido na legenda.
 
-3. summary: um parágrafo curto em português dizendo o que você sugeriu cortar e por quê.
+3. summary: um parágrafo curto, na língua da interface, dizendo o que você sugeriu cortar e por quê.
 
 Responda apenas com o JSON pedido.`;
 
 /** Numbered verbatim words of `lo..hi`, one per line. */
-export function wordLines(t: Transcript, lo: number, hi: number): string {
+export function wordLines(tt: Transcript, lo: number, hi: number): string {
   const lines: string[] = [];
   for (let i = lo; i <= hi; i++) {
-    const w = t.words[i];
+    const w = tt.words[i];
     lines.push(`${w.id} ${w.start.toFixed(2)}-${w.end.toFixed(2)} ${w.type === "event" ? `[som] ${w.text}` : w.text}${w.speaker ? ` (${w.speaker})` : ""}`);
   }
   return lines.join("\n");
 }
 
-function userPrompt(t: Transcript, chunk: { lo: number; hi: number; index: number; count: number }, instructions?: string): string {
+function userPrompt(tt: Transcript, chunk: { lo: number; hi: number; index: number; count: number }, instructions?: string): string {
   const part =
     chunk.count > 1
       ? `Este é o trecho ${chunk.index + 1} de ${chunk.count} da transcrição (palavras ${chunk.lo} a ${chunk.hi}). As primeiras e as últimas ~${CHUNK_OVERLAP / 2} palavras se repetem nos trechos vizinhos, como contexto; use só ids deste trecho.\n\n`
       : "";
   const extra = instructions?.trim() ? `\nInstruções do usuário para esta análise: ${instructions.trim()}\n` : "";
-  return `${part}Idioma detectado: ${t.language || "desconhecido"}. Duração: ${t.duration.toFixed(1)} s.${extra}\n<transcricao>\n${wordLines(t, chunk.lo, chunk.hi)}\n</transcricao>`;
+  return `${part}Idioma detectado: ${tt.language || "desconhecido"}. Duração: ${tt.duration.toFixed(1)} s. Língua da interface (para note e summary): ${localeEnglishName()}.${extra}\n<transcricao>\n${wordLines(tt, chunk.lo, chunk.hi)}\n</transcricao>`;
 }
 
 /** Overlapping chunks of word ids [lo, hi] with the "core" [coreLo, coreHi] whose results are kept. */
@@ -195,7 +196,7 @@ async function ask(rt: AnalysisRuntime, prompt: string, signal?: AbortSignal): P
           const errs = "errors" in m && Array.isArray(m.errors) ? m.errors.join("\n") : "";
           throw new Error(errs || m.subtype);
         }
-        if (m.is_error) throw new Error(m.result || "erro do Claude");
+        if (m.is_error) throw new Error(m.result || t("analysis.claudeError"));
         if (m.structured_output !== undefined && m.structured_output !== null) return m.structured_output;
         return jsonFromText(m.result || text);
       }
@@ -221,9 +222,9 @@ function issuesText(e: z.ZodError): string {
 class InvalidAnswer extends Error {}
 
 /** Analysis of one chunk, with one retry when the answer is invalid. */
-async function analyzeChunk(t: Transcript, rt: AnalysisRuntime, chunk: { lo: number; hi: number; index: number; count: number }, instructions?: string, signal?: AbortSignal): Promise<Answer> {
+async function analyzeChunk(tt: Transcript, rt: AnalysisRuntime, chunk: { lo: number; hi: number; index: number; count: number }, instructions?: string, signal?: AbortSignal): Promise<Answer> {
   const schema = answerSchema(chunk.lo, chunk.hi);
-  const prompt = userPrompt(t, chunk, instructions);
+  const prompt = userPrompt(tt, chunk, instructions);
   let problem = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const p = attempt === 0 ? prompt : `${prompt}\n\nSua resposta anterior era inválida:\n${problem}\nResponda de novo, só com o JSON no formato pedido e só com ids deste trecho.`;
@@ -239,11 +240,11 @@ async function analyzeChunk(t: Transcript, rt: AnalysisRuntime, chunk: { lo: num
     if (r.success) return r.data;
     problem = issuesText(r.error);
   }
-  throw new InvalidAnswer(`O Claude respondeu num formato inválido duas vezes: ${problem.split("\n")[0]}`);
+  throw new InvalidAnswer(t("analysis.badFormat", { detail: problem.split("\n")[0] }));
 }
 
 /** Merges the chunks' answers: each word and cut comes from the chunk whose core holds it; overlapping cuts are joined. */
-export function mergeAnswers(t: Transcript, parts: { answer: Answer; coreLo: number; coreHi: number }[]): Pick<TranscriptAnalysis, "display" | "cuts" | "summary"> {
+export function mergeAnswers(tt: Transcript, parts: { answer: Answer; coreLo: number; coreHi: number }[]): Pick<TranscriptAnalysis, "display" | "cuts" | "summary"> {
   const display: Record<number, string> = {};
   const raw: { from: number; to: number; reason: CutReason; note: string; confident: boolean }[] = [];
   const summaries: string[] = [];
@@ -271,8 +272,8 @@ export function mergeAnswers(t: Transcript, parts: { answer: Answer; coreLo: num
     reason: c.reason,
     from: c.from,
     to: c.to,
-    start: t.words[c.from].start,
-    end: t.words[c.to].end,
+    start: tt.words[c.from].start,
+    end: tt.words[c.to].end,
     note: c.note || undefined,
     enabled: c.confident,
   }));
@@ -281,20 +282,20 @@ export function mergeAnswers(t: Transcript, parts: { answer: Answer; coreLo: num
 
 /** Reads the transcript with Claude. Throws a Portuguese message when it cannot (not signed in, invalid answers…). */
 export async function analyzeTranscript(
-  t: Transcript,
+  tt: Transcript,
   rt: AnalysisRuntime,
   o: { instructions?: string; signal?: AbortSignal; onProgress?: (f: number) => void } = {},
 ): Promise<TranscriptAnalysis> {
   const createdAt = new Date().toISOString();
   const instructions = o.instructions?.trim() || undefined;
-  if (!t.words.length) return { display: {}, cuts: [], summary: "Não há fala na transcrição.", model: rt.model, createdAt, instructions };
-  const chunks = chunksOf(t.words.length);
+  if (!tt.words.length) return { display: {}, cuts: [], summary: t("analysis.noSpeech"), model: rt.model, createdAt, instructions };
+  const chunks = chunksOf(tt.words.length);
   const parts: { answer: Answer; coreLo: number; coreHi: number }[] = [];
   for (const [index, c] of chunks.entries()) {
     o.onProgress?.(index / chunks.length);
-    const answer = await analyzeChunk(t, rt, { lo: c.lo, hi: c.hi, index, count: chunks.length }, instructions, o.signal);
+    const answer = await analyzeChunk(tt, rt, { lo: c.lo, hi: c.hi, index, count: chunks.length }, instructions, o.signal);
     parts.push({ answer, coreLo: c.coreLo, coreHi: c.coreHi });
   }
   o.onProgress?.(1);
-  return { ...mergeAnswers(t, parts), model: rt.model, createdAt, instructions };
+  return { ...mergeAnswers(tt, parts), model: rt.model, createdAt, instructions };
 }

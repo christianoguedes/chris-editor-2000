@@ -1,4 +1,5 @@
-/**
+
+import { t } from "../i18n/index.js";/**
  * H.264 encoder arguments: the software encoder (libx264) and the hardware
  * ones of the graphics card (Mac: VideoToolbox; Windows/Linux: NVIDIA NVENC,
  * Intel Quick Sync, AMD AMF). Pure: no Node modules (the detection of what
@@ -19,7 +20,7 @@ export function hwCandidates(platform: string): HwEncoder[] {
 
 /** Name shown in Configurações. */
 export const ENCODER_LABEL: Record<H264Encoder, string> = {
-  libx264: "processador (x264)",
+  get libx264() { return t("encoders.cpu"); },
   h264_videotoolbox: "Apple (VideoToolbox)",
   h264_nvenc: "NVIDIA (NVENC)",
   h264_qsv: "Intel (Quick Sync)",

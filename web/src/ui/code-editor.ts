@@ -27,6 +27,7 @@ import type { ExternalStep } from "../state/store.js";
 import type { CodeView } from "./code-view.js";
 import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
+import { t } from "../../../src/i18n/index.js";
 
 export type CodeSaveResult = { ok: true; hash: string } | { ok: false; conflict?: { hash: string; text: string }; error?: string };
 
@@ -73,8 +74,8 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<{ o
   return { ok: r.ok, status: r.status, data };
 }
 
-const LANG: Record<string, string> = { html: "HTML", htm: "HTML", css: "CSS", js: "JavaScript", mjs: "JavaScript", json: "JSON", svg: "SVG", md: "Markdown", txt: "Texto" };
-const langOf = (p: string) => LANG[p.toLowerCase().split(".").pop() ?? ""] ?? "Texto";
+const LANG: Record<string, string> = { html: "HTML", htm: "HTML", css: "CSS", js: "JavaScript", mjs: "JavaScript", json: "JSON", svg: "SVG", md: "Markdown", txt: t("codeEditor.text") };
+const langOf = (p: string) => LANG[p.toLowerCase().split(".").pop() ?? ""] ?? t("codeEditor.text");
 const baseName = (p: string) => p.split("/").pop() ?? p;
 
 let viewModule: Promise<typeof import("./code-view.js")> | null = null;
@@ -94,24 +95,24 @@ export class CodeEditor {
   private btn: HTMLButtonElement | null = null;
 
   readonly pane = h("div", { class: "code-pane", hidden: "" });
-  private tabs = h("div", { class: "code-tabs", role: "tablist", "aria-label": "Arquivos da animação" });
-  private saveBtn = h("button", { class: "code-save", type: "button", "data-tip": "Salvar o arquivo", "data-key": "Ctrl+S", onclick: () => void this.save() }, "Salvar");
+  private tabs = h("div", { class: "code-tabs", role: "tablist", "aria-label": t("codeEditor.files") });
+  private saveBtn = h("button", { class: "code-save", type: "button", "data-tip": t("codeEditor.saveFile"), "data-key": "Ctrl+S", onclick: () => void this.save() }, t("common.save"));
   private notice = h("div", { class: "code-notice", hidden: "" });
   private body = h("div", { class: "code-body" });
   private foot = h("div", { class: "code-foot" });
 
   constructor(private readonly stage: HTMLElement, private readonly host: CodeHost) {
-    const resize = h("div", { class: "code-resize", title: "Arraste para mudar a largura" });
+    const resize = h("div", { class: "code-resize", title: t("codeEditor.resize") });
     resize.addEventListener("pointerdown", (e) => this.startResize(e, resize));
     const head = h(
       "div",
       { class: "code-head" },
-      h("span", { class: "code-title", title: "Código da animação", "aria-label": "Código da animação" }, inlineIcon("code", 14)),
+      h("span", { class: "code-title", title: t("codeEditor.title"), "aria-label": t("codeEditor.title") }, inlineIcon("code", 14)),
       this.tabs,
-      iconButton("zoomIn", "Procurar no arquivo", () => this.view?.search(), { cls: "sm flat", key: "Ctrl+F" }),
-      iconButton("refresh", "Recarregar a lista de arquivos", () => void this.loadList(), { cls: "sm flat" }),
+      iconButton("zoomIn", t("codeEditor.search"), () => this.view?.search(), { cls: "sm flat", key: "Ctrl+F" }),
+      iconButton("refresh", t("codeEditor.reload"), () => void this.loadList(), { cls: "sm flat" }),
       this.saveBtn,
-      iconButton("close", "Esconder o código", () => this.hide(), { cls: "sm flat", key: "E" }),
+      iconButton("close", t("codeEditor.hide"), () => this.hide(), { cls: "sm flat", key: "E" }),
     );
     this.pane.append(resize, head, this.notice, this.body, this.foot);
     stage.appendChild(this.pane);
@@ -134,7 +135,7 @@ export class CodeEditor {
 
   /** The "Código" toggle of the sequence toolbar (made again on each render). */
   button(): HTMLButtonElement {
-    this.btn = h("button", { class: `seq-code-btn${this.open ? " on" : ""}`, type: "button", "data-tip": "Mostrar / esconder o código da animação", "data-key": "E", "aria-pressed": String(this.open), onclick: () => this.toggle() }, inlineIcon("code", 14), "Código");
+    this.btn = h("button", { class: `seq-code-btn${this.open ? " on" : ""}`, type: "button", "data-tip": t("codeEditor.toggle"), "data-key": "E", "aria-pressed": String(this.open), onclick: () => this.toggle() }, inlineIcon("code", 14), t("codeEditor.code"));
     return this.btn;
   }
 
@@ -152,7 +153,7 @@ export class CodeEditor {
     clearInterval(this.pollTimer);
     this.pollTimer = setInterval(() => void this.poll(), POLL_MS);
     if (!this.view) {
-      this.body.replaceChildren(h("div", { class: "code-loading" }, "Carregando o editor…"));
+      this.body.replaceChildren(h("div", { class: "code-loading" }, t("codeEditor.loading")));
       const { CodeView } = await (viewModule ??= import("./code-view.js"));
       if (!this.open) return;
       this.body.replaceChildren();
@@ -209,7 +210,7 @@ export class CodeEditor {
   confirmDiscard(): boolean {
     if (!this.dirty) return true;
     const names = [...this.docs.values()].filter((d) => d.dirty).map((d) => d.path).join(", ");
-    return window.confirm(`Há alterações não salvas no código (${names}). Descartar e fechar?`);
+    return window.confirm(t("codeEditor.unsaved", { names: names }));
   }
 
   // ------------------------------------------------------------ files
@@ -259,7 +260,7 @@ export class CodeEditor {
     const r = await call<{ hash: string; text: string }>("GET", this.url(`/file?path=${encodeURIComponent(path)}`)).catch(() => null);
     if (gen !== this.gen) return null;
     if (!r?.ok) {
-      this.host.message(`Não foi possível abrir ${path}: ${r?.data.error ?? "sem resposta do servidor"}`, "error");
+      this.host.message(t("codeEditor.openError", { path: path, error: r?.data.error ?? t("codeEditor.noResponse") }), "error");
       return null;
     }
     return r.data;
@@ -293,9 +294,9 @@ export class CodeEditor {
   private async write(doc: FileDoc, text: string, base: { hash: string; text: string }): Promise<boolean> {
     this.saving = true;
     this.saveBtn.disabled = true;
-    this.saveBtn.textContent = "Salvando…";
+    this.saveBtn.textContent = t("main.saving");
     try {
-      const r = doc.entry ? await this.host.saveEntry(text, base) : await this.putFile(doc.path, text, base, "Editar código");
+      const r = doc.entry ? await this.host.saveEntry(text, base) : await this.putFile(doc.path, text, base, t("codeEditor.edit"));
       if (!this.docs.has(doc.path) || this.docs.get(doc.path) !== doc) return false;
       if (r.ok) {
         doc.base = text;
@@ -303,7 +304,7 @@ export class CodeEditor {
         doc.conflict = doc.external = doc.error = undefined;
         doc.dirty = this.bufferOf(doc) !== text;
         if (!doc.entry) this.host.reloadLive();
-        this.flash("Salvo");
+        this.flash(t("main.saved"));
         return true;
       }
       if (r.conflict) doc.conflict = r.conflict;
@@ -311,7 +312,7 @@ export class CodeEditor {
       return false;
     } finally {
       this.saving = false;
-      this.saveBtn.textContent = "Salvar";
+      this.saveBtn.textContent = t("common.save");
       this.renderTabs();
       this.renderNotice();
       this.renderFoot();
@@ -321,10 +322,10 @@ export class CodeEditor {
   /** PUT of a file that is not the entry, with its undo step. */
   private async putFile(path: string, text: string, base: { hash: string; text: string }, label: string): Promise<CodeSaveResult> {
     const assetId = this.host.assetId();
-    if (!assetId) return { ok: false, error: "a sequência foi fechada" };
+    if (!assetId) return { ok: false, error: t("codeEditor.seqClosed") };
     const url = `/api/sequence/${encodeURIComponent(assetId)}/file`;
-    const put = async (t: string, expect: string): Promise<CodeSaveResult> => {
-      const r = await call<{ hash: string; text?: string }>("PUT", url, { path, hash: expect, text: t }).catch((e: Error) => ({ ok: false, status: 0, data: { error: e.message } as { hash: string; text?: string; error?: string } }));
+    const put = async (tt: string, expect: string): Promise<CodeSaveResult> => {
+      const r = await call<{ hash: string; text?: string }>("PUT", url, { path, hash: expect, text: tt }).catch((e: Error) => ({ ok: false, status: 0, data: { error: e.message } as { hash: string; text?: string; error?: string } }));
       if (r.status === 409) return { ok: false, conflict: { hash: r.data.hash, text: r.data.text ?? "" } };
       if (!r.ok) return { ok: false, error: r.data.error ?? `HTTP ${r.status}` };
       return { ok: true, hash: r.data.hash };
@@ -334,13 +335,13 @@ export class CodeEditor {
     let hb = base.hash;
     let ha = r.hash;
     // Undo/redo from the project's history: written back only if the file is still what this save left.
-    const replay = async (t: string, expect: string): Promise<string | null> => {
-      const x = await put(t, expect);
+    const replay = async (tt: string, expect: string): Promise<string | null> => {
+      const x = await put(tt, expect);
       if (!x.ok) {
-        this.host.message(x.conflict ? `O arquivo "${path}" foi alterado por outro programa depois desta edição; o desfazer não sobrescreveu a versão nova.` : `Não foi possível desfazer: ${x.error}`, "warn");
+        this.host.message(x.conflict ? t("codeEditor.undoConflict", { path: path }) : t("codeEditor.undoError", { error: x.error ?? "" }), "warn");
         return null;
       }
-      this.afterReplay(assetId, path, t, x.hash);
+      this.afterReplay(assetId, path, tt, x.hash);
       return x.hash;
     };
     this.host.pushStep({
@@ -445,7 +446,7 @@ export class CodeEditor {
           onclick: () => void this.select(f.path),
         },
         h("span", { class: "code-tab-name" }, f.path.includes("/") ? f.path : baseName(f.path)),
-        doc?.dirty ? h("span", { class: "code-dot", title: "Modificado (não salvo)", "aria-label": "modificado" }) : null,
+        doc?.dirty ? h("span", { class: "code-dot", title: t("codeEditor.modifiedUnsaved"), "aria-label": "modificado" }) : null,
       );
       return b;
     });
@@ -464,18 +465,18 @@ export class CodeEditor {
     if (doc?.conflict) {
       const c = doc.conflict;
       content = [
-        h("span", {}, `"${baseName(doc.path)}" foi alterado por outro programa (por exemplo, o Claude) depois que você começou a editar. Nada foi salvo.`),
-        btn("Recarregar do disco", () => this.reloadFromDisk(doc, c)),
-        btn("Sobrescrever com a minha versão", () => void this.write(doc, this.bufferOf(doc), c), true),
+        h("span", {}, t("codeEditor.conflict", { name: baseName(doc.path) })),
+        btn(t("codeEditor.reloadDisk"), () => this.reloadFromDisk(doc, c)),
+        btn(t("codeEditor.overwrite"), () => void this.write(doc, this.bufferOf(doc), c), true),
       ];
     } else if (doc?.external?.gone) {
-      content = [h("span", {}, `"${baseName(doc.path)}" não existe mais na pasta da animação.`)];
+      content = [h("span", {}, t("codeEditor.gone", { name: baseName(doc.path) }))];
     } else if (doc?.external) {
       const x = doc.external;
       content = [
-        h("span", {}, `"${baseName(doc.path)}" mudou fora do editor (Claude, inspetor ou outro programa). As suas alterações não salvas foram mantidas.`),
-        btn("Recarregar do disco", () => this.reloadFromDisk(doc, x)),
-        btn("Manter as minhas", () => {
+        h("span", {}, t("codeEditor.changedOutside", { name: baseName(doc.path) })),
+        btn(t("codeEditor.reloadDisk"), () => this.reloadFromDisk(doc, x)),
+        btn(t("codeEditor.keepMine"), () => {
           // Saving now overwrites the newer version, on purpose.
           doc.base = x.text;
           doc.hash = x.hash;
@@ -489,7 +490,7 @@ export class CodeEditor {
     } else if (doc?.error) {
       kind = "error";
       const msg = doc.error;
-      content = [h("span", {}, `Não foi possível salvar: ${msg}`), btn("Fechar", () => ((doc.error = undefined), this.renderNotice()))];
+      content = [h("span", {}, t("codeEditor.saveError", { msg: msg })), btn(t("common.close"), () => ((doc.error = undefined), this.renderNotice()))];
     }
     this.notice.hidden = !content;
     this.notice.className = `code-notice ${kind}`;
@@ -506,12 +507,12 @@ export class CodeEditor {
   private renderFoot(status?: string): void {
     const doc = this.current ? this.docs.get(this.current) : undefined;
     if (!doc) return this.foot.replaceChildren();
-    const state = status ?? (doc.dirty ? "Modificado" : "Salvo");
+    const state = status ?? (doc.dirty ? t("codeEditor.modified") : t("main.saved"));
     this.foot.replaceChildren(
       h("span", { class: "code-path", title: doc.path }, doc.path),
       h("span", { class: "code-lang" }, langOf(doc.path)),
       h("span", { class: `code-state${doc.dirty && !status ? " dirty" : ""}` }, doc.dirty && !status ? h("span", { class: "code-dot" }) : null, state),
-      h("span", { class: "code-hint" }, doc.entry ? "Ctrl+S salva · entra no Ctrl+Z do projeto" : "Ctrl+S salva · o preview recarrega"),
+      h("span", { class: "code-hint" }, doc.entry ? t("codeEditor.hintUndo") : t("codeEditor.hintReload")),
     );
   }
 

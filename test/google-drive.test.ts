@@ -19,6 +19,7 @@ import { extractZip } from "../src/server/unzip.js";
 import { zipDirectory } from "../src/server/zip.js";
 import { FakeGoogle } from "./fake-google.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 delete process.env.GOOGLE_OAUTH_CLIENT_ID;
 delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
@@ -49,7 +50,7 @@ async function connect(): Promise<void> {
   const { data } = await api<{ url: string }>("POST", "/api/drive/connect", {});
   const r = await fetch(fake.authorize(data.url));
   expect(r.status).toBe(200);
-  expect(await r.text()).toContain("Pronto");
+  expect(await r.text()).toContain(t("oauthPage.done"));
 }
 
 beforeAll(async () => {
@@ -101,7 +102,7 @@ describe("Google Drive", () => {
     expect(bad.status).toBe(400);
     expect((await api<DriveStatus>("GET", "/api/drive/status")).data).toMatchObject({ pending: true, connected: false });
     const ok = await fetch(fake.authorize(data.url));
-    expect(await ok.text()).toContain("Pronto");
+    expect(await ok.text()).toContain(t("oauthPage.done"));
     const st = await api<DriveStatus>("GET", "/api/drive/status");
     expect(st.data).toMatchObject({ connected: true, email: fake.email, pending: false });
     const rt = [...fake.refreshTokens][0];
@@ -265,10 +266,10 @@ describe("Google Drive", () => {
     const r = await api<{ error: string; auth?: boolean }>("GET", "/api/drive/list?folder=app");
     expect(r.status).toBe(401);
     expect(r.data.auth).toBe(true);
-    expect(r.data.error).toMatch(/expirou/);
+    expect(r.data.error).toMatch(/expired/);
     const st = await api<DriveStatus>("GET", "/api/drive/status");
     expect(st.data).toMatchObject({ connected: false });
-    expect(st.data.error).toMatch(/Conecte de novo/);
+    expect(st.data.error).toMatch(/Connect again/);
     expect(await readFile(path.join(settingsDir, "google-drive"), "utf8")).not.toContain("refresh-");
     const exp = await api<{ error: string }>("POST", "/api/export", { options: { drive: { folderId: "app" } } });
     expect(exp.status).toBe(401);

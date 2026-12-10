@@ -13,6 +13,7 @@ import { desktop } from "./desktop.js";
 import { agentsPanel, type AgentsPanel } from "./ui/agents-panel.js";
 import { h } from "./ui/dom.js";
 import { inlineIcon } from "./ui/icons.js";
+import { getLocale, LOCALES, t, tn } from "../../src/i18n/index.js";
 
 type StepId = "welcome" | "assistentes" | "transcricao" | "desempenho" | "preferencias" | "pronto";
 const STEPS: StepId[] = ["welcome", "assistentes", "transcricao", "desempenho", "preferencias", "pronto"];
@@ -63,32 +64,49 @@ function go(i: number): void {
   body.replaceChildren(...VIEWS[id]());
 }
 
+/** The language, right on the first screen: changing it reloads the page in the new one. */
+function languagePicker(): HTMLElement {
+  const sel = h(
+    "select",
+    { class: "ob-lang", "aria-label": t("common.language") },
+    h("option", { value: "auto", selected: settings.locale === "auto" }, t("common.languageAuto")),
+    ...LOCALES.map((l) => h("option", { value: l.id, selected: settings.locale === l.id }, l.name)),
+  );
+  sel.onchange = async () => {
+    const before = getLocale();
+    await save({ locale: sel.value as SettingsView["locale"] });
+    if (settings.activeLocale !== before) location.reload();
+  };
+  return h("label", { class: "ob-lang-row" }, inlineIcon("globe", 15), h("span", {}, t("common.language")), sel);
+}
+
 const feature = (ico: string, title: string, text: string) => h("li", {}, h("span", {}, inlineIcon(ico, 19)), h("span", {}, h("b", {}, title), h("small", {}, text)));
 
 const VIEWS: Record<StepId, () => HTMLElement[]> = {
   welcome: () => {
-    next.textContent = "Começar";
+    next.textContent = t("onboarding.start");
     return [
-      h("p", { class: "ob-kicker" }, "Bem-vindo"),
-      h("h1", {}, "Edite vídeos com um ", h("em", {}, "assistente de IA"), " ao seu lado"),
+      h("p", { class: "ob-kicker" }, t("onboarding.welcome")),
+      h("h1", {}, t("onboarding.h1a"), h("em", {}, t("onboarding.h1b")), t("onboarding.h1c")),
       h(
         "p",
         { class: "ob-lead" },
-        "O ChrisCut corta, legenda e anima seus vídeos verticais. O assistente trabalha no seu computador: mexe no projeto, cria animações e confere o resultado junto com você.",
+        t("onboarding.lead"),
       ),
       h(
         "ul",
         { class: "ob-features" },
-        feature("spark", "Converse com Claude, ChatGPT ou Gemini", "Use a conta que você já tem. Nada vem embutido: baixamos só o que você escolher."),
-        feature("transcript", "Transcrição e cortes automáticos", "Legendas animadas a partir da fala, pausas removidas num clique."),
-        feature("gauge", "Rápido no seu computador", "Preview fluido e render pela placa de vídeo quando houver uma."),
+        feature("spark", t("onboarding.f1"), t("onboarding.f1text")),
+        feature("transcript", t("onboarding.f2"), t("onboarding.f2text")),
+        feature("gauge", t("onboarding.f3"), t("onboarding.f3text")),
       ),
-      h("p", { class: "ob-note" }, inlineIcon("info", 14), "Leva uns 2 minutos. Tudo pode ser mudado depois em Configurações."),
+      h("p", { class: "ob-note" }, inlineIcon("info", 14), t("onboarding.note")),
+      languagePicker(),
     ];
   },
 
   assistentes: () => {
-    next.textContent = "Continuar";
+    next.textContent = t("onboarding.continue");
     const found = h("div", { class: "ob-found" });
     panel = agentsPanel({
       message,
@@ -96,25 +114,25 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
         agents = list;
         const items: string[] = [];
         for (const a of list) {
-          if (a.install?.source === "system") items.push(`${a.name} instalado`);
-          if (a.auth.ok && /conta|variável/.test(a.auth.via ?? "")) items.push(`${a.name}: ${a.auth.via}`);
-          if (a.auth.envFound) items.push(`chave ${a.auth.envFound}`);
+          if (a.install?.source === "system") items.push(t("onboarding.installedName", { name: a.name }));
+          if (a.auth.ok && (a.auth.method === "account" || a.auth.method === "env")) items.push(`${a.name}: ${a.auth.via}`);
+          if (a.auth.envFound) items.push(t("onboarding.foundEnvKey", { name: a.auth.envFound }));
         }
         found.replaceChildren(
           ...(items.length
-            ? [...new Set(items)].map((t) => h("span", {}, inlineIcon("check", 12), t))
-            : [h("span", { class: "none" }, "Nada encontrado neste computador: baixe um abaixo")]),
+            ? [...new Set(items)].map((tt) => h("span", {}, inlineIcon("check", 12), tt))
+            : [h("span", { class: "none" }, t("onboarding.nothingFound"))]),
         );
-        next.textContent = list.some((a) => a.ready) ? "Continuar" : "Pular por enquanto";
+        next.textContent = list.some((a) => a.ready) ? t("onboarding.continue") : t("onboarding.skip");
       },
     });
     return [
-      h("p", { class: "ob-kicker" }, "Passo 1 · Assistentes de IA"),
-      h("h1", {}, "Escolha quem vai editar com você"),
+      h("p", { class: "ob-kicker" }, t("onboarding.step1")),
+      h("h1", {}, t("onboarding.step1Title")),
       h(
         "p",
         { class: "ob-lead" },
-        "Cada assistente é o programa oficial do fornecedor, rodando no seu computador. Baixe um ou mais, entre com a sua conta (ou use uma chave da API) e marque o padrão do chat. Procuramos o que já existe por aqui:",
+        t("onboarding.step1Lead"),
       ),
       found,
       panel.el,
@@ -122,35 +140,35 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
   },
 
   transcricao: () => {
-    next.textContent = "Continuar";
+    next.textContent = t("onboarding.continue");
     const box = h("div", { class: "ob-box" });
     const draw = () => {
       const keys = settings.elevenLabsKeys;
-      const input = h("input", { type: "password", placeholder: "cole aqui a chave do ElevenLabs", autocomplete: "off", spellcheck: false });
+      const input = h("input", { type: "password", placeholder: t("onboarding.elPlaceholder"), autocomplete: "off", spellcheck: false });
       const add = async () => {
         const k = input.value.trim();
-        if (!k) return status("Cole a chave no campo.", "error");
+        if (!k) return status(t("agents.pasteKey"), "error");
         try {
           settings = await api.addElevenLabsKey(k);
-          status("Chave do ElevenLabs guardada.", "ok");
+          status(t("onboarding.elKept"), "ok");
           draw();
         } catch (e) {
           status((e as Error).message, "error");
         }
       };
       input.onkeydown = (e) => e.key === "Enter" && void add();
-      const fromEnv = settings.elevenLabsEnv && !keys.some((k) => k.label === "variável ELEVENLABS_API_KEY");
+      const fromEnv = settings.elevenLabsEnv && !keys.some((k) => k.label === "ELEVENLABS_API_KEY" || k.label === "variável ELEVENLABS_API_KEY");
       box.replaceChildren(
-        h("h3", {}, "Chave do ElevenLabs"),
+        h("h3", {}, t("onboarding.elTitle")),
         keys.length
-          ? h("p", { class: "ob-ok" }, inlineIcon("check", 14), keys.length === 1 ? `Uma chave guardada (${keys[0].hint}).` : `${keys.length} chaves guardadas; o app passa para a próxima se uma acabar.`)
-          : h("p", { class: "ob-hint" }, "Nenhuma chave ainda."),
+          ? h("p", { class: "ob-ok" }, inlineIcon("check", 14), keys.length === 1 ? t("onboarding.elOne", { hint: keys[0].hint }) : t("onboarding.elMany", { count: keys.length }))
+          : h("p", { class: "ob-hint" }, t("onboarding.elNone")),
         fromEnv
           ? h(
               "div",
               { class: "ag-found" },
               inlineIcon("spark", 14),
-              h("span", {}, "Achei uma chave na variável ", h("code", {}, "ELEVENLABS_API_KEY"), "."),
+              h("span", {}, t("agents.foundKey1"), h("code", {}, "ELEVENLABS_API_KEY"), "."),
               h(
                 "button",
                 {
@@ -158,54 +176,54 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
                   onclick: async () => {
                     try {
                       settings = await api.addElevenLabsEnvKey();
-                      status("Chave guardada no ChrisCut.", "ok");
+                      status(t("agents.keyKept"), "ok");
                       draw();
                     } catch (e) {
                       status((e as Error).message, "error");
                     }
                   },
                 },
-                "Usar essa chave",
+                t("agents.useThisKey"),
               ),
             )
           : h("span", {}),
-        h("div", { class: "ob-field" }, input, h("button", { class: "btn primary", onclick: () => void add() }, keys.length ? "Adicionar outra" : "Guardar")),
+        h("div", { class: "ob-field" }, input, h("button", { class: "btn primary", onclick: () => void add() }, keys.length ? t("onboarding.addAnother") : t("onboarding.keep"))),
         h(
           "p",
           { class: "ob-hint" },
-          "Crie a chave em ",
+          t("onboarding.elCreate"),
           h("a", { href: "https://elevenlabs.io/app/settings/api-keys", target: "_blank", rel: "noreferrer" }, "elevenlabs.io"),
-          " (o plano gratuito dá alguns minutos por mês). Ela fica guardada só neste computador e nunca é mostrada de novo.",
+          t("onboarding.elCreate2"),
         ),
       );
     };
     draw();
     return [
-      h("p", { class: "ob-kicker" }, "Passo 2 · Transcrição"),
-      h("h1", {}, "Legendas a partir da fala"),
+      h("p", { class: "ob-kicker" }, t("onboarding.step2")),
+      h("h1", {}, t("onboarding.step2Title")),
       h(
         "p",
         { class: "ob-lead" },
-        "A transcrição usa o ElevenLabs, que reconhece português muito bem. Com ela o app gera as legendas animadas e acha as pausas para cortar. Se não quiser agora, é só continuar.",
+        t("onboarding.step2Lead"),
       ),
       box,
     ];
   },
 
   desempenho: () => {
-    next.textContent = "Continuar";
-    const found = h("p", { class: "set-detect" }, "Procurando a placa de vídeo…");
-    const choices = h("div", { class: "set-choices", role: "radiogroup", "aria-label": "Codificar vídeo com" });
+    next.textContent = t("onboarding.continue");
+    const found = h("p", { class: "set-detect" }, t("settings.gpuSearching"));
+    const choices = h("div", { class: "set-choices", role: "radiogroup", "aria-label": t("settings.encodeWith") });
     const draw = () => {
       for (const el of choices.querySelectorAll<HTMLElement>(".set-choice")) el.classList.toggle("on", el.dataset.accel === settings.acceleration);
       if (!accel) return;
       found.className = `set-detect ${accel.label ? "ok" : "none"}`;
-      found.textContent = accel.label ? `Encontrei: ${accel.label}.` : "Nenhuma placa de vídeo compatível: o processador faz o trabalho.";
+      found.textContent = accel.label ? t("onboarding.gpuFound", { label: accel.label }) : t("onboarding.gpuNone");
     };
     const option = (value: SettingsView["acceleration"], ico: string, title: string, text: string) => {
       const input = h("input", { type: "radio", name: "ob-accel", value, checked: settings.acceleration === value });
       input.onchange = async () => {
-        await save({ acceleration: value }, value === "gpu" ? "Placa de vídeo escolhida." : "Processador escolhido.");
+        await save({ acceleration: value }, value === "gpu" ? t("onboarding.gpuChosen") : t("onboarding.cpuChosen"));
         draw();
       };
       return h(
@@ -217,22 +235,22 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
       );
     };
     choices.append(
-      option("gpu", "gpu", "Placa de vídeo (GPU)", "Mais rápido. Se a placa falhar, o processador termina o trabalho."),
-      option("cpu", "cpu", "Processador (CPU)", "Mais lento, porém o mais compatível. Deixa a placa livre."),
+      option("gpu", "gpu", t("settings.gpu"), t("onboarding.gpuHint")),
+      option("cpu", "cpu", t("settings.cpu"), t("onboarding.cpuHint")),
     );
     const quality = h(
       "div",
       { class: "ob-seg" },
       ...(
         [
-          [480, "Leve", "computadores mais fracos"],
-          [720, "Normal", "o equilíbrio"],
-          [1080, "Alta", "mais nítido"],
+          [480, t("onboarding.light"), "computadores mais fracos"],
+          [720, t("onboarding.normal"), t("onboarding.balance")],
+          [1080, t("onboarding.high"), t("onboarding.sharper")],
         ] as const
-      ).map(([v, t, d]) => {
+      ).map(([v, tt, d]) => {
         const input = h("input", { type: "radio", name: "ob-proxy", value: String(v), checked: settings.proxySize === v });
-        input.onchange = () => void save({ proxySize: v }, `Preview ${t.toLowerCase()}.`);
-        return h("label", {}, input, h("b", {}, `${t} (${v}p)`), d);
+        input.onchange = () => void save({ proxySize: v }, t("onboarding.proxySaved", { name: tt }));
+        return h("label", {}, input, h("b", {}, `${tt} (${v}p)`), d);
       }),
     );
     draw();
@@ -241,34 +259,34 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
         accel = a;
         draw();
       },
-      () => (found.textContent = "Não consegui verificar a placa de vídeo."),
+      () => (found.textContent = t("settings.gpuError")),
     );
     return [
-      h("p", { class: "ob-kicker" }, "Passo 3 · Desempenho"),
-      h("h1", {}, "Quem faz o trabalho pesado"),
-      h("p", { class: "ob-lead" }, "Renders, cópias para o preview e animações. A placa de vídeo costuma ser várias vezes mais rápida."),
+      h("p", { class: "ob-kicker" }, t("onboarding.step3")),
+      h("h1", {}, t("onboarding.step3Title")),
+      h("p", { class: "ob-lead" }, t("onboarding.step3Lead")),
       choices,
       found,
-      h("div", { class: "ob-box" }, h("h3", {}, "Qualidade do preview"), quality, h("p", { class: "ob-hint" }, "Tamanho das cópias que o editor cria para tocar o vídeo com fluidez. O render final sempre usa os originais.")),
+      h("div", { class: "ob-box" }, h("h3", {}, t("settings.proxy")), quality, h("p", { class: "ob-hint" }, t("onboarding.proxyHint"))),
     ];
   },
 
   preferencias: () => {
-    next.textContent = "Continuar";
+    next.textContent = t("onboarding.continue");
     const dir = h("input", { type: "text", value: settings.recursosDir, spellcheck: false });
     const apply = async (v: string) => {
-      await save({ recursosDir: v }, "Pasta de recursos guardada.");
+      await save({ recursosDir: v }, t("onboarding.dirKept"));
       dir.value = settings.recursosDir;
     };
     dir.addEventListener("change", () => void apply(dir.value));
     return [
-      h("p", { class: "ob-kicker" }, "Passo 4 · Pastas"),
-      h("h1", {}, "Onde ficam seus recursos"),
-      h("p", { class: "ob-lead" }, "Transições, logos, vinhetas e músicas que você reaproveita em todos os projetos ficam numa pasta só."),
+      h("p", { class: "ob-kicker" }, t("onboarding.step4")),
+      h("h1", {}, t("onboarding.step4Title")),
+      h("p", { class: "ob-lead" }, t("onboarding.step4Lead")),
       h(
         "div",
         { class: "ob-box" },
-        h("h3", {}, "Pasta de recursos"),
+        h("h3", {}, t("settings.recursosDir")),
         h(
           "div",
           { class: "ob-field" },
@@ -283,18 +301,18 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
                     if (d) await apply(d);
                   },
                 },
-                "Escolher…",
+                t("common.choose"),
               )
             : null,
-          h("button", { class: "btn", onclick: () => void apply("") }, "Padrão"),
+          h("button", { class: "btn", onclick: () => void apply("") }, t("agents.default")),
         ),
-        h("p", { class: "ob-hint" }, settings.recursosDirIsDefault ? "Usando a pasta padrão, dentro de Documentos." : "Usando a pasta que você escolheu."),
+        h("p", { class: "ob-hint" }, settings.recursosDirIsDefault ? t("onboarding.dirDefault") : t("onboarding.dirChosen")),
       ),
     ];
   },
 
   pronto: () => {
-    next.textContent = "Começar a editar";
+    next.textContent = t("onboarding.startEditing");
     const ready = agents.filter((a) => a.ready);
     const def = agents.find((a) => a.id === settings.agent);
     const line = (ok: boolean, title: string, text: string, stepId: StepId) =>
@@ -303,25 +321,25 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
         { class: ok ? "ok" : "todo" },
         h("span", {}, inlineIcon(ok ? "check" : "warning", 14)),
         h("span", {}, h("b", {}, title), h("small", {}, text)),
-        h("button", { type: "button", onclick: () => go(STEPS.indexOf(stepId)) }, ok ? "Mudar" : "Configurar"),
+        h("button", { type: "button", onclick: () => go(STEPS.indexOf(stepId)) }, ok ? t("onboarding.change") : t("onboarding.configure")),
       );
     return [
       h("div", { class: "ob-done-mark" }, inlineIcon("check", 30)),
-      h("p", { class: "ob-kicker" }, "Tudo pronto"),
-      h("h1", {}, "Bora editar"),
-      h("p", { class: "ob-lead" }, "Este é o resumo. O que ficou de fora pode ser feito quando quiser em Configurações."),
+      h("p", { class: "ob-kicker" }, t("onboarding.allSet")),
+      h("h1", {}, t("onboarding.letsGo")),
+      h("p", { class: "ob-lead" }, t("onboarding.summaryLead")),
       h(
         "ul",
         { class: "ob-summary" },
         line(
           !!ready.length,
-          "Assistente de IA",
-          ready.length ? `${def?.ready ? def.name : ready[0].name} no chat${ready.length > 1 ? ` (+${ready.length - 1} pronto${ready.length > 2 ? "s" : ""})` : ""}` : "Nenhum pronto ainda: o chat fica desligado",
+          t("onboarding.sumAssistant"),
+          ready.length ? t("onboarding.sumInChat", { name: def?.ready ? def.name : ready[0].name }) + (ready.length > 1 ? " " + tn("onboarding.sumMoreReady", ready.length - 1) : "") : t("onboarding.sumNoAssistant"),
           "assistentes",
         ),
-        line(!!settings.elevenLabsKeys.length, "Transcrição", settings.elevenLabsKeys.length ? "ElevenLabs configurado" : "Sem chave do ElevenLabs", "transcricao"),
-        line(true, "Desempenho", `${settings.acceleration === "gpu" ? "Placa de vídeo" : "Processador"} · preview ${settings.proxySize}p`, "desempenho"),
-        line(true, "Recursos", settings.recursosDir, "preferencias"),
+        line(!!settings.elevenLabsKeys.length, t("settings.transcription"), settings.elevenLabsKeys.length ? t("onboarding.sumEl") : t("onboarding.sumNoEl"), "transcricao"),
+        line(true, t("render.performance"), t("onboarding.sumPerf", { how: settings.acceleration === "gpu" ? t("settings.gpuShort") : t("settings.cpuShort"), size: settings.proxySize }), "desempenho"),
+        line(true, t("onboarding.sumRecursos"), settings.recursosDir, "preferencias"),
       ),
     ];
   },
@@ -340,8 +358,8 @@ async function finish(): Promise<void> {
     else {
       body.replaceChildren(
         h("div", { class: "ob-done-mark" }, inlineIcon("check", 30)),
-        h("h1", {}, "Configuração salva"),
-        h("p", { class: "ob-lead" }, "Pode fechar esta aba e abrir um projeto com ", h("code", {}, "chriscut serve <projeto.chris> --open"), "."),
+        h("h1", {}, t("onboarding.savedTitle")),
+        h("p", { class: "ob-lead" }, t("onboarding.closeTab"), h("code", {}, t("onboarding.serveCmd")), "."),
       );
       next.hidden = true;
       back.hidden = true;
@@ -356,7 +374,7 @@ async function finish(): Promise<void> {
 next.onclick = () => (step === STEPS.length - 1 ? void finish() : go(step + 1));
 back.onclick = () => go(step - 1);
 $("skip").onclick = () => {
-  if (confirm("Pular a configuração? Dá para fazer tudo depois em Configurações.")) void finish();
+  if (confirm(t("onboarding.skipConfirm"))) void finish();
 };
 
 async function start(): Promise<void> {
@@ -365,7 +383,7 @@ async function start(): Promise<void> {
     // Look for assistants now, so the summary knows them even if the step is skipped.
     void api.agents().then((r) => (agents = r.agents), () => {});
   } catch (e) {
-    status(`Não consegui ler as configurações: ${(e as Error).message}`, "error");
+    status(t("onboarding.readError", { message: (e as Error).message }), "error");
     return;
   }
   const want = new URLSearchParams(location.search).get("passo") as StepId | null;

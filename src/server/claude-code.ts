@@ -19,6 +19,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { ffmpegPath } from "../core/ffmpeg.js";
+import { t } from "../i18n/index.js";
 
 const require = createRequire(import.meta.url);
 
@@ -127,13 +128,13 @@ function run(exe: string, args: string[], env: Record<string, string>, timeoutMs
 }
 
 export async function authStatus(exe: string | undefined, env: Record<string, string>): Promise<AuthStatus> {
-  if (!exe) return { loggedIn: false, error: "O Claude Code não veio junto com esta instalação." };
+  if (!exe) return { loggedIn: false, error: t("claudeCode.missing") };
   const r = await run(exe, ["auth", "status", "--json"], env);
   try {
     const j = JSON.parse(r.out) as AuthStatus & Record<string, unknown>;
     return { loggedIn: !!j.loggedIn, authMethod: j.authMethod, email: typeof j.email === "string" ? j.email : undefined, subscriptionType: typeof j.subscriptionType === "string" ? j.subscriptionType : undefined };
   } catch {
-    return { loggedIn: false, error: (r.err || r.out || `código ${r.code}`).trim().slice(0, 300) };
+    return { loggedIn: false, error: (r.err || r.out || t("claudeCode.code", { code: r.code })).trim().slice(0, 300) };
   }
 }
 
@@ -162,7 +163,7 @@ export class LoginFlow extends EventEmitter {
 
   start(exe: string | undefined, env: Record<string, string>, openUrl?: (url: string) => void): LoginState {
     if (!exe) {
-      this.set({ state: "error", message: "O Claude Code não veio junto com esta instalação." });
+      this.set({ state: "error", message: t("claudeCode.missing") });
       return this.current;
     }
     this.cancel();
@@ -189,14 +190,14 @@ export class LoginFlow extends EventEmitter {
       if (this.proc !== p) return;
       this.proc = null;
       if (code === 0) this.set({ state: "done" });
-      else if (this.current.state === "waiting") this.set({ state: "error", message: buf.trim().split("\n").pop() || `código ${code}` });
+      else if (this.current.state === "waiting") this.set({ state: "error", message: buf.trim().split("\n").pop() || t("claudeCode.code", { code: code }) });
     });
     return this.current;
   }
 
   /** The code shown by the browser page ("Paste code here"). */
   sendCode(code: string): void {
-    if (!this.proc) throw new Error("nenhum login em andamento");
+    if (!this.proc) throw new Error(t("claudeCode.noLogin"));
     this.proc.stdin.write(code.trim() + "\n");
   }
 

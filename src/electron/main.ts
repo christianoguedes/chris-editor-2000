@@ -21,7 +21,10 @@ import { startServer, type RunningServer } from "../server/server.js";
 import { startDriveServer } from "../server/google-drive.js";
 import { startSetupServer } from "../server/setup-server.js";
 import { netFetch } from "../server/net.js";
+import { followLocaleSetting } from "../server/locale.js";
 import { defaultSettingsDir, fileSecretStore, UserSettings, type SecretStore } from "../server/settings.js";
+import { getLocale, onLocaleChange, t } from "../i18n/index.js";
+import { MESSAGES, type MessageKey } from "../i18n/messages/index.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(HERE, "..", "..");
@@ -129,7 +132,7 @@ function osSecretStore(name: string): SecretStore {
 
 /** A navigation replaced by a newer one (e.g. reload while loading) is not an error. */
 function ignoreAbort(e: Error): void {
-  if (!/ERR_ABORTED/.test(e.message)) dialog.showErrorBox("Erro ao abrir a janela", e.message);
+  if (!/ERR_ABORTED/.test(e.message)) dialog.showErrorBox(t("desktop.windowError"), e.message);
 }
 
 function createWindow(): BrowserWindow {
@@ -168,10 +171,10 @@ function createWindow(): BrowserWindow {
   w.webContents.on("will-prevent-unload", (e) => {
     const r = dialog.showMessageBoxSync(w, {
       type: "question",
-      buttons: ["Esperar salvar", "Sair mesmo assim"],
+      buttons: [t("desktop.waitSave"), t("desktop.quitAnyway")],
       defaultId: 0,
       cancelId: 0,
-      message: "Uma alteração ainda está sendo salva no arquivo do projeto.",
+      message: t("desktop.stillSaving"),
     });
     if (r === 1) e.preventDefault();
   });
@@ -195,7 +198,7 @@ async function showOnboarding(): Promise<void> {
   try {
     base = server ? server.url : (setupServer ??= await startSetupServer({ settings, desktop: true, openExternal: (url) => void shell.openExternal(url) })).url;
   } catch (e) {
-    dialog.showErrorBox("Configuração inicial", (e as Error).message);
+    dialog.showErrorBox(t("desktop.setup"), (e as Error).message);
     return showStart();
   }
   await win?.loadURL(`${base}/onboarding.html`).catch(ignoreAbort);
@@ -223,7 +226,7 @@ async function openProject(file: string): Promise<void> {
         openExternal: (url) => void shell.openExternal(url),
         // The agent's "screenshot of the interface".
         captureWindow: async () => {
-          if (!win) throw new Error("janela fechada");
+          if (!win) throw new Error(t("desktop.windowClosed"));
           return (await win.webContents.capturePage()).toPNG();
         },
       });
@@ -232,7 +235,7 @@ async function openProject(file: string): Promise<void> {
       if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
     }
   } catch (e) {
-    dialog.showErrorBox("Não foi possível abrir o projeto", `${file}\n\n${(e as Error).message}`);
+    dialog.showErrorBox(t("desktop.openFailed"), `${file}\n\n${(e as Error).message}`);
     return;
   }
   currentProject = file;
@@ -257,11 +260,11 @@ async function driveImport(): Promise<void> {
 
 async function chooseProject(): Promise<void> {
   const r = await dialog.showOpenDialog(win!, {
-    title: "Abrir projeto",
+    title: t("desktop.openProject"),
     properties: ["openFile"],
     filters: [
-      { name: "Projeto do ChrisCut (*.chris)", extensions: ["chris"] },
-      { name: "Projeto antigo (project.json)", extensions: ["json"] },
+      { name: t("desktop.filterChris"), extensions: ["chris"] },
+      { name: t("desktop.filterLegacy"), extensions: ["json"] },
     ],
   });
   if (!r.canceled && r.filePaths[0]) await openProject(r.filePaths[0]);
@@ -270,8 +273,8 @@ async function chooseProject(): Promise<void> {
 /** New project: a folder (new or empty) gets "<folder name>.chris". */
 async function createProject(): Promise<void> {
   const r = await dialog.showOpenDialog(win!, {
-    title: "Pasta do novo projeto (crie uma pasta nova)",
-    buttonLabel: "Criar projeto aqui",
+    title: t("desktop.newFolder"),
+    buttonLabel: t("desktop.createHere"),
     properties: ["openDirectory", "createDirectory", "promptToCreate"],
     defaultPath: app.getPath("documents"),
   });
@@ -281,8 +284,8 @@ async function createProject(): Promise<void> {
   if (existing) {
     const c = await dialog.showMessageBox(win!, {
       type: "question",
-      buttons: ["Abrir o existente", "Cancelar"],
-      message: "Essa pasta já tem um projeto.",
+      buttons: [t("desktop.openExisting"), t("common.cancel")],
+      message: t("desktop.folderHasProject"),
       detail: existing,
     });
     if (c.response === 0) await openProject(existing);
@@ -291,10 +294,10 @@ async function createProject(): Promise<void> {
   const file = path.join(dir, projectFileName(path.basename(dir)));
   const aspect = await dialog.showMessageBox(win!, {
     type: "question",
-    buttons: ["Vertical 9:16 (Reels, Stories, TikTok)", "Horizontal 16:9 (YouTube)", "Cancelar"],
+    buttons: [t("desktop.vertical"), t("desktop.horizontal"), t("common.cancel")],
     cancelId: 2,
-    message: "Formato do vídeo",
-    detail: "Dá para trocar depois no topo do editor.",
+    message: t("desktop.videoFormat"),
+    detail: t("desktop.formatLater"),
   });
   if (aspect.response === 2) return;
   await mkdir(dir, { recursive: true });
@@ -312,64 +315,64 @@ function buildMenu(): void {
   const inProject = !!currentProject;
   const template: MenuItemConstructorOptions[] = [
     {
-      label: "Arquivo",
+      label: t("desktop.mFile"),
       submenu: [
-        { label: "Novo projeto…", accelerator: "CmdOrCtrl+N", click: () => void createProject() },
-        { label: "Abrir projeto…", accelerator: "CmdOrCtrl+O", click: () => void chooseProject() },
-        { label: "Importar projeto do Google Drive…", click: () => void driveImport() },
+        { label: t("desktop.mNew"), accelerator: "CmdOrCtrl+N", click: () => void createProject() },
+        { label: t("desktop.mOpen"), accelerator: "CmdOrCtrl+O", click: () => void chooseProject() },
+        { label: t("desktop.mDrive"), click: () => void driveImport() },
         {
-          label: "Recentes",
+          label: t("desktop.mRecent"),
           submenu: state.recent.length
             ? state.recent.map((f) => ({ label: f, click: () => void openProject(f) }))
-            : [{ label: "Nenhum", enabled: false }],
+            : [{ label: t("desktop.mNone"), enabled: false }],
         },
         { type: "separator" },
-        { label: "Mostrar a pasta do projeto", enabled: inProject, click: () => currentProject && shell.showItemInFolder(currentProject) },
-        { label: "Renderizar…", enabled: inProject, click: () => send("render") },
-        { label: "Exportar projeto…", enabled: inProject, click: () => send("export-project") },
-        { label: "Tela inicial", enabled: inProject, click: () => void showStart() },
+        { label: t("desktop.mShowFolder"), enabled: inProject, click: () => currentProject && shell.showItemInFolder(currentProject) },
+        { label: t("desktop.mRender"), enabled: inProject, click: () => send("render") },
+        { label: t("desktop.mExport"), enabled: inProject, click: () => send("export-project") },
+        { label: t("desktop.mStart"), enabled: inProject, click: () => void showStart() },
         { type: "separator" },
-        { label: "Configurações…", accelerator: "CmdOrCtrl+,", enabled: inProject, click: () => send("settings") },
+        { label: t("desktop.mSettings"), accelerator: "CmdOrCtrl+,", enabled: inProject, click: () => send("settings") },
         { type: "separator" },
-        { role: "quit", label: "Sair" },
+        { role: "quit", label: t("desktop.mQuit") },
       ],
     },
     {
-      label: "Exibir",
+      label: t("desktop.mView"),
       submenu: [
-        { role: "reload", label: "Recarregar" },
-        { role: "toggleDevTools", label: "Ferramentas de desenvolvedor" },
+        { role: "reload", label: t("desktop.mReload") },
+        { role: "toggleDevTools", label: t("desktop.mDevTools") },
         { type: "separator" },
-        { role: "resetZoom", label: "Tamanho normal" },
-        { role: "zoomIn", label: "Aumentar" },
-        { role: "zoomOut", label: "Diminuir" },
+        { role: "resetZoom", label: t("desktop.mResetZoom") },
+        { role: "zoomIn", label: t("desktop.mZoomIn") },
+        { role: "zoomOut", label: t("desktop.mZoomOut") },
         { type: "separator" },
-        { role: "togglefullscreen", label: "Tela cheia" },
+        { role: "togglefullscreen", label: t("desktop.mFullscreen") },
       ],
     },
     {
-      label: "Ajuda",
+      label: t("desktop.mHelp"),
       submenu: [
-        { label: "Atalhos de teclado", enabled: inProject, click: () => send("shortcuts") },
-        { label: "Configuração inicial…", click: () => void showOnboarding() },
-        { label: "Documentação", click: () => void shell.openExternal("https://github.com/christianoguedes/chriscut#readme") },
+        { label: t("desktop.mShortcuts"), enabled: inProject, click: () => send("shortcuts") },
+        { label: t("desktop.setup"), click: () => void showOnboarding() },
+        { label: t("desktop.mDocs"), click: () => void shell.openExternal("https://github.com/christianoguedes/chriscut#readme") },
         { type: "separator" },
-        { label: "Sobre o ChrisCut…", enabled: inProject, click: () => send("about") },
-        { label: `Versão ${app.getVersion()}`, enabled: false },
+        { label: t("desktop.mAboutDots"), enabled: inProject, click: () => send("about") },
+        { label: t("desktop.mVersion", { version: app.getVersion() }), enabled: false },
       ],
     },
   ];
   if (process.platform === "darwin") {
     // Copy/paste in text fields on macOS needs an Edit menu; on Windows it would
     // steal Ctrl+Z/Ctrl+C/Ctrl+V from the timeline, so it is left out.
-    template.splice(1, 0, { role: "editMenu", label: "Editar" });
+    template.splice(1, 0, { role: "editMenu", label: t("desktop.mEdit") });
     // The first menu on macOS is the app's: Configurações and Sair live there.
     const file = template[0].submenu as MenuItemConstructorOptions[];
     file.splice(file.length - 4, 4);
     // Ajuda › Sobre moves to the app menu, like on every Mac app.
     const help = template[template.length - 1].submenu as MenuItemConstructorOptions[];
     help.splice(
-      help.findIndex((i) => i.label === "Sobre o ChrisCut…"),
+      help.findIndex((i) => i.label === t("desktop.mAboutDots")),
       1,
     );
     app.setAboutPanelOptions({
@@ -382,17 +385,17 @@ function buildMenu(): void {
       label: app.name,
       submenu: [
         // In a project: the editor's dialog (author, repository, licenses); on the start screen, the native panel.
-        inProject ? { label: "Sobre o ChrisCut", click: () => send("about") } : { role: "about", label: "Sobre o ChrisCut" },
+        inProject ? { label: t("desktop.mAbout"), click: () => send("about") } : { role: "about", label: t("desktop.mAbout") },
         { type: "separator" },
-        { label: "Configurações…", accelerator: "Cmd+,", enabled: inProject, click: () => send("settings") },
+        { label: t("desktop.mSettings"), accelerator: "Cmd+,", enabled: inProject, click: () => send("settings") },
         { type: "separator" },
-        { role: "services", label: "Serviços" },
+        { role: "services", label: t("desktop.mServices") },
         { type: "separator" },
-        { role: "hide", label: "Ocultar" },
-        { role: "hideOthers", label: "Ocultar os outros" },
-        { role: "unhide", label: "Mostrar todos" },
+        { role: "hide", label: t("desktop.mHide") },
+        { role: "hideOthers", label: t("desktop.mHideOthers") },
+        { role: "unhide", label: t("desktop.mShowAll") },
         { type: "separator" },
-        { role: "quit", label: "Sair" },
+        { role: "quit", label: t("desktop.mQuit") },
       ],
     });
   }
@@ -420,6 +423,11 @@ function registerIpc(): void {
   ipcMain.handle("recent", () => state.recent);
   ipcMain.handle("show-in-folder", (_e, file: string) => shell.showItemInFolder(file));
   ipcMain.handle("version", () => app.getVersion());
+  // The start screen's texts (a file:// page without the i18n bundle).
+  ipcMain.handle("strings", () => ({
+    locale: getLocale(),
+    messages: Object.fromEntries(Object.keys(MESSAGES).filter((k) => k.startsWith("start.")).map((k) => [k, t(k as MessageKey)])),
+  }));
   ipcMain.handle("drive-import", () => driveImport());
   ipcMain.handle("show-start", () => showStart());
   ipcMain.handle("finish-onboarding", () => finishOnboarding());
@@ -454,6 +462,14 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await loadState();
     settings = await new UserSettings(undefined, osSecretStore("anthropic-key"), osSecretStore("elevenlabs-keys"), osSecretStore("google-drive"), osSecretStore("agent-keys")).load();
+    // The interface language: the setting, else the system's preferred languages.
+    process.env.CHRISCUT_SYSTEM_LANGS ??= app.getPreferredSystemLanguages().join(",");
+    followLocaleSetting(settings);
+    onLocaleChange(() => {
+      buildMenu();
+      // The start screen is a local page: reload it in the new language (the editor reloads itself).
+      if (!currentProject && win?.webContents.getURL().startsWith("file:")) win.webContents.reload();
+    });
     registerIpc();
     win = createWindow();
     win.on("closed", () => (win = null));

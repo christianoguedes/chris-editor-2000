@@ -9,6 +9,7 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const MAIN = path.join(ROOT, "dist", "electron", "main.js");
@@ -34,13 +35,13 @@ describe.skipIf(!canRun)("desktop app", () => {
     app = await launch();
     let w = await app.firstWindow();
     await w.waitForSelector("body.ob .ob-hero");
-    expect(await w.textContent(".ob-body h1")).toContain("assistente de IA");
+    expect(await w.textContent(".ob-body h1")).toContain(t("onboarding.h1b"));
     for (let i = 0; i < 5; i++) await w.click("#next");
     await w.waitForSelector(".ob-summary");
     await w.click("#next");
     await w.waitForSelector("#new");
     expect(JSON.parse(await readFile(path.join(dir, "settings", "settings.json"), "utf8")).onboarded).toBe(true);
-    expect(await w.textContent("#recent")).toContain("Nenhum projeto");
+    expect(await w.textContent("#recent")).toContain(t("start.empty"));
     await app.close();
 
     // A .chris file given on the command line (double click, "Abrir com").
@@ -56,7 +57,7 @@ describe.skipIf(!canRun)("desktop app", () => {
     await w.waitForSelector("dialog.settings");
     expect(await w.textContent(".set-foot")).toContain(path.join(dir, "settings", "settings.json"));
     const menu = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => i.label));
-    expect(menu).toEqual(expect.arrayContaining(["Arquivo", "Exibir", "Ajuda"]));
+    expect(menu).toEqual(expect.arrayContaining([t("render.file"), t("desktop.mView"), t("desktop.mHelp")]));
     await app.close();
     expect(JSON.parse(await readFile(path.join(dir, "settings", "desktop.json"), "utf8")).recent).toEqual([file]);
 

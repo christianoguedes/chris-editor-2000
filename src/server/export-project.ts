@@ -50,6 +50,7 @@ import type { JobQueue } from "./jobs.js";
 import { PROJECT_MEMORY_FILE } from "./memory.js";
 import type { JobSummary } from "./types.js";
 import { zipDirectory } from "./zip.js";
+import { t, tn } from "../i18n/index.js";
 
 const RENDER_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mxf)$/i;
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
@@ -163,7 +164,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
     const info = media.get(a.id);
     const label = a.name ?? path.basename(src);
     if (!info || (!existsSync(src) && a.type !== "hyperframes")) {
-      warnings.push(`"${label}": arquivo não encontrado (${src}); o projeto exportado continua apontando para ele.`);
+      warnings.push(t("exportSrv.missing", { label: label, src: src }));
       decisions.set(a.id, { kind: "keep", path: src });
       continue;
     }
@@ -208,7 +209,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
           // Estimate: the share of the original's size.
           bytes: Math.round(info.size * Math.min(1, (r.end - r.start) / info.duration)),
         });
-        return { id, path: dest, start: r.start, end: r.end, name: merged.length > 1 ? `${label} (trecho ${i + 1})` : a.name };
+        return { id, path: dest, start: r.start, end: r.end, name: merged.length > 1 ? t("exportSrv.part", { label: label, n: i + 1 }) : a.name };
       });
       decision = { kind: "trim", pieces };
     } else {
@@ -225,7 +226,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
   for (const g of EXPORT_GROUPS) {
     const n = usedByGroup.get(g.key) ?? 0;
     if (n > 0 && !options.groups[g.key]) {
-      warnings.push(`${g.label} não serão levados: ${n} arquivo(s) usados na timeline continuam apontando para o caminho original neste computador.`);
+      warnings.push(t("exportSrv.notTaken", { label: g.label, files: tn("common.files", n) }));
     }
   }
 
@@ -266,7 +267,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
     candidates.push({ type: "copy", group: "transcripts", src, dest: `${CACHE_DIR}/transcricoes/${it.name}`, bytes: (await stat(src)).size });
   }
   if (options.mode === "trim" && options.groups.transcripts && candidates.some((c) => c.group === "transcripts")) {
-    warnings.push("As transcrições se referem aos arquivos originais: com as mídias cortadas, os tempos delas não batem com os trechos.");
+    warnings.push(t("exportSrv.transcripts"));
   }
 
   // The project memory.
@@ -301,7 +302,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
     summary: {
       projectName,
       defaultDest: path.dirname(lp.dir),
-      defaultFolderName: safeFileName(`${projectName} - exportado`),
+      defaultFolderName: safeFileName(t("exportSrv.name", { name: projectName })),
       options,
       groups,
       renders,
@@ -334,8 +335,8 @@ async function colorTags(file: string): Promise<{ primaries?: string; trc?: stri
  */
 export async function trimArgs(src: string, dest: string, start: number, end: number, info: MediaInfo, encoder: H264Encoder = "libx264"): Promise<string[]> {
   const enc = info.hdr ? "libx264" : encoder;
-  const t = (n: number) => n.toFixed(6);
-  const args = ["-ss", t(start), "-i", src, "-t", t(end - start)];
+  const tt = (n: number) => n.toFixed(6);
+  const args = ["-ss", tt(start), "-i", src, "-t", tt(end - start)];
   if (info.kind === "video") {
     // Color tags go in the graph (ffmpeg 8/9) and as output options (older versions); untagged stays untagged.
     const c = await colorTags(src);
@@ -409,7 +410,7 @@ export async function runExport(
   req: ExportRequest,
   ctx: { progress?: (f: number, stage?: string) => void; signal?: AbortSignal } = {},
 ): Promise<ExportResult> {
-  if (!req.dest || !path.isAbsolute(req.dest)) throw new Error("escolha uma pasta de destino (caminho completo)");
+  if (!req.dest || !path.isAbsolute(req.dest)) throw new Error(t("exportSrv.chooseDest"));
   const built = await buildExport(lp, probes, req.options);
   const { items, summary } = built;
   const options: ExportOptions = summary.options;
@@ -487,8 +488,8 @@ export async function runExport(
       await zipDirectory(dir, zipFile, {
         root: path.basename(zipFile, ".zip"),
         signal: ctx.signal,
-        onProgress: (b, t) => {
-          done = base + (t ? (b / t) * zipTotal : 0);
+        onProgress: (b, tt) => {
+          done = base + (tt ? (b / tt) * zipTotal : 0);
           report("zip");
         },
       });
@@ -536,7 +537,7 @@ export function registerExportRoutes(
         const body: ExportRequest = { dest: staging, folderName: req.body?.folderName ? String(req.body.folderName) : undefined, options: req.body?.options };
         const job: JobSummary = ctx.jobs.add("export", lp.project.name ?? path.basename(lp.dir), async ({ progress, signal }) => {
           try {
-            const r = await runExport(lp, ctx.probes, body, { progress: (f, s) => progress(f * 0.5, `Preparando${s && s !== "pronto" ? `: ${s}` : ""}`), signal });
+            const r = await runExport(lp, ctx.probes, body, { progress: (f, s) => progress(f * 0.5, t("exportSrv.preparing", { detail: s && s !== "pronto" ? `: ${s}` : "" })), signal });
             const uploaded = await exportToDrive(drive.drive, r, folder, staging, { progress: (f, s) => progress(0.5 + f * 0.5, s), signal });
             progress(1, "pronto");
             return { ...r, drive: uploaded };
@@ -549,7 +550,7 @@ export function registerExportRoutes(
       }
       const dest = String(req.body?.dest ?? "");
       if (!dest || !path.isAbsolute(dest)) {
-        res.status(400).json({ error: "escolha uma pasta de destino (caminho completo)" });
+        res.status(400).json({ error: t("exportSrv.chooseDest") });
         return;
       }
       const lp = ctx.project();

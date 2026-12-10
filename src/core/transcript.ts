@@ -20,6 +20,7 @@
 import type { Clip, Project, SubtitleItem, SubtitleStyle } from "../schema/project.js";
 import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
 import { nextId, snapFrame } from "./edit.js";
+import { t } from "../i18n/index.js";
 
 /** One token of the verbatim transcript. */
 export interface TranscriptWord {
@@ -130,12 +131,12 @@ const MIN_PIECE = 2 / 30;
 /** Seconds a caption stays after its last word (same as the animated subtitles). */
 const CAPTION_HOLD = 0.35;
 
-const r6 = (t: number) => Math.round(t * 1e6) / 1e6;
+const r6 = (tt: number) => Math.round(tt * 1e6) / 1e6;
 
 /** Length of the media: the reported duration, or the end of the last word. */
-function mediaEnd(t: Transcript): number {
-  const last = t.words.length ? t.words[t.words.length - 1].end : 0;
-  return t.duration > 0 ? Math.max(t.duration, last) : last;
+function mediaEnd(tt: Transcript): number {
+  const last = tt.words.length ? tt.words[tt.words.length - 1].end : 0;
+  return tt.duration > 0 ? Math.max(tt.duration, last) : last;
 }
 
 /**
@@ -150,10 +151,10 @@ function mediaEnd(t: Transcript): number {
  *   to = words.length, start = last.end + pad, end = media duration.
  * Pause cuts remove no words (cleanText ignores them).
  */
-export function pauseCuts(t: Transcript, pauseMin: number, pad = DEFAULT_PAD): CutSuggestion[] {
-  const w = t.words;
+export function pauseCuts(tt: Transcript, pauseMin: number, pad = DEFAULT_PAD): CutSuggestion[] {
+  const w = tt.words;
   if (!w.length) return [];
-  const end = mediaEnd(t);
+  const end = mediaEnd(tt);
   const out: CutSuggestion[] = [];
   const add = (from: number, to: number, a: number, b: number, gap: number) => {
     if (gap > pauseMin && b - a > 1e-6) out.push({ id: `p${from}`, reason: "pausa", from, to, start: r6(a), end: r6(b), enabled: true });
@@ -170,8 +171,8 @@ export function pauseCuts(t: Transcript, pauseMin: number, pad = DEFAULT_PAD): C
  * keeping `pad` (or half the gap, when shorter) next to the neighbours. A cut
  * at the very start/end of the media removes up to the edge.
  */
-function wordCutRange(t: Transcript, c: CutSuggestion, pad: number): KeptRange | null {
-  const w = t.words;
+function wordCutRange(tt: Transcript, c: CutSuggestion, pad: number): KeptRange | null {
+  const w = tt.words;
   const from = Math.max(0, Math.min(c.from, c.to));
   const to = Math.min(w.length - 1, Math.max(c.from, c.to));
   if (!w.length || from > to) return null;
@@ -180,7 +181,7 @@ function wordCutRange(t: Transcript, c: CutSuggestion, pad: number): KeptRange |
   const prev = from > 0 ? w[from - 1] : null;
   const next = to + 1 < w.length ? w[to + 1] : null;
   const start = prev ? prev.end + Math.min(pad, Math.max(0, first.start - prev.end) / 2) : 0;
-  const end = next ? next.start - Math.min(pad, Math.max(0, next.start - last.end) / 2) : mediaEnd(t);
+  const end = next ? next.start - Math.min(pad, Math.max(0, next.start - last.end) / 2) : mediaEnd(tt);
   return { start: Math.min(start, first.start), end: Math.max(end, last.end) };
 }
 
@@ -189,10 +190,10 @@ function wordCutRange(t: Transcript, c: CutSuggestion, pad: number): KeptRange |
  * turned off, i.e. a "pausa" cut with the same id and enabled: false in
  * `cuts`), plus enabled "pausa" cuts passed in `cuts`.
  */
-function activePauseCuts(t: Transcript, cuts: CutSuggestion[], opts: CutOptions): CutSuggestion[] {
+function activePauseCuts(tt: Transcript, cuts: CutSuggestion[], opts: CutOptions): CutSuggestion[] {
   const pad = opts.pad ?? DEFAULT_PAD;
   const given = new Map(cuts.filter((c) => c.reason === "pausa").map((c) => [c.id, c]));
-  const out = opts.pauseMin === null || opts.pauseMin === undefined ? [] : pauseCuts(t, opts.pauseMin, pad).filter((c) => given.get(c.id)?.enabled !== false);
+  const out = opts.pauseMin === null || opts.pauseMin === undefined ? [] : pauseCuts(tt, opts.pauseMin, pad).filter((c) => given.get(c.id)?.enabled !== false);
   const ids = new Set(out.map((c) => c.id));
   for (const c of given.values()) if (c.enabled && !ids.has(c.id)) out.push(c);
   return out;
@@ -206,17 +207,17 @@ function activePauseCuts(t: Transcript, cuts: CutSuggestion[], opts: CutOptions)
  * Pause cuts come from `opts.pauseMin` (see `pauseCuts`); a "pausa" cut in
  * `cuts` with enabled: false turns that pause off, an enabled one is applied.
  */
-export function keptRanges(t: Transcript, cuts: CutSuggestion[], opts: CutOptions): KeptRange[] {
+export function keptRanges(tt: Transcript, cuts: CutSuggestion[], opts: CutOptions): KeptRange[] {
   const pad = opts.pad ?? DEFAULT_PAD;
-  const end = mediaEnd(t);
+  const end = mediaEnd(tt);
   if (end <= 0) return [];
   const removed: KeptRange[] = [];
   for (const c of cuts) {
     if (!c.enabled || c.reason === "pausa") continue;
-    const r = wordCutRange(t, c, pad);
+    const r = wordCutRange(tt, c, pad);
     if (r) removed.push(r);
   }
-  for (const c of activePauseCuts(t, cuts, opts)) removed.push({ start: c.start, end: c.end });
+  for (const c of activePauseCuts(tt, cuts, opts)) removed.push({ start: c.start, end: c.end });
   const sorted = removed
     .map((r) => ({ start: Math.max(0, r.start), end: Math.min(end, r.end) }))
     .filter((r) => r.end > r.start)
@@ -232,12 +233,12 @@ export function keptRanges(t: Transcript, cuts: CutSuggestion[], opts: CutOption
 }
 
 /** Ids of the words removed by enabled word cuts (pauses remove no words). */
-function cutWordIds(t: Transcript, cuts: CutSuggestion[]): Set<number> {
+function cutWordIds(tt: Transcript, cuts: CutSuggestion[]): Set<number> {
   const ids = new Set<number>();
   for (const c of cuts) {
     if (!c.enabled || c.reason === "pausa") continue;
     const a = Math.max(0, Math.min(c.from, c.to));
-    const b = Math.min(t.words.length - 1, Math.max(c.from, c.to));
+    const b = Math.min(tt.words.length - 1, Math.max(c.from, c.to));
     for (let i = a; i <= b; i++) ids.add(i);
   }
   return ids;
@@ -251,10 +252,10 @@ function displayOf(w: TranscriptWord, a: TranscriptAnalysis | null): string {
 }
 
 /** The kept words with their readable text, in order. */
-function cleanWords(t: Transcript, a: TranscriptAnalysis | null, cuts: CutSuggestion[]): { w: TranscriptWord; text: string }[] {
-  const cut = cutWordIds(t, cuts);
+function cleanWords(tt: Transcript, a: TranscriptAnalysis | null, cuts: CutSuggestion[]): { w: TranscriptWord; text: string }[] {
+  const cut = cutWordIds(tt, cuts);
   const out: { w: TranscriptWord; text: string }[] = [];
-  for (const w of t.words) {
+  for (const w of tt.words) {
     if (cut.has(w.id)) continue;
     const text = displayOf(w, a);
     if (text) out.push({ w, text });
@@ -263,8 +264,8 @@ function cleanWords(t: Transcript, a: TranscriptAnalysis | null, cuts: CutSugges
 }
 
 /** Clean ("bonito") text of what stays, sentences joined with spaces. */
-export function cleanText(t: Transcript, a: TranscriptAnalysis | null, cuts: CutSuggestion[]): string {
-  return cleanWords(t, a, cuts)
+export function cleanText(tt: Transcript, a: TranscriptAnalysis | null, cuts: CutSuggestion[]): string {
+  return cleanWords(tt, a, cuts)
     .map((x) => x.text)
     .join(" ")
     .replace(/\s+/g, " ")
@@ -311,11 +312,11 @@ export function insertTranscribed(
   const next = structuredClone(p);
   if (args.style) Object.assign(next.subtitles.style, args.style);
   const asset = next.assets.find((a) => a.id === args.assetId);
-  if (!asset) throw new Error(`asset "${args.assetId}" não existe`);
-  if (asset.type === "image" || asset.type === "hyperframes") throw new Error(`o asset "${args.assetId}" não é um vídeo nem um áudio`);
+  if (!asset) throw new Error(t("edit.noAsset", { assetId: args.assetId }));
+  if (asset.type === "image" || asset.type === "hyperframes") throw new Error(t("transcriptCore.notAv", { assetId: args.assetId }));
   const fps = next.format.fps;
-  const t = args.transcript;
-  const kept = keptRanges(t, args.cuts, args.options);
+  const tt = args.transcript;
+  const kept = keptRanges(tt, args.cuts, args.options);
   const at = snapFrame(Math.max(0, args.at), fps);
 
   const pieces: { start: number; in: number; out: number }[] = [];
@@ -327,7 +328,7 @@ export function insertTranscribed(
     if (end - start < 1 / fps - 1e-9) continue;
     pieces.push({ start: r6(start), in: r6(k.start), out: r6(k.start + (end - start)) });
   }
-  if (!pieces.length) throw new Error("nada sobra do vídeo depois dos cortes");
+  if (!pieces.length) throw new Error(t("transcriptCore.nothingLeft"));
   const last = pieces[pieces.length - 1];
   const spanEnd = r6(last.start + (last.out - last.in));
 
@@ -338,7 +339,7 @@ export function insertTranscribed(
   let trackId = args.track && next.tracks.some((tr) => tr.id === args.track) ? args.track : (free.find((tr) => holdsVideo(tr.id)) ?? free.find((tr) => !next.clips.some((c) => c.track === tr.id)))?.id;
   if (!trackId) {
     trackId = nextId("v", next.tracks.map((tr) => tr.id));
-    next.tracks.push({ id: trackId, name: next.tracks.length ? `Trilha ${next.tracks.length + 1}` : "Vídeo", hidden: false, muted: false, locked: false });
+    next.tracks.push({ id: trackId, name: next.tracks.length ? t("edit.trackN", { n: next.tracks.length + 1 }) : t("transcriptCore.video"), hidden: false, muted: false, locked: false });
   }
   const taken = next.clips.map((c) => c.id);
   const group = nextId("tr", next.clips.map((c) => c.transcript ?? ""));
@@ -364,7 +365,7 @@ export function insertTranscribed(
   if (args.captions) {
     // Words per piece: a caption never spans a cut, and belongs to the clip that plays it.
     const perPiece: CaptionWord[][] = pieces.map(() => []);
-    for (const { w, text } of cleanWords(t, args.analysis, args.cuts)) {
+    for (const { w, text } of cleanWords(tt, args.analysis, args.cuts)) {
       // The clip that plays the middle of the word; words inside a removed range get no caption.
       const mid = (w.start + w.end) / 2;
       const pi = pieces.findIndex((x) => mid >= x.in - 1e-6 && mid <= x.out + 1e-6);
@@ -435,7 +436,7 @@ export function replaceTranscribed(
   args: Omit<Parameters<typeof insertTranscribed>[1], "at" | "track">,
 ): Project {
   const old = transcriptGroup(p, group);
-  if (!old) throw new Error("os clipes desta transcrição não estão mais na timeline");
+  if (!old) throw new Error(t("transcriptCore.gone"));
   const ids = new Set(old.clips.map((c) => c.id));
   const base = structuredClone(p);
   base.clips = base.clips.filter((c) => !ids.has(c.id));

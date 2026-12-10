@@ -12,6 +12,7 @@ import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
 import { freshDir } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 let srv: RunningServer;
@@ -171,11 +172,11 @@ describe("timeline editing", () => {
     expect(p.tracks.length).toBe(4);
     const id = p.tracks[3].id;
     await page.locator(".tl-head").nth(2).hover(); // first track row (topmost = new track)
-    await page.locator(".tl-head").nth(2).locator('button[aria-label="Ocultar trilha"]').click();
+    await page.locator(".tl-head").nth(2).locator(`button[aria-label="${t("timeline.hideTrack")}"]`).click();
     p = await project();
-    expect(p.tracks.find((t) => t.id === id)!.hidden).toBe(true);
+    expect(p.tracks.find((tt) => tt.id === id)!.hidden).toBe(true);
     await page.locator(".tl-head").nth(2).hover();
-    await page.locator(".tl-head").nth(2).locator('button[aria-label="Excluir trilha"]').click();
+    await page.locator(".tl-head").nth(2).locator(`button[aria-label="${t("timeline.deleteTrack")}"]`).click();
     expect((await project()).tracks.length).toBe(3);
   });
 });
@@ -189,9 +190,9 @@ describe("preview handles and inspector", () => {
     await drag(at, { x: at.x + 50, y: at.y + 80 }, { alt: true });
     const sel = await page.evaluate(() => window.chrisCut.state().selection);
     expect(sel).toEqual({ kind: "clip", id: "c3" });
-    const t = (await clip("c3")).transform;
-    expect(t.x).toBeCloseTo(540 + 50 / k, -1);
-    expect(t.y).toBeCloseTo(500 + 80 / k, -1);
+    const tt2 = (await clip("c3")).transform;
+    expect(tt2.x).toBeCloseTo(540 + 50 / k, -1);
+    expect(tt2.y).toBeCloseTo(500 + 80 / k, -1);
     await page.keyboard.press("Control+z");
   });
 
@@ -210,7 +211,7 @@ describe("preview handles and inspector", () => {
 
   it("edits zoom and rotation from the inspector", async () => {
     await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
-    const zoom = page.locator(".f.prow", { hasText: "Zoom" }).locator(".sc-in");
+    const zoom = page.locator(".f.prow", { hasText: t("inspector.zoom") }).locator(".sc-in");
     await zoom.fill("150");
     await zoom.press("Enter");
     expect((await clip("c3")).transform.scale).toBeCloseTo(1.5, 5);
@@ -223,17 +224,17 @@ describe("preview handles and inspector", () => {
   it("chroma key presets, RGB color and eyedropper", async () => {
     await page.evaluate(() => window.chrisCut.seek(1.6));
     await page.click('[data-clip="t1"]');
-    await page.locator(".swatch", { hasText: "Azul" }).click();
+    await page.locator(".swatch", { hasText: t("inspector.blue") }).click();
     expect((await clip("t1")).chromaKey).toMatchObject({ enabled: true, color: "blue" });
-    await page.locator(".swatch", { hasText: "Magenta" }).click();
+    await page.locator(".swatch", { hasText: t("inspector.magenta") }).click();
     expect((await clip("t1")).chromaKey!.color).toBe("magenta");
-    const hex = page.locator("section", { hasText: "Chroma key" }).locator("input.hex");
+    const hex = page.locator("section", { hasText: t("inspector.chroma") }).locator("input.hex");
     await hex.fill("#12AB34");
     await hex.press("Enter");
     expect((await clip("t1")).chromaKey!.color).toBe("#12AB34");
 
     // Eyedropper on the right side of the frame, where the transition is pure green.
-    await page.locator("button", { hasText: "Conta-gotas" }).click();
+    await page.locator("button", { hasText: t("inspector.eyedropper") }).click();
     const v = await box("#viewport");
     await page.mouse.click(v.x + v.width * 0.85, v.y + v.height * 0.5);
     const picked = (await clip("t1")).chromaKey!.color;
@@ -242,8 +243,8 @@ describe("preview handles and inspector", () => {
     expect((n >> 16) & 255).toBeLessThan(80); // R
     expect(n & 255).toBeLessThan(80); // B
 
-    await page.locator(".swatch", { hasText: "Verde" }).click();
-    const sim = page.locator(".f.slider", { hasText: "Tolerância" }).locator('input[type="number"]');
+    await page.locator(".swatch", { hasText: t("inspector.green") }).click();
+    const sim = page.locator(".f.slider", { hasText: t("inspector.tolerance") }).locator('input[type="number"]');
     await sim.fill("30");
     await sim.press("Enter");
     expect((await clip("t1")).chromaKey).toMatchObject({ color: "green", similarity: 0.3 });
@@ -285,10 +286,10 @@ describe("subtitles", () => {
 
 describe("media library", () => {
   it("imports a file in place through the file browser", async () => {
-    await page.click("text=Importar…");
+    await page.click(`text=${t("library.import")}`);
     await page.locator(".fs-row.dir", { hasText: "media" }).click();
     await page.locator(".fs-row.file", { hasText: "broll.mp4" }).click();
-    await page.locator(".fsdlg button", { hasText: "Importar" }).last().click();
+    await page.locator(".fsdlg button", { hasText: t("library.importOk") }).last().click();
     // broll.mp4 is already an asset: no duplicate is created.
     await page.waitForTimeout(500);
     expect((await project()).assets.filter((a) => a.path === "media/broll.mp4").length).toBe(1);
@@ -328,8 +329,8 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     await page.keyboard.press("Control+d");
     let c2 = await clip("c2");
     expect(c2.transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
-    const t = page.locator('[data-trans="c2:in"]');
-    await expect.poll(() => t.count()).toBe(1);
+    const tt3 = page.locator('[data-trans="c2:in"]');
+    await expect.poll(() => tt3.count()).toBe(1);
     const b = await box('[data-trans="c2:in"]');
     const pps = b.width; // 1 s box
     await drag({ x: b.x + b.width - 2, y: b.y + b.height / 2 }, { x: b.x + b.width - 2 + pps * 0.25, y: b.y + b.height / 2 }, { alt: true });

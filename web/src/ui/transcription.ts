@@ -30,6 +30,7 @@ import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { openSettings } from "./settings.js";
+import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 
 export interface TranscriptionEnv {
   /** Timeline playhead (where the video is inserted). */
@@ -40,13 +41,13 @@ export interface TranscriptionEnv {
 }
 
 const REASON_LABEL: Record<CutReason, string> = {
-  erro: "erro",
-  repeticao: "repetição",
-  hesitacao: "hesitação",
-  som: "som",
-  pausa: "pausa",
-  fora: "fora de contexto",
-  outro: "outro",
+  erro: t("transcription.reason.erro"),
+  repeticao: t("transcription.reason.repeticao"),
+  hesitacao: t("transcription.reason.hesitacao"),
+  som: t("transcription.reason.som"),
+  pausa: t("transcription.reason.pausa"),
+  fora: t("transcription.reason.fora"),
+  outro: t("transcription.reason.outro"),
 };
 
 const PAUSE_PRESETS = [1, 2, 3, 5, 10];
@@ -73,14 +74,14 @@ const DEFAULT_CHOICES: Choices = { overrides: {}, manual: [], pauseOn: true, pau
 type SideTab = "cortes" | "legenda" | "claude";
 
 /** "3,2 s" */
-function fmtS(t: number): string {
-  return `${t.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
+function fmtS(tt: number): string {
+  return `${fmtNumber(tt, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
 }
 
 /** Lines of the diff: word id ranges split at sentence ends, long gaps and speaker changes. */
-function segmentLines(t: Transcript, display: Record<number, string>): { from: number; to: number }[] {
+function segmentLines(tt: Transcript, display: Record<number, string>): { from: number; to: number }[] {
   const lines: { from: number; to: number }[] = [];
-  const w = t.words;
+  const w = tt.words;
   let from = 0;
   for (let i = 0; i < w.length; i++) {
     const text = display[w[i].id] || w[i].text;
@@ -132,13 +133,13 @@ export class TranscriptionScreen {
   private grid = h("div", { class: "tr-grid", tabIndex: -1 });
   private counters = h("div", { class: "tr-counters" });
   private strip = h("div", { class: "tr-strip", hidden: true });
-  private cutSelBtn = h("button", { class: "btn sm btn-ico", disabled: true, "data-tip": "Cortar as palavras selecionadas", "data-key": "X ou Delete" }, inlineIcon("razor", 13), "Cortar seleção");
+  private cutSelBtn = h("button", { class: "btn sm btn-ico", disabled: true, "data-tip": t("transcription.cutTip"), "data-key": "X ou Delete" }, inlineIcon("razor", 13), t("transcription.cutSel"));
   private pauseOn = h("input", { type: "checkbox" });
   private pauseMin = h("input", { type: "number", min: String(PAUSE_MIN), step: "0.1", class: "tr-pause-n" });
   private pausePresets = h("div", { class: "seg tr-presets" });
   private captions = h("input", { type: "checkbox" });
-  private instructions = h("textarea", { rows: 3, placeholder: "O que você quer mudar?", spellcheck: true });
-  private approve = h("button", { class: "btn primary" }, "Aprovar e inserir na timeline");
+  private instructions = h("textarea", { rows: 3, placeholder: t("transcription.askPlaceholder"), spellcheck: true });
+  private approve = h("button", { class: "btn primary" }, t("transcription.approve"));
   private title = h("h2", {});
 
   constructor(
@@ -338,7 +339,7 @@ export class TranscriptionScreen {
     const taken = new Set(this.choices.manual.map((m) => m.id));
     let n = 1;
     while (taken.has(`m${n}`)) n++;
-    const cut: CutSuggestion = { id: `m${n}`, reason: "outro", from, to, start: w[from].start, end: w[to].end, note: "corte manual", enabled: true };
+    const cut: CutSuggestion = { id: `m${n}`, reason: "outro", from, to, start: w[from].start, end: w[to].end, note: t("transcription.manualCut"), enabled: true };
     this.sel = null;
     this.change({ manual: [...this.choices.manual, cut] });
   }
@@ -347,7 +348,7 @@ export class TranscriptionScreen {
     try {
       const s = await api.settings();
       if (!s.elevenLabsKeys?.length) return this.showNoKeys();
-      this.showLoading("Iniciando a transcrição…");
+      this.showLoading(t("transcription.starting"));
       const job = await api.transcribe(this.assetId, { force });
       this.jobs.set(this.assetId, job);
       if (this.isOpen) this.showJob(job);
@@ -399,18 +400,22 @@ export class TranscriptionScreen {
         ? replaceTranscribed(this.store.project, this.replace, args)
         : insertTranscribed(this.store.project, { ...args, at: this.env.time() });
     } catch (e) {
-      this.env.message(`Não foi possível inserir: ${(e as Error).message}`, "error");
+      this.env.message(t("transcription.insertError", { message: (e as Error).message }), "error");
       return;
     }
     if (!this.store.apply(next)) {
-      this.env.message(`Não foi possível inserir: ${this.store.saveError}`, "error");
+      this.env.message(t("transcription.insertError2", { message: this.store.saveError }), "error");
       return;
     }
     const total = kept.reduce((s, r) => s + r.end - r.start, 0);
     const replaced = !!this.replace;
     this.close();
     this.env.message(
-      `${replaced ? "Transcrição atualizada na timeline" : "Vídeo inserido na timeline já cortado"}: ${kept.length} ${kept.length === 1 ? "trecho" : "trechos"}, ${fmtDuration(total)}${this.choices.captions ? ", com legenda" : ""}. Ctrl+Z desfaz.`,
+      t(replaced ? "transcription.updated" : "transcription.inserted", {
+        parts: tn("transcription.parts", kept.length),
+        duration: fmtDuration(total),
+        captions: this.choices.captions ? t("transcription.withCaption") : "",
+      }),
       "info",
     );
   }
@@ -447,21 +452,21 @@ export class TranscriptionScreen {
   }
 
   /** Timeline time (of the cut, from 0) of a source time, or null inside a removed part. */
-  private cutTime(t: number): number | null {
-    const c = this.preview?.clips.find((c) => t >= c.in - 1e-3 && t < (c.out ?? Infinity));
-    return c ? c.start + (t - c.in) : null;
+  private cutTime(tt: number): number | null {
+    const c = this.preview?.clips.find((c) => tt >= c.in - 1e-3 && tt < (c.out ?? Infinity));
+    return c ? c.start + (tt - c.in) : null;
   }
 
   // ------------------------------------------------------------ views
 
   private build(): void {
     const name = this.store.project.assets.find((a) => a.id === this.assetId)?.name ?? this.assetId;
-    this.title.textContent = `Transcrição — ${name}`;
+    this.title.textContent = t("transcription.title", { name: name });
     this.syncControls();
     const dlg = h(
       "dialog",
       { class: "transcricao" },
-      h("header", {}, this.title, h("span", { class: "spacer" }), iconButton("close", "Fechar", () => this.close(), { cls: "flat", key: "Esc" })),
+      h("header", {}, this.title, h("span", { class: "spacer" }), iconButton("close", t("common.close"), () => this.close(), { cls: "flat", key: "Esc" })),
       this.body,
     );
     dlg.addEventListener("close", () => {
@@ -479,7 +484,7 @@ export class TranscriptionScreen {
     this.body.replaceChildren(h("div", { class: "tr-center" }, ...children));
   }
 
-  private showLoading(text = "Carregando…"): void {
+  private showLoading(text = t("common.loading")): void {
     this.center(h("p", { class: "hint" }, text));
   }
 
@@ -489,17 +494,17 @@ export class TranscriptionScreen {
       h(
         "div",
         { class: "row" },
-        h("button", { class: "btn sm", onclick: () => void this.start(false) }, "Tentar de novo"),
-        h("button", { class: "btn sm", onclick: () => this.openKeys() }, "Chaves do ElevenLabs…"),
+        h("button", { class: "btn sm", onclick: () => void this.start(false) }, t("common.tryAgain")),
+        h("button", { class: "btn sm", onclick: () => this.openKeys() }, t("transcription.elKeys")),
       ),
     );
   }
 
   private showNoKeys(): void {
     this.center(
-      h("p", {}, "Para transcrever, adicione uma chave do ElevenLabs nas Configurações."),
-      h("p", { class: "hint" }, "Você pode cadastrar várias: se uma ficar sem crédito, o app passa para a próxima."),
-      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => this.openKeys() }, "Abrir Configurações › Transcrição")),
+      h("p", {}, t("transcription.needKey")),
+      h("p", { class: "hint" }, t("transcription.needKey2")),
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => this.openKeys() }, t("transcription.openSettings"))),
     );
   }
 
@@ -522,27 +527,27 @@ export class TranscriptionScreen {
       this.strip.className = `tr-strip ${job.status}`;
       this.strip.replaceChildren(
         running
-          ? h("span", {}, `${job.stage ?? "Na fila"}… ${pct}%`)
-          : h("span", {}, job.status === "error" ? `Erro: ${job.error ?? "falhou"}` : ""),
+          ? h("span", {}, `${job.stage ?? t("transcription.queued")}… ${pct}%`)
+          : h("span", {}, job.status === "error" ? t("common.errorMsg", { error: job.error ?? "falhou" }) : ""),
         running ? h("div", { class: "bar-bg" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })) : "",
         running
-          ? h("button", { class: "btn sm", onclick: () => void api.cancel(job.id) }, "Cancelar")
-          : iconButton("close", "Fechar", () => (this.strip.hidden = true), { cls: "sm flat" }),
+          ? h("button", { class: "btn sm", onclick: () => void api.cancel(job.id) }, t("common.cancel"))
+          : iconButton("close", t("common.close"), () => (this.strip.hidden = true), { cls: "sm flat" }),
       );
       if (job.status === "done") void this.reload();
       return;
     }
     if (running) {
       this.center(
-        h("p", { class: "tr-stage" }, job.stage ?? "Na fila"),
+        h("p", { class: "tr-stage" }, job.stage ?? t("transcription.queued")),
         h("div", { class: "bar-bg tr-bar" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })),
-        h("p", { class: "hint" }, `${pct}% · a transcrição roda no servidor; pode fechar esta tela e voltar depois.`),
-        h("button", { class: "btn sm", onclick: () => void api.cancel(job.id) }, "Cancelar"),
+        h("p", { class: "hint" }, t("transcription.progress", { pct: pct })),
+        h("button", { class: "btn sm", onclick: () => void api.cancel(job.id) }, t("common.cancel")),
       );
     } else if (job.status === "error") {
-      this.showError(job.error ?? "A transcrição falhou.");
+      this.showError(job.error ?? t("transcription.failed"));
     } else if (job.status === "canceled") {
-      this.center(h("p", {}, "Transcrição cancelada."), h("button", { class: "btn sm", onclick: () => void this.start(false) }, "Transcrever"));
+      this.center(h("p", {}, t("transcription.canceled")), h("button", { class: "btn sm", onclick: () => void this.start(false) }, t("library.transcribe")));
     } else if (job.status === "done") {
       void this.reload();
     }
@@ -572,8 +577,8 @@ export class TranscriptionScreen {
       h(
         "div",
         { class: "tr-transport" },
-        iconButton("play", "Ouvir o resultado (só o que fica, na sequência)", () => this.playResult(), { cls: "sm primary tr-play-result", key: "Espaço" }),
-        iconButton("pause", "Pausar", () => this.video.pause(), { cls: "sm flat" }),
+        iconButton("play", t("transcription.listenTip"), () => this.playResult(), { cls: "sm primary tr-play-result", key: t("shortcuts.keySpace") }),
+        iconButton("pause", t("transcription.pause"), () => this.video.pause(), { cls: "sm flat" }),
         this.clock,
         h("span", { class: "spacer" }),
         this.counters,
@@ -583,12 +588,12 @@ export class TranscriptionScreen {
     const foot = h(
       "footer",
       { class: "tr-foot" },
-      h("span", { class: "hint" }, this.replace ? "Substitui o vídeo e a legenda desta transcrição na timeline, no mesmo ponto; o que vem depois se ajusta. Ctrl+Z desfaz." : "Entra no cursor da timeline, com a legenda ligada ao vídeo. Ctrl+Z desfaz."),
+      h("span", { class: "hint" }, this.replace ? t("transcription.replaceHint") : t("transcription.insertHint")),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn", onclick: () => this.close() }, "Fechar"),
+      h("button", { class: "btn", onclick: () => this.close() }, t("common.close")),
       this.approve,
     );
-    this.approve.textContent = this.replace ? "Atualizar na timeline" : "Aprovar e inserir na timeline";
+    this.approve.textContent = this.replace ? t("transcription.update") : t("transcription.approve");
     this.strip.hidden = true;
     this.body.replaceChildren(this.strip, h("div", { class: "tr-work" }, this.grid, side), foot);
     this.syncControls();
@@ -597,13 +602,13 @@ export class TranscriptionScreen {
   }
 
   private renderTabs(): void {
-    const label: Record<SideTab, string> = { cortes: "Cortes", legenda: "Legenda", claude: "Claude" };
+    const label: Record<SideTab, string> = { cortes: t("transcription.tabCuts"), legenda: t("transcription.tabCaption"), claude: "Claude" };
     this.tabs.replaceChildren(
-      ...(Object.keys(label) as SideTab[]).map((t) =>
+      ...(Object.keys(label) as SideTab[]).map((tt) =>
         h(
           "button",
-          { class: `tr-tab${this.tab === t ? " on" : ""}`, role: "tab", "data-tab": t, "aria-selected": String(this.tab === t), onclick: () => ((this.tab = t), this.renderTabs()) },
-          label[t],
+          { class: `tr-tab${this.tab === tt ? " on" : ""}`, role: "tab", "data-tab": tt, "aria-selected": String(this.tab === tt), onclick: () => ((this.tab = tt), this.renderTabs()) },
+          label[tt],
         ),
       ),
     );
@@ -618,49 +623,49 @@ export class TranscriptionScreen {
         h(
           "div",
           { class: "tr-pause" },
-          h("label", { class: "toggle" }, this.pauseOn, "Cortar pausas maiores que"),
+          h("label", { class: "toggle" }, this.pauseOn, t("transcription.pausesOver")),
           h("span", { class: "tr-pause-in" }, this.pauseMin, "s"),
         ),
         this.pausePresets,
         h("div", { class: "row" }, this.cutSelBtn),
-        h("p", { class: "hint" }, "Clique numa palavra para ouvir dali. Clique num corte para ligar ou desligar. Arraste sobre as palavras (ou Shift + clique) e aperte X para cortar."),
+        h("p", { class: "hint" }, t("transcription.help")),
       ];
     }
     if (this.tab === "legenda") {
       return [
-        h("label", { class: "toggle tr-cap-on" }, this.captions, "Gerar legenda com o texto final"),
+        h("label", { class: "toggle tr-cap-on" }, this.captions, t("transcription.makeCaption")),
         this.choices.captions
           ? captionStyleControls(this.captionStyle(), (patch) => {
               this.change({ style: { ...(this.choices.style ?? {}), ...patch } });
               this.renderTabs();
             })
-          : h("p", { class: "hint" }, "Sem legenda: só o vídeo cortado vai para a timeline."),
+          : h("p", { class: "hint" }, t("transcription.noCaption")),
       ];
     }
     const summary = b.analysisError
-      ? h("p", { class: "tr-warn" }, `A análise do Claude falhou: ${b.analysisError}. Você ainda pode cortar pausas e marcar cortes à mão.`)
+      ? h("p", { class: "tr-warn" }, t("transcription.analysisFailed", { error: b.analysisError }))
       : a?.summary
         ? h("p", { class: "tr-summary" }, a.summary)
-        : h("p", { class: "hint" }, "Sem análise do Claude ainda: peça abaixo.");
+        : h("p", { class: "hint" }, t("transcription.noAnalysis"));
     return [
       summary,
       this.instructions,
-      h("button", { class: "btn sm primary", onclick: () => void this.reanalyze() }, a ? "Pedir ajuste ao Claude" : "Analisar com o Claude"),
-      h("p", { class: "hint" }, "Peça em português o que quer mudar nos cortes, ex.: “mantenha a parte da pesquisa”, “corte as repetições do início”, “seja mais agressivo nas hesitações”. Fonte e animação da legenda ficam na aba Legenda."),
+      h("button", { class: "btn sm primary", onclick: () => void this.reanalyze() }, a ? t("transcription.askAdjust") : t("transcription.analyze")),
+      h("p", { class: "hint" }, t("transcription.askHint")),
       h("div", { class: "tr-more" },
-        h("button", { class: "btn sm", onclick: () => void navigator.clipboard.writeText(cleanText(b.transcript, b.analysis, this.cuts())).then(() => this.env.message("Texto final copiado.", "info")) }, "Copiar texto final"),
+        h("button", { class: "btn sm", onclick: () => void navigator.clipboard.writeText(cleanText(b.transcript, b.analysis, this.cuts())).then(() => this.env.message(t("transcription.copied"), "info")) }, t("transcription.copy")),
         h(
           "button",
           {
             class: "btn sm",
             onclick: () => {
-              if (confirm("Transcrever este vídeo de novo? Usa créditos do ElevenLabs e refaz a análise.")) {
+              if (confirm(t("transcription.redoConfirm"))) {
                 this.bundle = null;
                 void this.start(true);
               }
             },
           },
-          "Transcrever de novo",
+          t("transcription.redo"),
         ),
       ),
     ];
@@ -670,8 +675,8 @@ export class TranscriptionScreen {
   private renderDiff(): void {
     const b = this.bundle;
     if (!b || !this.dlg) return;
-    const t = b.transcript;
-    const w = t.words;
+    const tt = b.transcript;
+    const w = tt.words;
     const cuts = this.cuts();
     const wordCuts = cuts.filter((c) => c.reason !== "pausa");
     // Word id → the cut that owns it (enabled cuts win over disabled ones).
@@ -694,13 +699,13 @@ export class TranscriptionScreen {
         {
           class: `tr-pause-mark${cut ? (cut.enabled ? " cut on" : " cut off") : ""}`,
           "data-cut": cut?.id,
-          title: cut ? (cut.enabled ? "Pausa cortada (clique para manter)" : "Pausa mantida (clique para cortar)") : "Pausa",
+          title: cut ? (cut.enabled ? t("transcription.pauseCut") : t("transcription.pauseKept")) : t("transcription.pauseLabel"),
         },
         inlineIcon("pause", 11),
         fmtS(gap),
       );
 
-    const rows: HTMLElement[] = [h("div", { class: "tr-h" }), h("div", { class: "tr-h" }, "O que foi dito"), h("div", { class: "tr-h" }, "Texto final")];
+    const rows: HTMLElement[] = [h("div", { class: "tr-h" }), h("div", { class: "tr-h" }, t("transcription.said")), h("div", { class: "tr-h" }, t("transcription.final"))];
     for (const [li, line] of this.lines.entries()) {
       const left = h("div", { class: "tr-said" });
       if (li === 0 && w.length && (leading || w[0].start >= PAUSE_MARK)) left.append(pauseMark(leading ? leading.end - leading.start : w[0].start, leading), " ");
@@ -716,7 +721,7 @@ export class TranscriptionScreen {
             {
               class: `tr-cut ${cut.enabled ? "on" : "off"}${manual ? " manual" : ""}`,
               "data-cut": cut.id,
-              title: `${REASON_LABEL[cut.reason]}${cut.note ? `: ${cut.note}` : ""}\n${manual ? "Clique para remover este corte" : cut.enabled ? "Clique para manter estas palavras" : "Clique para cortar"}`,
+              title: `${REASON_LABEL[cut.reason]}${cut.note ? `: ${cut.note}` : ""}\n${manual ? t("transcription.removeCut") : cut.enabled ? t("transcription.keepWords") : t("transcription.cutClick")}`,
             },
             h("span", { class: `tr-chip r-${cut.reason}` }, REASON_LABEL[cut.reason], manual ? inlineIcon("close", 11) : ""),
           );
@@ -733,7 +738,7 @@ export class TranscriptionScreen {
         );
         (open ? open.el : left).append(span, " ");
         const next = w[i + 1];
-        const gap = next ? next.start - word.end : t.duration - word.end;
+        const gap = next ? next.start - word.end : tt.duration - word.end;
         const pc = pauseAfter.get(word.id);
         if (pc || gap >= PAUSE_MARK) {
           open = null;
@@ -744,11 +749,11 @@ export class TranscriptionScreen {
       const outside: CutSuggestion[] = [];
       if (line.from > 0) outside.push({ id: "_a", reason: "outro", from: 0, to: line.from - 1, start: 0, end: w[line.from - 1].end, enabled: true });
       if (line.to < w.length - 1)
-        outside.push({ id: "_b", reason: "outro", from: line.to + 1, to: w.length - 1, start: w[line.to + 1].start, end: t.duration, enabled: true });
-      const text = cleanText(t, b.analysis, [...cuts, ...outside]).trim();
+        outside.push({ id: "_b", reason: "outro", from: line.to + 1, to: w.length - 1, start: w[line.to + 1].start, end: tt.duration, enabled: true });
+      const text = cleanText(tt, b.analysis, [...cuts, ...outside]).trim();
       const start = w[line.from]?.start ?? 0;
       rows.push(
-        h("button", { class: "tr-time", "data-t": String(start), title: "Ouvir desta linha" }, fmtDuration(start)),
+        h("button", { class: "tr-time", "data-t": String(start), title: t("transcription.listenLine") }, fmtDuration(start)),
         left,
         h("div", { class: `tr-final${text ? "" : " empty"}` }, text || "—"),
       );
@@ -758,13 +763,13 @@ export class TranscriptionScreen {
     this.grid.scrollTop = scroll;
 
     // Counters.
-    const kept = keptRanges(t, cuts, this.options());
+    const kept = keptRanges(tt, cuts, this.options());
     const final = kept.reduce((s, r) => s + r.end - r.start, 0);
     const on = cuts.filter((c) => c.enabled);
     const pauses = on.filter((c) => c.reason === "pausa").length;
     this.counters.replaceChildren(
-      h("b", {}, `${fmtDuration(t.duration)} → ${fmtDuration(final)}`),
-      h("span", { class: "hint", title: pauses ? `${pauses} de pausa` : "" }, ` · ${on.length} ${on.length === 1 ? "corte" : "cortes"}`),
+      h("b", {}, `${fmtDuration(tt.duration)} → ${fmtDuration(final)}`),
+      h("span", { class: "hint", title: pauses ? tn("transcription.pauseCuts", pauses) : "" }, ` · ${tn("transcription.cuts", on.length)}`),
     );
     this.cutSelBtn.disabled = !this.sel;
     this.refreshPreview();
@@ -845,16 +850,16 @@ export class TranscriptionScreen {
 
   // ------------------------------------------------------------ preview
 
-  private seekTo(t: number): void {
+  private seekTo(tt: number): void {
     this.resultPlay = null;
     this.video.pause();
-    this.video.currentTime = Math.max(0, t);
+    this.video.currentTime = Math.max(0, tt);
   }
 
-  private playFrom(t: number): void {
+  private playFrom(tt: number): void {
     this.resultPlay = null;
     this.env.pauseMain();
-    this.video.currentTime = Math.max(0, t - 0.05);
+    this.video.currentTime = Math.max(0, tt - 0.05);
     void this.video.play().catch(() => {});
   }
 
@@ -874,10 +879,10 @@ export class TranscriptionScreen {
   }
 
   private onVideoTime(): void {
-    const t = this.video.currentTime;
+    const tt = this.video.currentTime;
     if (this.resultPlay?.length) {
       const r = this.resultPlay[0];
-      if (t >= r.end - 0.02) {
+      if (tt >= r.end - 0.02) {
         this.resultPlay.shift();
         const next = this.resultPlay[0];
         if (next) this.video.currentTime = next.start;
@@ -885,7 +890,7 @@ export class TranscriptionScreen {
       }
     }
     // The cut's own clock and its captions, at this point of the video.
-    const ct = this.cutTime(t);
+    const ct = this.cutTime(tt);
     this.layer.update(ct ?? -1);
     this.stage.classList.toggle("removed", ct === null && !!this.preview?.clips.length);
     this.clock.textContent = ct === null ? "trecho cortado" : fmtDuration(ct);
@@ -894,19 +899,19 @@ export class TranscriptionScreen {
     if (!b || !this.dlg) return;
     this.grid.querySelector(".tr-w.now")?.classList.remove("now");
     if (this.video.paused && !this.video.currentTime) return;
-    const w = findWord(b.transcript.words, t);
+    const w = findWord(b.transcript.words, tt);
     if (w) this.grid.querySelector(`[data-w="${w.id}"]`)?.classList.add("now");
   }
 }
 
 /** The word being spoken at t (binary search). */
-function findWord(words: TranscriptWord[], t: number): TranscriptWord | undefined {
+function findWord(words: TranscriptWord[], tt: number): TranscriptWord | undefined {
   let lo = 0;
   let hi = words.length - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (words[mid].end < t) lo = mid + 1;
-    else if (words[mid].start > t) hi = mid - 1;
+    if (words[mid].end < tt) lo = mid + 1;
+    else if (words[mid].start > tt) hi = mid - 1;
     else return words[mid];
   }
   return undefined;

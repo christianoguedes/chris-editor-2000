@@ -10,6 +10,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
+import { t } from "../i18n/index.js";
 
 export interface ZipEntry {
   name: string;
@@ -35,7 +36,7 @@ export async function readZipEntries(file: string): Promise<ZipEntry[]> {
         break;
       }
     }
-    if (eocd < 0) throw new Error("o arquivo não é um .zip válido");
+    if (eocd < 0) throw new Error(t("unzip.notZip"));
     let count = tail.readUInt16LE(eocd + 10);
     let cdSize = tail.readUInt32LE(eocd + 12);
     let cdStart = tail.readUInt32LE(eocd + 16);
@@ -55,7 +56,7 @@ export async function readZipEntries(file: string): Promise<ZipEntry[]> {
     const out: ZipEntry[] = [];
     let p = 0;
     for (let n = 0; n < count; n++) {
-      if (cd.readUInt32LE(p) !== 0x02014b50) throw new Error("diretório do .zip corrompido");
+      if (cd.readUInt32LE(p) !== 0x02014b50) throw new Error(t("unzip.badDir"));
       const method = cd.readUInt16LE(p + 10);
       let csize = cd.readUInt32LE(p + 20);
       let usize = cd.readUInt32LE(p + 24);
@@ -105,7 +106,7 @@ export async function extractZip(
 ): Promise<{ files: number; bytes: number }> {
   const entries = await readZipEntries(file);
   const rels = entries.map((e) => ({ e, rel: safeRel(e.name) }));
-  if (rels.some((r) => r.rel === null)) throw new Error("o .zip tem caminhos inválidos (fora da pasta)");
+  if (rels.some((r) => r.rel === null)) throw new Error(t("unzip.badPaths"));
   let strip = "";
   if (o.stripTop) {
     const tops = new Set(rels.map((r) => r.rel!.split("/")[0]));
@@ -129,7 +130,7 @@ export async function extractZip(
       await mkdir(out, { recursive: true });
       continue;
     }
-    if (e.method !== 0 && e.method !== 8) throw new Error(`o .zip usa uma compressão que o app não lê (${r})`);
+    if (e.method !== 0 && e.method !== 8) throw new Error(t("unzip.method", { r: r }));
     await mkdir(path.dirname(out), { recursive: true });
     const head = Buffer.alloc(30);
     const fh = await open(file, "r");
@@ -138,9 +139,9 @@ export async function extractZip(
     } finally {
       await fh.close();
     }
-    if (head.readUInt32LE(0) !== 0x04034b50) throw new Error("entrada do .zip corrompida");
+    if (head.readUInt32LE(0) !== 0x04034b50) throw new Error(t("unzip.badEntry"));
     const start = e.offset + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
-    if (start + e.csize > fileSize) throw new Error("o .zip está incompleto");
+    if (start + e.csize > fileSize) throw new Error(t("unzip.truncated"));
     const steps: (Readable | Transform | NodeJS.WritableStream)[] = [];
     steps.push(e.csize ? createReadStream(file, { start, end: start + e.csize - 1, highWaterMark: 1 << 20 }) : Readable.from([]));
     if (e.method === 8) steps.push(zlib.createInflateRaw());

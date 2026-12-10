@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import type { DriveStatus } from "./drive-types.js";
 import type { netFetch } from "./net.js";
 import type { UserSettings } from "./settings.js";
+import { getLocale, t } from "../i18n/index.js";
 
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -58,9 +59,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** dist/google-oauth.json: next to dist/server when built, or under dist/ when running from src/. */
 export const BUILD_CONFIG_FILES = [path.resolve(HERE, "..", "google-oauth.json"), path.resolve(HERE, "..", "..", "dist", "google-oauth.json")];
 
-export const NOT_CONFIGURED = "O Google Drive não está configurado: informe o ID e o segredo do cliente OAuth em ⚙ Configurações → Google Drive.";
-export const NOT_CONNECTED = "Conecte sua conta do Google em ⚙ Configurações → Google Drive.";
-export const EXPIRED = "A conexão com o Google expirou ou foi revogada. Conecte de novo em ⚙ Configurações → Google Drive.";
+export const NOT_CONFIGURED = t("drive.notConfiguredOauth");
+export const NOT_CONNECTED = t("drive.connectAccount");
+export const EXPIRED = t("drive.expired");
 
 /** Not signed in (or the sign-in expired): the routes answer 401. */
 export class DriveAuthError extends Error {
@@ -95,7 +96,7 @@ function readBuildConfig(files: string[]): BuildConfig {
 }
 
 const page = (title: string, text: string) =>
-  `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>${title}</title>` +
+  `<!doctype html><html lang="${getLocale()}"><meta charset="utf-8"><title>${title}</title>` +
   `<body style="font:16px system-ui,sans-serif;background:#16181c;color:#e6e8eb;display:grid;place-items:center;height:100vh;margin:0">` +
   `<main style="max-width:480px"><h1 style="font-size:22px">${title}</h1><p>${text}</p></main></body></html>`;
 
@@ -216,7 +217,7 @@ export class GoogleAuth extends EventEmitter {
     const redirectUri = `http://127.0.0.1:${port}/callback`;
     const timer = setTimeout(() => {
       if (this.pending?.state !== state) return;
-      this.lastError = "O tempo para entrar com o Google acabou. Tente de novo.";
+      this.lastError = t("drive.loginTimeout");
       this.cancel();
     }, this.o.timeoutMs ?? 10 * 60_000);
     timer.unref?.();
@@ -267,24 +268,24 @@ export class GoogleAuth extends EventEmitter {
     };
     const u = new URL(url, "http://127.0.0.1");
     const p = this.pending;
-    if (u.pathname !== "/callback" || !p) return send(404, "Página não encontrada", "Volte ao ChrisCut.");
-    if (u.searchParams.get("state") !== p.state) return send(400, "Pedido inválido", "Este link de login não é o que o ChrisCut abriu. Tente conectar de novo.");
+    if (u.pathname !== "/callback" || !p) return send(404, t("oauthPage.notFound"), t("oauthPage.backToApp"));
+    if (u.searchParams.get("state") !== p.state) return send(400, t("oauthPage.badRequest"), t("oauthPage.wrongState"));
     const err = u.searchParams.get("error");
     if (err) {
-      this.lastError = err === "access_denied" ? "Você não autorizou o acesso ao Google Drive." : `O Google recusou o login (${err}).`;
-      send(200, "Login cancelado", "O ChrisCut não recebeu acesso ao Google Drive. Pode fechar esta aba.");
+      this.lastError = err === "access_denied" ? t("drive.denied") : t("drive.loginRefused", { err: err });
+      send(200, t("oauthPage.canceled"), t("oauthPage.canceledText"));
       this.cancel();
       return;
     }
     const code = u.searchParams.get("code");
-    if (!code) return send(400, "Pedido inválido", "Faltou o código de autorização.");
+    if (!code) return send(400, t("oauthPage.badRequest"), t("oauthPage.noCode"));
     try {
       await this.exchange(p, code);
       this.lastError = undefined;
-      send(200, "Pronto!", "O ChrisCut está conectado ao seu Google Drive. Pode fechar esta aba e voltar ao app.");
+      send(200, t("oauthPage.done"), t("oauthPage.doneText"));
     } catch (e) {
       this.lastError = (e as Error).message;
-      send(500, "Não deu certo", `${(e as Error).message} Volte ao app e tente de novo.`);
+      send(500, t("oauthPage.failed"), t("oauthPage.failedText", { message: (e as Error).message }));
     }
     this.cancel();
   }
@@ -310,12 +311,12 @@ export class GoogleAuth extends EventEmitter {
     });
     if (status !== 200 || typeof json.access_token !== "string") {
       const what = String(json.error_description ?? json.error ?? `HTTP ${status}`);
-      if (json.error === "invalid_client") throw new Error("O ID ou o segredo do cliente OAuth estão errados (confira em Configurações → Google Drive).");
-      throw new Error(`O Google recusou o login: ${what}.`);
+      if (json.error === "invalid_client") throw new Error(t("drive.badClient"));
+      throw new Error(t("drive.loginRefused2", { what: what }));
     }
     const scope = String(json.scope ?? "");
-    if (scope && !scope.split(" ").includes(DRIVE_SCOPE)) throw new Error("O acesso ao Google Drive não foi autorizado: marque a permissão do Drive na tela do Google.");
-    if (typeof json.refresh_token !== "string") throw new Error("O Google não devolveu um token de atualização.");
+    if (scope && !scope.split(" ").includes(DRIVE_SCOPE)) throw new Error(t("drive.scopeMissing"));
+    if (typeof json.refresh_token !== "string") throw new Error(t("drive.noRefresh"));
     const access = json.access_token;
     this.access = { token: access, expires: Date.now() + Number(json.expires_in ?? 3600) * 1000 };
     let email: string | null = null;
@@ -358,7 +359,7 @@ export class GoogleAuth extends EventEmitter {
       this.changed();
       throw new DriveAuthError(EXPIRED);
     }
-    throw new Error(`Não consegui renovar o acesso ao Google (${String(json.error_description ?? json.error ?? `HTTP ${status}`)}).`);
+    throw new Error(t("drive.refreshFailed", { error: String(json.error_description ?? json.error ?? `HTTP ${status}`) }));
   }
 
   /** Revokes the token at Google (best effort) and forgets it. */

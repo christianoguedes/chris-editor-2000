@@ -4,6 +4,7 @@
  * help panel (?) shows, so keep both in sync.
  */
 import { icon } from "./icons.js";
+import { t } from "../../../src/i18n/index.js";
 export interface ShortcutGroup {
   title: string;
   items: [keys: string, what: string][];
@@ -11,95 +12,95 @@ export interface ShortcutGroup {
 
 export const SHORTCUTS: ShortcutGroup[] = [
   {
-    title: "Reprodução",
+    title: t("shortcuts.playback"),
     items: [
-      ["Espaço", "Play / pausa"],
-      ["L", "Play para frente (aperte de novo: 2×, 4×)"],
-      ["J", "Play para trás (aperte de novo: 2×, 4×)"],
-      ["K", "Parar"],
-      ["← / →", "Quadro anterior / próximo"],
-      ["Shift + ← / →", "5 quadros para trás / para frente"],
-      ["↑ / ↓", "Ponto de edição anterior / próximo"],
-      ["Home / End", "Início / fim"],
+      [t("shortcuts.keySpace"), t("shortcuts.playPause")],
+      ["L", t("shortcuts.playFwd")],
+      ["J", t("shortcuts.playBack")],
+      ["K", t("chat.stop")],
+      ["← / →", t("shortcuts.frame")],
+      ["Shift + ← / →", t("shortcuts.frame5")],
+      ["↑ / ↓", t("shortcuts.editPoint")],
+      ["Home / End", t("shortcuts.startEnd")],
     ],
   },
   {
-    title: "Marcas",
+    title: t("shortcuts.marks"),
     items: [
-      ["I / O", "Marcar entrada / saída (o render pode usar só o trecho marcado)"],
-      ["Shift + I / O", "Ir para a entrada / saída"],
-      ["Ctrl + Shift + X", "Limpar entrada e saída"],
+      ["I / O", t("shortcuts.markInOut")],
+      ["Shift + I / O", t("shortcuts.goInOut")],
+      ["Ctrl + Shift + X", t("shortcuts.clearInOut")],
     ],
   },
   {
-    title: "Ferramentas",
+    title: t("shortcuts.tools"),
     items: [
-      ["V", "Ferramenta de seleção"],
-      ["C", "Ferramenta lâmina (clique no clipe para cortar)"],
-      ["S", "Liga / desliga o ímã (encaixe)"],
-      ["Alt (arrastando)", "Arrastar sem encaixe"],
-      ["Alt + arrastar clipe", "Duplicar o clipe arrastando a cópia"],
+      ["V", t("shortcuts.select")],
+      ["C", t("shortcuts.razor")],
+      ["S", t("shortcuts.snap")],
+      [t("shortcuts.keyAltDrag"), t("shortcuts.noSnap")],
+      [t("shortcuts.keyAltDragClip"), t("shortcuts.dupDrag")],
     ],
   },
   {
-    title: "Edição",
+    title: t("shortcuts.editing"),
     items: [
-      ["Ctrl + K", "Cortar no cursor (clipe selecionado ou todos sob o cursor)"],
-      ["Ctrl + Shift + K", "Cortar todas as trilhas no cursor"],
-      ["Ctrl + D", "Dissolve (1 s) na entrada e na saída do clipe selecionado; sem seleção, no ponto de edição mais perto"],
-      ["Delete", "Excluir a seleção (clipe, legenda ou transição)"],
-      ["Shift + Delete", "Excluir e fechar o buraco (ripple delete)"],
-      ["Q / W", "Aparar o início / o fim do clipe até o cursor, fechando o buraco"],
-      ["Alt + ← / →", "Mover o clipe 1 quadro (Alt + Shift: 5 quadros)"],
-      ["Ctrl + C / X / V", "Copiar / recortar / colar no cursor"],
-      ["Ctrl + Shift + D", "Duplicar o clipe"],
-      ["Ctrl + Z", "Desfazer"],
-      ["Ctrl + Shift + Z / Ctrl + Y", "Refazer"],
+      ["Ctrl + K", t("shortcuts.cut")],
+      ["Ctrl + Shift + K", t("shortcuts.cutAll")],
+      ["Ctrl + D", t("shortcuts.dissolve")],
+      ["Delete", t("shortcuts.delete")],
+      ["Shift + Delete", t("shortcuts.rippleDelete")],
+      ["Q / W", t("shortcuts.rippleTrim")],
+      ["Alt + ← / →", t("shortcuts.nudge")],
+      ["Ctrl + C / X / V", t("shortcuts.clipboard")],
+      ["Ctrl + Shift + D", t("shortcuts.duplicate")],
+      ["Ctrl + Z", t("shortcuts.undo")],
+      ["Ctrl + Shift + Z / Ctrl + Y", t("shortcuts.redo")],
     ],
   },
   {
     title: "Keyframes",
     items: [
-      ["Alt + K", "Adicionar / remover keyframe de todas as propriedades animadas no cursor"],
-      ["[ / ]", "Keyframe anterior / próximo do clipe selecionado"],
+      ["Alt + K", t("shortcuts.kfToggle")],
+      ["[ / ]", t("shortcuts.kfNav")],
     ],
   },
   {
     // Dispatched by SequenceEditor.handleKey (ui/sequence.ts), called first from main.ts.
-    title: "Sequência (animação aberta)",
+    title: t("shortcuts.sequence"),
     items: [
-      ["Duplo clique numa animação", "Abrir a animação como sequência (legendas continuam editando o texto)"],
-      ["Esc", "Limpar a seleção; sem seleção, voltar ao projeto"],
-      ["Delete", "Remover o keyframe selecionado"],
-      ["[ / ]", "Keyframe anterior / próximo do elemento selecionado"],
-      ["Espaço, J / K / L, ← / →, Home / End", "Reprodução da sequência, como na timeline"],
-      ["E", "Mostrar / esconder o código da animação (editor ao lado do preview)"],
-      ["Ctrl + S (no código)", "Salvar o arquivo (o HTML principal entra no Ctrl+Z do projeto)"],
-      ["Ctrl + F (no código)", "Procurar e substituir no arquivo"],
-      ["Ctrl + Z / Ctrl + Shift + Z (no código)", "Desfazer / refazer a digitação"],
+      [t("shortcuts.keyDblClick"), t("shortcuts.openSeq")],
+      ["Esc", t("shortcuts.seqEsc")],
+      ["Delete", t("shortcuts.seqDelete")],
+      ["[ / ]", t("shortcuts.seqKfNav")],
+      [t("shortcuts.keySeqPlayback"), t("shortcuts.seqPlayback")],
+      ["E", t("shortcuts.seqCode")],
+      [t("shortcuts.keyCtrlSCode"), t("shortcuts.codeSave")],
+      [t("shortcuts.keyCtrlFCode"), t("shortcuts.codeFind")],
+      [t("shortcuts.keyCtrlZCode"), t("shortcuts.codeUndo")],
     ],
   },
   {
-    title: "Visualização e projeto",
+    title: t("shortcuts.view"),
     items: [
-      ["= / −", "Zoom da timeline (a barra embaixo da timeline acompanha)"],
-      ["Ctrl + roda / Shift + roda", "Zoom com o mouse / rolar a timeline para os lados"],
-      ["Alt + roda do mouse", "Altura das trilhas (onda do som maior)"],
-      ["\\", "Ajustar a timeline ao projeto"],
-      ["Ctrl + S", "Salvar agora"],
-      ["Ctrl + M", "Renderizar… (Ctrl + Shift + M: rascunho rápido, direto)"],
-      ["Ctrl + .", "Ir para o chat"],
-      ["? ", "Esta lista de atalhos"],
-      ["Esc", "Cancelar / limpar seleção"],
+      ["= / −", t("shortcuts.zoom")],
+      [t("shortcuts.keyWheel"), t("shortcuts.wheelZoom")],
+      [t("shortcuts.keyAltWheel"), t("shortcuts.trackHeight")],
+      ["\\", t("shortcuts.fit")],
+      ["Ctrl + S", t("shortcuts.saveNow")],
+      ["Ctrl + M", t("shortcuts.render")],
+      ["Ctrl + .", t("shortcuts.chat")],
+      ["? ", t("shortcuts.list")],
+      ["Esc", t("shortcuts.cancel")],
     ],
   },
   {
-    title: "Tela de transcrição",
+    title: t("shortcuts.transcript"),
     items: [
-      ["Arrastar / Shift + clique", "Selecionar palavras"],
-      ["X / Delete", "Cortar as palavras selecionadas"],
-      ["Espaço", "Ouvir / pausar a prévia"],
-      ["Esc", "Limpar a seleção (de novo: fechar)"],
+      [t("shortcuts.keyDragShift"), t("shortcuts.words")],
+      ["X / Delete", t("shortcuts.cutWords")],
+      [t("shortcuts.keySpace"), t("shortcuts.listen")],
+      ["Esc", t("shortcuts.transEsc")],
     ],
   },
 ];
@@ -117,7 +118,7 @@ export function toggleShortcutsHelp(): void {
           .map(([k, w]) => `<dt>${k.split(" + ").map((x) => `<kbd>${x}</kbd>`).join("+")}</dt><dd>${w}</dd>`)
           .join("")}</dl></section>`,
     ).join("");
-    d.innerHTML = `<header><h2>Atalhos de teclado</h2><button class="ib flat x" data-tip="Fechar" data-key="Esc" aria-label="Fechar">${icon("close")}</button></header><div class="grid">${groups}</div>`;
+    d.innerHTML = `<header><h2>${t("shortcuts.title")}</h2><button class="ib flat x" data-tip="${t("common.close")}" data-key="Esc" aria-label="${t("common.close")}">${icon("close")}</button></header><div class="grid">${groups}</div>`;
     d.querySelector<HTMLButtonElement>(".x")!.onclick = () => d!.close();
     d.addEventListener("click", (e) => e.target === d && d!.close());
     document.body.appendChild(d);

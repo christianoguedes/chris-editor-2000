@@ -6,6 +6,7 @@
 import { clipDuration, frameSize, type Asset, type Clip, type Project } from "../schema/project.js";
 import { hasKeyframes, valueAt } from "./animation.js";
 import type { CompositionSound } from "./composition-audio.js";
+import { t } from "../i18n/index.js";
 
 /** The subset of MediaInfo the timeline needs (keeps this module browser-safe). */
 export interface SourceInfo {
@@ -95,8 +96,8 @@ export interface ResolvedTimeline {
 export function resolveTimeline(project: Project, sources: Map<string, SourceInfo>, opts: { skipMissing?: boolean } = {}): ResolvedTimeline {
   const { width, height } = frameSize(project);
   const warnings: string[] = [];
-  const trackIndex = new Map(project.tracks.map((t, i) => [t.id, i]));
-  const tracks = new Map(project.tracks.map((t) => [t.id, t]));
+  const trackIndex = new Map(project.tracks.map((tt, i) => [tt.id, i]));
+  const tracks = new Map(project.tracks.map((tt) => [tt.id, tt]));
   const assets = new Map(project.assets.map((a) => [a.id, a]));
 
   const clips: ResolvedClip[] = [];
@@ -104,8 +105,8 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
     const asset = assets.get(clip.asset)!;
     const source = sources.get(asset.id);
     if (!source) {
-      if (!opts.skipMissing) throw new Error(`no media info for asset "${asset.id}"`);
-      warnings.push(`clip "${clip.id}": file of "${asset.id}" not available — left out`);
+      if (!opts.skipMissing) throw new Error(t("timelineCore.noInfo", { id: asset.id }));
+      warnings.push(t("timelineCore.unavailable", { clip: clip.id, asset: asset.id }));
       continue;
     }
     const track = tracks.get(clip.track)!;
@@ -113,12 +114,12 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
     let duration = clipDuration(clip, source.kind === "image" ? undefined : source.duration);
     if (source.kind !== "image" && source.duration > 0 && clip.in + duration > source.duration + 0.05) {
       warnings.push(
-        `clip "${clip.id}": asks for ${(clip.in + duration).toFixed(2)}s but "${asset.id}" is only ${source.duration.toFixed(2)}s long — trimmed`,
+        t("timelineCore.trimmed", { clip: clip.id, want: (clip.in + duration).toFixed(2), asset: asset.id, len: source.duration.toFixed(2) }),
       );
       duration = Math.max(0, source.duration - clip.in);
     }
     if (duration <= 0) {
-      warnings.push(`clip "${clip.id}": empty after trimming — skipped`);
+      warnings.push(t("timelineCore.empty", { clip: clip.id }));
       continue;
     }
     const opacityKf = clip.keyframes?.opacity;
@@ -149,7 +150,7 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
   const lastClip = clips.reduce((m, c) => Math.max(m, c.end), 0);
   const lastSub = project.subtitles.hidden ? 0 : project.subtitles.items.reduce((m, s) => Math.max(m, s.end), 0);
   const duration = project.duration ?? Math.max(lastClip, lastSub);
-  if (duration <= 0) warnings.push("the project is empty (duration 0)");
+  if (duration <= 0) warnings.push(t("timelineCore.emptyProject"));
 
   return { width, height, fps: project.format.fps, duration, clips, dissolves, warnings };
 }
@@ -179,7 +180,7 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
       const b = list[i + 1];
       if (Math.abs(a.end - b.start) > frame / 2) continue;
       // A dissolve made as a fade (cross: false) stays a fade when a clip is placed against it.
-      const tr = [b.clip.transitionIn, a.clip.transitionOut].find((t) => t && t.cross !== false);
+      const tr = [b.clip.transitionIn, a.clip.transitionOut].find((tt) => tt && tt.cross !== false);
       if (!tr) continue;
       usedOut.add(a);
       usedIn.add(b);
@@ -191,11 +192,11 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
       before = Math.min(want - after, handleB);
       const total = before + after;
       if (total < frame) {
-        warnings.push(`dissolve between "${a.clip.id}" and "${b.clip.id}": no extra footage around the cut — skipped`);
+        warnings.push(t("timelineCore.noHandles", { a: a.clip.id, b: b.clip.id }));
         continue;
       }
       if (total < want - frame / 2) {
-        warnings.push(`dissolve between "${a.clip.id}" and "${b.clip.id}": only ${total.toFixed(2)}s of extra footage — shortened`);
+        warnings.push(t("timelineCore.shortHandles", { a: a.clip.id, b: b.clip.id, len: total.toFixed(2) }));
       }
       const cut = b.start;
       b.start -= before;
@@ -231,18 +232,18 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
   return dissolves;
 }
 
-const rampIn = (r: Ramp | undefined, t: number) => (r ? Math.min(1, Math.max(0, (t - r.start) / r.duration)) : 1);
-const rampOut = (r: Ramp | undefined, t: number) => (r ? Math.min(1, Math.max(0, (r.start + r.duration - t) / r.duration)) : 1);
+const rampIn = (r: Ramp | undefined, tt: number) => (r ? Math.min(1, Math.max(0, (tt - r.start) / r.duration)) : 1);
+const rampOut = (r: Ramp | undefined, tt: number) => (r ? Math.min(1, Math.max(0, (r.start + r.duration - tt) / r.duration)) : 1);
 
 /** Opacity of a clip at timeline time t: keyframes/static × transition ramps. */
-export function opacityAt(c: ResolvedClip, t: number): number {
-  const base = hasKeyframes(c.clip, "opacity") ? valueAt(c.clip.keyframes!.opacity!, t - c.clip.start) : c.clip.transform.opacity;
-  return base * rampIn(c.fadeIn, t) * rampOut(c.fadeOut, t);
+export function opacityAt(c: ResolvedClip, tt: number): number {
+  const base = hasKeyframes(c.clip, "opacity") ? valueAt(c.clip.keyframes!.opacity!, tt - c.clip.start) : c.clip.transform.opacity;
+  return base * rampIn(c.fadeIn, tt) * rampOut(c.fadeOut, tt);
 }
 
 /** Volume multiplier from fades/dissolves at timeline time t (0..1). */
-export function audioGainAt(c: ResolvedClip, t: number): number {
-  return rampIn(c.audioIn, t) * rampOut(c.audioOut, t) * rampIn(c.soundIn, t) * rampOut(c.soundOut, t);
+export function audioGainAt(c: ResolvedClip, tt: number): number {
+  return rampIn(c.audioIn, tt) * rampOut(c.audioOut, tt) * rampIn(c.soundIn, tt) * rampOut(c.soundOut, tt);
 }
 
 /** True when the clip's opacity changes over time. */
@@ -252,11 +253,11 @@ export function hasAnimatedOpacity(c: ResolvedClip): boolean {
 }
 
 /** Clips visible at time t, bottom layer first (what the preview draws). */
-export function activeClipsAt(tl: ResolvedTimeline, t: number): ResolvedClip[] {
-  return tl.clips.filter((c) => t >= c.start && t < c.end);
+export function activeClipsAt(tl: ResolvedTimeline, tt: number): ResolvedClip[] {
+  return tl.clips.filter((c) => tt >= c.start && tt < c.end);
 }
 
 /** Source time (s) to show for a clip at timeline time t. */
-export function sourceTimeAt(c: ResolvedClip, t: number): number {
-  return c.srcIn + (t - c.start);
+export function sourceTimeAt(c: ResolvedClip, tt: number): number {
+  return c.srcIn + (tt - c.start);
 }
