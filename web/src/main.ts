@@ -13,7 +13,7 @@ import { ChatPanel } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
-import { toggleShortcutsHelp } from "./ui/shortcuts.js";
+import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { openSettings, settingsMemoryChanged } from "./ui/settings.js";
 import { agentsChanged, agentsClaudeStatus } from "./ui/agents-panel.js";
 import { openAbout } from "./ui/about.js";
@@ -424,6 +424,13 @@ window.addEventListener("keydown", (e) => {
   if (sequence.handleKey(e)) return;
   // A focused button or checkbox would also take Space / Enter as a click.
   if ((e.key === " " || e.key === "Enter") && el.closest("button, input, label")) e.preventDefault();
+  // "?" first: on Brazilian keyboards it can be AltGr + W (Ctrl + Alt + W on Windows), which would
+  // otherwise read as a Ctrl shortcut or as W (ripple trim).
+  if (isHelpKey(e)) {
+    e.preventDefault();
+    toggleShortcutsHelp();
+    return;
+  }
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   const code = e.code;
@@ -481,7 +488,6 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "\\") timeline.zoomFit();
   else if (e.key === "[") goToKeyframe(-1);
   else if (e.key === "]") goToKeyframe(1);
-  else if (e.key === "?") toggleShortcutsHelp();
   else if (e.key === "Delete" || e.key === "Backspace") {
     if (e.shiftKey) timeline.rippleDeleteSelected();
     else timeline.deleteSelected();

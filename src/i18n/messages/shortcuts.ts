@@ -70,4 +70,7 @@ export default {
   "shortcuts.listen": { en: "Listen to / pause the preview", pt: "Ouvir / pausar a prévia", es: "Escuchar / pausar la vista previa", zh: "试听 / 暂停预览" },
   "shortcuts.transEsc": { en: "Clear the selection (again: close)", pt: "Limpar a seleção (de novo: fechar)", es: "Borrar la selección (de nuevo: cerrar)", zh: "清除选择（再按一次：关闭）" },
   "shortcuts.title": { en: "Keyboard shortcuts", pt: "Atalhos de teclado", es: "Atajos de teclado", zh: "键盘快捷键" },
+  "shortcuts.search": { en: "Search shortcuts", pt: "Buscar atalho", es: "Buscar atajo", zh: "搜索快捷键" },
+  "shortcuts.none": { en: "No shortcut found.", pt: "Nenhum atalho encontrado.", es: "No se encontró ningún atajo.", zh: "没有找到快捷键。" },
+  "shortcuts.footer": { en: "Press ? anywhere in the editor to open or close this list.", pt: "Aperte ? em qualquer lugar do editor para abrir ou fechar esta lista.", es: "Pulsa ? en cualquier parte del editor para abrir o cerrar esta lista.", zh: "在编辑器任意位置按 ? 打开或关闭此列表。" },
 } satisfies Msgs;

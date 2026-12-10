@@ -4,6 +4,7 @@
  * help panel (?) shows, so keep both in sync.
  */
 import { icon } from "./icons.js";
+import { h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
 export interface ShortcutGroup {
   title: string;
@@ -105,24 +106,93 @@ export const SHORTCUTS: ShortcutGroup[] = [
   },
 ];
 
-/** Opens (or closes) the shortcuts dialog. */
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** One key combination as chips: "Ctrl + Shift + ← / →" → [Ctrl] [Shift] [←]/[→] (⌘ ⇧ on the Mac). */
+function keysEl(keys: string): HTMLElement {
+  const out = h("span", { class: "sc-keys" });
+  const mac = (k: string) => (IS_MAC ? k.replace(/\bCtrl\b/g, "⌘").replace(/\bAlt\b/g, "⌥").replace(/\bShift\b/g, "⇧") : k);
+  // "Ctrl + Shift + Z / Ctrl + Y": alternatives of whole combinations.
+  const combos = keys.trim().split(/ \/ (?=\S+ \+ )/);
+  combos.forEach((combo, ci) => {
+    if (ci) out.append(h("span", { class: "sc-or" }, "/"));
+    combo.split(" + ").forEach((part, pi) => {
+      if (pi) out.append(h("span", { class: "sc-plus" }, "+"));
+      const alts = part.split(" / ");
+      alts.forEach((a, ai) => {
+        if (ai) out.append(h("span", { class: "sc-or" }, "/"));
+        const label = mac(a.trim());
+        // Short tokens are keys; longer ones ("double click on an animation", "drag") are words.
+        out.append(label.length <= 6 || /^[A-Z][a-z]+$/.test(label) && label.length <= 9 ? h("kbd", {}, label) : h("span", { class: "sc-word" }, label));
+      });
+    });
+  });
+  return out;
+}
+
+/** Opens (or closes) the shortcuts dialog: categories on the left, search across all of them. */
 export function toggleShortcutsHelp(): void {
   let d = document.getElementById("shortcuts") as HTMLDialogElement | null;
   if (!d) {
-    d = document.createElement("dialog");
-    d.id = "shortcuts";
-    d.className = "shortcuts";
-    const groups = SHORTCUTS.map(
-      (g) =>
-        `<section><h3>${g.title}</h3><dl>${g.items
-          .map(([k, w]) => `<dt>${k.split(" + ").map((x) => `<kbd>${x}</kbd>`).join("+")}</dt><dd>${w}</dd>`)
-          .join("")}</dl></section>`,
-    ).join("");
-    d.innerHTML = `<header><h2>${t("shortcuts.title")}</h2><button class="ib flat x" data-tip="${t("common.close")}" data-key="Esc" aria-label="${t("common.close")}">${icon("close")}</button></header><div class="grid">${groups}</div>`;
-    d.querySelector<HTMLButtonElement>(".x")!.onclick = () => d!.close();
-    d.addEventListener("click", (e) => e.target === d && d!.close());
-    document.body.appendChild(d);
+    const dlg = (d = document.createElement("dialog"));
+    dlg.id = "shortcuts";
+    dlg.className = "shortcuts";
+    let current = 0;
+    const search = h("input", { type: "search", class: "sc-search", placeholder: t("shortcuts.search"), "aria-label": t("shortcuts.search") });
+    const nav = h("nav", { class: "sc-nav" });
+    const list = h("div", { class: "sc-list" });
+    const row = ([k, w]: [string, string]) => h("div", { class: "sc-row" }, h("span", { class: "sc-what" }, w), keysEl(k));
+    const render = () => {
+      const q = search.value.trim().toLowerCase();
+      nav.replaceChildren(
+        ...SHORTCUTS.map((g, i) =>
+          h("button", { class: `sc-cat${!q && i === current ? " on" : ""}`, onclick: () => ((current = i), (search.value = ""), render()) }, g.title, h("span", { class: "n" }, String(g.items.length))),
+        ),
+      );
+      if (!q) {
+        const g = SHORTCUTS[current];
+        list.replaceChildren(h("h3", {}, g.title), ...g.items.map(row));
+        return;
+      }
+      const found = SHORTCUTS.map((g) => ({ g, items: g.items.filter(([k, w]) => `${k} ${w}`.toLowerCase().includes(q)) })).filter((x) => x.items.length);
+      list.replaceChildren(
+        ...(found.length ? found.flatMap(({ g, items }) => [h("h3", {}, g.title), ...items.map(row)]) : [h("p", { class: "sc-none" }, t("shortcuts.none"))]),
+      );
+    };
+    search.addEventListener("input", render);
+    const close = h("button", { class: "ib flat x", "data-tip": t("common.close"), "data-key": "Esc", "aria-label": t("common.close") });
+    close.innerHTML = icon("close");
+    close.onclick = () => dlg.close();
+    dlg.append(
+      h("header", {}, h("h2", {}, t("shortcuts.title")), search, close),
+      h("div", { class: "sc-body" }, nav, list),
+      h("footer", { class: "sc-foot" }, t("shortcuts.footer")),
+    );
+    dlg.addEventListener("click", (e) => e.target === dlg && dlg.close());
+    // "?" again closes it (keys inside the dialog don't reach the editor's shortcuts).
+    dlg.addEventListener("keydown", (e) => {
+      if (e.target === search) return;
+      if (isHelpKey(e)) {
+        e.preventDefault();
+        dlg.close();
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== " ") search.focus(); // typing searches
+    });
+    dlg.addEventListener("close", () => {
+      search.value = "";
+      render();
+    });
+    render();
+    document.body.appendChild(dlg);
   }
   if (d.open) d.close();
-  else d.showModal();
+  else {
+    d.showModal();
+    // Focus on the dialog itself, not the search: "?" again closes it, typing a letter searches.
+    d.querySelector<HTMLElement>(".sc-cat.on")?.focus();
+  }
+}
+
+/** "?" on any layout: Shift + / (US), the ABNT2 key, or AltGr + W on Brazilian keyboards without it. */
+export function isHelpKey(e: KeyboardEvent): boolean {
+  return e.key === "?";
 }

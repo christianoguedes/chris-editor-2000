@@ -200,7 +200,7 @@ chriscut init C:\edicoes\video2   # cria C:\edicoes\video2\video2.chris
 
 ## Usando o editor
 
-Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo do preview) para ver a lista completa. Os principais:
+Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo do preview) para abrir ou fechar a lista completa: uma categoria por vez, com busca (é só começar a digitar); no Mac ela mostra ⌘ ⌥ ⇧. No teclado ABNT2 sem a tecla **?**, AltGr+W também funciona. Os principais:
 
 | Atalho | Ação |
 |---|---|

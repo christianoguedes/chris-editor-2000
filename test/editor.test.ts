@@ -430,8 +430,32 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     expect(p.clips.find((c) => c.id === "c3")!.start).toBe(1);
     expect(p.clips[p.clips.length - 1].start).toBeCloseTo(1.5, 1);
 
+    // ? opens the list (one category at a time); ? again or Esc closes it.
     await page.keyboard.press("Shift+?");
+    const dlg = page.locator("dialog.shortcuts[open]");
+    await expect.poll(() => dlg.count()).toBe(1);
+    expect(await dlg.locator(".sc-cat.on").count()).toBe(1);
+    const firstRows = await dlg.locator(".sc-row").count();
+    expect(firstRows).toBe(8); // Playback
+    await dlg.locator(".sc-cat").nth(3).click(); // Editing
+    expect(await dlg.locator(".sc-row").count()).toBe(11);
+    // Typing a letter goes to the search, across every category.
+    await dlg.locator(".sc-cat.on").focus();
+    await page.keyboard.type("undo");
+    expect(await dlg.locator(".sc-search").inputValue()).toBe("undo");
+    await expect.poll(async () => (await dlg.locator(".sc-row").allTextContents()).length).toBeGreaterThan(0);
+    const hits = await dlg.locator(".sc-row").allTextContents();
+    expect(hits.length).toBeLessThan(5);
+    expect(hits.every((r) => /undo/i.test(r))).toBe(true);
+    await dlg.locator(".sc-search").fill("");
+    await dlg.locator(".sc-cat.on").focus();
+    await page.keyboard.press("Shift+?");
+    await expect.poll(() => page.locator("dialog.shortcuts[open]").count()).toBe(0);
+    // Brazilian keyboards without the ? key: AltGr + W (Ctrl + Alt on Windows) is "?", not W (ripple trim).
+    const before = JSON.stringify(await project());
+    await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "?", code: "KeyW", ctrlKey: true, altKey: true, bubbles: true })));
     await expect.poll(() => page.locator("dialog.shortcuts[open]").count()).toBe(1);
+    expect(JSON.stringify(await project())).toBe(before);
     await page.keyboard.press("Escape");
     await expect.poll(() => page.locator("dialog.shortcuts[open]").count()).toBe(0);
   });
