@@ -64,7 +64,7 @@ import { ensureWaveform } from "../core/waveform.js";
 import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
 import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, setProxyShortSide } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
-import { parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
+import { isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
 import { addClip, addTrack } from "../core/edit.js";
@@ -74,6 +74,9 @@ import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeSh
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
 import { isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
+import { disposeRemotionBuilds, isRemotionPath, markerEntry, readMarker, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
+import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
+import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
 import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
 import { IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core/render-policy.js";
 import { netFetch } from "./net.js";
@@ -129,6 +132,8 @@ export interface ServerOptions {
   renderHyperframes?: boolean;
   /** Folder of reusable media (default: Documents/ChrisCut/Recursos). */
   recursosDir?: string;
+  /** Remotion install: overrides for tests (fake registry, small package set). */
+  remotionKit?: Partial<RemotionKitOptions>;
   /** Replaces fetch for the music catalogs (tests). */
   catalogFetch?: typeof netFetch;
   /** User settings (default: loaded from the user's settings file). */
@@ -190,6 +195,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Claude Code: the downloaded or installed one (in development, the SDK's own package as a fallback). */
   const claudeExe = () => agents.claudeExecutable() ?? bundledClaudeExecutable();
   setHyperframesRunner({ command: nodeRuntime().command, args: [hyperframesCli()], env: { ...envFor(), ...nodeRuntime().env } });
+  // Remotion: installed by the user (the kit), with the license they declared; renders use the same Chrome as HyperFrames.
+  const remotionKit = new RemotionKit({ dir: path.join(path.dirname(settings.file), "remotion"), ...opts.remotionKit });
+  applyRemotion(remotionKit, settings);
+  setRemotionBrowser(browserPath ?? null);
   /** HyperFrames renders that failed (entry → message), shown on the clip. */
   const hfErrors = new Map<string, string>();
   const recursosDirFor = () => path.resolve(opts.recursosDir ?? settings.value.recursosDir ?? defaultRecursosDir());
@@ -217,16 +226,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   jobs.on("job", (job: Job) => broadcast({ type: "job", job }));
 
+  /** Why an asset could not be read (a Remotion animation without Remotion installed, a code error…). */
+  let mediaErrors = new Map<string, string>();
   async function refreshMedia(): Promise<void> {
     const next = new Map<string, MediaInfo>();
+    const errors = new Map<string, string>();
     for (const a of lp.project.assets) {
       try {
         next.set(a.id, await probes.get(assetPath(lp.dir, a.path)));
-      } catch {
+      } catch (e) {
         /* missing file: reported in the snapshot */
+        if (a.type === "remotion") errors.set(a.id, (e as Error).message);
       }
     }
     media = next;
+    mediaErrors = errors;
     for (const info of media.values()) queueProxy(info);
   }
 
@@ -249,11 +263,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   /** HyperFrames animations change when the agent edits their files: look for that. */
   async function checkHyperframes(): Promise<void> {
-    const assets = lp.project.assets.filter((a) => a.type === "hyperframes");
+    const assets = lp.project.assets.filter((a) => isAnimationAsset(a));
     if (!assets.length) return;
     let changed = false;
     for (const a of assets) {
-      const info = await probes.get(assetPath(lp.dir, a.path)).catch(() => undefined);
+      const info = await probes.get(assetPath(lp.dir, a.path)).catch((e: Error) => {
+        // A Remotion animation that failed (code error): changed when the message changes.
+        if (a.type === "remotion" && mediaErrors.get(a.id) !== e.message) changed = true;
+        return undefined;
+      });
       const old = media.get(a.id);
       if (info?.hyperframes?.key !== old?.hyperframes?.key) changed = true;
     }
@@ -401,7 +419,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               status: hasProxy(lp.dir, m) ? "ready" : hfFailed(m) ? "error" : idleJob?.key === hfRenderKey(m) ? "rendering" : "pending",
               error: hfFailed(m) ? hfErrors.get(m.path)!.slice(m.hyperframes.key.length + 1) : undefined,
               key: m.hyperframes.key,
-              live: `/hf/${encodeURIComponent(a.id)}/${encodeURIComponent(path.basename(m.hyperframes.entry))}?k=${m.hyperframes.key}`,
+              live:
+                m.hyperframes.engine === "remotion"
+                  ? `/rm/${encodeURIComponent(a.id)}/page.html?mode=live&k=${m.hyperframes.key}`
+                  : `/hf/${encodeURIComponent(a.id)}/${encodeURIComponent(path.basename(m.hyperframes.entry))}?k=${m.hyperframes.key}`,
               variables: m.hyperframes.variables,
             }
           : undefined,
@@ -424,7 +445,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         error = (e as Error).message;
       }
     }
-    return { file: lp.file, project: lp.project, media: mediaOut, missing, timeline, error, fonts: fontUrls() };
+    const errs = Object.fromEntries([...mediaErrors].filter(([id]) => missing.includes(id)));
+    return { file: lp.file, project: lp.project, media: mediaOut, missing, ...(Object.keys(errs).length ? { mediaErrors: errs } : {}), timeline, error, fonts: fontUrls() };
   }
 
   /** The project file on disk failed to load (the UI keeps the last valid version). */
@@ -576,6 +598,46 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.sendFile(file, { dotfiles: "allow" });
     }),
   );
+  // ---- Remotion animations: shared modules, then each animation's page, compiled module and public/ files
+  app.get(
+    "/rm/_v/:file",
+    wrap(async (req, res) => {
+      const out = await serveVendorFile(path.basename(String(req.params.file)));
+      if (!out) throw new HttpError(404, t("server.notFound"));
+      res.setHeader("Cache-Control", "max-age=3600");
+      res.type(out.type).send(Buffer.from(out.body));
+    }),
+  );
+  app.get(
+    "/rm/:assetId/*rest",
+    wrap(async (req, res) => {
+      const asset = lp.project.assets.find((a) => a.id === req.params.assetId);
+      const info = asset && media.get(asset.id);
+      if (!asset || asset.type !== "remotion" || info?.hyperframes?.engine !== "remotion") throw new HttpError(404, t("server.unknownAnim"));
+      const raw = (req.params as unknown as { rest: string[] | string }).rest;
+      const rest = Array.isArray(raw) ? raw.join("/") : String(raw);
+      const marker = info.hyperframes.entry;
+      const m = await readMarker(marker);
+      const query = new URLSearchParams(Object.entries(req.query).filter((e): e is [string, string] => typeof e[1] === "string"));
+      const out = await serveAnimationFile({ marker, entry: markerEntry(marker, m), composition: info.hyperframes.composition ?? m.composition, key: info.hyperframes.key }, `/rm/${encodeURIComponent(asset.id)}/`, rest, query, "/rm/_v/");
+      if (!out) throw new HttpError(404, t("server.notFound"));
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      if ("file" in out) res.type(out.type).sendFile(out.file, { dotfiles: "allow" });
+      else res.type(out.type).send(typeof out.body === "string" ? out.body : Buffer.from(out.body));
+    }),
+  );
+  // ---- Remotion install and license (Configurações › Animações Remotion, onboarding)
+  remotionKit.onChange(() => broadcast({ type: "remotion" }));
+  registerRemotionRoutes(app, {
+    kit: remotionKit,
+    settings,
+    onInstalled: async () => {
+      await refreshMedia();
+      broadcast({ type: "project", reason: "media", snapshot: snapshot() });
+    },
+  });
+
   /** The UI reports activity (playback, edits, clicks): animation renders wait for quiet. */
   app.post("/api/activity", (_req, res) => {
     touch();
@@ -664,6 +726,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return ids;
   }
 
+  const animType = (info: MediaInfo) => (info.hyperframes ? (info.hyperframes.engine === "remotion" ? "remotion" : "hyperframes") : undefined);
+
   /** Adds the files to `project.assets` (a file already there is not added twice). */
   function addAssets(project: Project, files: string[], infos: MediaInfo[]): string[] {
     const taken = new Set(project.assets.map((a) => a.id));
@@ -681,7 +745,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const id = assetIdFor(file, taken);
       taken.add(id);
       const name = info.hyperframes ? path.basename(path.dirname(file)) : path.basename(file);
-      project.assets.push({ id, type: info.hyperframes ? "hyperframes" : info.kind, path: rel, name });
+      project.assets.push({ id, type: animType(info) ?? info.kind, path: rel, name });
       ids.push(id);
     }
     return ids;
@@ -700,7 +764,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const id = String(req.body.id);
         await updateProject((project) => {
           if (project.assets.some((a) => a.id === id)) throw new HttpError(409, `asset id "${id}" already exists`);
-          project.assets.push({ id, type: info.hyperframes ? "hyperframes" : info.kind, path: portablePath(lp.dir, info.hyperframes?.entry ?? file) });
+          project.assets.push({ id, type: animType(info) ?? info.kind, path: portablePath(lp.dir, info.hyperframes?.entry ?? file) });
           return project;
         }, "asset-added");
         res.status(201).json({ id, ids: [id], media: snapshot().media[id] });
@@ -808,7 +872,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const original = assetPath(lp.dir, asset.path);
       let file = original;
       const hf = media.get(asset.id)?.hyperframes;
-      if (hf || asset.type === "hyperframes") {
+      if (hf || isAnimationAsset(asset)) {
         // An animation only plays from its render.
         const info = media.get(asset.id);
         const out = info && proxyPath(lp.dir, info);
@@ -1090,7 +1154,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       captureWindow: opts.captureWindow,
       addHyperframes: async (o) => {
         const abs = path.resolve(lp.dir, o.path);
-        if (!isHyperframesPath(abs)) throw new Error(t("server.notHf", { path: o.path }));
+        if (!isHyperframesPath(abs) && !isRemotionPath(abs)) throw new Error(t("server.notHf", { path: o.path }));
         const [assetId] = await importFiles([abs]);
         let clipId: string | undefined;
         const already = lp.project.clips.find((c) => c.asset === assetId);
@@ -1130,7 +1194,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       hyperframesStatus: async () => {
         const snap = snapshot();
         return lp.project.assets
-          .filter((a) => a.type === "hyperframes")
+          .filter((a) => isAnimationAsset(a))
           .map((a) => ({ asset: a.id, path: a.path, clips: lp.project.clips.filter((c) => c.asset === a.id).map((c) => c.id), ...(snap.media[a.id]?.hyperframes ?? { status: "error", error: t("server.notFound") }) }));
       },
       startTranscription: (assetId, o) => transcripts.start(assetId, o),
@@ -1371,6 +1435,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     server,
     close: async () => {
       clearInterval(hfTimer);
+      void disposeRemotionBuilds();
       clearInterval(idleTimer);
       clearTimeout(hfWatchTimer);
       for (const w of hfWatchers.values()) w.close();

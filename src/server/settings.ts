@@ -31,6 +31,12 @@ import { z } from "zod";
 import type { ChatEffort, ElevenLabsKeySummary } from "./types.js";
 import { t } from "../i18n/index.js";
 
+/** "free": the user declared Remotion's free license (individual, company of up to 3 people, non-profit); "company": their Company License key. */
+export interface RemotionLicense {
+  kind: "free" | "company";
+  key?: string;
+}
+
 export interface SecretStore {
   get(): Promise<string | null>;
   set(value: string | null): Promise<void>;
@@ -137,7 +143,21 @@ export class UserSettings {
     private readonly elevenSecrets: SecretStore = fileSecretStore(path.join(path.dirname(file), "elevenlabs-keys")),
     private readonly googleStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "google-drive")),
     private readonly agentKeysStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "agent-keys")),
+    private readonly remotionStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "remotion-license")),
   ) {}
+
+  private remotion: RemotionLicense | null = null;
+
+  /** The Remotion license the user declared when installing it (the key is a secret: never in settings.json). */
+  get remotionLicense(): RemotionLicense | null {
+    return this.remotion ? { ...this.remotion } : null;
+  }
+
+  async setRemotionLicense(l: RemotionLicense | null): Promise<void> {
+    if (l?.kind === "company" && (!l.key?.trim() || /\s/.test(l.key.trim()))) throw new Error(t("settingsSrv.noSpaces"));
+    this.remotion = l ? (l.kind === "company" ? { kind: "company", key: l.key!.trim() } : { kind: "free" }) : null;
+    await this.remotionStore.set(this.remotion ? JSON.stringify(this.remotion) : null);
+  }
 
   /** API keys of the other assistants (OpenAI, Google…), by provider. */
   private agentKeyMap: Record<string, string> = {};
@@ -217,6 +237,13 @@ export class UserSettings {
       for (const k of ["clientSecret", "refreshToken", "email", "pickerApiKey"] as const) if (typeof g[k] === "string" && g[k]) this.google[k] = g[k] as string;
     } catch {
       this.google = {};
+    }
+    try {
+      const raw = await this.remotionStore.get();
+      const r = raw ? (JSON.parse(raw) as Partial<RemotionLicense>) : null;
+      this.remotion = r?.kind === "free" ? { kind: "free" } : r?.kind === "company" && typeof r.key === "string" && r.key ? { kind: "company", key: r.key } : null;
+    } catch {
+      this.remotion = null;
     }
     try {
       const raw = await this.agentKeysStore.get();

@@ -43,7 +43,7 @@ Para validar no editor de código, associe `*.chris` a JSON e ao schema (no VS C
 { "id": "entrevista", "type": "video", "path": "media/entrevista.mp4" }
 ```
 
-`type`: `"video"`, `"image"` (PNG/JPG; a transparência do PNG é respeitada), `"audio"` ou `"hyperframes"`.
+`type`: `"video"`, `"image"` (PNG/JPG; a transparência do PNG é respeitada), `"audio"`, `"hyperframes"` ou `"remotion"`.
 
 **Animações HyperFrames** (`"type": "hyperframes"`): `path` aponta para a composição HTML, normalmente o `index.html` de uma pasta de animação (ex.: `animacoes/tarja/index.html`). O elemento raiz da composição precisa de `data-composition-id`, `data-width`, `data-height` e `data-duration`, e a timeline GSAP fica registrada em `window.__timelines`. O editor renderiza a animação sozinho com o HyperFrames (WebM com fundo transparente, em `.chris-cache/hyperframes/`) e a usa no preview e no render como um vídeo com fundo transparente. Editar qualquer arquivo da pasta faz o render de novo. Fundo transparente: não pinte o `body`.
 
@@ -71,6 +71,23 @@ Um `<video>` com `muted` ou `data-has-audio="false"` fica mudo. Composições an
 ```
 
 Cada clipe da animação dá os seus valores em `clips[].variables` (`{"nome": "João Lima"}`); o que falta usa o `default`. No editor: na sequência (duplo clique no clipe), digitar `$nome` num texto, ou "Tornar variável", liga o texto à variável `nome` (declarada como string com o texto que estava ali como padrão); "Remover variável" volta ao texto fixo. Na timeline do projeto, o inspetor do clipe mostra a seção **Textos / Variáveis** com um campo por variável (o padrão aparece apagado; o botão ao lado volta ao padrão). O preview mostra cada clipe com os seus valores ao vivo, enquanto se digita. O render em segundo plano (`.chris-cache/hyperframes/`) é um por animação, com os padrões: um clipe com valores próprios aparece sempre ao vivo no preview e, na exportação, é renderizado com os seus valores (`--variables-file` do HyperFrames) num arquivo próprio por conjunto de valores (`<animação>-<versão>-v<valores>.webm`), reaproveitado enquanto os valores e a pasta não mudam.
+
+**Animações Remotion** (`"type": "remotion"`): uma animação escrita em React com o [Remotion](https://www.remotion.dev). O Remotion **não vem no ChrisCut**: a pessoa instala em Configurações › Animações Remotion, declarando a licença (a gratuita, para pessoa física, empresa de até 3 pessoas ou organização sem fins lucrativos, ou a chave da Company License). `path` aponta para o marcador `remotion.chris.json` da pasta da animação:
+
+```
+animacoes/tarja-react/
+  remotion.chris.json   ← { "entry": "src/index.ts", "composition": "Tarja" }
+  src/index.ts          ← registerRoot(Root)
+  src/Root.tsx          ← <Composition id="Tarja" component={Tarja} width fps durationInFrames … />
+  src/Tarja.tsx
+  public/               ← arquivos de staticFile(): imagens, fontes, sons
+```
+
+- `entry` é o arquivo que chama `registerRoot()` (ou que exporta o `Root`); `composition` é o id da `<Composition>` usada (vazio: a primeira).
+- O editor compila o código (esbuild) com os pacotes do Remotion instalados: `remotion`, `@remotion/player`, `@remotion/shapes`, `@remotion/paths`, `@remotion/transitions`, `@remotion/noise`, `@remotion/layout-utils`, `@remotion/zod-types`, `react`, `react-dom` e `zod`, sem `npm install` na pasta. Outros pacotes vêm do `node_modules` da própria pasta, se houver.
+- Tamanho, fps e duração vêm da composição (com `calculateMetadata`, quando existe). O preview mostra a animação ao vivo; com o editor parado, ela é renderizada (WebM com fundo transparente, em `.chris-cache/hyperframes/`) e passa a tocar como vídeo. Editar qualquer arquivo da pasta vale na hora.
+- **Som:** os `<Audio>` com `staticFile()` (arquivos de `public/`) tocam no preview e entram na exportação, pelo mixer do editor, no quadro em que começam. O volume do `<Audio>` ainda não é lido (toca a 1); use o volume do clipe. Para o render no navegador, o `<Audio>` de `@remotion/media` também funciona.
+- Sem o Remotion instalado, o projeto abre: a animação aparece como arquivo com problema, com o motivo, e as já renderizadas continuam no cache.
 
 Campos opcionais de licença, preenchidos quando o arquivo vem dos Recursos ou da aba Músicas:
  `credit` (texto do crédito pedido pela licença), `license` (ex.: `"CC BY 4.0"`) e `source` (página de origem). Não afetam o render; o botão "Créditos" junta os `credit` dos assets usados na edição.
@@ -310,6 +327,6 @@ Gere com `npm run example` e veja `examples/sample/Exemplo.chris`. Ele usa dois 
 3. Para conferir visualmente: `chriscut snapshot projeto.chris 2.5 -o quadro.png --draft` gera a imagem do quadro em 2,5 s (rápido, a partir dos proxies). `chriscut render projeto.chris --draft --from 10 --to 15` renderiza só um trecho.
 4. Com o servidor rodando (`chriscut serve`), também dá para usar a API: `PUT /api/project` com o JSON inteiro (erros voltam com status 422 e a lista `issues`), e `POST /api/render`. A interface aberta atualiza na hora. Editar o arquivo direto no disco também funciona, porque o servidor recarrega o projeto sozinho.
 5. Para adicionar mídia com o servidor rodando: `POST /api/assets` com `{"paths": ["D:\\brutos\\a.mp4", ...]}` registra os arquivos (o id vem do nome do arquivo; um arquivo já importado não é duplicado) e já começa a gerar os proxies.
-6. Dentro do editor há um **chat com o Claude Code** rodando no computador da pessoa, com este manual e as ferramentas do editor (ler e alterar o projeto com JSON Patch, screenshot por tempo/frase/cursor, importar mídia, colocar animações HyperFrames na timeline, renderizar, buscar e colocar música de fundo, usar transições/logos/vinhetas da pasta de Recursos), além das ferramentas normais do Claude Code (terminal, arquivos, internet). Cada mensagem leva o tempo exato do cursor e o que está na tela.
+6. Dentro do editor há um **chat com o Claude Code** rodando no computador da pessoa, com este manual e as ferramentas do editor (ler e alterar o projeto com JSON Patch, screenshot por tempo/frase/cursor, importar mídia, colocar animações HyperFrames ou Remotion na timeline, renderizar, buscar e colocar música de fundo, usar transições/logos/vinhetas da pasta de Recursos), além das ferramentas normais do Claude Code (terminal, arquivos, internet). Cada mensagem leva o tempo exato do cursor e o que está na tela.
 7. **Editar o arquivo basta.** Com o editor aberto, qualquer mudança gravada no arquivo do projeto (inclusive assets novos, que o servidor lê e para os quais gera proxies) aparece na hora na tela, e pode ser desfeita com Ctrl+Z. Para mostrar algo à pessoa, mude `editor.playhead` e `editor.selection`. Um asset com caminho errado deixa só os clipes dele de fora (com aviso); um arquivo inválido mantém a última versão válida na tela, com a mensagem de erro, até ser corrigido. Prefira gravar o arquivo de uma vez (ou temporário + renomear).
 8. A pessoa pode continuar a edição na interface: tudo que ela muda (arrastar, aparar, cortar, chroma, legendas) é gravado no mesmo arquivo do projeto, com os mesmos campos deste manual. Clipes criados pela interface recebem ids como `c4`, e os cortes recebem o id do clipe original com sufixo (`c1_2`).

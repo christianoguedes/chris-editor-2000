@@ -6,6 +6,7 @@ import { compositionAudio, resolveSounds, type CompositionSound } from "./compos
 import { runFfprobe } from "./ffmpeg.js";
 import { compositionEntry, compositionFingerprint, isHyperframesPath, parseComposition } from "./hyperframes.js";
 import { declaredVariables, type VariableDecl } from "./hf-variables.js";
+import { isRemotionPath, markerEntry, probeRemotion, readMarker, remotionMarkerFile } from "./remotion.js";
 
 export interface MediaInfo {
   path: string;
@@ -32,8 +33,12 @@ export interface MediaInfo {
   size: number;
   mtimeMs: number;
   /** HyperFrames composition: rendered to a WebM with alpha (its "proxy"), used by preview and render. */
-  /** HyperFrames animation: composition file, folder fingerprint and declared variables. */
-  hyperframes?: { entry: string; key: string; variables?: VariableDecl[] };
+  /**
+   * An animation (HyperFrames, or Remotion with `engine: "remotion"`): its
+   * file (the composition .html, or the remotion.chris.json marker), folder
+   * fingerprint and declared variables. Rendered alike to a WebM with alpha.
+   */
+  hyperframes?: { entry: string; key: string; variables?: VariableDecl[]; engine?: "remotion"; composition?: string };
   /** The playable file has transparency (VP9 alpha): decode with libvpx-vp9. */
   alpha?: boolean;
   /** HyperFrames animation: its sounds (`file`: absolute path of the media file). */
@@ -142,7 +147,51 @@ async function compositionSounds(entry: string, html: string, duration: number):
   return resolveSounds(refs, duration, (src) => lengths.get(src)).map((s) => ({ ...s, file: soundFile(entry, s.src)! }));
 }
 
+/** A Remotion animation: compiled and run in a headless browser once per version (cached in its folder). */
+async function probeRemotionFolder(file: string): Promise<MediaInfo> {
+  const marker = remotionMarkerFile(file);
+  const m = await readMarker(marker);
+  const entry = markerEntry(marker, m);
+  const fp = await compositionFingerprint(marker);
+  const root = path.dirname(marker);
+  const p = await probeRemotion({ marker, entry, composition: m.composition, key: fp.key }, path.join(root, ".chris-cache"));
+  const duration = p.durationInFrames / p.fps;
+  // staticFile() sounds ("<base>/public/x.mp3") are files of the folder; others (remote URLs) are left out.
+  const sounds: (CompositionSound & { file: string })[] = [];
+  for (const s of p.sounds) {
+    const i = s.src.indexOf("/public/");
+    if (i < 0 || /^[a-z]+:/i.test(s.src)) continue;
+    const f = soundFile(marker, `public/${decodeURIComponent(s.src.slice(i + 8).split("?")[0])}`);
+    if (!f || !existsSync(f)) continue;
+    const start = s.from / p.fps;
+    const length = await soundLength(f);
+    if (length === null) continue;
+    const dur = Math.min(s.duration / p.fps, duration - start, (length - s.startMediaFrom / p.fps) / (s.playbackRate || 1));
+    if (!(dur > 0)) continue;
+    sounds.push({ src: path.relative(root, f).split(path.sep).join("/"), kind: "audio", start, duration: dur, mediaStart: s.startMediaFrom / p.fps, rate: s.playbackRate || 1, loop: false, length, volume: s.volume, fadeIn: 0, fadeOut: 0, file: f });
+  }
+  return {
+    path: marker,
+    kind: "video",
+    duration,
+    width: p.width,
+    height: p.height,
+    fps: p.fps,
+    hasAudio: sounds.length > 0,
+    rotation: 0,
+    hdr: false,
+    colorSpace: "bt709",
+    vfr: false,
+    size: fp.size,
+    mtimeMs: fp.mtimeMs,
+    hyperframes: { entry: marker, key: fp.key, engine: "remotion", composition: p.id },
+    alpha: true,
+    ...(sounds.length ? { sounds } : {}),
+  };
+}
+
 export async function probe(file: string): Promise<MediaInfo> {
+  if (isRemotionPath(file)) return probeRemotionFolder(file);
   if (isHyperframesPath(file)) return probeComposition(file);
   const abs = path.resolve(file);
   const st = await stat(abs);
@@ -192,7 +241,7 @@ export class ProbeCache {
   async get(file: string): Promise<MediaInfo> {
     const abs = path.resolve(file);
     // A composition depends on every file in its folder.
-    const key = isHyperframesPath(abs) ? `${abs}|${(await compositionFingerprint(compositionEntry(abs))).key}` : await (async () => {
+    const key = isRemotionPath(abs) ? `${abs}|${(await compositionFingerprint(remotionMarkerFile(abs))).key}` : isHyperframesPath(abs) ? `${abs}|${(await compositionFingerprint(compositionEntry(abs))).key}` : await (async () => {
       const st = await stat(abs);
       return `${abs}|${st.size}|${st.mtimeMs}`;
     })();

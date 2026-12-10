@@ -47,6 +47,8 @@ export default defineConfig({
     env: {
       ANTHROPIC_API_KEY: "",
       HYPERFRAMES_NO_TELEMETRY: "1",
+      // Remotion (never in the app: the user installs it) comes from the devDependencies.
+      CHRISCUT_REMOTION_KIT: path.resolve(import.meta.dirname),
       ...(shell ? { HYPERFRAMES_BROWSER_PATH: shell } : {}),
     },
   },

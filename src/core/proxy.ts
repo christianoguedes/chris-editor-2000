@@ -19,6 +19,7 @@ import { h264CodecArgs, encoderPixFmt, type H264Encoder } from "./encoders.js";
 import { runFfmpeg } from "./ffmpeg.js";
 import { withH264Encoder, type Acceleration } from "./gpu.js";
 import { renderHyperframes } from "./hyperframes.js";
+import { markerEntry, readMarker, renderRemotion } from "./remotion.js";
 import { encoderThreadArgs, ffmpegGlobalThreadArgs, type PerformanceMode } from "./performance.js";
 import type { MediaInfo } from "./probe.js";
 import { valuesKey, type VariableValues } from "./hf-variables.js";
@@ -120,6 +121,13 @@ export async function ensureProxy(
   if (info.kind !== "video") return null;
   const out = proxyPath(projectDir, info, info.hyperframes ? o.variables : undefined);
   if (existsSync(out)) {
+    onProgress?.(1);
+    return out;
+  }
+  if (info.hyperframes?.engine === "remotion") {
+    const marker = info.hyperframes.entry;
+    const m = await readMarker(marker);
+    await renderRemotion({ marker, entry: markerEntry(marker, m), composition: info.hyperframes.composition ?? m.composition, key: info.hyperframes.key }, out, { width: info.width, height: info.height, props: o.variables, signal });
     onProgress?.(1);
     return out;
   }

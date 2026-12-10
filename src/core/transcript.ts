@@ -17,7 +17,7 @@
  *
  * All times here are seconds in the SOURCE media unless the name says otherwise.
  */
-import type { Clip, Project, SubtitleItem, SubtitleStyle } from "../schema/project.js";
+import { isAnimationAsset, type Clip, type Project, type SubtitleItem, type SubtitleStyle } from "../schema/project.js";
 import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
 import { nextId, snapFrame } from "./edit.js";
 import { t } from "../i18n/index.js";
@@ -313,7 +313,7 @@ export function insertTranscribed(
   if (args.style) Object.assign(next.subtitles.style, args.style);
   const asset = next.assets.find((a) => a.id === args.assetId);
   if (!asset) throw new Error(t("edit.noAsset", { assetId: args.assetId }));
-  if (asset.type === "image" || asset.type === "hyperframes") throw new Error(t("transcriptCore.notAv", { assetId: args.assetId }));
+  if (asset.type === "image" || isAnimationAsset(asset)) throw new Error(t("transcriptCore.notAv", { assetId: args.assetId }));
   const fps = next.format.fps;
   const tt = args.transcript;
   const kept = keptRanges(tt, args.cuts, args.options);

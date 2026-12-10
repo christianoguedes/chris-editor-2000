@@ -1,0 +1,298 @@
+/**
+ * The page side of a Remotion animation: runs in the browser (the editor's
+ * live preview, or the headless Chrome of a render), never in Node.
+ *
+ * The editor bundles this file together with React and Remotion (the shared
+ * "vendor" modules of an import map), and the animation's own code as a
+ * separate module that imports them. `boot()` loads that module (its
+ * `registerRoot()` call, or an exported root), reads the compositions it
+ * declares and then:
+ *
+ * - live: shows one composition in a <Player> with no controls and a
+ *   transparent background, and exposes the contract the live layer of the
+ *   preview already uses for HyperFrames: `window.__player.seek(t)` (seconds,
+ *   synchronous) and `window.__playerReady`; `__chrisSetVariables(values)`
+ *   changes the input props without a reload.
+ * - probe: `window.__chrisProbe` gives size, fps, duration and default props
+ *   (after `calculateMetadata`) and the sounds (<Audio> elements, found by
+ *   seeking through every frame with the sequence registry turned on).
+ * - render: `window.__chrisRender(options)` renders the composition with
+ *   `renderMediaOnWeb` (WebM VP9 with transparency, no sound: the editor
+ *   mixes the sounds itself) and hands the file back in base64 chunks.
+ */
+import { createElement as h, createRef, useEffect, useState, type ComponentType } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { Internals } from "remotion";
+import { Player, type PlayerRef } from "@remotion/player";
+
+type Props = Record<string, unknown>;
+
+export interface BootOptions {
+  mode: "live" | "probe" | "render";
+  /** URL of the animation's module. */
+  bundle: string;
+  /** Composition id (empty: the first one). */
+  composition: string;
+  /** URL prefix of the folder's public/ files (staticFile()). */
+  staticBase: string;
+  /** Input props over the defaults. */
+  props?: Props;
+}
+
+export interface ProbeSound {
+  src: string;
+  /** Composition frame where it starts. */
+  from: number;
+  /** Frames it plays. */
+  duration: number;
+  /** Frame of the media file at its start. */
+  startMediaFrom: number;
+  volume: number;
+  playbackRate: number;
+}
+
+export interface ProbeResult {
+  id: string;
+  ids: string[];
+  width: number;
+  height: number;
+  fps: number;
+  durationInFrames: number;
+  defaultProps: Props;
+  sounds: ProbeSound[];
+}
+
+interface Resolved {
+  id: string;
+  ids: string[];
+  component: ComponentType<Props>;
+  width: number;
+  height: number;
+  fps: number;
+  durationInFrames: number;
+  defaultProps: Props;
+  props: Props;
+  composition: Record<string, unknown>;
+}
+
+declare global {
+  interface Window {
+    __player?: { seek(t: number): void; renderSeek?(t: number): void; getDuration(): number };
+    __playerReady?: boolean;
+    __chrisSetVariables?: (v: Props) => boolean;
+    __chrisProbe?: ProbeResult;
+    __chrisError?: string;
+    __chrisRender?: (o: RenderOptions) => Promise<{ chunks: number; size: number }>;
+    __chrisChunk?: (i: number) => string;
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The compositions the root declares: rendered once, out of the page, inside Remotion's composition manager. */
+async function compositions(root: ComponentType): Promise<Record<string, unknown>[]> {
+  const box = document.createElement("div");
+  box.style.display = "none";
+  document.body.appendChild(box);
+  const r = createRoot(box);
+  const Manager = Internals.CompositionManagerProvider as unknown as ComponentType<Record<string, unknown>>;
+  r.render(h(Manager, { onlyRenderComposition: null, currentCompositionMetadata: null, initialCompositions: [], initialCanvasContent: null }, h(root)));
+  const until = performance.now() + 5000;
+  for (;;) {
+    const list = (Internals.compositionsRef.current?.getCompositions() ?? []) as unknown as Record<string, unknown>[];
+    if (list.length) {
+      r.unmount();
+      box.remove();
+      return list;
+    }
+    if (performance.now() > until) throw new Error("noComposition");
+    await sleep(10);
+  }
+}
+
+async function resolve(o: BootOptions): Promise<Resolved> {
+  if (o.staticBase) (window as { remotion_staticBase?: string }).remotion_staticBase = o.staticBase.replace(/\/$/, "");
+  const mod = (await import(o.bundle)) as Record<string, unknown>;
+  const root = (Internals.getRoot() ?? mod.RemotionRoot ?? mod.Root ?? mod.default) as ComponentType | null;
+  if (typeof root !== "function" && typeof root !== "object") throw new Error("noRoot");
+  const list = await compositions(root as ComponentType);
+  const comp = (o.composition ? list.find((c) => c.id === o.composition) : list[0]) as Record<string, unknown> | undefined;
+  if (!comp) throw new Error(`compNotFound|${o.composition}|${list.map((c) => c.id).join(", ")}`);
+  const defaultProps = { ...((comp.defaultProps as Props) ?? {}) };
+  let props: Props = { ...defaultProps, ...(o.props ?? {}) };
+  let meta = { width: comp.width as number, height: comp.height as number, fps: comp.fps as number, durationInFrames: comp.durationInFrames as number };
+  const calc = comp.calculateMetadata as ((a: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>) | null;
+  if (typeof calc === "function") {
+    const out = (await calc({ defaultProps, props, abortSignal: new AbortController().signal, compositionId: comp.id, isRendering: o.mode === "render" })) ?? {};
+    meta = { ...meta, ...Object.fromEntries(Object.entries(out).filter(([k, v]) => v != null && k in meta)) };
+    if (out.props) props = out.props as Props;
+  }
+  for (const [k, v] of Object.entries(meta)) if (!(typeof v === "number" && v > 0)) throw new Error(`noMeta|${k}`);
+  return {
+    id: comp.id as string,
+    ids: list.map((c) => c.id as string),
+    component: comp.component as ComponentType<Props>,
+    ...meta,
+    defaultProps,
+    props,
+    composition: comp,
+  };
+}
+
+/** A <Player> filling the page: no controls, transparent, paused. */
+function mountPlayer(c: Resolved, component: ComponentType<Props>, ref: React.RefObject<PlayerRef | null>, props: Props, setter?: (fn: (p: Props) => void) => void) {
+  const root = createRoot(document.getElementById("root")!);
+  const App = () => {
+    const [p, setP] = useState(props);
+    setter?.((np) => flushSync(() => setP(np)));
+    return h(Player, {
+      ref,
+      component,
+      inputProps: p,
+      durationInFrames: c.durationInFrames,
+      fps: c.fps,
+      compositionWidth: c.width,
+      compositionHeight: c.height,
+      style: { width: "100%", height: "100%", background: "transparent" },
+      controls: false,
+      clickToPlay: false,
+      doubleClickToFullscreen: false,
+      spaceKeyToPlayOrPause: false,
+      acknowledgeRemotionLicense: true,
+    } as never);
+  };
+  flushSync(() => root.render(h(App)));
+}
+
+async function live(c: Resolved): Promise<void> {
+  const ref = createRef<PlayerRef>();
+  let setProps: ((p: Props) => void) | null = null;
+  mountPlayer(c, c.component, ref, c.props, (fn) => (setProps = fn));
+  const frameAt = (t: number) => Math.max(0, Math.min(c.durationInFrames - 1, Math.floor(t * c.fps + 1e-6)));
+  window.__player = {
+    seek: (t) => flushSync(() => ref.current?.seekTo(frameAt(t))),
+    getDuration: () => c.durationInFrames / c.fps,
+  };
+  window.__chrisSetVariables = (v) => {
+    if (!setProps) return false;
+    setProps({ ...c.defaultProps, ...v });
+    return true;
+  };
+  window.__player.seek(0);
+  await sleep(0);
+  window.__playerReady = true;
+}
+
+interface RegisteredSequence {
+  id: string;
+  type: string;
+  from: number;
+  duration: number;
+  parent: string | null;
+  src?: string;
+  volume?: number;
+  startMediaFrom?: number;
+  playbackRate?: number;
+  sequencePlaybackRate?: number;
+}
+
+/** Seeks through every frame with the sequence registry on, collecting the <Audio> elements. */
+async function probe(c: Resolved): Promise<void> {
+  const seen = new Map<string, ProbeSound>();
+  const all = new Map<string, RegisteredSequence>();
+  const Collect = () => {
+    const seqs = (Internals as unknown as { useSequenceManagerSequences(): RegisteredSequence[] }).useSequenceManagerSequences() ?? [];
+    useEffect(() => {
+      for (const s of seqs) all.set(s.id, s);
+    });
+    return null;
+  };
+  const SeqProvider = Internals.SequenceManagerProvider as unknown as ComponentType<{ children?: React.ReactNode }>;
+  const Registration = (Internals as unknown as { SequenceRegistrationContext: React.Context<boolean> }).SequenceRegistrationContext;
+  const Inner = c.component;
+  const Wrapped: ComponentType<Props> = (p) => h(SeqProvider, null, h(Registration.Provider, { value: true }, h(Inner, p), h(Collect)));
+  const ref = createRef<PlayerRef>();
+  mountPlayer(c, Wrapped, ref, c.props);
+  const absFrom = (s: RegisteredSequence): number => {
+    let f = s.from;
+    let p = s.parent ? all.get(s.parent) : undefined;
+    while (p) {
+      f += p.from;
+      p = p.parent ? all.get(p.parent) : undefined;
+    }
+    return f;
+  };
+  for (let f = 0; f < c.durationInFrames; f++) {
+    flushSync(() => ref.current?.seekTo(f));
+    await sleep(0);
+    for (const s of all.values()) {
+      if (s.type !== "audio" || !s.src || seen.has(s.id)) continue;
+      seen.set(s.id, {
+        src: s.src,
+        from: absFrom(s),
+        duration: Math.min(s.duration, c.durationInFrames - absFrom(s)),
+        startMediaFrom: s.startMediaFrom ?? 0,
+        volume: typeof s.volume === "number" ? s.volume : 1,
+        playbackRate: (s.playbackRate ?? 1) * (s.sequencePlaybackRate ?? 1),
+      });
+    }
+  }
+  window.__chrisProbe = {
+    id: c.id,
+    ids: c.ids,
+    width: c.width,
+    height: c.height,
+    fps: c.fps,
+    durationInFrames: c.durationInFrames,
+    defaultProps: JSON.parse(JSON.stringify(c.defaultProps)),
+    sounds: [...seen.values()],
+  };
+}
+
+export interface RenderOptions {
+  licenseKey: string | null;
+  /** First and last frame (inclusive); default the whole composition. */
+  frameRange?: [number, number];
+  scale?: number;
+}
+
+async function render(c: Resolved): Promise<void> {
+  let file: Uint8Array | null = null;
+  const CHUNK = 1 << 20;
+  window.__chrisRender = async (o) => {
+    const { renderMediaOnWeb } = await import("@remotion/web-renderer");
+    const res = await renderMediaOnWeb({
+      composition: { ...c.composition, id: c.id, component: c.component, width: c.width, height: c.height, fps: c.fps, durationInFrames: c.durationInFrames, defaultProps: c.defaultProps, calculateMetadata: null },
+      inputProps: c.props,
+      transparent: true,
+      muted: true,
+      container: "webm",
+      videoCodec: "vp9",
+      licenseKey: o.licenseKey,
+      ...(o.frameRange ? { frameRange: o.frameRange } : {}),
+      ...(o.scale ? { scale: o.scale } : {}),
+    } as never);
+    const blob = await (res as { getBlob(): Promise<Blob> }).getBlob();
+    file = new Uint8Array(await blob.arrayBuffer());
+    return { chunks: Math.ceil(file.length / CHUNK), size: file.length };
+  };
+  window.__chrisChunk = (i) => {
+    const part = file!.subarray(i * CHUNK, (i + 1) * CHUNK);
+    let s = "";
+    for (let j = 0; j < part.length; j += 32768) s += String.fromCharCode(...part.subarray(j, j + 32768));
+    return btoa(s);
+  };
+}
+
+export async function boot(o: BootOptions): Promise<void> {
+  try {
+    const c = await resolve(o);
+    if (o.mode === "live") await live(c);
+    else if (o.mode === "probe") await probe(c);
+    else await render(c);
+  } catch (e) {
+    window.__chrisError = (e as Error)?.message ?? String(e);
+    console.error(e);
+  }
+}

@@ -21,6 +21,7 @@ import type {
   AccelerationView,
   RenderDefaults,
   RenderRequest,
+  RemotionStatus,
 } from "../../src/server/types.js";
 import type { TranscriptBundle } from "../../src/core/transcript.js";
 import { t } from "../../src/i18n/index.js";
@@ -119,6 +120,10 @@ export const api = {
   checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),
   chat: () => req<ChatState>("GET", "/api/chat"),
   chatPermission: (id: string, allow: boolean) => req<{ ok: true }>("POST", "/api/chat/permission", { id, allow }),
+  remotion: () => req<RemotionStatus>("GET", "/api/remotion"),
+  remotionInstall: (license: "free" | "company", key?: string) => req<RemotionStatus>("POST", "/api/remotion/install", { license, key }),
+  remotionLicense: (license: "free" | "company", key?: string) => req<RemotionStatus>("PUT", "/api/remotion/license", { license, key }),
+  remotionUninstall: () => req<RemotionStatus>("DELETE", "/api/remotion"),
   agents: () => req<{ agents: AgentSummary[]; default: AgentId }>("GET", "/api/agents"),
   agentInstall: (id: AgentId) => req<AgentSummary>("POST", `/api/agents/${id}/install`, {}),
   agentUninstall: (id: AgentId) => req<AgentSummary>("DELETE", `/api/agents/${id}`),

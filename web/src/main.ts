@@ -316,7 +316,7 @@ function updateHeader(): void {
   if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
-  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.join(", ") }) : ""].filter(Boolean);
+  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.map((id) => (store.snapshot.mediaErrors?.[id] ? `${id} (${store.snapshot.mediaErrors[id]})` : id)).join(", ") }) : ""].filter(Boolean);
   if (problems.length) showMessage(problems.join("\n"), "error");
   else if (engine.timeline?.warnings.length) showMessage(engine.timeline.warnings.join("\n"), "warn");
   else hideMessage("auto");

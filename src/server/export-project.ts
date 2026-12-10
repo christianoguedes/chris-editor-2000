@@ -19,6 +19,7 @@ import path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Express, NextFunction, Request, Response } from "express";
+import { isAnimationAsset } from "../schema/project.js";
 import {
   ASSET_GROUPS,
   EXPORT_GROUPS,
@@ -163,7 +164,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
     const src = assetPath(lp.dir, a.path);
     const info = media.get(a.id);
     const label = a.name ?? path.basename(src);
-    if (!info || (!existsSync(src) && a.type !== "hyperframes")) {
+    if (!info || (!existsSync(src) && !isAnimationAsset(a))) {
       warnings.push(t("exportSrv.missing", { label: label, src: src }));
       decisions.set(a.id, { kind: "keep", path: src });
       continue;
@@ -172,11 +173,11 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
     const items: WorkItem[] = [];
     let decision: AssetDecision;
 
-    if (a.type === "hyperframes" || info.hyperframes) {
+    if (isAnimationAsset(a) || info.hyperframes) {
       const entry = info.hyperframes?.entry ?? compositionEntry(src);
       const folder = path.dirname(entry);
-      if (isInside(lp.dir, folder)) {
-        // The composition sits in (or above) the project folder: take only its file.
+      if (isInside(lp.dir, folder) && a.type !== "remotion") {
+        // The composition sits in (or above) the project folder: take only its file (a Remotion animation always needs its folder).
         const dest = names.take("animacoes", path.basename(entry, path.extname(entry)), path.extname(entry));
         items.push({ type: "copy", group, src: entry, dest, bytes: (await stat(entry)).size });
         decision = { kind: "copy", path: dest };

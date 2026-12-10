@@ -221,3 +221,6 @@ body.ob {
 .ob-lang-row { display: inline-flex; gap: 8px; align-items: center; margin-top: 14px; color: var(--muted); font-size: 12.5px; }
 .ob-lang-row .ii { flex: none; }
 .ob-lang { background: rgba(255, 255, 255, 0.06); color: inherit; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 5px 8px; font: inherit; }
+
+/* Remotion step: the settings panel, full width */
+.rm-panel.ob-rm { margin: 18px 0 0; }

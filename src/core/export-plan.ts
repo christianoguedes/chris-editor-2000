@@ -31,6 +31,7 @@ export const ASSET_GROUPS: Record<Asset["type"], ExportGroupKey> = {
   audio: "audio",
   image: "image",
   hyperframes: "hyperframes",
+  remotion: "hyperframes",
 };
 
 export interface ExportOptions {

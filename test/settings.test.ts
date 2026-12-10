@@ -44,6 +44,8 @@ beforeAll(async () => {
     agentQuery: agent.query,
     agentAuthStatus: async () => loginState,
     encoderProbe: async (e) => e === "h264_nvenc",
+    // Remotion "installs" an empty package set (no download).
+    remotionKit: { packages: [], version: "0.0.0-test" },
     keyCheck: async (key) => {
       if (key !== GOOD) throw new Error("Chave inválida.");
     },
@@ -134,13 +136,39 @@ describe("settings", () => {
 
   it("layout: a menu of sections beside one scrolling page", async () => {
     const nav = page.locator("dialog.settings .set-nav-item[data-sec]");
-    expect(await nav.allTextContents()).toEqual([t("settings.general"), t("render.performance"), t("settings.assistants"), t("settings.memories"), t("settings.transcription"), "Google Drive"]);
+    expect(await nav.allTextContents()).toEqual([t("settings.general"), t("render.performance"), t("settings.assistants"), t("settings.memories"), t("settings.transcription"), t("remotion.section"), "Google Drive"]);
     expect(await page.locator("dialog.settings .set-nav-about").textContent()).toBe(t("desktop.mAbout"));
     await page.click('dialog.settings .set-nav-item[data-sec="drive"]');
     await expect.poll(() => page.locator('dialog.settings .set-nav-item.on').getAttribute("data-sec")).toBe("drive");
     await expect.poll(() => page.locator("#set-drive").isVisible()).toBe(true);
     await page.click('dialog.settings .set-nav-item[data-sec="desempenho"]');
     await expect.poll(() => page.locator('dialog.settings .set-nav-item.on').getAttribute("data-sec")).toBe("desempenho");
+  });
+
+  it("Animações Remotion: install only after choosing a license and accepting its terms; the key is a secret", async () => {
+    await page.click('dialog.settings .set-nav-item[data-sec="remotion"]');
+    const sec = page.locator('dialog.settings [data-sec="remotion"].set-sec');
+    await expect.poll(() => sec.locator(".rm-state").textContent()).toBe(t("remotion.stateNone"));
+    const install = sec.locator(".rm-install");
+    expect(await install.isDisabled()).toBe(true);
+    expect(await sec.locator(".rm-key").isHidden()).toBe(true);
+    await sec.locator('input[value="company"]').check();
+    expect(await sec.locator(".rm-key").isVisible()).toBe(true);
+    await sec.locator(".rm-accept").check();
+    expect(await install.isDisabled()).toBe(true); // no key yet
+    await sec.locator(".rm-key").fill("rm-key-123");
+    expect(await install.isDisabled()).toBe(false);
+    expect(await sec.locator(".rm-terms, a[href='https://www.remotion.dev/license']").count()).toBe(1);
+    await install.click();
+    await expect.poll(() => sec.locator(".rm-state").textContent()).toBe(t("remotion.stateInstalled", { version: "0.0.0-test", license: t("remotion.licCompany") }));
+    expect(settings.remotionLicense).toEqual({ kind: "company", key: "rm-key-123" });
+    expect(await readFile(path.join(dir, "user", "settings.json"), "utf8").catch(() => "")).not.toContain("rm-key-123");
+    expect(JSON.stringify(await (await fetch(srv.url + "/api/remotion")).json())).not.toContain("rm-key-123");
+    // Switching to the free license.
+    await sec.locator('input[value="free"]').check();
+    await sec.locator(".rm-save").click();
+    await expect.poll(() => settings.remotionLicense?.kind).toBe("free");
+    await page.click('dialog.settings .set-nav-item[data-sec="desempenho"]');
   });
 
   it("Desempenho: graphics card (what was found) or processor", async () => {

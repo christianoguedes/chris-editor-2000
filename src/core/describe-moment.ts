@@ -35,7 +35,7 @@ export function describeMoment(project: Project, tl: ResolvedTimeline | null, t:
       const tr = tracks.get(c.clip.track);
       const tf = transformAt(c.clip, t - c.clip.start);
       const op = opacityAt(c, t);
-      const kind = c.asset.type === "hyperframes" ? "animação HyperFrames" : c.source.kind === "image" ? "imagem" : "vídeo";
+      const kind = c.asset.type === "hyperframes" ? "animação HyperFrames" : c.asset.type === "remotion" ? "animação Remotion" : c.source.kind === "image" ? "imagem" : "vídeo";
       const bits = [
         `clipe "${c.clip.id}"`,
         `${kind} "${c.asset.name ?? c.asset.id}"`,

@@ -63,8 +63,10 @@ export const AssetSchema = z
      * "hyperframes": an HTML animation (HyperFrames composition); `path` is its
      * index.html (or another composition .html). The editor renders it to a
      * video with transparency and uses it like a video clip.
+     * "remotion": a Remotion animation (React); `path` is the folder's
+     * remotion.chris.json marker. Used like a HyperFrames animation.
      */
-    type: z.enum(["video", "image", "audio", "hyperframes"]),
+    type: z.enum(["video", "image", "audio", "hyperframes", "remotion"]),
     /** Path to the media file: absolute, or relative to the project file's folder. */
     path: z.string().min(1),
     name: z.string().optional(),
@@ -420,8 +422,8 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
     if (asset?.type === "audio" && c.chromaKey) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "chromaKey"], message: "audio clips cannot have a chroma key" });
     }
-    if (c.variables && asset && asset.type !== "hyperframes") {
-      ctx.addIssue({ code: "custom", path: ["clips", i, "variables"], message: "only HyperFrames animation clips have variables" });
+    if (c.variables && asset && !isAnimationAsset(asset)) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "variables"], message: "only animation clips have variables" });
     }
   });
 
@@ -437,6 +439,9 @@ export type ProjectInput = z.input<typeof ProjectSchema>;
 /** A validated project with every default filled in. */
 export type Project = z.output<typeof ProjectSchema>;
 export type Asset = Project["assets"][number];
+
+/** An animation clip's asset (HyperFrames or Remotion): rendered to a video with transparency, drawn live in the preview. */
+export const isAnimationAsset = (a: { type: string } | undefined | null): boolean => a?.type === "hyperframes" || a?.type === "remotion";
 export type Track = Project["tracks"][number];
 export type Clip = Project["clips"][number];
 export type Transform = Clip["transform"];

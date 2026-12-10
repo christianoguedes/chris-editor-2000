@@ -119,7 +119,7 @@ export class Library {
           if (kind === "video") parts.push(m.proxyReady ? [inlineIcon("check", 12), "proxy"] : [t("library.proxy")]);
           if (this.transcribed.has(a.id)) parts.push([inlineIcon("transcript", 12), "transcrito"]);
           parts.forEach((pt, i) => meta.push(...(i ? [" · "] : []), ...pt));
-        } else meta.push(t("library.missing"));
+        } else meta.push(this.store.snapshot.mediaErrors?.[a.id] ?? t("library.missing"));
         const item = h(
           "div",
           {
@@ -127,7 +127,7 @@ export class Library {
             draggable: "true",
             title: t("library.itemTip", { path: a.path }),
           },
-          h("span", { class: "ico" }, inlineIcon(ICON[kind], 20)),
+          h("span", { class: "ico" }, inlineIcon(ICON[kind as keyof typeof ICON] ?? "motion", 20)),
           h(
             "div",
             { class: "txt" },

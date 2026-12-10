@@ -15,7 +15,7 @@ import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type Resol
 import { previewSource } from "../../../src/core/render-policy.js";
 import { customValues, type VariableValues } from "../../../src/core/hf-variables.js";
 
-import { frameSize, resolveKeyColor, type Project } from "../../../src/schema/project.js";
+import { frameSize, isAnimationAsset, resolveKeyColor, type Project } from "../../../src/schema/project.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { Compositor, type DrawItem } from "./compositor.js";
 import { SoundPool } from "./sound-pool.js";
@@ -362,7 +362,7 @@ export class PreviewEngine {
 
   /** True when the clip is an animation drawn live (no video of its current version, or preferLive). */
   private isLive(c: ResolvedClip): boolean {
-    if (!this.live || c.asset.type !== "hyperframes") return false;
+    if (!this.live || !isAnimationAsset(c.asset)) return false;
     const hf = this.snapshot?.media[c.asset.id]?.hyperframes;
     if (!hf?.live) return false;
     const src = previewSource({
@@ -377,7 +377,7 @@ export class PreviewEngine {
 
   /** An animation whose video became ready while it was live, before the video shows the frame. */
   private handingOver(c: ResolvedClip, t: number): boolean {
-    if (!this.live || c.asset.type !== "hyperframes" || this.isLive(c) || !this.live.frameFor(c.clip.id)) return false;
+    if (!this.live || !isAnimationAsset(c.asset) || this.isLive(c) || !this.live.frameFor(c.clip.id)) return false;
     if (t < c.start || t >= c.end) return false;
     return !this.pool.settled([c], t, this.fps);
   }

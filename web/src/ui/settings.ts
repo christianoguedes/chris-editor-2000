@@ -18,6 +18,7 @@ import { fontInput } from "../system-fonts.js";
 import { h } from "./dom.js";
 import { driveSettingsSection } from "./drive.js";
 import { openAbout } from "./about.js";
+import { remotionPanel } from "./remotion-panel.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
 
 const ELEVEN_HELP = "https://elevenlabs.io/app/settings/api-keys";
@@ -29,7 +30,7 @@ export function settingsMemoryChanged(): void {
 
 export interface SettingsOptions {
   /** Scrolls to a section when the dialog opens. */
-  section?: "transcricao" | "desempenho" | "drive" | "assistentes";
+  section?: "transcricao" | "desempenho" | "drive" | "assistentes" | "remotion";
 }
 
 export async function openSettings(
@@ -285,10 +286,13 @@ export async function openSettings(
     () => (accelFound.textContent = t("settings.gpuError")),
   );
 
+  // ---- Remotion animations: install and license
+  const remotion = remotionPanel((text, kind) => showStatus(text, kind ?? ""));
+
   // ---- Layout: a navigation column and the sections, one scrolling page.
   const row = (label: string, ...field: (HTMLElement | null)[]) => h("label", { class: "set-row" }, h("span", {}, label), h("div", { class: "set-field" }, ...field));
   const group = (...children: (HTMLElement | string | null)[]) => h("div", { class: "set-card" }, ...children);
-  type SectionId = "geral" | "desempenho" | "assistentes" | "memorias" | "transcricao" | "drive";
+  type SectionId = "geral" | "desempenho" | "assistentes" | "memorias" | "transcricao" | "remotion" | "drive";
   const sections: { id: SectionId; ico: string; label: string; el: HTMLElement }[] = [];
   const section = (id: SectionId, ico: string, label: string, heading: HTMLElement, desc: (string | HTMLElement)[] | null, ...children: (HTMLElement | null)[]) => {
     const el = h(
@@ -371,6 +375,7 @@ export async function openSettings(
       ],
       group(elList, h("div", { class: "set-field set-eleven-add" }, elKey, elLabel, elAdd)),
     ),
+    section("remotion", "motion", t("remotion.section"), title(t("remotion.section"), "set-remotion"), [t("remotion.sectionLead")], remotion.el),
     section("drive", "cloudDown", "Google Drive", title("Google Drive", "set-drive"), null, group(driveSettingsSection(showStatus))),
   );
 
@@ -435,6 +440,7 @@ export async function openSettings(
   );
   dlg.addEventListener("close", () => {
     agents.dispose();
+    remotion.dispose();
     memoryListener = null;
     dlg.remove();
   });

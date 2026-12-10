@@ -1,0 +1,314 @@
+/**
+ * Remotion animations (docs/PLANO-REMOTION.md, phase 1): installing Remotion
+ * (pinned packages checked against their sha512, from a fake registry), the
+ * folder format, the compile + headless probe (size, fps, duration, sounds),
+ * the render with transparency, the live page at /rm/<asset>/ and the clip in
+ * the editor: live in the preview, rendered when idle, in the final render
+ * with its sound. Remotion itself comes from the devDependencies
+ * (CHRISCUT_REMOTION_KIT in vitest.config.ts); it never ships in the app.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import * as tar from "tar";
+import { chromium, type Browser, type Page } from "playwright";
+import { makeSample } from "../examples/make-sample.js";
+import { ffmpegPath, runFfprobe } from "../src/core/ffmpeg.js";
+import { loadProject } from "../src/core/project-io.js";
+import { ProbeCache, probe } from "../src/core/probe.js";
+import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
+import { isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
+import { render } from "../src/render/render.js";
+import { RemotionKit } from "../src/server/remotion-kit.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import type { ProjectSnapshot } from "../src/server/types.js";
+import { fakeAgent } from "./fake-agent.js";
+import { freshDir, near, pixelAt } from "./helpers.js";
+
+const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "remotion-tarja");
+/** The box of the fixture: #e85d04. */
+const ORANGE = [0xe8, 0x5d, 0x04];
+
+/** RGB of a pixel of a video frame at `ss` seconds. */
+function framePixel(file: string, ss: number, x: number, y: number): Promise<number[]> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(ffmpegPath(), ["-v", "error", "-c:v", "libvpx-vp9", "-ss", String(ss), "-i", file, "-frames:v", "1", "-vf", `crop=1:1:${x}:${y},format=rgba`, "-f", "rawvideo", "-"]);
+    const chunks: Buffer[] = [];
+    p.stdout.on("data", (d: Buffer) => chunks.push(d));
+    p.on("close", (code) => (code === 0 ? resolve([...Buffer.concat(chunks)]) : reject(new Error(`ffmpeg ${code}`))));
+  });
+}
+
+describe("installing Remotion (the kit)", () => {
+  /** A fake registry: two small packages (one nested), served as npm tarballs. */
+  async function fakeRegistry(dir: string) {
+    const files = new Map<string, Buffer>();
+    const pkgs = [];
+    for (const [p, body] of [
+      ["remotion", "export const v = 1;"],
+      ["@remotion/player/node_modules/inner", "export const inner = 2;"],
+    ] as const) {
+      const src = path.join(dir, "src", p.replace(/\//g, "_"), "package");
+      await mkdir(src, { recursive: true });
+      await writeFile(path.join(src, "package.json"), JSON.stringify({ name: p.split("node_modules/").pop(), version: "1.0.0" }));
+      await writeFile(path.join(src, "index.js"), body);
+      const tgz = path.join(dir, `${p.replace(/\//g, "_")}.tgz`);
+      await tar.c({ gzip: true, file: tgz, cwd: path.dirname(src) }, ["package"]);
+      const buf = await readFile(tgz);
+      const url = `https://registry.npmjs.org/${p}/-/x-1.0.0.tgz`;
+      files.set(url.replace("https://registry.npmjs.org", "http://fake"), buf);
+      pkgs.push({ path: p, version: "1.0.0", tarball: url, integrity: `sha512-${createHash("sha512").update(buf).digest("base64")}` });
+    }
+    const fetchFn = async (u: string) => (files.has(u) ? new Response(new Uint8Array(files.get(u)!)) : new Response("no", { status: 404 }));
+    return { pkgs, fetchFn };
+  }
+
+  it("the pinned lockfile: exact versions from the npm registry, each with a sha512", () => {
+    expect(REMOTION_KIT.length).toBeGreaterThan(10);
+    for (const p of REMOTION_KIT) {
+      expect(p.tarball.startsWith("https://registry.npmjs.org/")).toBe(true);
+      expect(p.integrity).toMatch(/^sha512-/);
+    }
+    expect(REMOTION_KIT.find((p) => p.path === "remotion")?.version).toBe("4.0.549");
+  });
+
+  it("downloads every package in npm's layout, checks the checksums, replaces an older version", async () => {
+    const dir = await freshDir("remotion-kit");
+    const { pkgs, fetchFn } = await fakeRegistry(dir);
+    const kitDir = path.join(dir, "kit");
+    await mkdir(path.join(kitDir, "0.9", "node_modules"), { recursive: true });
+    await writeFile(path.join(kitDir, "0.9", "installed.json"), "{}");
+    const kit = new RemotionKit({ dir: kitDir, packages: pkgs, version: "1.0", fetch: fetchFn, registry: "http://fake" });
+    expect(await kit.status()).toMatchObject({ installed: false, version: "1.0", installedVersion: "0.9" });
+    await kit.install();
+    const root = kit.root()!;
+    expect(await readFile(path.join(root, "node_modules", "remotion", "index.js"), "utf8")).toBe("export const v = 1;");
+    expect(existsSync(path.join(root, "node_modules", "@remotion", "player", "node_modules", "inner", "index.js"))).toBe(true);
+    expect(await kit.status()).toEqual({ installed: true, version: "1.0" });
+    expect(existsSync(path.join(kitDir, "0.9"))).toBe(false);
+    await kit.uninstall();
+    expect(kit.root()).toBeNull();
+  });
+
+  it("a package that does not match its checksum stops the install, leaving nothing behind", async () => {
+    const dir = await freshDir("remotion-kit-bad");
+    const { pkgs, fetchFn } = await fakeRegistry(dir);
+    pkgs[1].integrity = `sha512-${createHash("sha512").update("other").digest("base64")}`;
+    const kit = new RemotionKit({ dir: path.join(dir, "kit"), packages: pkgs, version: "1.0", fetch: fetchFn, registry: "http://fake" });
+    await expect(kit.install()).rejects.toThrow(/checksum/);
+    expect(kit.root()).toBeNull();
+    expect((await kit.status()).error).toMatch(/checksum/);
+  });
+});
+
+describe("a Remotion animation: probe and render", () => {
+  let dir: string;
+  let anim: string;
+  beforeAll(async () => {
+    dir = await freshDir("remotion-core");
+    anim = path.join(dir, "tarja");
+    await cp(FIXTURE, anim, { recursive: true });
+  });
+
+  it("the folder (or its remotion.chris.json) is a Remotion animation", () => {
+    expect(isRemotionPath(anim)).toBe(true);
+    expect(isRemotionPath(path.join(anim, "remotion.chris.json"))).toBe(true);
+    expect(isRemotionPath(path.join(anim, "src"))).toBe(false);
+  });
+
+  it("probe: compiled and run in a headless browser; size, fps, duration and the sound from public/", async () => {
+    const info = await probe(anim);
+    expect(info).toMatchObject({ kind: "video", width: 360, height: 640, fps: 30, duration: 1.5, alpha: true, hasAudio: true });
+    expect(info.hyperframes).toMatchObject({ engine: "remotion", composition: "Tarja", entry: path.join(anim, "remotion.chris.json") });
+    expect(info.sounds).toHaveLength(1);
+    expect(info.sounds![0]).toMatchObject({ src: "public/bip.mp3", kind: "audio", start: 10 / 30, mediaStart: 0, file: path.join(anim, "public", "bip.mp3") });
+    expect(info.sounds![0].duration).toBeCloseTo(0.5, 1);
+    // Cached in the folder (outside the fingerprint): a second probe does not open a browser.
+    expect(existsSync(path.join(anim, ".chris-cache"))).toBe(true);
+  });
+
+  it("renders a WebM with transparency: the box slides in, the rest is see-through", async () => {
+    const info = await probe(anim);
+    const out = path.join(dir, "tarja.webm");
+    await renderRemotion({ marker: info.path, entry: path.join(anim, "src", "index.ts"), composition: "Tarja", key: info.hyperframes!.key }, out, { width: 360, height: 640, props: { nome: "Bia" } });
+    const meta = JSON.parse(await runFfprobe(["-print_format", "json", "-show_streams", "-show_format", out])) as { streams: { codec_name: string; width: number; tags?: Record<string, string> }[]; format: { duration: string } };
+    expect(meta.streams[0]).toMatchObject({ codec_name: "vp9", width: 360 });
+    expect(meta.streams[0].tags?.alpha_mode ?? meta.streams[0].tags?.ALPHA_MODE).toBe("1");
+    expect(Number(meta.format.duration)).toBeCloseTo(1.5, 1);
+    // Frame 30: the box in place (left 20, top 480). Frame 3: still off to the left.
+    const inPlace = await framePixel(out, 1.0, 200, 530);
+    expect(near(inPlace.slice(0, 3), ORANGE, 10)).toBe(true);
+    expect(inPlace[3]).toBe(255);
+    expect((await framePixel(out, 1.0, 200, 300))[3]).toBe(0);
+    expect((await framePixel(out, 0.1, 200, 530))[3]).toBe(0);
+  });
+
+  it("a compile error comes back with the file and line", async () => {
+    const bad = path.join(dir, "ruim");
+    await cp(FIXTURE, bad, { recursive: true });
+    await writeFile(path.join(bad, "src", "Tarja.tsx"), "export const Tarja = () => <div>;\n");
+    await expect(probe(bad)).rejects.toThrow(/code has an error: Tarja\.tsx:\d+:\d+: Unexpected end of file/);
+  });
+
+  it("the page escapes what it embeds", () => {
+    const html = pageHtml({ vendorBase: "/v/", bundleUrl: "/b.js", staticBase: "/p", composition: "</script><b>", mode: "live" });
+    expect(html).not.toContain("</script><b>");
+    expect(html).toContain('"react":"/v/react.js"');
+  });
+});
+
+describe("a Remotion clip in the editor", () => {
+  let dir: string;
+  let srv: RunningServer;
+  let browser: Browser;
+  let page: Page;
+  let assetId: string;
+  let clipId: string;
+  const agent = fakeAgent();
+  const errors: string[] = [];
+  let busy: NodeJS.Timeout | undefined;
+  const snap = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+  const hold = () => {
+    clearInterval(busy);
+    busy = setInterval(() => void fetch(srv.url + "/api/activity", { method: "POST" }).catch(() => {}), 300);
+  };
+  const release = () => clearInterval(busy);
+
+  /** Frame-pixel RGB of the preview canvas (1080×1920 frame coordinates). */
+  const previewPixel = (x: number, y: number) =>
+    page.evaluate(
+      ([x, y]) => {
+        const c = document.getElementById("preview") as HTMLCanvasElement;
+        const k = c.width / 1080;
+        const cv = document.createElement("canvas");
+        cv.width = c.width;
+        cv.height = c.height;
+        const ctx = cv.getContext("2d")!;
+        ctx.drawImage(c, 0, 0);
+        return [...ctx.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data].slice(0, 3);
+      },
+      [x, y],
+    );
+
+  beforeAll(async () => {
+    dir = await freshDir("remotion-editor");
+    const file = await makeSample(dir, { long: false });
+    await cp(FIXTURE, path.join(dir, "animacoes", "tarja-rm"), { recursive: true });
+    srv = await startServer({ projectFile: file, port: 0, log: false, agentQuery: agent.query, idleRenderMs: 1500 });
+    hold();
+    agent.script.push([{ tools: [{ name: "add_hyperframes", input: { path: "animacoes/tarja-rm", start: 0.5, name: "Tarja React" } }] }, { text: "ok" }]);
+    await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "põe a tarja" }) });
+    for (let i = 0; i < 600 && !agent.results[0]?.length; i++) await new Promise((r) => setTimeout(r, 100));
+    const s = await snap();
+    assetId = s.project.assets.find((a) => a.type === "remotion")!.id;
+    clipId = s.project.clips.find((c) => c.asset === assetId)!.id;
+    browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
+    page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+    await page.goto(srv.url);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  }, 120_000);
+
+  afterAll(async () => {
+    release();
+    await browser?.close();
+    await srv?.close();
+  });
+
+  it("the asset points at the marker; the snapshot has the size, the sound and the live page", async () => {
+    const s = await snap();
+    expect(s.project.assets.find((a) => a.id === assetId)).toMatchObject({ type: "remotion", path: path.join("animacoes", "tarja-rm", "remotion.chris.json"), name: "tarja-rm" });
+    expect(s.media[assetId]).toMatchObject({ kind: "video", width: 360, height: 640, duration: 1.5, alpha: true });
+    expect(s.media[assetId].sounds).toHaveLength(1);
+    expect(s.media[assetId].hyperframes!.live).toMatch(new RegExp(`^/rm/${assetId}/page\\.html\\?mode=live&k=`));
+    expect(s.project.clips.find((c) => c.id === clipId)).toMatchObject({ start: 0.5, name: "Tarja React" });
+  });
+
+  it("serves the page, the compiled module, public/ files and the shared modules; nothing outside the folder", async () => {
+    const base = `${srv.url}/rm/${assetId}/`;
+    const html = await (await fetch(base + "page.html?mode=live")).text();
+    expect(html).toContain('"remotion":"/rm/_v/remotion.js"');
+    const js = await fetch(base + "b/bundle.js");
+    expect(js.headers.get("content-type")).toMatch(/javascript/);
+    const code = await js.text();
+    expect(code).toContain('from "remotion"');
+    expect(code).not.toMatch(/function useState|__SECRET_INTERNALS/);
+    expect((await fetch(base + "public/bip.mp3")).status).toBe(200);
+    expect((await fetch(base + "public/..%2Fremotion.chris.json")).status).toBe(404);
+    expect((await fetch(base + "public/%2E%2E/src/Tarja.tsx")).status).toBe(404);
+    expect((await fetch(`${srv.url}/rm/_v/runtime.js`)).status).toBe(200);
+    expect((await fetch(`${srv.url}/rm/nao-existe/page.html`)).status).toBe(404);
+  });
+
+  it("without a render, the preview shows it live: the box slides in", async () => {
+    expect(await page.evaluate(() => window.chrisCut.engine.liveSupported)).toBe(true);
+    await page.evaluate(() => window.chrisCut.seek(1.2)); // frame 21: in place
+    await page.evaluate(() => window.chrisCut.engine.ready());
+    expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
+    expect(near(await previewPixel(300, 1470), ORANGE, 14)).toBe(true);
+    await page.evaluate(() => window.chrisCut.seek(0.6)); // frame 3: only its right end is in
+    await page.evaluate(() => window.chrisCut.engine.ready());
+    expect(near(await previewPixel(100, 1470), ORANGE, 14)).toBe(true);
+    expect(near(await previewPixel(300, 1470), ORANGE, 60)).toBe(false);
+  });
+
+  it("renders when idle; then the preview plays the video, which matches the live frame", async () => {
+    release();
+    await expect.poll(async () => (await snap()).media[assetId].hyperframes?.status, { timeout: 120000, interval: 500 }).toBe("ready");
+    hold();
+    await expect.poll(() => page.evaluate(() => window.chrisCut.engine.liveClips.length), { timeout: 10000 }).toBe(0);
+    await page.evaluate(() => window.chrisCut.seek(1.2));
+    await page.evaluate(() => window.chrisCut.engine.ready());
+    expect(near(await previewPixel(300, 1470), ORANGE, 14)).toBe(true);
+  });
+
+  it("the final render overlays it, and mixes its sound from frame 10", async () => {
+    const lp = await loadProject(path.join(dir, "Exemplo.chris"));
+    const still = path.join(dir, "out", "f.png");
+    await render(lp, { still: true, range: { start: 1.2, end: 1.3 }, output: still, probeCache: new ProbeCache() });
+    expect(near(await pixelAt(still, 0, 300, 1470), ORANGE, 14)).toBe(true);
+    expect(near(await pixelAt(still, 0, 300, 1300), ORANGE, 60)).toBe(false);
+    // The beep (880 Hz) starts 0.5 + 10/30 s into the video: louder there than just before.
+    const out = path.join(dir, "out", "a.mp4");
+    await render(lp, { range: { start: 0, end: 1.5 }, output: out, probeCache: new ProbeCache() });
+    const level = async (ss: number) => {
+      const r = await new Promise<string>((resolve) => {
+        const p = spawn(ffmpegPath(), ["-v", "info", "-ss", String(ss), "-t", "0.15", "-i", out, "-af", "bandpass=f=880:w=60,volumedetect", "-f", "null", "-"]);
+        let e = "";
+        p.stderr.on("data", (d) => (e += String(d)));
+        p.on("close", () => resolve(e));
+      });
+      return Number(r.match(/mean_volume: (-?[\d.]+) dB/)?.[1] ?? -99);
+    };
+    expect((await level(0.9)) - (await level(0.6))).toBeGreaterThan(15);
+  });
+
+  it("without Remotion installed, the clip says why", async () => {
+    const dir2 = await freshDir("remotion-missing");
+    const file = await makeSample(dir2, { long: false });
+    await cp(FIXTURE, path.join(dir2, "anim"), { recursive: true });
+    const p = JSON.parse(await readFile(file, "utf8"));
+    p.assets.push({ id: "rm", type: "remotion", path: "anim/remotion.chris.json" });
+    await writeFile(file, JSON.stringify(p));
+    const prev = process.env.CHRISCUT_REMOTION_KIT;
+    process.env.CHRISCUT_REMOTION_KIT = path.join(dir2, "nada");
+    const s2 = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false });
+    try {
+      const s = (await (await fetch(s2.url + "/api/project")).json()) as ProjectSnapshot;
+      expect(s.missing).toContain("rm");
+      expect(s.mediaErrors?.rm).toMatch(/Remotion is not installed/);
+      expect(await (await fetch(s2.url + "/api/remotion")).json()).toMatchObject({ installed: false, license: null });
+    } finally {
+      await s2.close();
+      process.env.CHRISCUT_REMOTION_KIT = prev;
+    }
+  });
+
+  it("no errors in the page", () => {
+    expect(errors).toEqual([]);
+  });
+});

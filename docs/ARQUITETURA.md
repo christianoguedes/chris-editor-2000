@@ -54,6 +54,9 @@ src/
   server/setup-server.ts  servidor da configuração inicial (onboarding.html), sem projeto
   server/memory.ts    memórias global e do projeto
   core/hyperframes.ts animações HyperFrames: composição, impressão digital, render WebM com alfa
+  core/remotion.ts    animações Remotion: marcador da pasta, compilação esbuild (módulos compartilhados + animação), páginas /rm/, probe e render (renderMediaOnWeb) num Chrome headless
+  core/remotion-kit-lock.ts pacotes do Remotion fixados (versão, tarball, sha512) que a pessoa instala
+  remotion-page/runtime.ts lado da página das animações Remotion (roda no navegador): Player ao vivo, probe, render
   core/hf-live.ts     composição servida ao vivo (/hf/<asset>/): caminho seguro, runtime e página muda
   core/render-policy.ts quando renderizar as animações (ocioso) e qual fonte o preview usa [funciona no navegador]
   core/captions.ts    legendas animadas: agrupamento e composição HTML+GSAP
@@ -306,7 +309,7 @@ Plano completo em `docs/PLANO-SEQUENCIAS.md` (seções 4, 5 e 12). O HTML é a f
 6. **App e mídia** ✅: app Electron com instaladores para Windows e Mac Apple Silicon gerados no CI, Configurações (chave, modelo, esforço), HDR→SDR, proxies 720p com fps constante, forma de onda.
 7. **Agente e HyperFrames** ✅: chat com o Claude Code (age no computador, permissões com freio, login da assinatura), contexto exato em cada mensagem, screenshot sob demanda, memórias global e do projeto, animações HyperFrames como clipes, legendas animadas palavra por palavra (padrão UFCAT) na exportação.
 8. **Sequências HyperFrames** (em andamento, `docs/PLANO-SEQUENCIAS.md`): fase 1 feita — animações ao vivo no preview (HTML-in-Canvas), render só com o editor parado, vídeo em dia com preferência e mudança na pasta descartando o render; legendas animadas reais em todos os previews. Faltam o som das composições pelo mixer, a sequência (timeline interna, edição que grava o HTML) e as instâncias (`vars` por clipe).
-9. **Animações Remotion** (planejado, `docs/PLANO-REMOTION.md`): clipes React com parâmetros (esquema zod), sequência editável que grava o código (codemods do próprio Remotion), som pelo mixer, editor TSX e preview ao vivo pela mesma camada HTML-in-Canvas. Depende de uma decisão sobre a licença do Remotion.
+9. **Animações Remotion** (`docs/PLANO-REMOTION.md`; fase 1 feita): o Remotion é instalado à parte pela pessoa (Configurações › Animações Remotion, com a licença gratuita ou a chave da Company License; `server/remotion-kit.ts` baixa os pacotes fixados e confere o sha512). Um clipe `remotion` aparece ao vivo no preview pela mesma camada HTML-in-Canvas (página `/rm/<asset>/page.html`, mesmo contrato `__player.seek`), é renderizado quando o editor está parado (`renderMediaOnWeb`, WebM com alfa, num Chrome headless via puppeteer-core) e entra na exportação com os sons de `public/` pelo mixer. Próximas fases: parâmetros (esquema zod), sequência editável que grava o código (codemods do Remotion), editor TSX, ferramenta do Claude.
 10. **Acabamento:** mais tipos de transição, atualização automática do app e instalador assinado.
 
 ## Limitações conhecidas

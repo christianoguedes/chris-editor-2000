@@ -1,6 +1,6 @@
 # Animações Remotion: análise e plano
 
-> **Status: plano, nada implementado. Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
+> **Status: Fase 0 e Fase 1 feitas (seções 14 e 15). Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
 > O site remotion.dev está bloqueado na rede deste ambiente. Por isso as conclusões vêm do **código publicado no npm**: tipos e `dist` de `remotion`, `@remotion/player`, `@remotion/web-renderer`, `@remotion/renderer`, `@remotion/bundler`, `@remotion/studio-server` e `@remotion/codemods`. A licença foi lida no `LICENSE.md` do pacote, e a FAQ chegou por resultados de busca. As nove páginas de documentação usadas como referência estão na seção 13. Vale abri-las antes da Fase 0 para confirmar os detalhes.
 
 ## 1. Resumo
@@ -377,3 +377,25 @@ Feitas com o Remotion 4.0.549, React 19 e esbuild, no Chromium do Playwright (15
 - **Render dentro do app**, pelo desenho próprio do Remotion: é o mais rápido e o mais fiel ao preview. O `@remotion/renderer` sai do plano.
 - **Edição ao vivo por recompilação**, sem as APIs internas de sobreposição.
 - Sons pelo registro, com uma varredura da composição, mais o código para o volume quando ele é fixo.
+
+## 15. Fase 1: clipe Remotion na timeline (dez/2026)
+
+**Feito:**
+- **Instalação à parte** (`src/server/remotion-kit.ts`, lista fixa em `src/core/remotion-kit-lock.ts`): 22 pacotes do npm (≈46 MB), cada um conferido pelo sha512 do lockfile, desempacotados no formato do npm em `<configurações>/remotion/<versão>/node_modules`, sem rodar scripts. Configurações › Animações Remotion: licença gratuita ou Company License (a chave vai para o SecretStore `remotion-license`, nunca para o `settings.json` nem de volta pela API), aceite dos termos, instalar, trocar a licença e remover. O render passa a chave ou `"free-license"` no `licenseKey`.
+- **Asset `remotion`** apontando para o `remotion.chris.json` (`{ entry, composition }`). `isAnimationAsset()` no schema trata HyperFrames e Remotion juntos onde o comportamento é o mesmo.
+- **Compilação** (`src/core/remotion.ts`): esbuild agora é dependência do app. Os módulos compartilhados (React, React DOM, Remotion e o runtime da página) são compilados uma vez por instalação, com divisão em pedaços, e entram por import map. A animação é compilada à parte, com recompilação incremental pela impressão digital da pasta. Erros de compilação voltam com arquivo, linha e coluna, antes de abrir qualquer navegador.
+- **Página** (`src/remotion-page/runtime.ts`): carrega o módulo, lê as `<Composition>` pelo gerenciador do próprio Remotion e roda em três modos. *Ao vivo*: `<Player>` transparente, sem controles, com `__player.seek(t)`, `__playerReady` e `__chrisSetVariables`, que é o contrato da `live-layer.ts`; a camada ao vivo não mudou. *Probe*: tamanho, fps, duração e props padrão (com `calculateMetadata`), mais os `<Audio>` achados pelo registro de sequências, quadro a quadro. *Render*: `renderMediaOnWeb` em WebM VP9 com alfa, sem som.
+- **Probe e render num Chrome headless** (puppeteer-core, o mesmo Chrome do HyperFrames), com um servidor HTTP local de uma animação só. O probe fica no cache da pasta (`.chris-cache/`, fora da impressão digital). O render entra no `ensureProxy` como o do HyperFrames: render quando ocioso, preview pelo vídeo quando está em dia, exportação.
+- **Som** pelo mixer: os `<Audio>` de `staticFile()` viram `sounds` do clipe (início no quadro certo, `startMediaFrom`, `playbackRate`).
+- **Claude:** `add_hyperframes` aceita a pasta de uma animação Remotion.
+- **Sem o Remotion:** o projeto abre, a animação aparece com o motivo (`mediaErrors` no snapshot), e os vídeos já renderizados ficam no cache.
+- **CI:** confere que `remotion` e `@remotion/*` não estão no app e que o esbuild está. Nos testes, o Remotion vem das devDependencies (`CHRISCUT_REMOTION_KIT`). `test/remotion.test.ts` cobre instalador (registro falso), probe, render com alfa (pixels), erro de compilação, servidor `/rm/`, preview ao vivo, render ocioso e exportação com o som.
+
+**O que mudou em relação ao plano:**
+- O render quando ocioso roda num **Chrome headless via puppeteer-core**, não numa janela escondida do Electron. Assim funciona igual no app, no `chriscut serve` e na linha de comando, e não precisa do `@remotion/renderer`.
+- O `<Audio>` clássico de `remotion` não é aceito pelo `renderMediaOnWeb`. Como o render é mudo (o editor mistura o som), a página de render troca esse `<Audio>` por um componente vazio. O de `@remotion/media` funciona direto.
+- **Volume do `<Audio>`:** o registro de sequências do Remotion não traz o volume, então o som entra a 1. Ler o volume fixo do código fica para a Fase 3 (codemods).
+- **Fora do conjunto, por enquanto:** `@remotion/google-fonts` (grande) e `@remotion/media`. Um asset com `composition` próprio (várias composições da mesma pasta) também ficou de fora: vale a do marcador.
+
+**Pendente da Fase 1:** a etapa de instalação no onboarding (hoje só em Configurações) e a abstração `AnimationEngine`. O HyperFrames e o Remotion compartilham o slot `MediaInfo.hyperframes` com `engine: "remotion"`, o que bastou para a fase 1.
+

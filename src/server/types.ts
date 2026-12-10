@@ -49,6 +49,8 @@ export interface ProjectSnapshot {
   project: Project;
   media: Record<string, MediaSummary>;
   missing: string[];
+  /** Why a missing asset could not be read (Remotion not installed, an error in the animation's code…). */
+  mediaErrors?: Record<string, string>;
   timeline: TimelineSummary | null;
   error?: string;
 }
@@ -403,3 +405,17 @@ export interface AgentSummary {
   savedKey?: { provider: string; label: string; url: string; saved: boolean };
 }
 
+
+// ---------------------------------------------------------------- Remotion
+
+/** Remotion's install and the license the user declared (GET /api/remotion). */
+export interface RemotionStatus {
+  installed: boolean;
+  /** Version this app installs. */
+  version: string;
+  /** An older installed version (this app wants `version`). */
+  installedVersion?: string;
+  installing?: { received: number; total: number; done: number; count: number };
+  error?: string;
+  license: "free" | "company" | null;
+}

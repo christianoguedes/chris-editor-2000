@@ -91,4 +91,9 @@ export default {
   "onboarding.tagline": { en: "Vertical video editing with an AI assistant by your side.", pt: "Edição de vídeo vertical com um assistente de IA ao seu lado.", es: "Edición de video vertical con un asistente de IA a tu lado.", zh: "与 AI 助手一起剪辑竖屏视频。" },
   "onboarding.skipSetup": { en: "Skip setup", pt: "Pular configuração", es: "Omitir configuración", zh: "跳过设置" },
   "onboarding.foundEnvKey": { en: "{name} key", pt: "chave {name}", es: "clave {name}", zh: "{name} 密钥" },
+  "onboarding.step5": { en: "Step 5 · Animations", pt: "Passo 5 · Animações", es: "Paso 5 · Animaciones", zh: "第 5 步 · 动画" },
+  "onboarding.step5Title": { en: "Remotion animations (optional)", pt: "Animações Remotion (opcional)", es: "Animaciones Remotion (opcional)", zh: "Remotion 动画（可选）" },
+  "onboarding.step5Optional": { en: "You can skip this and install it later in Settings.", pt: "Pode pular e instalar depois em Configurações.", es: "Puedes omitirlo e instalarlo después en Configuración.", zh: "可以跳过，稍后在设置中安装。" },
+  "onboarding.sumRemotion": { en: "Installed · {license}", pt: "Instalado · {license}", es: "Instalado · {license}", zh: "已安装 · {license}" },
+  "onboarding.sumNoRemotion": { en: "Not installed (optional: HyperFrames animations work without it)", pt: "Não instalado (opcional: as animações HyperFrames funcionam sem ele)", es: "No instalado (opcional: las animaciones HyperFrames funcionan sin él)", zh: "未安装（可选：HyperFrames 动画无需它）" },
 } satisfies Msgs;

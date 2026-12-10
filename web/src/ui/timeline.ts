@@ -28,7 +28,7 @@ import {
 import { openMenu } from "./menu.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
-import type { Clip, Project } from "../../../src/schema/project.js";
+import { isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { t, tn } from "../../../src/i18n/index.js";
@@ -570,7 +570,7 @@ export class TimelineView {
       for (const c of p.clips.filter((c) => c.track === track.id)) {
         const asset = p.assets.find((a) => a.id === c.asset);
         const hf = this.store.media[c.asset]?.hyperframes;
-        const kind = asset?.type === "hyperframes" ? "hyperframes" : (this.store.media[c.asset]?.kind ?? asset?.type ?? "video");
+        const kind = isAnimationAsset(asset) ? "hyperframes" : (this.store.media[c.asset]?.kind ?? asset?.type ?? "video");
         let len = 0;
         try {
           len = lengthOf(c, this.store.media, p.assets);

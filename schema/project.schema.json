@@ -71,7 +71,8 @@
               "video",
               "image",
               "audio",
-              "hyperframes"
+              "hyperframes",
+              "remotion"
             ]
           },
           "path": {

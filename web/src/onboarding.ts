@@ -7,16 +7,17 @@
  * or skipped (settings.onboarded), and again from Ajuda › Configuração
  * inicial. Works in a browser too (`chriscut setup --open`).
  */
-import type { AccelerationView, AgentSummary, SettingsView } from "../../src/server/types.js";
+import type { AccelerationView, AgentSummary, RemotionStatus, SettingsView } from "../../src/server/types.js";
 import { api } from "./api.js";
 import { desktop } from "./desktop.js";
 import { agentsPanel, type AgentsPanel } from "./ui/agents-panel.js";
+import { remotionPanel, type RemotionPanel } from "./ui/remotion-panel.js";
 import { h } from "./ui/dom.js";
 import { inlineIcon } from "./ui/icons.js";
 import { getLocale, LOCALES, t, tn } from "../../src/i18n/index.js";
 
-type StepId = "welcome" | "assistentes" | "transcricao" | "desempenho" | "preferencias" | "pronto";
-const STEPS: StepId[] = ["welcome", "assistentes", "transcricao", "desempenho", "preferencias", "pronto"];
+type StepId = "welcome" | "assistentes" | "transcricao" | "desempenho" | "preferencias" | "animacoes" | "pronto";
+const STEPS: StepId[] = ["welcome", "assistentes", "transcricao", "desempenho", "preferencias", "animacoes", "pronto"];
 
 const $ = (id: string) => document.getElementById(id)!;
 const body = $("body");
@@ -25,6 +26,8 @@ const back = $("back") as HTMLButtonElement;
 const statusEl = $("status");
 
 let step = 0;
+let rmPanel: RemotionPanel | null = null;
+let remotion: RemotionStatus | null = null;
 let settings: SettingsView;
 let agents: AgentSummary[] = [];
 let panel: AgentsPanel | null = null;
@@ -61,7 +64,20 @@ function go(i: number): void {
   body.scrollTop = 0;
   const id = STEPS[step];
   body.dataset.step = id;
+  if (id !== "animacoes") {
+    rmPanel?.dispose();
+    rmPanel = null;
+  }
   body.replaceChildren(...VIEWS[id]());
+  // The summary shows Remotion as it is now (it may have just been installed).
+  if (id === "pronto")
+    void api.remotion().then(
+      (r) => {
+        remotion = r;
+        if (STEPS[step] === "pronto") body.replaceChildren(...VIEWS.pronto());
+      },
+      () => {},
+    );
 }
 
 /** The language, right on the first screen: changing it reloads the page in the new one. */
@@ -311,6 +327,19 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
     ];
   },
 
+  animacoes: () => {
+    next.textContent = t("onboarding.continue");
+    rmPanel?.dispose();
+    rmPanel = remotionPanel((text, kind) => status(text, kind === "error" ? "error" : "ok"));
+    rmPanel.el.classList.add("ob-rm");
+    return [
+      h("p", { class: "ob-kicker" }, t("onboarding.step5")),
+      h("h1", {}, t("onboarding.step5Title")),
+      h("p", { class: "ob-lead" }, t("remotion.sectionLead"), " ", t("onboarding.step5Optional")),
+      rmPanel.el,
+    ];
+  },
+
   pronto: () => {
     next.textContent = t("onboarding.startEditing");
     const ready = agents.filter((a) => a.ready);
@@ -340,6 +369,7 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
         line(!!settings.elevenLabsKeys.length, t("settings.transcription"), settings.elevenLabsKeys.length ? t("onboarding.sumEl") : t("onboarding.sumNoEl"), "transcricao"),
         line(true, t("render.performance"), t("onboarding.sumPerf", { how: settings.acceleration === "gpu" ? t("settings.gpuShort") : t("settings.cpuShort"), size: settings.proxySize }), "desempenho"),
         line(true, t("onboarding.sumRecursos"), settings.recursosDir, "preferencias"),
+        line(!!remotion?.installed, t("remotion.section"), remotion?.installed ? t("onboarding.sumRemotion", { license: remotion.license === "company" ? t("remotion.licCompany") : t("remotion.licFree") }) : t("onboarding.sumNoRemotion"), "animacoes"),
       ),
     ];
   },
@@ -354,6 +384,7 @@ async function finish(): Promise<void> {
     if (ready && !def?.ready) await api.saveSettings({ agent: ready.id });
     settings = await api.saveSettings({ onboarded: true });
     panel?.dispose();
+    rmPanel?.dispose();
     if (desktop?.finishOnboarding) await desktop.finishOnboarding();
     else {
       body.replaceChildren(
@@ -382,6 +413,7 @@ async function start(): Promise<void> {
     settings = await api.settings();
     // Look for assistants now, so the summary knows them even if the step is skipped.
     void api.agents().then((r) => (agents = r.agents), () => {});
+    void api.remotion().then((r) => (remotion = r), () => {});
   } catch (e) {
     status(t("onboarding.readError", { message: (e as Error).message }), "error");
     return;

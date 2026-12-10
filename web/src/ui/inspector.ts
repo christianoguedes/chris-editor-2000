@@ -14,7 +14,7 @@ import {
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
 import { coerceValue, type VariableDecl, type VariableValue } from "../../../src/core/hf-variables.js";
-import { CHROMA_PRESETS, frameSize, resolveKeyColor, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
+import { CHROMA_PRESETS, frameSize, isAnimationAsset, resolveKeyColor, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
@@ -306,7 +306,7 @@ export class Inspector {
       "div",
       { class: "insp-head" },
       nameInput,
-      h("div", { class: "sub" }, `${isImage ? t("inspector.kindImage") : isAudio ? t("inspector.kindAudio") : asset?.type === "hyperframes" ? t("inspector.kindAnimation") : t("inspector.kindVideo")}${media?.width ? ` · ${media.width}×${media.height}` : ""} · ${c.id}`),
+      h("div", { class: "sub" }, `${isImage ? t("inspector.kindImage") : isAudio ? t("inspector.kindAudio") : isAnimationAsset(asset) ? t("inspector.kindAnimation") : t("inspector.kindVideo")}${media?.width ? ` · ${media.width}×${media.height}` : ""} · ${c.id}`),
     );
 
     // Time: three values side by side.

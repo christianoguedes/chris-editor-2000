@@ -13,5 +13,12 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src", "test", "examples"]
+  "include": [
+    "src",
+    "test",
+    "examples"
+  ],
+  "exclude": [
+    "test/fixtures/remotion-*"
+  ]
 }

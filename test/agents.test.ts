@@ -264,6 +264,8 @@ describe("first-run setup (onboarding)", () => {
       settings,
       agents: { dir: path.join(root, "agentes"), searchSystem: false, env: { ANTHROPIC_API_KEY: "sk-ant-do-ambiente", OPENAI_API_KEY: "x" }, home: path.join(root, "home") },
       agentAuthStatus: async () => ({ loggedIn: false }),
+      // Remotion "installs" an empty package set (no download).
+      remotionKit: { packages: [], version: "0.0.0-test" },
     });
     await installFake(path.join(root, "agentes"), "claude").catch(() => {});
     const browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
@@ -288,8 +290,17 @@ describe("first-run setup (onboarding)", () => {
       await page.click("#next");
       await page.click("#next");
       await page.click("#next");
+      // Remotion (optional): free license, terms accepted, installed.
+      await page.waitForSelector(".rm-panel.ob-rm .rm-state");
+      await page.check('.ob-rm input[value="free"]');
+      await page.check(".ob-rm .rm-accept");
+      await page.click(".ob-rm .rm-install");
+      await expect.poll(() => page.textContent(".ob-rm .rm-state")).toContain("0.0.0-test");
+      expect(settings.remotionLicense).toEqual({ kind: "free" });
+      await page.click("#next");
       await page.waitForSelector(".ob-summary");
       expect(await page.textContent(".ob-summary li:first-child")).toContain("Claude in the chat");
+      await expect.poll(() => page.textContent(".ob-summary li:last-child")).toContain(t("onboarding.sumRemotion", { license: t("remotion.licFree") }));
       await page.click("#next");
       await page.waitForSelector(`text=${t("onboarding.savedTitle")}`);
       expect(settings.value.onboarded).toBe(true);

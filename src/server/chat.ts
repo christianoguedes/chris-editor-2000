@@ -266,7 +266,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     add_hyperframes: {
       description:
-        "Coloca uma animação HyperFrames (composição HTML: a pasta dela ou o caminho do index.html/composição .html) na timeline como um bloco, igual a um vídeo com fundo transparente. O editor renderiza a animação sozinho (em segundo plano) e refaz o render quando os arquivos mudam; chame de novo com o mesmo path depois de editar para atualizar já. start (s, padrão: cursor), track (id da trilha; padrão: uma trilha nova no topo), duration (padrão: a da composição), role=\"tarja\" para uma tarja de nome (as legendas animadas sobem enquanto ela aparece).",
+        "Coloca uma animação HyperFrames (composição HTML: a pasta dela ou o caminho do index.html/composição .html) na timeline como um bloco, igual a um vídeo com fundo transparente. O editor renderiza a animação sozinho (em segundo plano) e refaz o render quando os arquivos mudam; chame de novo com o mesmo path depois de editar para atualizar já. start (s, padrão: cursor), track (id da trilha; padrão: uma trilha nova no topo), duration (padrão: a da composição), role=\"tarja\" para uma tarja de nome (as legendas animadas sobem enquanto ela aparece). Também aceita uma animação Remotion (React): a pasta com o remotion.chris.json ({\"entry\": arquivo que chama registerRoot, \"composition\": id}); precisa do Remotion instalado em Configurações › Animações Remotion.",
       shape: {
         path: z.string().min(1),
         start: z.number().min(0).optional(),

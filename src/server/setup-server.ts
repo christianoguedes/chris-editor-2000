@@ -8,6 +8,7 @@
  *   GET /onboarding.html          the setup page (dist/web)
  *   /api/settings…                see settings-routes.ts
  *   /api/agents…, /api/agent…     see agents-routes.ts
+ *   /api/remotion…                see remotion-routes.ts
  */
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
@@ -16,6 +17,8 @@ import { fileURLToPath } from "node:url";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
+import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
+import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { agentEnv } from "./claude-code.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { netFetch } from "./net.js";
@@ -36,6 +39,8 @@ export interface SetupServerOptions {
   /** Claude Code's sign-in status (tests fake it). */
   agentAuthStatus?: () => Promise<{ loggedIn: boolean; authMethod?: string; email?: string; error?: string }>;
   port?: number;
+  /** Remotion install: overrides for tests. */
+  remotionKit?: Partial<RemotionKitOptions>;
 }
 
 export async function startSetupServer(o: SetupServerOptions): Promise<{ url: string; agents: AgentManager; close: () => Promise<void> }> {
@@ -66,6 +71,9 @@ export async function startSetupServer(o: SetupServerOptions): Promise<{ url: st
     openExternal: o.openExternal,
     claudeStatus: o.agentAuthStatus,
   });
+  const remotionKit = new RemotionKit({ dir: path.join(path.dirname(settings.file), "remotion"), ...o.remotionKit });
+  applyRemotion(remotionKit, settings);
+  registerRemotionRoutes(app, { kit: remotionKit, settings });
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     res.status(500).json({ error: (err as Error).message });
   });

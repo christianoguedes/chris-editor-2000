@@ -453,7 +453,7 @@ describe("animation variables per clip (pure)", () => {
     const bad = (clip: object) => () => parseProject({ ...JSON.parse(JSON.stringify(p)), clips: [{ ...p.clips[0], ...clip }] });
     expect(bad({ variables: { "1x": "a" } })).toThrow();
     expect(bad({ variables: { a: { b: 1 } } })).toThrow();
-    expect(bad({ asset: "v", variables: { a: "x" } })).toThrow(/only HyperFrames/);
+    expect(bad({ asset: "v", variables: { a: "x" } })).toThrow(/only animation clips/);
   });
 
   it("the live page can change its values without a reload", () => {

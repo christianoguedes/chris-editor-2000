@@ -1,5 +1,6 @@
 /** All the messages, by area (each file: key → {en, pt, es, zh}). */
 import commonMsgs from "./common.js";
+import remotionMsgs from "./remotion.js";
 import miscMsgs from "./misc.js";
 import oauthPageMsgs from "./oauthPage.js";
 import drivePickerMsgs from "./drivePicker.js";
@@ -58,6 +59,7 @@ import chatMsgs from "./chat.js";
 
 export const MESSAGES = {
   ...commonMsgs,
+  ...remotionMsgs,
   ...miscMsgs,
   ...oauthPageMsgs,
   ...drivePickerMsgs,
