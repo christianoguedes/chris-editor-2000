@@ -58,8 +58,8 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 }
 .project-name > span:first-child, .project-name svg { flex: none; display: inline-flex; color: var(--accent); opacity: .85; }
 .project-name-text { overflow: hidden; text-overflow: ellipsis; }
-.project-name:hover { border-color: var(--accent-line, var(--accent)); }
-.project-name:has(input) { padding-right: 4px; border-color: var(--accent); }
+.project-name:hover { border-color: #4a515c; background: var(--panel-3); }
+.project-name:has(input) { padding-right: 4px; border-color: #5a626e; }
 .project-name-input { width: 200px; height: 20px; padding: 0 4px; border: none; background: transparent; font-size: 12px; font-weight: 500; }
 .undo { display: flex; gap: 2px; }
 .undo .icon { font-size: 16px; }
