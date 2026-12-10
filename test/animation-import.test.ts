@@ -63,6 +63,7 @@ describe("Remotion scripts: parsed, never run", () => {
     expect(await ok(COMPONENT)).toMatchObject({ mode: "component", exportName: "default" });
     expect(await ok(`import { AbsoluteFill } from "remotion"; export const Tarja = () => <AbsoluteFill />; export const helper = 1;`)).toMatchObject({ mode: "component", exportName: "Tarja" });
     expect((await ok(`import { z } from "zod"; import { zColor } from "@remotion/zod-types"; import { Audio } from "@remotion/media"; import { useCurrentFrame } from "remotion"; export default () => null;`)).mode).toBe("component");
+    expect((await ok(`import { loadFont } from "@remotion/google-fonts/Roboto"; import { AbsoluteFill } from "remotion"; const { fontFamily } = loadFont(); export default () => <AbsoluteFill style={{ fontFamily }} />;`)).mode).toBe("component");
   });
 
   it("refuses Node modules, require(), computed import(), URLs, absolute paths and unknown packages", async () => {

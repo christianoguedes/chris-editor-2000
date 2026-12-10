@@ -20,7 +20,7 @@ import { ffmpegPath, runFfprobe } from "../src/core/ffmpeg.js";
 import { loadProject } from "../src/core/project-io.js";
 import { ProbeCache, probe } from "../src/core/probe.js";
 import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
-import { isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
+import { bundleFiles, isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
 import { remotionVariables } from "../src/core/remotion-props.js";
 import { z } from "zod";
 import { zColor } from "@remotion/zod-types";
@@ -197,6 +197,18 @@ describe("a Remotion animation: probe and render", () => {
     await cp(FIXTURE, bad, { recursive: true });
     await writeFile(path.join(bad, "src", "Tarja.tsx"), "export const Tarja = () => <div>;\n");
     await expect(probe(bad)).rejects.toThrow(/code has an error: Tarja\.tsx:\d+:\d+: Unexpected end of file/);
+  });
+
+  it("Google Fonts: @remotion/google-fonts is part of Remotion's install and compiles (the fonts come from Google when it runs)", async () => {
+    expect(REMOTION_KIT.find((p) => p.path === "@remotion/google-fonts")?.version).toBe("4.0.549");
+    const gf = path.join(dir, "fonte");
+    await cp(FIXTURE, gf, { recursive: true });
+    const tarja = path.join(gf, "src", "Tarja.tsx");
+    await writeFile(tarja, `import { loadFont } from "@remotion/google-fonts/Roboto";\nconst { fontFamily } = loadFont("normal", { weights: ["700"], subsets: ["latin"] });\n` + (await readFile(tarja, "utf8")).replace("font: \"bold 28px sans-serif\"", "fontFamily, fontWeight: 700, fontSize: 28"));
+    const files = await bundleFiles(path.join(gf, "src", "index.ts"), "gf-1", "/b");
+    const code = new TextDecoder().decode(files.get("bundle.js")!.contents);
+    expect(code).toContain("fonts.gstatic.com");
+    expect(code).not.toMatch(/from "@remotion\/google-fonts/);
   });
 
   it("the page escapes what it embeds", () => {

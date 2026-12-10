@@ -34,6 +34,12 @@ export const REMOTION_KIT: KitPackage[] = [
     integrity: "sha512-Co1ChvNYWdjCAVCbbWRVu1PdpY8A7M85wVypc2rpKV3IFWzc/Y2C211BeAgMrk6rTi9DvluI0KuwxIEfAtFSlg=="
   },
   {
+    path: "@remotion/google-fonts",
+    version: "4.0.549",
+    tarball: "https://registry.npmjs.org/@remotion/google-fonts/-/google-fonts-4.0.549.tgz",
+    integrity: "sha512-TnfO4ohnkS7C/LJb19HZCSoKmjDRM4qAKj3AkHNOwGDlHEsEYaRmqckDVxlh0Ek/wzW//lrbEzwKdZ53IX9URA=="
+  },
+  {
     path: "@remotion/layout-utils",
     version: "4.0.549",
     tarball: "https://registry.npmjs.org/@remotion/layout-utils/-/layout-utils-4.0.549.tgz",

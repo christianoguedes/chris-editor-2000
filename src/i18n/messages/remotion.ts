@@ -27,7 +27,7 @@ export default {
   "remotion.keyPlaceholder": { en: "License key", pt: "Chave da licença", es: "Clave de licencia", zh: "许可密钥" },
   "remotion.terms": { en: "Remotion license terms", pt: "Termos da licença do Remotion", es: "Términos de la licencia de Remotion", zh: "Remotion 许可条款" },
   "remotion.accept": { en: "I have read and accept the", pt: "Li e aceito os", es: "He leído y acepto los", zh: "我已阅读并接受" },
-  "remotion.install": { en: "Install Remotion (about 46 MB)", pt: "Instalar o Remotion (cerca de 46 MB)", es: "Instalar Remotion (unos 46 MB)", zh: "安装 Remotion（约 46 MB）" },
+  "remotion.install": { en: "Install Remotion (about 100 MB)", pt: "Instalar o Remotion (cerca de 100 MB)", es: "Instalar Remotion (unos 100 MB)", zh: "安装 Remotion（约 100 MB）" },
   "remotion.update": { en: "Update Remotion", pt: "Atualizar o Remotion", es: "Actualizar Remotion", zh: "更新 Remotion" },
   "remotion.saveLicense": { en: "Save license", pt: "Salvar licença", es: "Guardar licencia", zh: "保存许可" },
   "remotion.remove": { en: "Remove Remotion", pt: "Remover o Remotion", es: "Quitar Remotion", zh: "移除 Remotion" },
