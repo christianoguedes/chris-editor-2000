@@ -290,7 +290,7 @@ describe("tracks", () => {
     await page.evaluate(() => {
       const st = window.chrisCut.store;
       const p = structuredClone(st.project);
-      for (let i = 0; i < 12; i++) p.tracks.push({ id: `extra${i}`, name: `Extra ${i}` });
+      for (let i = 0; i < 12; i++) p.tracks.push({ id: `extra${i}`, name: `Extra ${i}`, hidden: false, muted: false, locked: false });
       st.apply(p);
     });
     const heads = await box(".tl-heads");
