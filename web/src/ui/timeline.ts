@@ -500,6 +500,17 @@ export class TimelineView {
     this.render();
   }
 
+  /** Alt+wheel: one size taller/shorter, stopping at the largest and smallest (no wrap-around). */
+  private stepLaneHeight(dir: 1 | -1): void {
+    const i = Math.max(0, Math.min(LANE_HEIGHTS.length - 1, LANE_HEIGHTS.indexOf(this.laneH) + dir));
+    if (LANE_HEIGHTS[i] === this.laneH) return;
+    this.laneH = LANE_HEIGHTS[i];
+    localStorage.setItem("chrisCut.laneHeight", String(this.laneH));
+    this.render();
+  }
+  /** Wheel distance gathered for the next lane-height step (trackpads send many small events). */
+  private laneWheel = 0;
+
   private updateToolbar(): void {
     const s = this.store.selection;
     for (const b of this.toolbar.querySelectorAll<HTMLButtonElement>(".needs-clip")) b.disabled = s?.kind !== "clip";
@@ -1023,7 +1034,14 @@ export class TimelineView {
     if (e.altKey && !e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
       // Alt+wheel: taller/shorter lanes (bigger sound wave).
       e.preventDefault();
-      this.cycleLaneHeight(e.deltaY < 0 ? 1 : -1);
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      // A change of direction starts over; one step per notch of a mouse wheel (≥ 50 px).
+      if (Math.sign(e.deltaY) !== Math.sign(this.laneWheel)) this.laneWheel = 0;
+      this.laneWheel += e.deltaY * unit;
+      if (Math.abs(this.laneWheel) < 50) return;
+      const dir = this.laneWheel < 0 ? 1 : -1;
+      this.laneWheel = 0;
+      this.stepLaneHeight(dir);
       return;
     }
     if (!e.ctrlKey && !e.metaKey) {

@@ -286,6 +286,32 @@ describe("preview handles outside the frame", () => {
 });
 
 describe("tracks", () => {
+  it("Alt+wheel makes the tracks taller/shorter and stops at the largest and smallest (no wrap-around)", async () => {
+    const laneH = () => page.evaluate(() => getComputedStyle(document.querySelector(".tl-scroll")!).getPropertyValue("--lane-h").trim());
+    const tl = await box(".tl-scroll");
+    await page.mouse.move(tl.x + tl.width / 2, tl.y + 20);
+    await page.keyboard.down("Alt");
+    try {
+      const seen: string[] = [];
+      for (let i = 0; i < 8; i++) {
+        await page.mouse.wheel(0, -100);
+        seen.push(await laneH());
+      }
+      // Up to the largest and it stays there: never back to a smaller size.
+      expect(seen.at(-1)).toBe("88px");
+      expect(seen.slice(seen.indexOf("88px")).every((v) => v === "88px")).toBe(true);
+      for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 100);
+      expect(await laneH()).toBe("34px");
+      // Small trackpad deltas: no step until they add up.
+      await page.mouse.wheel(0, -10);
+      expect(await laneH()).toBe("34px");
+      await page.mouse.wheel(0, -60);
+      expect(await laneH()).toBe("56px");
+    } finally {
+      await page.keyboard.up("Alt");
+    }
+  });
+
   it("the wheel over the track names scrolls the tracks up and down", async () => {
     await page.evaluate(() => {
       const st = window.chrisCut.store;
