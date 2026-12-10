@@ -12,4 +12,5 @@ export default {
   "seqSrv.fileChanged": { en: "the file was changed by another program", pt: "o arquivo foi alterado por outro programa", es: "otro programa cambió el archivo", zh: "文件已被其他程序修改" },
   "seqSrv.cantDetach": { en: "the animation is not in a folder of its own; it can't be separated", pt: "a animação não está numa pasta própria; não dá para separar", es: "la animación no está en una carpeta propia; no se puede separar", zh: "该动画没有独立的文件夹；无法分离" },
   "seqSrv.animChanged": { en: "the animation was changed by another program", pt: "a animação foi alterada por outro programa", es: "otro programa cambió la animación", zh: "动画已被其他程序修改" },
+  "seqSrv.remotionReadOnly": { en: "Remotion animations are code: their sequence is read-only. Change the code instead.", pt: "Animações Remotion são código: a sequência é somente leitura. Mude o código.", es: "Las animaciones de Remotion son código: la secuencia es de solo lectura. Cambia el código.", zh: "Remotion 动画是代码：其序列为只读。请修改代码。" },
 } satisfies Msgs;

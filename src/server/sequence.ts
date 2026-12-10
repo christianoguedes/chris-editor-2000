@@ -37,12 +37,15 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { cp, lstat, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Express, NextFunction, Request, Response } from "express";
 import { applySequenceOp, readSequence, SequenceEditError, type SequenceOp } from "../core/hf-edit.js";
-import { compositionEntry } from "../core/hyperframes.js";
+import { compositionEntry, compositionFingerprint } from "../core/hyperframes.js";
+import { markerEntry, probeRemotion, remotionMarkerFile, type RemotionMarker } from "../core/remotion.js";
+import { remotionSequenceModel } from "../core/remotion-sequence.js";
 import { ProbeCache } from "../core/probe.js";
 import { ensureWaveform } from "../core/waveform.js";
 import { assetPath, portablePath, type LoadedProject } from "../core/project-io.js";
@@ -51,7 +54,7 @@ import { t } from "../i18n/index.js";
 const require = createRequire(import.meta.url);
 
 /** Files the code editor opens (text only). */
-const TEXT_FILE = /\.(html?|css|m?js|json|svg|md|txt)$/i;
+const TEXT_FILE = /\.(html?|css|[cm]?[jt]sx?|json|svg|md|txt)$/i;
 /** Largest file the code editor reads or writes. */
 export const CODE_FILE_MAX = 1024 * 1024;
 const LIST_MAX = 300;
@@ -107,13 +110,35 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     return run;
   };
 
-  /** The composition file of an asset (or a file inside its folder). */
-  const fileOf = (assetId: string, rel: unknown): string => {
+  /**
+   * The animation of an asset: `main` is the file the asset points at (the
+   * composition .html, or a Remotion folder's remotion.chris.json), `entry` the
+   * file the code editor opens first, `root` the folder everything lives in.
+   */
+  const animOf = (assetId: string): { engine: "hyperframes" | "remotion"; main: string; entry: string; root: string } => {
     const lp = ctx.project();
     const asset = lp.project.assets.find((a) => a.id === assetId);
     if (!asset) throw new RouteError(404, t("server.noAsset"));
+    if (asset.type === "remotion") {
+      const marker = remotionMarkerFile(assetPath(lp.dir, asset.path));
+      let m: RemotionMarker;
+      try {
+        m = JSON.parse(readFileSync(marker, "utf8")) as RemotionMarker;
+        if (typeof m?.entry !== "string" || !m.entry) throw new Error(t("remotion.noEntry", { file: path.basename(marker) }));
+        return { engine: "remotion", main: marker, entry: markerEntry(marker, m), root: path.dirname(marker) };
+      } catch (e) {
+        throw new RouteError(422, (e as Error).message);
+      }
+    }
     if (asset.type !== "hyperframes") throw new RouteError(400, t("seqSrv.notHf"));
     const entry = compositionEntry(assetPath(lp.dir, asset.path));
+    return { engine: "hyperframes", main: entry, entry, root: path.dirname(entry) };
+  };
+  /** The composition file of a HyperFrames asset (or another .html inside its folder). */
+  const fileOf = (assetId: string, rel: unknown): string => {
+    const anim = animOf(assetId);
+    if (anim.engine === "remotion") throw new RouteError(422, t("seqSrv.remotionReadOnly"));
+    const entry = anim.entry;
     if (rel === undefined || rel === null || rel === "") return entry;
     const root = path.dirname(entry);
     const file = path.resolve(root, String(rel));
@@ -147,7 +172,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
 
   /** A file inside the animation's folder (`parts`: path segments, no dot files, never outside). */
   const folderFile = (assetId: string, parts: string[]): string => {
-    const root = path.dirname(fileOf(assetId, undefined));
+    const root = animOf(assetId).root;
     const file = path.resolve(root, ...parts);
     const inside = path.relative(root, file);
     if (!inside || inside.startsWith("..") || path.isAbsolute(inside) || parts.some((p) => p.startsWith("."))) throw new RouteError(404, t("server.notFound"));
@@ -156,8 +181,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
 
   /** Folder of the animation (null when the entry sits in the project folder itself: only the entry is editable). */
   const codeRoot = (assetId: string): { root: string; entry: string; own: boolean } => {
-    const entry = fileOf(assetId, undefined);
-    const root = path.dirname(entry);
+    const { root, entry } = animOf(assetId);
     return { root, entry, own: path.resolve(root) !== path.resolve(ctx.project().dir) };
   };
   const relOf = (root: string, file: string) => path.relative(root, file).split(path.sep).join("/");
@@ -215,7 +239,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       if (own) await walk(root, 0);
       const entryRel = relOf(root, entry);
       // HTML, then CSS, then scripts…; minified libraries (gsap.min.js) last.
-      const rank = (p: string) => (/\.min\.\w+$/i.test(p) ? 10 : ["html", "htm", "css", "js", "mjs", "json", "svg", "md", "txt"].indexOf(p.split(".").pop()!.toLowerCase()));
+      const rank = (p: string) => (/\.min\.\w+$/i.test(p) ? 10 : ["html", "htm", "tsx", "jsx", "ts", "css", "js", "mjs", "json", "svg", "md", "txt"].indexOf(p.split(".").pop()!.toLowerCase()));
       const rest = files.filter((f) => f.path !== entryRel).sort((a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
       const size = existsSync(entry) ? (await stat(entry)).size : 0;
       res.json({ entry: entryRel, files: [{ path: entryRel, size }, ...rest] });
@@ -264,21 +288,42 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     "/api/sequence/:assetId/separate",
     wrap(async (req, res) => {
       const lp = ctx.project();
-      const entry = fileOf(String(req.params.assetId), undefined);
-      const folder = path.dirname(entry);
+      const { main: entry, root: folder } = animOf(String(req.params.assetId));
       if (path.resolve(folder) === path.resolve(lp.dir)) throw new RouteError(422, t("seqSrv.cantDetach"));
       let n = 2;
       let dest = `${folder}-${n}`;
       while (existsSync(dest)) dest = `${folder}-${++n}`;
       await cp(folder, dest, { recursive: true, preserveTimestamps: true });
-      res.json({ path: portablePath(lp.dir, path.join(dest, path.basename(entry))), name: path.basename(dest) });
+      res.json({ path: portablePath(lp.dir, path.join(dest, path.relative(folder, entry))), name: path.basename(dest) });
     }),
   );
 
   app.get(
     "/api/sequence/:assetId",
     wrap(async (req, res) => {
-      const file = fileOf(String(req.params.assetId), req.query.file);
+      const id = String(req.params.assetId);
+      const anim = animOf(id);
+      if (anim.engine === "remotion") {
+        // Read-only: the structure the probe saw (cached in the folder by its fingerprint).
+        const m = JSON.parse(readFileSync(anim.main, "utf8")) as RemotionMarker;
+        const { key } = await compositionFingerprint(anim.main);
+        let p;
+        try {
+          p = await probeRemotion({ marker: anim.main, entry: anim.entry, composition: m.composition ?? "", key }, path.join(anim.root, ".chris-cache"));
+        } catch (e) {
+          throw new RouteError(422, (e as Error).message);
+        }
+        res.json({
+          file: label(anim.main),
+          hash: key,
+          text: "",
+          model: remotionSequenceModel(p),
+          engine: "remotion",
+          live: `/rm/${encodeURIComponent(id)}/page.html?mode=live&k=${key}`,
+        });
+        return;
+      }
+      const file = fileOf(id, req.query.file);
       const text = await read(file);
       res.json({ file: label(file), hash: sequenceHash(text), text, model: modelOf(text) });
     }),

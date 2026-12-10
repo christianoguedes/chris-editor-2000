@@ -1,5 +1,6 @@
 /** All the messages, by area (each file: key → {en, pt, es, zh}). */
 import commonMsgs from "./common.js";
+import remotionSeqMsgs from "./remotion-seq.js";
 import animImportMsgs from "./anim-import.js";
 import remotionMsgs from "./remotion.js";
 import miscMsgs from "./misc.js";
@@ -60,6 +61,7 @@ import chatMsgs from "./chat.js";
 
 export const MESSAGES = {
   ...commonMsgs,
+  ...remotionSeqMsgs,
   ...animImportMsgs,
   ...remotionMsgs,
   ...miscMsgs,

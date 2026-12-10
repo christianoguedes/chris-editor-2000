@@ -22,9 +22,11 @@ import { ProbeCache, probe } from "../src/core/probe.js";
 import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
 import { bundleFiles, isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
 import { remotionVariables } from "../src/core/remotion-props.js";
+import { remotionPublicSrc, remotionSequenceModel } from "../src/core/remotion-sequence.js";
 import { z } from "zod";
 import { zColor } from "@remotion/zod-types";
 import type { Project } from "../src/schema/project.js";
+import type { SequenceModel } from "../src/core/hf-edit.js";
 import { t } from "../src/i18n/index.js";
 import { render } from "../src/render/render.js";
 import { RemotionKit } from "../src/server/remotion-kit.js";
@@ -211,6 +213,42 @@ describe("a Remotion animation: probe and render", () => {
     expect(code).not.toMatch(/from "@remotion\/google-fonts/);
   });
 
+  it("the sequence model: hidden sequences pass their children up, calls go to the sequence they run in, spring() and unknown starts", () => {
+    const m = remotionSequenceModel({
+      id: "Intro",
+      width: 1080,
+      height: 1920,
+      fps: 30,
+      durationInFrames: 90,
+      sequences: [
+        { key: "a", type: "sequence", name: "Cena", from: 30, duration: 60, parent: null, showInTimeline: true, order: 0 },
+        { key: "b", type: "sequence", name: "", from: 30, duration: 60, parent: "a", showInTimeline: false, order: 1 },
+        { key: "c", type: "audio", name: "", from: 45, duration: 30, parent: "b", showInTimeline: true, src: "/rm/x/public/m%C3%BAsica.mp3?v=1", startMediaFrom: 15, order: 2 },
+      ],
+      calls: [
+        { kind: "spring", loc: "1:1", delay: 5, frames: 20, from: 0, to: 1, offset: 30, first: 30, last: 89, source: { file: "src/Cena.tsx", line: 9, prop: "scale" } },
+        { kind: "interpolate", loc: "2:1", inputRange: [0, 10], outputRange: [0, 1], offset: null, first: 0, last: 89 },
+      ],
+    });
+    expect(m.composition).toEqual({ id: "Intro", width: 1080, height: 1920, duration: 3, fps: 30 });
+    expect(m.elements.map((e) => [e.id, e.label, e.parent, e.track, e.start, e.duration, e.kind])).toEqual([
+      ["root", "Intro", undefined, 0, 0, 3, "composition"],
+      ["s1", "Cena", "root", 1, 1, 2, "visual"],
+      ["s2", "Audio", "s1", 2, 1.5, 1, "audio"],
+    ]);
+    expect(m.elements[2]).toMatchObject({ src: "public/música.mp3", mediaStart: 0.5 });
+    expect(m.elements.every((e) => e.readOnly)).toBe(true);
+    const spring = m.elements[1].tweens[0];
+    expect(spring).toMatchObject({ method: "spring", props: ["scale"], start: 35 / 30, duration: 20 / 30, editable: false, targets: ["s1"] });
+    expect(spring.keyframes.map((k) => k.values.scale)).toEqual([0, 1]);
+    expect(spring.reason).toBe(t("remotionSeq.callAt", { where: "src/Cena.tsx:9" }));
+    // Not driven by the frame alone: no place on the timeline.
+    const free = m.elements[0].tweens[0];
+    expect(free).toMatchObject({ method: "interpolate", start: null, keyframes: [], reason: t("remotionSeq.callUnknown") });
+    expect(remotionPublicSrc("https://x.com/public/a.mp3")).toBeUndefined();
+    expect(remotionPublicSrc("/rm/a/b.mp3")).toBeUndefined();
+  });
+
   it("the page escapes what it embeds", () => {
     const html = pageHtml({ vendorBase: "/v/", bundleUrl: "/b.js", staticBase: "/p", composition: "</script><b>", mode: "live" });
     expect(html).not.toContain("</script><b>");
@@ -383,6 +421,62 @@ describe("a Remotion clip in the editor", () => {
     const still1 = path.join(dir, "out", "f1.png");
     await render(lp, { still: true, range: { start: 1.2, end: 1.3 }, output: still1, probeCache: new ProbeCache() });
     expect(near(await pixelAt(still1, 0, 300, 1470), ORANGE, 14)).toBe(true);
+  });
+
+  it("double click opens it as a read-only sequence: tracks, the sound and its waveform, interpolate() keyframes with the code line; it plays", async () => {
+    const r = (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { engine: string; live: string; model: SequenceModel };
+    expect(r.engine).toBe("remotion");
+    expect(r.live).toMatch(new RegExp(`^/rm/${assetId}/page\\.html\\?mode=live&k=`));
+    const els = r.model.elements;
+    expect(els[0]).toMatchObject({ id: "root", label: "Tarja", start: 0, duration: 1.5 });
+    expect(els.find((e) => e.label === "Som")).toMatchObject({ kind: "visual", start: 10 / 30 });
+    const audio = els.find((e) => e.kind === "audio")!;
+    expect(audio).toMatchObject({ src: "public/bip.mp3" });
+    expect(audio.start).toBeCloseTo(10 / 30, 3);
+    const tweens = els.flatMap((e) => e.tweens);
+    expect(tweens).toHaveLength(1);
+    expect(tweens[0]).toMatchObject({ method: "interpolate", props: ["x"], start: 0, duration: 0.5, editable: false, fromProperties: { x: -360 }, properties: { x: 0 } });
+    expect(tweens[0].keyframes).toEqual([{ time: 0, values: { x: -360 } }, { time: 0.5, values: { x: 0 } }]);
+    expect(tweens[0].reason).toBe(t("remotionSeq.callAt", { where: "src/Tarja.tsx:6" }));
+    // Edits are refused: the code is the source.
+    const op = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash: "x", op: { op: "move", id: "s1", start: 0 } }) });
+    expect(op.status).toBe(422);
+    expect((await op.json()).error).toBe(t("seqSrv.remotionReadOnly"));
+    // The code editor lists the TSX files.
+    const files = (await (await fetch(`${srv.url}/api/sequence/${assetId}/files`)).json()) as { entry: string; files: { path: string }[] };
+    expect(files.entry).toBe("src/index.ts");
+    expect(files.files.map((f) => f.path)).toEqual(expect.arrayContaining(["src/index.ts", "src/Tarja.tsx", "src/Root.tsx", "remotion.chris.json"]));
+
+    await page.evaluate(() => window.chrisCut.seek(0));
+    const b = await page.locator(`[data-clip="${clipId}"]`).boundingBox();
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.dblclick(b!.x + 12, b!.y + b!.height / 2);
+      const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
+        () => true,
+        () => false,
+      );
+      if (open) break;
+    }
+    await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
+    await page.waitForSelector(".tl.seq .seq-el");
+    expect(await page.locator(".tl.seq .seq-el.seq-audio").count()).toBe(1);
+    await page.waitForSelector(".seq-audio canvas.tl-wave", { timeout: 15000 });
+    const kfs = page.locator(".seq-tween.ro .seq-kf");
+    expect(await kfs.count()).toBe(2);
+    expect(await page.locator(".seq-tween.ro").first().getAttribute("title")).toContain("src/Tarja.tsx:6");
+    // The Remotion page plays on the sequence clock.
+    await page.waitForFunction(() => !!(document.querySelector<HTMLIFrameElement>(".live-comp")?.contentWindow as unknown as { __player?: { play?: unknown } })?.__player?.play);
+    await page.evaluate(() => window.chrisCut.sequence.play());
+    await page.waitForFunction(() => window.chrisCut.sequence.state.time > 0.3, null, { timeout: 10000 });
+    await page.evaluate(() => window.chrisCut.sequence.stopPlayback());
+    await page.evaluate(() => window.chrisCut.sequence.seek(1.2));
+    const x = await page.evaluate(() => {
+      const d = document.querySelector<HTMLIFrameElement>(".live-comp")!.contentDocument!;
+      return [...d.querySelectorAll<HTMLElement>("div")].find((e) => e.style.translate)?.style.translate;
+    });
+    expect(x).toMatch(/^0px( 0px)?$/);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
   });
 
   it("without Remotion installed, the clip says why", async () => {

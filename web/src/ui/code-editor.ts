@@ -34,7 +34,7 @@ export type CodeSaveResult = { ok: true; hash: string } | { ok: false; conflict?
 export interface CodeHost {
   /** Asset of the open sequence (null: none). */
   assetId(): string | null;
-  /** The entry HTML as the sequence has it. */
+  /** The entry HTML as the sequence has it (null: no entry the sequence writes, e.g. a Remotion animation). */
   entry(): { hash: string; text: string } | null;
   /** Writes the entry HTML if the file is still `base` (an undo step of the sequence). */
   saveEntry(text: string, base: { hash: string; text: string }): Promise<CodeSaveResult>;
@@ -74,7 +74,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<{ o
   return { ok: r.ok, status: r.status, data };
 }
 
-const LANG: Record<string, string> = { html: "HTML", htm: "HTML", css: "CSS", js: "JavaScript", mjs: "JavaScript", json: "JSON", svg: "SVG", md: "Markdown", txt: t("codeEditor.text") };
+const LANG: Record<string, string> = { html: "HTML", htm: "HTML", css: "CSS", js: "JavaScript", mjs: "JavaScript", cjs: "JavaScript", jsx: "JSX", ts: "TypeScript", mts: "TypeScript", cts: "TypeScript", tsx: "TSX", json: "JSON", svg: "SVG", md: "Markdown", txt: t("codeEditor.text") };
 const langOf = (p: string) => LANG[p.toLowerCase().split(".").pop() ?? ""] ?? t("codeEditor.text");
 const baseName = (p: string) => p.split("/").pop() ?? p;
 
@@ -239,7 +239,7 @@ export class CodeEditor {
     if (!doc) {
       const loaded = await this.fetchFile(path);
       if (!loaded || !this.view) return;
-      doc = { path, entry: path === this.entryPath, base: loaded.text, hash: loaded.hash, dirty: false };
+      doc = { path, entry: path === this.entryPath && this.host.entry() !== null, base: loaded.text, hash: loaded.hash, dirty: false };
       doc.state = this.view.newState(loaded.text, path);
       this.docs.set(path, doc);
     }

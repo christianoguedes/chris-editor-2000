@@ -101,7 +101,10 @@ const PHRASES: Record<string, string> = Object.fromEntries(PHRASE_KEYS.map(([en,
 function language(path: string): Extension {
   const ext = path.toLowerCase().split(".").pop() ?? "";
   if (ext === "css") return css();
-  if (ext === "js" || ext === "mjs") return javascript();
+  if (ext === "js" || ext === "mjs" || ext === "cjs") return javascript();
+  if (ext === "jsx") return javascript({ jsx: true });
+  if (ext === "ts" || ext === "mts" || ext === "cts") return javascript({ typescript: true });
+  if (ext === "tsx") return javascript({ jsx: true, typescript: true });
   if (ext === "json") return json();
   if (ext === "md") return markdown();
   if (ext === "html" || ext === "htm" || ext === "svg") return html();

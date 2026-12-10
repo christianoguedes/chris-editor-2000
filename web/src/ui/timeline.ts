@@ -264,7 +264,7 @@ export class TimelineView {
     }
     const under = tt > c.start + 1e-3 && tt < c.start + len - 1e-3;
     openMenu(e.clientX, e.clientY, [
-      p.assets.find((a) => a.id === c.asset)?.type === "hyperframes" ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
+      isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
       c.transcript ? { label: t("timeline.editTranscript"), icon: "transcript", run: () => this.env.editTranscript(id) } : "-",
       linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
@@ -825,7 +825,7 @@ export class TimelineView {
       return true;
     }
     const c = this.store.project.clips.find((x) => x.id === clipEl!.dataset.clip);
-    if (c && this.store.project.assets.find((a) => a.id === c.asset)?.type === "hyperframes") {
+    if (c && isAnimationAsset(this.store.project.assets.find((a) => a.id === c.asset))) {
       this.env.openSequence(c.id);
       return true;
     }

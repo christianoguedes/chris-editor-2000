@@ -58,7 +58,8 @@ export interface SequenceTween {
   /** Parser id (changes when the tween moves; valid for the text it was read from). */
   id: string;
   selector: string;
-  method: "set" | "to" | "from" | "fromTo";
+  /** GSAP methods, or a Remotion `interpolate()`/`spring()` call (read-only). */
+  method: "set" | "to" | "from" | "fromTo" | "interpolate" | "spring";
   /** Composition seconds (null when the parser could not resolve it). */
   start: number | null;
   duration: number | null;

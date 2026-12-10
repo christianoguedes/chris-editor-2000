@@ -60,6 +60,9 @@ interface Loaded {
   hash: string;
   text: string;
   model: SequenceModel;
+  /** A Remotion animation: read-only, no HTML (`text` is empty), shown by its own live page. */
+  engine?: "remotion";
+  live?: string;
 }
 
 type Sel = { element: string; kf?: { time: number; tween: string } } | null;
@@ -192,7 +195,7 @@ export class SequenceEditor {
     hosts.inspector.appendChild(this.insp);
     this.code = new CodeEditor(hosts.stage, {
       assetId: () => this.assetId,
-      entry: () => this.cur,
+      entry: () => (this.cur?.engine === "remotion" ? null : this.cur),
       saveEntry: (text, base) => this.saveText(text, base),
       reloadLive: () => this.cur && void this.live.load(this.liveUrl(), this.cur.text, this.time),
       pushStep: (step) => this.store.pushExternal(step),
@@ -266,7 +269,7 @@ export class SequenceEditor {
     const p = this.store.project;
     const c = p.clips.find((x) => x.id === clipId);
     const asset = c && p.assets.find((a) => a.id === c.asset);
-    if (!c || asset?.type !== "hyperframes") return false;
+    if (!c || (asset?.type !== "hyperframes" && asset?.type !== "remotion")) return false;
     const r = await call<Loaded>("GET", `/api/sequence/${encodeURIComponent(asset.id)}`);
     if (!r.ok) {
       this.env.message(t("sequence.openError", { error: r.data.error ?? `HTTP ${r.status}` }), "error");
@@ -319,6 +322,7 @@ export class SequenceEditor {
   }
 
   private liveUrl(): string {
+    if (this.cur?.live) return this.cur.live;
     const file = this.cur?.file.split("/").pop() ?? "index.html";
     return `/hf/${encodeURIComponent(this.assetId!)}/${encodeURIComponent(file)}`;
   }
@@ -427,6 +431,7 @@ export class SequenceEditor {
   /** Sounds of the composition, on its own clock, as the HTML the live page shows says. */
   private soundList(): PoolSound[] {
     const assetId = this.assetId;
+    if (assetId && this.cur?.engine === "remotion") return this.remotionSounds(assetId);
     if (!assetId || !this.soundText) return [];
     if (this.soundRefs?.text !== this.soundText) this.soundRefs = { text: this.soundText, refs: compositionAudio(this.soundText) };
     const refs = this.soundRefs.refs;
@@ -445,6 +450,22 @@ export class SequenceEditor {
       gainAt: (tt) => soundGainAt(s, tt),
       sourceTimeAt: (tt) => soundSourceTime(s, tt),
     }));
+  }
+
+  /** A Remotion animation's sounds: as the probe measured them (the server serves each file). */
+  private remotionSounds(assetId: string): PoolSound[] {
+    return (this.store.media[assetId]?.sounds ?? []).map((s, i) => {
+      const url = (s as { url?: string }).url ?? `/rm/${encodeURIComponent(assetId)}/${s.src.split("/").map(encodeURIComponent).join("/")}`;
+      return {
+        key: `${assetId}#rm${i}`,
+        url,
+        sound: s,
+        start: s.start,
+        end: s.start + s.duration,
+        gainAt: (tt) => soundGainAt(s, tt),
+        sourceTimeAt: (tt) => soundSourceTime(s, tt),
+      };
+    });
   }
 
   /** Keeps the composition's sounds in step with the sequence clock while it is open. */
@@ -671,6 +692,14 @@ export class SequenceEditor {
     const assetId = this.assetId!;
     const r = await call<Loaded>("GET", `/api/sequence/${encodeURIComponent(assetId)}`).catch(() => null);
     if (!r?.ok || this.assetId !== assetId || this.busy || !this.cur || r.data.hash === this.cur.hash) return;
+    if (r.data.engine === "remotion") {
+      // The code changed (the code editor, Claude): a new structure and a new page, no undo step here.
+      this.cur = r.data;
+      if (this.sel && !r.data.model.elements.some((e) => e.id === this.sel!.element)) this.sel = null;
+      void this.live.load(this.liveUrl(), "", this.time);
+      this.render();
+      return;
+    }
     const old = this.cur;
     this.pushStep(assetId, old.file, old.text, r.data.text, old.hash, r.data.hash, t("sequence.external"));
     this.adopt(r.data);
@@ -723,7 +752,8 @@ export class SequenceEditor {
     const ids = new Set(p.assets.map((a) => a.id));
     let id = r.data.name.replace(/[^\w-]/g, "_") || `${assetId}-2`;
     for (let n = 2; ids.has(id); n++) id = `${r.data.name}_${n}`;
-    p.assets.push({ id, type: "hyperframes", path: r.data.path, name: r.data.name });
+    const type = p.assets.find((a) => a.id === assetId)?.type === "remotion" ? "remotion" : "hyperframes";
+    p.assets.push({ id, type, path: r.data.path, name: r.data.name });
     const clip = p.clips.find((x) => x.id === c.id);
     if (!clip) return;
     clip.asset = id;

@@ -26,11 +26,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { createRequire } from "node:module";
+import { createRequire, SourceMap } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getHyperframesRunner } from "./hyperframes.js";
 import type { VariableDecl } from "./hf-variables.js";
+import type { RemotionProbeCall, RemotionProbeSequence } from "./remotion-sequence.js";
 import { t } from "../i18n/index.js";
 
 export const REMOTION_MARKER = "remotion.chris.json";
@@ -189,11 +190,18 @@ async function buildVendor(kit: string): Promise<Files> {
     // Render pages: the classic <Audio> is not supported by the web renderer, and the render is silent anyway
     // (the editor mixes the sounds itself). @remotion/media's <Audio> keeps working.
     if (m === "remotion-render") return `export * from "remotion"; export const Audio = () => null; export const Html5Audio = Audio;`;
+    // Probe pages: interpolate() and spring() report each call (stack, arguments) so the sequence can show
+    // the animation's keyframes (src/core/remotion-sequence.ts); they return the same values.
+    if (m === "remotion-probe")
+      return `import { interpolate as I, spring as S, measureSpring as M } from "remotion"; export * from "remotion";
+const rec = (kind, args) => { const f = window.__chrisCall; if (f) try { f(kind, new Error().stack || "", args, M); } catch {} };
+export const interpolate = (input, inputRange, outputRange, options) => { rec("interpolate", { input, inputRange, outputRange, options }); return I(input, inputRange, outputRange, options); };
+export const spring = (o) => { rec("spring", o); return S(o); };`;
     if (!CJS.has(m)) return `export * from ${JSON.stringify(m)};`;
     const keys = Object.keys(kitRequire(m) as object).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== "default");
     return `import M from ${JSON.stringify(m)}; export default M; export const { ${keys.join(", ")} } = M;`;
   };
-  const entryPoints: Record<string, string> = { runtime: runtimeFile(), "remotion-render": "chris-shared:remotion-render" };
+  const entryPoints: Record<string, string> = { runtime: runtimeFile(), "remotion-render": "chris-shared:remotion-render", "remotion-probe": "chris-shared:remotion-probe" };
   for (const [spec, file] of Object.entries(SHARED)) entryPoints[file.replace(/\.js$/, "")] = `chris-shared:${spec}`;
   const res = await eb.build({
     entryPoints,
@@ -229,6 +237,7 @@ export function importMap(vendorBase: string, mode: "live" | "probe" | "render" 
   const imports: Record<string, string> = {};
   for (const [spec, file] of Object.entries(SHARED)) imports[spec] = `${vendorBase}${file}`;
   if (mode === "render") imports.remotion = `${vendorBase}remotion-render.js`;
+  if (mode === "probe") imports.remotion = `${vendorBase}remotion-probe.js`;
   return JSON.stringify({ imports });
 }
 
@@ -486,7 +495,7 @@ async function withPage<T>(a: ServedAnimation, mode: "probe" | "render", props: 
 }
 
 /** Bumped when the probe reports more: older cached probes are ignored. */
-const PROBE_VERSION = 2;
+const PROBE_VERSION = 3;
 
 /** What the probe page reports (the runtime's ProbeResult). */
 export interface RemotionProbe {
@@ -499,13 +508,67 @@ export interface RemotionProbe {
   defaultProps: Record<string, unknown>;
   variables?: VariableDecl[];
   sounds: { src: string; from: number; duration: number; startMediaFrom: number; volume: number; playbackRate: number }[];
+  /** The structure (sequences, media) and the interpolate()/spring() calls, for the sequence view. */
+  sequences?: RemotionProbeSequence[];
+  calls?: RemotionProbeCall[];
+}
+
+/**
+ * Points each call ("line:col" in the compiled module) at its source file and
+ * line through the bundle's inline sourcemap, and names the value it computes
+ * from the code before it (`const x = interpolate(…)` → "x"). Calls inside
+ * packages are dropped: only the animation's own code is shown.
+ */
+export function mapProbeCalls(bundle: string, calls: RemotionProbeCall[], root: string): RemotionProbeCall[] {
+  const m = bundle.match(/\/\/# sourceMappingURL=data:application\/json;base64,([A-Za-z0-9+/=]+)\s*$/);
+  if (!m) return calls;
+  let map: SourceMap;
+  let payload: { sources?: string[]; sourcesContent?: (string | null)[] };
+  try {
+    payload = JSON.parse(Buffer.from(m[1], "base64").toString("utf8"));
+    map = new SourceMap(payload as ConstructorParameters<typeof SourceMap>[0]);
+  } catch {
+    return calls;
+  }
+  const outDir = path.resolve("/b");
+  const lines = new Map<number, string[]>();
+  const out: RemotionProbeCall[] = [];
+  for (const c of calls) {
+    const [line, col] = c.loc.split(":").map(Number);
+    const e = map.findEntry(line - 1, col - 1) as { originalSource?: string; originalLine?: number; originalColumn?: number };
+    if (!e?.originalSource) {
+      out.push(c);
+      continue;
+    }
+    const src = e.originalSource.replace(/^file:\/\//, "");
+    if (/(^|[\\/])node_modules[\\/]/.test(src)) continue;
+    const abs = path.resolve(outDir, src);
+    const file = path.relative(root, abs).split(path.sep).join("/");
+    const i = (payload.sources ?? []).indexOf(e.originalSource);
+    if (!lines.has(i)) lines.set(i, (payload.sourcesContent?.[i] ?? "").split(/\r?\n/));
+    const text = (lines.get(i)![e.originalLine ?? 0] ?? "").slice(0, e.originalColumn ?? 0);
+    const prop = text.match(/([A-Za-z_$][\w$]*)\s*[:=]\s*$/)?.[1] ?? "";
+    out.push({ ...c, source: { file: file.startsWith("..") ? path.basename(abs) : file, line: (e.originalLine ?? 0) + 1, prop } });
+  }
+  return out;
 }
 
 /**
  * Size, fps, duration, default props and sounds of the composition, read by
  * running it in a headless browser. Cached on disk by the folder's fingerprint.
  */
-export async function probeRemotion(a: ServedAnimation, cacheDir?: string): Promise<RemotionProbe> {
+export function probeRemotion(a: ServedAnimation, cacheDir?: string): Promise<RemotionProbe> {
+  // One probe at a time per version: the sequence view polls while the first one still runs.
+  const id = `${a.marker}|${a.key}|${a.composition}|${cacheDir ?? ""}`;
+  const running = probing.get(id);
+  if (running) return running;
+  const p = probeOnce(a, cacheDir).finally(() => probing.delete(id));
+  probing.set(id, p);
+  return p;
+}
+const probing = new Map<string, Promise<RemotionProbe>>();
+
+async function probeOnce(a: ServedAnimation, cacheDir?: string): Promise<RemotionProbe> {
   const cache = cacheDir ? path.join(cacheDir, `${a.key}-p${PROBE_VERSION}-${a.composition.replace(/[^\w-]/g, "_").slice(0, 40)}.json`) : null;
   if (cache && existsSync(cache)) {
     try {
@@ -515,6 +578,10 @@ export async function probeRemotion(a: ServedAnimation, cacheDir?: string): Prom
     }
   }
   const out = await withPage(a, "probe", undefined, 640, 640, async (page) => (await page.evaluate("window.__chrisProbe")) as RemotionProbe);
+  if (out.calls?.length) {
+    const js = (await bundleFiles(a.entry, a.key, "/a/b")).get("bundle.js");
+    if (js) out.calls = mapProbeCalls(Buffer.from(js.contents).toString("utf8"), out.calls, path.dirname(a.marker));
+  }
   if (cache) {
     await mkdir(path.dirname(cache), { recursive: true });
     const tmp = `${cache}.${process.pid}.tmp`;

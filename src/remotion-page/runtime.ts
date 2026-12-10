@@ -55,6 +55,42 @@ export interface ProbeSound {
   playbackRate: number;
 }
 
+/** One <Sequence>, <Audio>, <Video>, <Img>… the composition showed (deduplicated across remounts). */
+export interface ProbeSequence {
+  key: string;
+  type: string;
+  name: string;
+  /** Composition frame where it starts, and its length in frames. */
+  from: number;
+  duration: number;
+  parent: string | null;
+  showInTimeline: boolean;
+  src?: string;
+  startMediaFrom?: number;
+  playbackRate?: number;
+  /** Order in which it was first seen (siblings in JSX order). */
+  order: number;
+}
+
+/** One place in the code that called interpolate() or spring(), as seen while seeking. */
+export interface ProbeCall {
+  kind: "interpolate" | "spring";
+  /** "line:col" of the call in the compiled module (mapped to the source in Node). */
+  loc: string;
+  inputRange?: (number | string)[];
+  outputRange?: (number | string)[];
+  easing?: boolean;
+  /** spring(): start delay, frames it lasts, from → to. */
+  delay?: number;
+  frames?: number;
+  from?: number;
+  to?: number;
+  /** Composition frame minus the input frame, when it was the same on every call (the input is a frame). */
+  offset: number | null;
+  first: number;
+  last: number;
+}
+
 export interface ProbeResult {
   id: string;
   ids: string[];
@@ -66,6 +102,8 @@ export interface ProbeResult {
   /** The props shown as fields in the inspector (from the zod schema, or the defaults). */
   variables: VariableDecl[];
   sounds: ProbeSound[];
+  sequences: ProbeSequence[];
+  calls: ProbeCall[];
 }
 
 interface Resolved {
@@ -83,13 +121,14 @@ interface Resolved {
 
 declare global {
   interface Window {
-    __player?: { seek(t: number): void; renderSeek?(t: number): void; getDuration(): number };
+    __player?: { seek(t: number): void; renderSeek?(t: number): void; getDuration(): number; play?(): void; pause?(): void; getTime?(): number; isPlaying?(): boolean };
     __playerReady?: boolean;
     __chrisSetVariables?: (v: Props) => boolean;
     __chrisProbe?: ProbeResult;
     __chrisError?: string;
     __chrisRender?: (o: RenderOptions) => Promise<{ chunks: number; size: number }>;
     __chrisChunk?: (i: number) => string;
+    __chrisCall?: (kind: string, stack: string, args: Record<string, unknown>, measureSpring: (o: Record<string, unknown>) => number) => void;
   }
 }
 
@@ -178,6 +217,14 @@ async function live(c: Resolved): Promise<void> {
   window.__player = {
     seek: (t) => flushSync(() => ref.current?.seekTo(frameAt(t))),
     getDuration: () => c.durationInFrames / c.fps,
+    // Playing (the sequence editor): muted, the editor plays the sounds on its own clock.
+    play: () => {
+      ref.current?.mute();
+      ref.current?.play();
+    },
+    pause: () => ref.current?.pause(),
+    getTime: () => (ref.current?.getCurrentFrame() ?? 0) / c.fps,
+    isPlaying: () => ref.current?.isPlaying() ?? false,
   };
   window.__chrisSetVariables = (v) => {
     if (!setProps) return false;
@@ -195,6 +242,9 @@ interface RegisteredSequence {
   from: number;
   duration: number;
   parent: string | null;
+  displayName?: string;
+  showInTimeline?: boolean;
+  singleChildComponent?: { displayName?: string; name?: string } | null;
   src?: string;
   volume?: number;
   startMediaFrom?: number;
@@ -228,7 +278,46 @@ async function probe(c: Resolved): Promise<void> {
     }
     return f;
   };
+  // interpolate()/spring() calls of the animation's module (the probe page's "remotion" reports them).
+  let frame = 0;
+  const calls = new Map<string, ProbeCall>();
+  window.__chrisCall = (kind, stack, args, measureSpring) => {
+    const loc = stack.match(/\/b\/bundle\.js[^\s)]*?:(\d+):(\d+)/);
+    if (!loc) return;
+    const key = `${kind}|${loc[1]}:${loc[2]}`;
+    const input = kind === "interpolate" ? args.input : args.frame;
+    const off = typeof input === "number" && Number.isFinite(input) ? Math.round((frame - input) * 1000) / 1000 : NaN;
+    const known = calls.get(key);
+    if (known) {
+      if (known.offset !== null && known.offset !== off) known.offset = null;
+      known.first = Math.min(known.first, frame);
+      known.last = Math.max(known.last, frame);
+      return;
+    }
+    const list = (v: unknown) => (Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === "number" || typeof x === "string") ? (v as (number | string)[]) : undefined);
+    const call: ProbeCall = { kind: kind as ProbeCall["kind"], loc: `${loc[1]}:${loc[2]}`, offset: Number.isNaN(off) ? null : off, first: frame, last: frame };
+    if (kind === "interpolate") {
+      call.inputRange = list(args.inputRange);
+      call.outputRange = list(args.outputRange);
+      call.easing = typeof (args.options as { easing?: unknown } | undefined)?.easing === "function";
+    } else {
+      const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+      call.delay = num(args.delay, 0);
+      call.from = num(args.from, 0);
+      call.to = num(args.to, 1);
+      let frames = num(args.durationInFrames, NaN);
+      if (Number.isNaN(frames))
+        try {
+          frames = measureSpring({ fps: args.fps, config: args.config ?? {} });
+        } catch {
+          frames = NaN;
+        }
+      call.frames = Number.isFinite(frames) ? frames : undefined;
+    }
+    calls.set(key, call);
+  };
   for (let f = 0; f < c.durationInFrames; f++) {
+    frame = f;
     flushSync(() => ref.current?.seekTo(f));
     await sleep(0);
     for (const s of all.values()) {
@@ -243,6 +332,34 @@ async function probe(c: Resolved): Promise<void> {
       });
     }
   }
+  window.__chrisCall = undefined;
+  // The structure: one entry per sequence, the same one again after a remount counted once.
+  const keyOf = new Map<string, string>();
+  const sequences = new Map<string, ProbeSequence>();
+  const order = [...all.values()];
+  const key = (s: RegisteredSequence): string => {
+    const known = keyOf.get(s.id);
+    if (known) return known;
+    const parent = s.parent && all.has(s.parent) ? key(all.get(s.parent)!) : null;
+    const child = s.singleChildComponent?.displayName ?? s.singleChildComponent?.name ?? "";
+    const k = [s.type, s.displayName ?? "", absFrom(s), s.duration, s.src ?? "", child, parent ?? ""].join("|");
+    keyOf.set(s.id, k);
+    if (!sequences.has(k))
+      sequences.set(k, {
+        key: k,
+        type: s.type,
+        name: s.displayName || child,
+        from: absFrom(s),
+        duration: Math.min(s.duration, Math.max(1, c.durationInFrames - absFrom(s))),
+        parent,
+        showInTimeline: s.showInTimeline !== false,
+        ...(s.src ? { src: s.src, startMediaFrom: s.startMediaFrom ?? 0, playbackRate: (s.playbackRate ?? 1) * (s.sequencePlaybackRate ?? 1) } : {}),
+        order: sequences.size,
+      });
+    return k;
+  };
+  // Effects run children first: walk in registration order, parents resolved on the way.
+  for (const s of order) key(s);
   window.__chrisProbe = {
     id: c.id,
     ids: c.ids,
@@ -253,6 +370,8 @@ async function probe(c: Resolved): Promise<void> {
     defaultProps: JSON.parse(JSON.stringify(c.defaultProps)),
     variables: JSON.parse(JSON.stringify(remotionVariables(c.composition.schema, c.defaultProps))),
     sounds: [...seen.values()],
+    sequences: [...sequences.values()],
+    calls: [...calls.values()],
   };
 }
 
