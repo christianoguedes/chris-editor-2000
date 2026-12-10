@@ -34,17 +34,33 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Cache dos pacotes do ffmpeg
+        id: apt-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/apt-debs
+          # The .deb files only fit the runner image they were downloaded for (updated weekly).
+          key: apt-ffmpeg-xvfb-${{ runner.os }}-${{ env.ImageOS }}-${{ env.ImageVersion }}
       - name: ffmpeg e tela virtual
-        # A slow Ubuntu mirror once kept this step hanging for the whole job: short network
-        # timeouts, retries and a step limit make it fail (or recover) in minutes.
+        # From the cache: no apt-get update, no download. Otherwise (or if that fails) from the
+        # mirror, with short network timeouts, retries and a step limit, because a slow Ubuntu
+        # mirror once kept this step hanging for the whole job.
         timeout-minutes: 8
         run: |
           sudo rm -f /var/lib/man-db/auto-update
-          apt_opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          debs=~/apt-debs
+          if [ -n "$(ls "$debs"/*.deb 2>/dev/null)" ] &&
+            sudo DEBIAN_FRONTEND=noninteractive dpkg -i "$debs"/*.deb >/dev/null &&
+            command -v ffmpeg >/dev/null && command -v xvfb-run >/dev/null; then
+            echo "ffmpeg e xvfb instalados do cache"
+            exit 0
+          fi
+          rm -rf "$debs" && mkdir -p "$debs/partial"
+          apt_opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dir::Cache::archives=$debs"
           for i in 1 2 3; do
             sudo apt-get $apt_opts update -q &&
               sudo DEBIAN_FRONTEND=noninteractive apt-get $apt_opts install -y -q --no-install-recommends ffmpeg xvfb &&
-              exit 0
+              { sudo rm -rf "$debs/partial" "$debs/lock"; sudo chown -R "$USER" "$debs"; exit 0; }
             echo "apt falhou (tentativa $i), tentando de novo…"
             sleep 10
           done
