@@ -21,7 +21,7 @@
  *   `renderMediaOnWeb` (WebM VP9 with transparency, no sound: the editor
  *   mixes the sounds itself) and hands the file back in base64 chunks.
  */
-import { createElement as h, createRef, useEffect, useState, type ComponentType } from "react";
+import { createElement as h, createRef, Fragment, useEffect, useState, type ComponentType } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Internals } from "remotion";
@@ -70,6 +70,8 @@ export interface ProbeSequence {
   playbackRate?: number;
   /** Order in which it was first seen (siblings in JSX order). */
   order: number;
+  /** "line:col" of its JSX in the compiled module (mapped to the source in Node). */
+  loc?: string;
 }
 
 /** One place in the code that called interpolate() or spring(), as seen while seeking. */
@@ -245,6 +247,7 @@ interface RegisteredSequence {
   displayName?: string;
   showInTimeline?: boolean;
   singleChildComponent?: { displayName?: string; name?: string } | null;
+  getStack?: () => string | null;
   src?: string;
   volume?: number;
   startMediaFrom?: number;
@@ -266,7 +269,9 @@ async function probe(c: Resolved): Promise<void> {
   const SeqProvider = Internals.SequenceManagerProvider as unknown as ComponentType<{ children?: React.ReactNode }>;
   const Registration = (Internals as unknown as { SequenceRegistrationContext: React.Context<boolean> }).SequenceRegistrationContext;
   const Inner = c.component;
-  const Wrapped: ComponentType<Props> = (p) => h(SeqProvider, null, h(Registration.Provider, { value: true }, h(Inner, p), h(Collect)));
+  // Interactivity on (as in the Studio): Remotion's components keep where their JSX was written (getStack).
+  const Interactive = ((Internals as unknown as { EnableInteractivityProvider?: ComponentType<{ children?: React.ReactNode }> }).EnableInteractivityProvider ?? Fragment) as ComponentType<{ children?: React.ReactNode }>;
+  const Wrapped: ComponentType<Props> = (p) => h(SeqProvider, null, h(Registration.Provider, { value: true }, h(Interactive, null, h(Inner, p)), h(Collect)));
   const ref = createRef<PlayerRef>();
   mountPlayer(c, Wrapped, ref, c.props);
   const absFrom = (s: RegisteredSequence): number => {
@@ -355,6 +360,16 @@ async function probe(c: Resolved): Promise<void> {
         showInTimeline: s.showInTimeline !== false,
         ...(s.src ? { src: s.src, startMediaFrom: s.startMediaFrom ?? 0, playbackRate: (s.playbackRate ?? 1) * (s.sequencePlaybackRate ?? 1) } : {}),
         order: sequences.size,
+        ...(() => {
+          let stack: string | null = null;
+          try {
+            stack = s.getStack?.() ?? null;
+          } catch {
+            /* no stack */
+          }
+          const m = typeof stack === "string" ? stack.match(/\/b\/bundle\.js[^\s)]*?:(\d+):(\d+)/) : null;
+          return m ? { loc: `${m[1]}:${m[2]}` } : {};
+        })(),
       });
     return k;
   };

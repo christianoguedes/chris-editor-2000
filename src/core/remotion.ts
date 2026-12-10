@@ -197,11 +197,17 @@ async function buildVendor(kit: string): Promise<Files> {
 const rec = (kind, args) => { const f = window.__chrisCall; if (f) try { f(kind, new Error().stack || "", args, M); } catch {} };
 export const interpolate = (input, inputRange, outputRange, options) => { rec("interpolate", { input, inputRange, outputRange, options }); return I(input, inputRange, outputRange, options); };
 export const spring = (o) => { rec("spring", o); return S(o); };`;
+    // Probe pages: JSX of Remotion's components (<Sequence>, <Audio>…) carries where it was written, like the
+    // Studio does: the sequence registry keeps that stack (getStack), mapped to the source in Node.
+    if (m === "jsx-probe")
+      return `import * as R from "react/jsx-runtime"; import { Internals } from "remotion";
+const wrap = (f) => (Internals.createElementSourceProxy ? Internals.createElementSourceProxy(f, null, (x) => x) : f);
+export const Fragment = R.Fragment; export const jsx = wrap(R.jsx); export const jsxs = wrap(R.jsxs);`;
     if (!CJS.has(m)) return `export * from ${JSON.stringify(m)};`;
     const keys = Object.keys(kitRequire(m) as object).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== "default");
     return `import M from ${JSON.stringify(m)}; export default M; export const { ${keys.join(", ")} } = M;`;
   };
-  const entryPoints: Record<string, string> = { runtime: runtimeFile(), "remotion-render": "chris-shared:remotion-render", "remotion-probe": "chris-shared:remotion-probe" };
+  const entryPoints: Record<string, string> = { runtime: runtimeFile(), "remotion-render": "chris-shared:remotion-render", "remotion-probe": "chris-shared:remotion-probe", "jsx-probe": "chris-shared:jsx-probe" };
   for (const [spec, file] of Object.entries(SHARED)) entryPoints[file.replace(/\.js$/, "")] = `chris-shared:${spec}`;
   const res = await eb.build({
     entryPoints,
@@ -237,7 +243,10 @@ export function importMap(vendorBase: string, mode: "live" | "probe" | "render" 
   const imports: Record<string, string> = {};
   for (const [spec, file] of Object.entries(SHARED)) imports[spec] = `${vendorBase}${file}`;
   if (mode === "render") imports.remotion = `${vendorBase}remotion-render.js`;
-  if (mode === "probe") imports.remotion = `${vendorBase}remotion-probe.js`;
+  if (mode === "probe") {
+    imports.remotion = `${vendorBase}remotion-probe.js`;
+    imports["react/jsx-runtime"] = `${vendorBase}jsx-probe.js`;
+  }
   return JSON.stringify({ imports });
 }
 
@@ -495,7 +504,7 @@ async function withPage<T>(a: ServedAnimation, mode: "probe" | "render", props: 
 }
 
 /** Bumped when the probe reports more: older cached probes are ignored. */
-const PROBE_VERSION = 3;
+const PROBE_VERSION = 4;
 
 /** What the probe page reports (the runtime's ProbeResult). */
 export interface RemotionProbe {
@@ -514,43 +523,53 @@ export interface RemotionProbe {
 }
 
 /**
- * Points each call ("line:col" in the compiled module) at its source file and
- * line through the bundle's inline sourcemap, and names the value it computes
- * from the code before it (`const x = interpolate(…)` → "x"). Calls inside
- * packages are dropped: only the animation's own code is shown.
+ * Points each call and each sequence ("line:col" in the compiled module) at
+ * its source file, line and column through the bundle's inline sourcemap, and
+ * names the value a call computes from the code before it
+ * (`const x = interpolate(…)` → "x"). Calls inside packages are dropped and
+ * sequences there lose their place: only the animation's own code is shown.
  */
-export function mapProbeCalls(bundle: string, calls: RemotionProbeCall[], root: string): RemotionProbeCall[] {
+export function mapProbeSources(bundle: string, probe: Pick<RemotionProbe, "calls" | "sequences">, root: string): Pick<RemotionProbe, "calls" | "sequences"> {
   const m = bundle.match(/\/\/# sourceMappingURL=data:application\/json;base64,([A-Za-z0-9+/=]+)\s*$/);
-  if (!m) return calls;
+  if (!m) return probe;
   let map: SourceMap;
   let payload: { sources?: string[]; sourcesContent?: (string | null)[] };
   try {
     payload = JSON.parse(Buffer.from(m[1], "base64").toString("utf8"));
     map = new SourceMap(payload as ConstructorParameters<typeof SourceMap>[0]);
   } catch {
-    return calls;
+    return probe;
   }
   const outDir = path.resolve("/b");
   const lines = new Map<number, string[]>();
-  const out: RemotionProbeCall[] = [];
-  for (const c of calls) {
-    const [line, col] = c.loc.split(":").map(Number);
+  /** null: no mapping; "package": inside node_modules or outside the folder. */
+  const where = (loc: string): { file: string; line: number; column: number; before: string } | "package" | null => {
+    const [line, col] = loc.split(":").map(Number);
     const e = map.findEntry(line - 1, col - 1) as { originalSource?: string; originalLine?: number; originalColumn?: number };
-    if (!e?.originalSource) {
-      out.push(c);
-      continue;
-    }
+    if (!e?.originalSource) return null;
     const src = e.originalSource.replace(/^file:\/\//, "");
-    if (/(^|[\\/])node_modules[\\/]/.test(src)) continue;
+    if (/(^|[\\/])node_modules[\\/]/.test(src)) return "package";
     const abs = path.resolve(outDir, src);
-    const file = path.relative(root, abs).split(path.sep).join("/");
+    const rel = path.relative(root, abs);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return "package";
     const i = (payload.sources ?? []).indexOf(e.originalSource);
     if (!lines.has(i)) lines.set(i, (payload.sourcesContent?.[i] ?? "").split(/\r?\n/));
-    const text = (lines.get(i)![e.originalLine ?? 0] ?? "").slice(0, e.originalColumn ?? 0);
-    const prop = text.match(/([A-Za-z_$][\w$]*)\s*[:=]\s*$/)?.[1] ?? "";
-    out.push({ ...c, source: { file: file.startsWith("..") ? path.basename(abs) : file, line: (e.originalLine ?? 0) + 1, prop } });
+    const column = e.originalColumn ?? 0;
+    const before = (lines.get(i)![e.originalLine ?? 0] ?? "").slice(0, column);
+    return { file: rel.split(path.sep).join("/"), line: (e.originalLine ?? 0) + 1, column, before };
+  };
+  const calls: RemotionProbeCall[] = [];
+  for (const c of probe.calls ?? []) {
+    const w = where(c.loc);
+    if (w === "package") continue;
+    if (!w) calls.push(c);
+    else calls.push({ ...c, source: { file: w.file, line: w.line, column: w.column, prop: w.before.match(/([A-Za-z_$][\w$]*)\s*[:=]\s*$/)?.[1] ?? "" } });
   }
-  return out;
+  const sequences = (probe.sequences ?? []).map((sq) => {
+    const w = sq.loc ? where(sq.loc) : null;
+    return w && w !== "package" ? { ...sq, source: { file: w.file, line: w.line, column: w.column } } : sq;
+  });
+  return { calls, sequences };
 }
 
 /**
@@ -578,9 +597,9 @@ async function probeOnce(a: ServedAnimation, cacheDir?: string): Promise<Remotio
     }
   }
   const out = await withPage(a, "probe", undefined, 640, 640, async (page) => (await page.evaluate("window.__chrisProbe")) as RemotionProbe);
-  if (out.calls?.length) {
+  if (out.calls?.length || out.sequences?.length) {
     const js = (await bundleFiles(a.entry, a.key, "/a/b")).get("bundle.js");
-    if (js) out.calls = mapProbeCalls(Buffer.from(js.contents).toString("utf8"), out.calls, path.dirname(a.marker));
+    if (js) Object.assign(out, mapProbeSources(Buffer.from(js.contents).toString("utf8"), out, path.dirname(a.marker)));
   }
   if (cache) {
     await mkdir(path.dirname(cache), { recursive: true });

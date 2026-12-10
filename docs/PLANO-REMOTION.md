@@ -1,6 +1,6 @@
 # Animações Remotion: análise e plano
 
-> **Status: Fases 0, 1, 2 e 3 feitas (seções 14 a 17). Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
+> **Status: Fases 0 a 3 feitas e a Fase 4 em boa parte (seções 14 a 18). Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
 > O site remotion.dev está bloqueado na rede deste ambiente. Por isso as conclusões vêm do **código publicado no npm**: tipos e `dist` de `remotion`, `@remotion/player`, `@remotion/web-renderer`, `@remotion/renderer`, `@remotion/bundler`, `@remotion/studio-server` e `@remotion/codemods`. A licença foi lida no `LICENSE.md` do pacote, e a FAQ chegou por resultados de busca. As nove páginas de documentação usadas como referência estão na seção 13. Vale abri-las antes da Fase 0 para confirmar os detalhes.
 
 ## 1. Resumo
@@ -418,5 +418,16 @@ Feitas com o Remotion 4.0.549, React 19 e esbuild, no Chromium do Playwright (15
 - **Servidor** (`src/server/sequence.ts`): `GET /api/sequence/:id` de um asset `remotion` devolve o modelo, `engine: "remotion"`, a página ao vivo e, como `hash`, a impressão digital da pasta. Editar (`/op`, `PUT`) responde 422 com o motivo. A lista e a leitura de arquivos do editor de código, a forma de onda e "Separar este clipe" valem para a pasta Remotion.
 - **Interface:** duplo clique ou "Abrir sequência" num clipe Remotion abre a mesma tela do HyperFrames, tudo com cadeado. A página ao vivo ganhou `play`, `pause`, `getTime` e `isPlaying` (muda; o editor toca os sons do probe no relógio da sequência). Quando o código muda (editor de código, Claude), a sequência relê o modelo e recarrega a página. O editor de código destaca `.ts`, `.tsx` e `.jsx`.
 
-**Pendente:** "Ver no contexto" (o HyperFrames também não tem; a parte do clipe que fica de fora aparece sombreada); a ligação dos elementos (não só das chamadas) com a linha do código; o volume fixo do `<Audio>`.
+**Pendente:** "Ver no contexto" (o HyperFrames também não tem; a parte do clipe que fica de fora aparece sombreada).
+
+## 18. Fase 4: edição pela sequência (dez/2026)
+
+**Feito:**
+- **Onde cada elemento está no código:** na página de probe, o `react/jsx-runtime` do import map passa pelo `Internals.createElementSourceProxy` do Remotion (o mesmo do Studio), e a composição roda dentro do `EnableInteractivityProvider`. Assim o registro de sequências guarda a pilha do JSX de cada `<Sequence>`, `<AbsoluteFill>`, `<Audio>`… (`getStack`), e o sourcemap a leva ao arquivo, à linha e à coluna. Cache do probe em `-p4`.
+- **Gravar no código sem `@remotion/codemods`** (`src/core/remotion-codemod.ts`, sem Node): a partir da posição conhecida, um leitor pequeno percorre a tag JSX ou os argumentos do `interpolate(...)`, pulando textos, template strings, comentários e colchetes aninhados, e troca **só o número**. Se o valor é uma variável ou uma expressão (ou há `{...spread}` na tag), recusa com o motivo e a linha. Ficamos sem o `recast`/Babel e sem a reformatação que o Prettier fazia na primeira edição (seção 14).
+- **O que dá para editar** (`remotionEdit` em `src/core/remotion-sequence.ts`): mover e aparar uma `<Sequence>` (`from` relativo à mãe, `durationInFrames`; `from` é criado ou retirado quando precisa), o `volume` de um `<Audio>`, e nos `interpolate()` com listas de números: mover um keyframe (entrada), mudar o valor (saída) e apagar um keyframe (mínimo de dois; a entrada precisa continuar crescente). `markRemotionEditable` tira o cadeado só do que pode ser gravado. A ordem das camadas, o `spring()`, `<AbsoluteFill>` e o que é calculado continuam com cadeado.
+- **Servidor:** `POST /api/sequence/:id/op` de um asset Remotion grava os arquivos (escrita atômica, só dentro da pasta, sem links), responde com o modelo já com a edição e a impressão digital nova (409 se a pasta mudou), e roda o probe da versão nova em segundo plano. A página `/rm/` usa a impressão digital do momento, então o preview mostra o código novo na hora.
+- **Interface:** arrastar e aparar na timeline da sequência, arrastar e apagar keyframes, e o inspetor do elemento (início, duração, volume, e cada keyframe com tempo e valor) gravam no código. Cada edição é um passo do desfazer único do projeto (os arquivos voltam pelo `PUT /api/sequence/:id/file`, só se ainda estiverem como ficaram). Depois de cada edição, a página recarrega e a sequência adota a estrutura da versão nova quando o probe termina.
+
+**Pendente da Fase 4:** posição, escala, rotação e opacidade pelo inspetor e pelas alças do preview (criar `interpolate` ou valor fixo no `style`); criar keyframes novos; dissolve; texto; ordem das camadas; mostrar a edição durante o arraste antes de soltar (hoje aparece ao soltar, ~1 s com a recompilação).
 

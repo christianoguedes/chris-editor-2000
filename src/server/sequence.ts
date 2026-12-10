@@ -37,7 +37,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { cp, lstat, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -45,7 +45,8 @@ import type { Express, NextFunction, Request, Response } from "express";
 import { applySequenceOp, readSequence, SequenceEditError, type SequenceOp } from "../core/hf-edit.js";
 import { compositionEntry, compositionFingerprint } from "../core/hyperframes.js";
 import { markerEntry, probeRemotion, remotionMarkerFile, type RemotionMarker } from "../core/remotion.js";
-import { remotionSequenceModel } from "../core/remotion-sequence.js";
+import { markRemotionEditable, remotionApplyToModel, remotionEdit, remotionSequenceModel } from "../core/remotion-sequence.js";
+import { RemotionEditError } from "../core/remotion-codemod.js";
 import { ProbeCache } from "../core/probe.js";
 import { ensureWaveform } from "../core/waveform.js";
 import { assetPath, portablePath, type LoadedProject } from "../core/project-io.js";
@@ -134,6 +135,37 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     const entry = compositionEntry(assetPath(lp.dir, asset.path));
     return { engine: "hyperframes", main: entry, entry, root: path.dirname(entry) };
   };
+  const remotionLive = (id: string, key: string) => `/rm/${encodeURIComponent(id)}/page.html?mode=live&k=${key}`;
+  /** A source file of a Remotion animation (relative to its folder), never outside it; null when not there. */
+  const remotionFile = (anim: { root: string }, rel: string): string | null => {
+    const parts = rel.split(/[\\/]+/);
+    if (!rel || path.isAbsolute(rel) || parts.some((p) => !p || p === "." || p === ".." || p.startsWith(".")) || !TEXT_FILE.test(rel)) return null;
+    const file = path.resolve(anim.root, ...parts);
+    const inside = path.relative(anim.root, file);
+    if (!inside || inside.startsWith("..") || path.isAbsolute(inside) || !existsSync(file)) return null;
+    // Links could lead out of the folder: only plain files.
+    return lstatSync(file).isFile() ? file : null;
+  };
+  /** The sequence of a Remotion animation: what the probe saw (cached by the folder's fingerprint), unlocked where the code can be written. */
+  const remotionModel = async (anim: { main: string; entry: string; root: string }) => {
+    const m = JSON.parse(readFileSync(anim.main, "utf8")) as RemotionMarker;
+    const { key } = await compositionFingerprint(anim.main);
+    let p;
+    try {
+      p = await probeRemotion({ marker: anim.main, entry: anim.entry, composition: m.composition ?? "", key }, path.join(anim.root, ".chris-cache"));
+    } catch (e) {
+      throw new RouteError(422, (e as Error).message);
+    }
+    const model = markRemotionEditable(remotionSequenceModel(p), (rel) => {
+      const f = remotionFile(anim, rel);
+      try {
+        return f ? readFileSync(f, "utf8") : null;
+      } catch {
+        return null;
+      }
+    });
+    return { key, model };
+  };
   /** The composition file of a HyperFrames asset (or another .html inside its folder). */
   const fileOf = (assetId: string, rel: unknown): string => {
     const anim = animOf(assetId);
@@ -166,7 +198,7 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
       fn(req, res).catch((e) => {
         if (e instanceof RouteError) res.status(e.status).json({ error: e.message, ...e.body });
-        else if (e instanceof SequenceEditError) res.status(422).json({ error: e.message });
+        else if (e instanceof SequenceEditError || e instanceof RemotionEditError) res.status(422).json({ error: e.message });
         else next(e);
       });
 
@@ -304,23 +336,8 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       const id = String(req.params.assetId);
       const anim = animOf(id);
       if (anim.engine === "remotion") {
-        // Read-only: the structure the probe saw (cached in the folder by its fingerprint).
-        const m = JSON.parse(readFileSync(anim.main, "utf8")) as RemotionMarker;
-        const { key } = await compositionFingerprint(anim.main);
-        let p;
-        try {
-          p = await probeRemotion({ marker: anim.main, entry: anim.entry, composition: m.composition ?? "", key }, path.join(anim.root, ".chris-cache"));
-        } catch (e) {
-          throw new RouteError(422, (e as Error).message);
-        }
-        res.json({
-          file: label(anim.main),
-          hash: key,
-          text: "",
-          model: remotionSequenceModel(p),
-          engine: "remotion",
-          live: `/rm/${encodeURIComponent(id)}/page.html?mode=live&k=${key}`,
-        });
+        const { key, model } = await remotionModel(anim);
+        res.json({ file: label(anim.main), hash: key, text: "", model, engine: "remotion", live: remotionLive(id, key) });
         return;
       }
       const file = fileOf(id, req.query.file);
@@ -332,7 +349,39 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
   app.post(
     "/api/sequence/:assetId/op",
     wrap(async (req, res) => {
-      const file = fileOf(String(req.params.assetId), req.body?.file);
+      const id = String(req.params.assetId);
+      const anim = animOf(id);
+      if (anim.engine === "remotion") {
+        // The edit goes to the code: only the number literals change (src/core/remotion-codemod.ts).
+        const op = req.body?.op as SequenceOp | undefined;
+        if (!op || typeof op !== "object" || typeof op.op !== "string") throw new RouteError(400, "falta `op`");
+        const result = await serial(anim.main, async () => {
+          const cur = await remotionModel(anim);
+          if (req.body?.hash !== cur.key) throw new RouteError(409, t("seqSrv.animChanged"), { hash: cur.key, model: cur.model, engine: "remotion", live: remotionLive(id, cur.key) });
+          const texts = new Map<string, { file: string; text: string }>();
+          const readRel = (rel: string): string | null => {
+            const f = remotionFile(anim, rel);
+            if (!f) return null;
+            if (!texts.has(rel)) texts.set(rel, { file: f, text: readFileSync(f, "utf8") });
+            return texts.get(rel)!.text;
+          };
+          const changed = remotionEdit(cur.model, op, readRel);
+          const files: { path: string; before: string; after: string; hashBefore: string; hashAfter: string }[] = [];
+          for (const [rel, after] of changed) {
+            const before = texts.get(rel)!;
+            if (after === before.text) continue;
+            await writeAtomic(before.file, after);
+            files.push({ path: rel, before: before.text, after, hashBefore: sequenceHash(before.text), hashAfter: sequenceHash(after) });
+          }
+          const { key } = await compositionFingerprint(anim.main);
+          // The new version's structure: probed in the background (the reply shows the edit at once).
+          void remotionModel(anim).catch(() => {});
+          return { hash: key, files, model: remotionApplyToModel(cur.model, op), engine: "remotion" as const, live: remotionLive(id, key) };
+        });
+        res.json({ file: label(anim.main), ...result });
+        return;
+      }
+      const file = fileOf(id, req.body?.file);
       const op = req.body?.op as SequenceOp | undefined;
       if (!op || typeof op !== "object" || typeof op.op !== "string") throw new RouteError(400, "falta `op`");
       const result = await serial(file, async () => {

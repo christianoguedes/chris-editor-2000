@@ -23,6 +23,7 @@ import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
 import { bundleFiles, isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
 import { remotionVariables } from "../src/core/remotion-props.js";
 import { remotionPublicSrc, remotionSequenceModel } from "../src/core/remotion-sequence.js";
+import { editInterpolate, readInterpolate, setJsxNumber } from "../src/core/remotion-codemod.js";
 import { z } from "zod";
 import { zColor } from "@remotion/zod-types";
 import type { Project } from "../src/schema/project.js";
@@ -226,7 +227,7 @@ describe("a Remotion animation: probe and render", () => {
         { key: "c", type: "audio", name: "", from: 45, duration: 30, parent: "b", showInTimeline: true, src: "/rm/x/public/m%C3%BAsica.mp3?v=1", startMediaFrom: 15, order: 2 },
       ],
       calls: [
-        { kind: "spring", loc: "1:1", delay: 5, frames: 20, from: 0, to: 1, offset: 30, first: 30, last: 89, source: { file: "src/Cena.tsx", line: 9, prop: "scale" } },
+        { kind: "spring", loc: "1:1", delay: 5, frames: 20, from: 0, to: 1, offset: 30, first: 30, last: 89, source: { file: "src/Cena.tsx", line: 9, column: 16, prop: "scale" } },
         { kind: "interpolate", loc: "2:1", inputRange: [0, 10], outputRange: [0, 1], offset: null, first: 0, last: 89 },
       ],
     });
@@ -247,6 +248,36 @@ describe("a Remotion animation: probe and render", () => {
     expect(free).toMatchObject({ method: "interpolate", start: null, keyframes: [], reason: t("remotionSeq.callUnknown") });
     expect(remotionPublicSrc("https://x.com/public/a.mp3")).toBeUndefined();
     expect(remotionPublicSrc("/rm/a/b.mp3")).toBeUndefined();
+  });
+
+  it("code edits: only the number literal changes; computed values, out-of-order keyframes and a lone keyframe are refused", () => {
+    const src = [
+      "// a comment with interpolate( and <Sequence",
+      "const s = `${a}px`; const x = interpolate(frame, [0, /* in */ 15, 30], [-360, 0, 10], { extrapolateRight: \"clamp\" });",
+      "const y = interpolate(frame, range, [0, 1]);",
+      "  <Sequence name=\"A >\" from={10} style={{ top: 1 }}>",
+      "  <Sequence durationInFrames={dur}>",
+      "  <Sequence {...rest}>",
+    ].join("\n");
+    const x = { line: 2, column: src.split("\n")[1].indexOf("interpolate") };
+    expect(readInterpolate(src, x)).toEqual({ input: [0, 15, 30], output: [-360, 0, 10] });
+    expect(readInterpolate(src, { line: 3, column: 10 })).toBeNull();
+    const moved = editInterpolate(src, x, { input: [[1, 20]], output: [[0, -200]] });
+    expect(moved.split("\n")[1]).toBe("const s = `${a}px`; const x = interpolate(frame, [0, /* in */ 20, 30], [-200, 0, 10], { extrapolateRight: \"clamp\" });");
+    expect(moved.split("\n").filter((l, i) => i !== 1)).toEqual(src.split("\n").filter((l, i) => i !== 1));
+    expect(editInterpolate(src, x, { remove: 0 }).split("\n")[1]).toContain("interpolate(frame, [15, 30], [0, 10],");
+    expect(editInterpolate(src, x, { remove: 2 }).split("\n")[1]).toContain("[0, /* in */ 15], [-360, 0],");
+    expect(() => editInterpolate(src, x, { input: [[1, 40]] })).toThrow(t("remotionEdit.order"));
+    const two = editInterpolate(src, x, { remove: 1 });
+    expect(() => editInterpolate(two, x, { remove: 0 })).toThrow(t("remotionEdit.twoKeyframes"));
+    expect(() => editInterpolate(src, { line: 3, column: 10 }, { output: [[0, 1]] })).toThrow(t("remotionEdit.computedRange", { line: 3 }));
+    const seq = { line: 4, column: 2 };
+    expect(setJsxNumber(src, seq, "from", 15).split("\n")[3]).toBe('  <Sequence name="A >" from={15} style={{ top: 1 }}>');
+    expect(setJsxNumber(src, seq, "durationInFrames", 30).split("\n")[3]).toBe('  <Sequence durationInFrames={30} name="A >" from={10} style={{ top: 1 }}>');
+    expect(setJsxNumber(src, seq, "from", null).split("\n")[3]).toBe('  <Sequence name="A >" style={{ top: 1 }}>');
+    expect(() => setJsxNumber(src, { line: 5, column: 2 }, "durationInFrames", 3)).toThrow(t("remotionEdit.computed", { name: "durationInFrames", line: 5 }));
+    // A spread may set anything: hands off.
+    expect(() => setJsxNumber(src, { line: 6, column: 2 }, "from", 3)).toThrow(t("remotionEdit.computed", { name: "from", line: 6 }));
   });
 
   it("the page escapes what it embeds", () => {
@@ -429,19 +460,17 @@ describe("a Remotion clip in the editor", () => {
     expect(r.live).toMatch(new RegExp(`^/rm/${assetId}/page\\.html\\?mode=live&k=`));
     const els = r.model.elements;
     expect(els[0]).toMatchObject({ id: "root", label: "Tarja", start: 0, duration: 1.5 });
-    expect(els.find((e) => e.label === "Som")).toMatchObject({ kind: "visual", start: 10 / 30 });
+    expect(els.find((e) => e.label === "Som")).toMatchObject({ kind: "visual", start: 10 / 30, code: { file: "src/Tarja.tsx", line: 12 } });
+    expect(els.find((e) => e.label === "Som")!.readOnly).toBeUndefined();
+    expect(els.find((e) => e.label === "<AbsoluteFill>")!.readOnly).toBe(t("remotionSeq.readOnly"));
     const audio = els.find((e) => e.kind === "audio")!;
-    expect(audio).toMatchObject({ src: "public/bip.mp3" });
+    expect(audio).toMatchObject({ src: "public/bip.mp3", volume: 0.5, code: { file: "src/Tarja.tsx", line: 13 } });
     expect(audio.start).toBeCloseTo(10 / 30, 3);
     const tweens = els.flatMap((e) => e.tweens);
     expect(tweens).toHaveLength(1);
-    expect(tweens[0]).toMatchObject({ method: "interpolate", props: ["x"], start: 0, duration: 0.5, editable: false, fromProperties: { x: -360 }, properties: { x: 0 } });
+    expect(tweens[0]).toMatchObject({ method: "interpolate", props: ["x"], start: 0, duration: 0.5, editable: true, fromProperties: { x: -360 }, properties: { x: 0 }, code: { file: "src/Tarja.tsx", line: 6 } });
     expect(tweens[0].keyframes).toEqual([{ time: 0, values: { x: -360 } }, { time: 0.5, values: { x: 0 } }]);
-    expect(tweens[0].reason).toBe(t("remotionSeq.callAt", { where: "src/Tarja.tsx:6" }));
-    // Edits are refused: the code is the source.
-    const op = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash: "x", op: { op: "move", id: "s1", start: 0 } }) });
-    expect(op.status).toBe(422);
-    expect((await op.json()).error).toBe(t("seqSrv.remotionReadOnly"));
+    expect(tweens[0].reason).toBeUndefined();
     // The code editor lists the TSX files.
     const files = (await (await fetch(`${srv.url}/api/sequence/${assetId}/files`)).json()) as { entry: string; files: { path: string }[] };
     expect(files.entry).toBe("src/index.ts");
@@ -461,9 +490,8 @@ describe("a Remotion clip in the editor", () => {
     await page.waitForSelector(".tl.seq .seq-el");
     expect(await page.locator(".tl.seq .seq-el.seq-audio").count()).toBe(1);
     await page.waitForSelector(".seq-audio canvas.tl-wave", { timeout: 15000 });
-    const kfs = page.locator(".seq-tween.ro .seq-kf");
+    const kfs = page.locator(".seq-tween:not(.ro) .seq-kf");
     expect(await kfs.count()).toBe(2);
-    expect(await page.locator(".seq-tween.ro").first().getAttribute("title")).toContain("src/Tarja.tsx:6");
     // The Remotion page plays on the sequence clock.
     await page.waitForFunction(() => !!(document.querySelector<HTMLIFrameElement>(".live-comp")?.contentWindow as unknown as { __player?: { play?: unknown } })?.__player?.play);
     await page.evaluate(() => window.chrisCut.sequence.play());
@@ -476,6 +504,95 @@ describe("a Remotion clip in the editor", () => {
     });
     expect(x).toMatch(/^0px( 0px)?$/);
     await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
+  });
+
+  it("editing the sequence writes the code: move a <Sequence>, a keyframe's time and value, the volume; 409 when stale; locked parts refused", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+    const op = async (hash: string, o: unknown) => {
+      const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+      return { status: r.status, body: (await r.json()) as { hash: string; error?: string; model: SequenceModel; files: { path: string; before: string; after: string }[] } };
+    };
+    try {
+      let cur = await get();
+      const som = cur.model.elements.find((e) => e.label === "Som")!;
+      const audio = cur.model.elements.find((e) => e.kind === "audio")!;
+      const tw = cur.model.elements.flatMap((e) => e.tweens)[0];
+      // Move "Som" to 0.5 s (frame 15): only `from` changes.
+      let r = await op(cur.hash, { op: "timing", element: som.id, start: 0.5 });
+      expect(r.status).toBe(200);
+      expect(r.body.files.map((f) => f.path)).toEqual(["src/Tarja.tsx"]);
+      expect(await readFile(tsx, "utf8")).toBe(original.replace("<Sequence from={10}", "<Sequence from={15}"));
+      expect(r.body.model.elements.find((e) => e.id === som.id)!.start).toBeCloseTo(0.5, 5);
+      expect(r.body.hash).not.toBe(cur.hash);
+      // The old version is stale now.
+      expect((await op(cur.hash, { op: "timing", element: som.id, start: 0.6 })).status).toBe(409);
+      // The second keyframe from frame 15 to 20, the first value from -360 to -200, the volume to 0.8.
+      cur = await get();
+      expect(cur.model.elements.find((e) => e.label === "Som")!.start).toBeCloseTo(0.5, 5);
+      r = await op(cur.hash, { op: "move-keyframe", element: tw.targets[0], from: 0.5, to: 20 / 30 });
+      expect(r.status).toBe(200);
+      r = await op(r.body.hash, { op: "code-value", tween: tw.id, index: 0, value: -200 });
+      expect(r.status).toBe(200);
+      r = await op(r.body.hash, { op: "media", element: audio.id, volume: 0.8 });
+      expect(r.status).toBe(200);
+      const now = await readFile(tsx, "utf8");
+      expect(now).toContain("interpolate(frame, [0, 20], [-200, 0], { extrapolateRight: \"clamp\" })");
+      expect(now).toContain('<Audio src={staticFile("bip.mp3")} volume={0.8} />');
+      // Nothing else in the file moved.
+      expect(now.replace("[0, 20], [-200, 0]", "[0, 15], [-360, 0]").replace("volume={0.8}", "volume={0.5}").replace("from={15}", "from={10}")).toBe(original);
+      // Locked: the root and <AbsoluteFill>; an <Audio> cannot be moved (its <Sequence> can).
+      const fill = cur.model.elements.find((e) => e.label === "<AbsoluteFill>")!;
+      for (const [o, msg] of [
+        [{ op: "timing", element: fill.id, start: 1 }, t("remotionEdit.notEditable")],
+        [{ op: "timing", element: audio.id, start: 1 }, t("remotionEdit.onlySequence")],
+        [{ op: "remove-keyframe", element: tw.targets[0], time: 0 }, t("remotionEdit.twoKeyframes")],
+      ] as const) {
+        const x = await op(r.body.hash, o);
+        expect(x.status).toBe(422);
+        expect(x.body.error).toBe(msg);
+      }
+      // The live page and the next probe follow the code.
+      cur = await get();
+      expect(cur.model.elements.flatMap((e) => e.tweens)[0].keyframes).toEqual([{ time: 0, values: { x: -200 } }, { time: 20 / 30, values: { x: 0 } }]);
+      expect(cur.model.elements.find((e) => e.kind === "audio")!.volume).toBe(0.8);
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
+  it("in the editor: the inspector writes a keyframe value to the code, and undo puts the code back", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    await page.evaluate(() => window.chrisCut.seek(0));
+    for (let i = 0; i < 3; i++) {
+      await page.locator(`[data-clip="${clipId}"]`).dblclick({ position: { x: 12, y: 10 } });
+      const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
+        () => true,
+        () => false,
+      );
+      if (open) break;
+    }
+    await page.waitForSelector(".tl.seq .seq-el");
+    // The element the interpolate() runs in.
+    const owner = await page.evaluate(() => {
+      const m = (window.chrisCut.sequence as unknown as { cur: { model: SequenceModel } }).cur.model;
+      return m.elements.find((e) => e.tweens.length)!.id;
+    });
+    await page.locator(`.seq-el[data-el="${owner}"]`).click({ position: { x: 30, y: 8 } });
+    const value = page.locator('.seq-insp .rm-kf[data-kf="0"] .sc-in').nth(1);
+    await value.waitFor();
+    await value.click();
+    await value.fill("-100");
+    await value.press("Enter");
+    await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toContain("[0, 15], [-100, 0]");
+    await page.waitForFunction(() => !(window.chrisCut.sequence as unknown as { busy: number }).busy);
+    await page.locator(".tl.seq").click({ position: { x: 5, y: 5 } }).catch(() => {});
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toBe(original);
+    await page.evaluate(() => window.chrisCut.sequence.close());
     await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
   });
 

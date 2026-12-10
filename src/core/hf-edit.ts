@@ -82,6 +82,8 @@ export interface SequenceTween {
   editable: boolean;
   /** Why it is read-only (Portuguese, shown to the user). */
   reason?: string;
+  /** Remotion: where the call is in the code (file relative to the animation's folder, 1-based line, 0-based column). */
+  code?: { file: string; line: number; column: number };
 }
 
 export interface SequenceElement {
@@ -122,6 +124,8 @@ export interface SequenceElement {
   cssAnimations: string[];
   /** Why the element cannot be edited at all (e.g. the markup could not be mapped to the source). */
   readOnly?: string;
+  /** Remotion: where its JSX is in the code. */
+  code?: { file: string; line: number; column: number };
 }
 
 export interface SequenceVariable {
@@ -613,7 +617,9 @@ export type SequenceOp =
    */
   | { op: "bind-variable"; element: string; id: string; label?: string }
   /** Back to static text: removes `data-var-text` (and the declaration when nothing else uses it). */
-  | { op: "unbind-variable"; element: string };
+  | { op: "unbind-variable"; element: string }
+  /** Remotion: the value of one keyframe of an interpolate() (`tween` id, keyframe index). */
+  | { op: "code-value"; tween: string; index: number; value: number };
 
 /** Applies one operation; returns the new HTML (throws SequenceEditError when it cannot be done). */
 export function applySequenceOp(html: string, op: SequenceOp): string {

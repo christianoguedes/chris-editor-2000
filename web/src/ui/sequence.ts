@@ -564,6 +564,7 @@ export class SequenceEditor {
   }
 
   private async runNow(ops: SequenceOp[], label: string, after?: () => void): Promise<boolean> {
+    if (this.cur?.engine === "remotion") return this.runRemotion(ops, label, after);
     if (!this.cur || !this.assetId || !ops.length) return false;
     const assetId = this.assetId;
     const file = this.cur.file;
@@ -609,6 +610,87 @@ export class SequenceEditor {
     } finally {
       this.busy--;
     }
+  }
+
+  /**
+   * A Remotion animation: each operation is written to its code (only the
+   * number literals change); the files it touched are one undo step. The
+   * reply shows the edit at once; the structure of the new code (probed by
+   * the server) replaces it when ready.
+   */
+  private async runRemotion(ops: SequenceOp[], label: string, after?: () => void): Promise<boolean> {
+    if (!this.cur || !this.assetId || !ops.length) return false;
+    const assetId = this.assetId;
+    const file = this.cur.file;
+    type CodeFile = { path: string; before: string; after: string; hashBefore: string; hashAfter: string };
+    type Reply = { hash: string; files: CodeFile[]; model: SequenceModel; live: string };
+    const files = new Map<string, CodeFile>();
+    let ok = true;
+    this.busy++;
+    try {
+      for (const op of ops) {
+        const r = await call<Reply>("POST", `/api/sequence/${encodeURIComponent(assetId)}/op`, { hash: this.cur!.hash, op });
+        if (!r.ok) {
+          if (r.status === 409) this.env.message(t("sequence.changedOutside"), "warn");
+          else this.env.message(r.data.error ?? t("sequence.editError", { status: r.status }), "error");
+          if (r.status === 409 && r.data.model) this.adoptRemotion({ file, hash: r.data.hash, text: "", model: r.data.model, engine: "remotion", live: r.data.live });
+          else this.render();
+          ok = false;
+          break;
+        }
+        for (const f of r.data.files) {
+          const known = files.get(f.path);
+          files.set(f.path, known ? { ...f, before: known.before, hashBefore: known.hashBefore } : f);
+        }
+        if (this.assetId === assetId) this.adoptRemotion({ file, hash: r.data.hash, text: "", model: r.data.model, engine: "remotion", live: r.data.live });
+      }
+      if (files.size) this.pushCodeStep(assetId, [...files.values()], label);
+      if (ok) after?.();
+      if (files.size) void this.refreshRemotion(assetId);
+      return ok;
+    } catch (e) {
+      this.env.message(t("sequence.writeError", { message: (e as Error).message }), "error");
+      return false;
+    } finally {
+      this.busy--;
+    }
+  }
+
+  /** Shows a version of a Remotion animation (its page reloads when the code changed). */
+  private adoptRemotion(next: Loaded): void {
+    if (!this.isOpen) return;
+    const changed = next.hash !== this.cur?.hash;
+    this.cur = next;
+    if (this.sel && !next.model.elements.some((e) => e.id === this.sel!.element)) this.sel = null;
+    if (changed) void this.live.load(this.liveUrl(), "", this.time);
+    this.render();
+  }
+
+  /** The structure of the current code, once the server has probed it. */
+  private async refreshRemotion(assetId: string): Promise<void> {
+    const r = await call<Loaded>("GET", `/api/sequence/${encodeURIComponent(assetId)}`).catch(() => null);
+    if (!r?.ok || this.assetId !== assetId || this.busy || this.drag) return;
+    this.adoptRemotion(r.data);
+  }
+
+  /** One undo step over the code files an edit changed (each replayed only if it is still what we left). */
+  private pushCodeStep(assetId: string, files: { path: string; before: string; after: string; hashBefore: string; hashAfter: string }[], label: string): void {
+    const hashes = new Map(files.map((f) => [f.path, { before: f.hashBefore, after: f.hashAfter }]));
+    const put = async (to: "before" | "after"): Promise<boolean> => {
+      for (const f of to === "before" ? [...files].reverse() : files) {
+        const h = hashes.get(f.path)!;
+        const r = await call<{ hash: string }>("PUT", `/api/sequence/${encodeURIComponent(assetId)}/file`, { path: f.path, text: f[to], hash: to === "before" ? h.after : h.before });
+        if (!r.ok) {
+          this.env.message(r.status === 409 ? t("sequence.undoConflict", { file: f.path }) : (r.data.error ?? `HTTP ${r.status}`), "warn");
+          return false;
+        }
+        if (to === "before") h.before = r.data.hash;
+        else h.after = r.data.hash;
+      }
+      if (this.assetId === assetId) void this.refreshRemotion(assetId);
+      return true;
+    };
+    this.store.pushExternal({ external: true, label: t("sequence.undoLabel", { label }), undo: () => put("before"), redo: () => put("after") });
   }
 
   /** Writes the whole HTML (the code editor's save) if the file is still `base`: one undo step. */
@@ -1120,7 +1202,7 @@ export class SequenceEditor {
     const lane = d.mode === "move" ? this.laneAt(e.clientY) : null;
     if (Math.abs(start - d.start0) > 1e-6 || Math.abs(dur - d.dur0) > 1e-6)
       ops.push(d.mode === "move" ? { op: "timing", element: d.id, start: r3(start) } : { op: "timing", element: d.id, start: r3(start), duration: r3(dur) });
-    if (lane && lane !== "inner" && lane !== String(d.track0)) ops.push({ op: "track", element: d.id, track: Number(lane) });
+    if (lane && lane !== "inner" && lane !== String(d.track0) && this.cur?.engine !== "remotion") ops.push({ op: "track", element: d.id, track: Number(lane) });
     if (!ops.length) return this.renderTimeline();
     void this.run(ops, ops.some((o) => o.op === "track") ? t("sequence.moveLayer") : d.mode === "move" ? t("sequence.moveEl") : t("sequence.trimEl")).then((ok) => ok || this.renderTimeline());
   }
@@ -1231,6 +1313,52 @@ export class SequenceEditor {
     return Number.isFinite(b) ? b : DEFAULTS[p];
   }
 
+  /** A Remotion element: what can be written back to the code (timing, volume, interpolate() keyframes). */
+  private remotionPanel(e: SequenceElement): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    const fps = this.fps;
+    const tcell = (label: string, el: HTMLElement) => h("div", { class: "tcell" }, h("label", {}, label), el);
+    if (e.code) out.push(h("p", { class: "hint rm-code" }, t("remotionSeq.editable", { where: `${e.code.file}:${e.code.line}` })));
+    if (e.kind === "audio") {
+      out.push(
+        section(
+          t("inspector.volume"),
+          prow(t("inspector.volume"), this.scrub(e.volume ?? 1, (v) => ({ op: "media", element: e.id, volume: r3(Math.max(0, v)) }), t("inspector.volume"), { step: 0.05, min: 0, max: 4, digits: 2 })),
+        ),
+      );
+    } else {
+      out.push(
+        h(
+          "section",
+          { class: "tgrid" },
+          tcell(t("inspector.start"), this.scrub(e.start, (v) => ({ op: "timing", element: e.id, start: r3(Math.max(0, v)) }), t("sequence.moveEl"), { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
+          tcell(t("inspector.duration"), this.scrub(e.duration ?? 0, (v) => ({ op: "timing", element: e.id, duration: r3(Math.max(1 / fps, v)) }), t("sequence.trimEl"), { step: 1 / fps, min: 1 / fps, digits: 2, suffix: "s" })),
+        ),
+      );
+    }
+    return [...out, ...this.remotionTweens(e)];
+  }
+
+  /** The interpolate()/spring() calls of an element: keyframe times and values (locked when computed). */
+  private remotionTweens(e: SequenceElement): HTMLElement[] {
+    const fps = this.fps;
+    return e.tweens.map((tw) => {
+      const prop = tw.props[0] ?? "";
+      if (!tw.editable)
+        return section(`${tw.method} · ${prop}`, h("p", { class: "hint" }, inlineIcon("lock", 11), ` ${tw.reason ?? t("sequence.readOnly")}`));
+      const rows = tw.keyframes.map((kf, i) => {
+        const v = kf.values[prop];
+        return h(
+          "div",
+          { class: "rm-kf", "data-kf": String(i) },
+          this.scrub(kf.time, (x) => ({ op: "move-keyframe", element: e.id, from: kf.time, to: r3(Math.max(0, x)) }), t("sequence.moveKf"), { step: 1 / fps, min: 0, digits: 2, suffix: "s" }),
+          typeof v === "number" ? this.scrub(v, (x) => ({ op: "code-value", tween: tw.id, index: i, value: r3(x) }), prop, { step: 1, digits: 2, tip: prop }) : h("span", { class: "hint" }, String(v ?? "")),
+        );
+      });
+      return section(`${tw.method} · ${prop}${tw.code ? ` · ${tw.code.file}:${tw.code.line}` : ""}`, ...rows);
+    });
+  }
+
   private elementPanel(e: SequenceElement): HTMLElement[] {
     const kindLabel = { visual: "elemento", audio: t("inspector.kindAudio"), video: t("inspector.kindVideo"), composition: t("sequence.kindNested") }[e.kind];
     const head = h(
@@ -1243,8 +1371,11 @@ export class SequenceEditor {
     const out: HTMLElement[] = [head];
     if (e.readOnly) {
       out.push(section(t("sequence.readOnly"), h("p", { class: "hint" }, inlineIcon("lock", 12), ` ${e.readOnly}. ${LOCK_TIP}.`)));
+      // Remotion: the element's own place is computed, its interpolate() keyframes may still be numbers in the code.
+      if (this.cur?.engine === "remotion") out.push(...this.remotionTweens(e));
       return out;
     }
+    if (this.cur?.engine === "remotion") return [...out, ...this.remotionPanel(e)];
     const fps = this.fps;
     if (e.timed) {
       const tcell = (label: string, el: HTMLElement) => h("div", { class: "tcell" }, h("label", {}, label), el);

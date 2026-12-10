@@ -76,7 +76,7 @@ import { ChatSession, type AgentQuery } from "./chat.js";
 import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
-import { isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
+import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
 import { disposeRemotionBuilds, isRemotionPath, markerEntry, readMarker, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
@@ -623,7 +623,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const marker = info.hyperframes.entry;
       const m = await readMarker(marker);
       const query = new URLSearchParams(Object.entries(req.query).filter((e): e is [string, string] => typeof e[1] === "string"));
-      const out = await serveAnimationFile({ marker, entry: markerEntry(marker, m), composition: info.hyperframes.composition ?? m.composition, key: info.hyperframes.key }, `/rm/${encodeURIComponent(asset.id)}/`, rest, query, "/rm/_v/");
+      // The folder's fingerprint now: right after an edit the page gets the new code before the media info catches up.
+      const key = (await compositionFingerprint(marker)).key;
+      const out = await serveAnimationFile({ marker, entry: markerEntry(marker, m), composition: info.hyperframes.composition ?? m.composition, key }, `/rm/${encodeURIComponent(asset.id)}/`, rest, query, "/rm/_v/");
       if (!out) throw new HttpError(404, t("server.notFound"));
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("X-Content-Type-Options", "nosniff");

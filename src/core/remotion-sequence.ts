@@ -4,8 +4,9 @@
  * keyframes, built from what the probe saw while seeking through every frame
  * (src/remotion-page/runtime.ts). Runs in the browser too: no Node modules.
  */
-import type { SequenceElement, SequenceElementKind, SequenceKeyframe, SequenceModel, SequenceTween } from "./hf-edit.js";
+import type { SequenceElement, SequenceElementKind, SequenceKeyframe, SequenceModel, SequenceOp, SequenceTween } from "./hf-edit.js";
 import { t } from "../i18n/index.js";
+import { editInterpolate, jsxTagAt, offsetOf, readInterpolate, readJsxNumber, RemotionEditError, setJsxNumber } from "./remotion-codemod.js";
 
 /** One sequence the probe saw (the runtime's ProbeSequence). */
 export interface RemotionProbeSequence {
@@ -20,6 +21,15 @@ export interface RemotionProbeSequence {
   startMediaFrom?: number;
   playbackRate?: number;
   order: number;
+  loc?: string;
+  /** Where its JSX is (file relative to the folder, 1-based line, 0-based column). */
+  source?: RemotionSource;
+}
+
+export interface RemotionSource {
+  file: string;
+  line: number;
+  column: number;
 }
 
 /** One interpolate()/spring() call (the runtime's ProbeCall), with its place in the source when known. */
@@ -37,7 +47,7 @@ export interface RemotionProbeCall {
   first: number;
   last: number;
   /** File (relative to the animation's folder, "/" separators), 1-based line, and the name it is assigned to. */
-  source?: { file: string; line: number; prop: string };
+  source?: RemotionSource & { prop: string };
 }
 
 export interface RemotionSequenceInput {
@@ -125,6 +135,7 @@ export function remotionSequenceModel(p: RemotionSequenceInput): SequenceModel {
       label: s.name || typeLabel(s.type),
       ...(src ? { src } : {}),
       ...(src && s.startMediaFrom ? { mediaStart: sec(s.startMediaFrom) } : {}),
+      ...(s.source ? { code: { file: s.source.file, line: s.source.line, column: s.source.column } } : {}),
       ...base(),
       readOnly: t("remotionSeq.readOnly"),
     });
@@ -192,6 +203,7 @@ export function remotionSequenceModel(p: RemotionSequenceInput): SequenceModel {
       targets: [owner.id],
       editable: false,
       reason,
+      ...(c.source ? { code: { file: c.source.file, line: c.source.line, column: c.source.column } } : {}),
     };
     els.get(owner.id)!.tweens.push(tw);
   });
@@ -202,4 +214,197 @@ export function remotionSequenceModel(p: RemotionSequenceInput): SequenceModel {
     variables: [],
     warnings: [t("remotionSeq.warning")],
   };
+}
+
+/**
+ * Unlocks what the sequence can write back to the code (`read`: a file of the
+ * animation's folder, null when it cannot be read): a <Sequence> whose `from`
+ * and `durationInFrames` are plain numbers (or absent) can be moved and
+ * trimmed, an <Audio> with a plain `volume` gets its volume, an interpolate()
+ * with literal ranges gets its keyframes. Everything else stays locked.
+ */
+export function markRemotionEditable(m: SequenceModel, read: (file: string) => string | null): SequenceModel {
+  const files = new Map<string, string | null>();
+  const text = (file: string) => {
+    if (!files.has(file)) files.set(file, read(file));
+    return files.get(file) ?? null;
+  };
+  for (const e of m.elements) {
+    if (e.id === REMOTION_ROOT_ID || !e.code) continue;
+    const src = text(e.code.file);
+    if (src === null) continue;
+    try {
+      const pos = offsetOf(src, e.code);
+      if (pos === null) continue;
+      const tag = jsxTagAt(src, pos);
+      const ok =
+        tag.name === "Sequence"
+          ? readJsxNumber(src, tag, "from") !== "computed" && readJsxNumber(src, tag, "durationInFrames") !== "computed"
+          : e.kind === "audio" && readJsxNumber(src, tag, "volume") !== "computed";
+      if (ok) delete e.readOnly;
+      const vol = e.kind === "audio" ? readJsxNumber(src, tag, "volume") : undefined;
+      if (typeof vol === "number") e.volume = vol;
+    } catch {
+      /* stays locked */
+    }
+  }
+  for (const e of m.elements)
+    for (const tw of e.tweens) {
+      if (tw.method !== "interpolate" || tw.start === null || !tw.code || !tw.keyframes.length) continue;
+      const src = text(tw.code.file);
+      const r = src === null ? null : readInterpolate(src, tw.code);
+      if (!r || r.input.length !== tw.keyframes.length || r.output.some((v) => typeof v !== "number")) continue;
+      tw.editable = true;
+      delete tw.reason;
+    }
+  return m;
+}
+
+/**
+ * The code change of a sequence edit on a Remotion animation: the new text of
+ * each file it touches (`read` gives the current text). Throws
+ * RemotionEditError (with the reason for the user) when it cannot be written.
+ */
+export function remotionEdit(m: SequenceModel, op: SequenceOp, read: (file: string) => string | null): Map<string, string> {
+  const fps = m.composition.fps || 30;
+  const out = new Map<string, string>();
+  const textOf = (file: string): string => {
+    const cur = out.get(file) ?? read(file);
+    if (cur === null) throw new RemotionEditError(t("remotionEdit.notFound"));
+    return cur;
+  };
+  const el = (id: string) => {
+    const e = m.elements.find((x) => x.id === id);
+    if (!e || e.readOnly || !e.code) throw new RemotionEditError(t("remotionEdit.notEditable"));
+    return e as SequenceElement & { code: NonNullable<SequenceElement["code"]> };
+  };
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.5 / fps;
+  /** Editable interpolate() calls of an element with a keyframe at `time` (with its index). */
+  const at = (e: SequenceElement, time: number) => {
+    const list = e.tweens.flatMap((tw) => {
+      const k = tw.keyframes.findIndex((kf) => near(kf.time, time));
+      return tw.editable && tw.code && k >= 0 ? [{ tw: tw as SequenceTween & { code: NonNullable<SequenceTween["code"]> }, k }] : [];
+    });
+    if (!list.length) throw new RemotionEditError(t("remotionEdit.noKeyframe"));
+    return list;
+  };
+  /** Frame offset of a tween: the composition frame of its first keyframe minus its first input. */
+  const offsetOfTween = (tw: SequenceTween & { code: NonNullable<SequenceTween["code"]> }) => {
+    const r = readInterpolate(textOf(tw.code.file), tw.code);
+    if (!r) throw new RemotionEditError(t("remotionEdit.computedRange", { line: tw.code.line }));
+    return { r, offset: Math.round(tw.keyframes[0].time * fps) - r.input[0] };
+  };
+  switch (op.op) {
+    case "timing": {
+      const e = el(op.element);
+      const src = textOf(e.code.file);
+      const pos = offsetOf(src, e.code);
+      const tag = pos === null ? null : jsxTagAt(src, pos);
+      if (!tag || tag.name !== "Sequence") throw new RemotionEditError(t("remotionEdit.onlySequence"));
+      let text = src;
+      if (op.start !== undefined) {
+        const cur = readJsxNumber(src, tag, "from");
+        if (cur === "computed") throw new RemotionEditError(t("remotionEdit.computed", { name: "from", line: e.code.line }));
+        const from = (cur ?? 0) + Math.round(op.start * fps) - Math.round(e.start * fps);
+        text = setJsxNumber(text, e.code, "from", from === 0 && cur === undefined ? null : from);
+      }
+      if (op.duration !== undefined) text = setJsxNumber(text, e.code, "durationInFrames", Math.max(1, Math.round(op.duration * fps)));
+      out.set(e.code.file, text);
+      return out;
+    }
+    case "media": {
+      const e = el(op.element);
+      if (op.volume === undefined || op.mediaStart !== undefined || op.fadeIn !== undefined || op.fadeOut !== undefined) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      const v = op.volume === null || op.volume === 1 ? null : Math.max(0, op.volume);
+      out.set(e.code.file, setJsxNumber(textOf(e.code.file), e.code, "volume", v));
+      return out;
+    }
+    case "move-keyframe": {
+      const e = m.elements.find((x) => x.id === op.element);
+      if (!e) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      for (const { tw, k } of at(e, op.from)) {
+        const { offset } = offsetOfTween(tw);
+        out.set(tw.code.file, editInterpolate(textOf(tw.code.file), tw.code, { input: [[k, Math.round(op.to * fps) - offset]] }));
+      }
+      return out;
+    }
+    case "remove-keyframe": {
+      const e = m.elements.find((x) => x.id === op.element);
+      if (!e) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      for (const { tw, k } of at(e, op.time)) out.set(tw.code.file, editInterpolate(textOf(tw.code.file), tw.code, { remove: k }));
+      return out;
+    }
+    case "code-value": {
+      const tw = m.elements.flatMap((e) => e.tweens).find((x) => x.id === op.tween);
+      if (!tw?.editable || !tw.code) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      out.set(tw.code.file, editInterpolate(textOf(tw.code.file), tw.code, { output: [[op.index, op.value]] }));
+      return out;
+    }
+    default:
+      throw new RemotionEditError(t("remotionEdit.notEditable"));
+  }
+}
+
+/**
+ * The model as it will be once the edit is in the code (shown at once; the
+ * next probe of the new code replaces it).
+ */
+export function remotionApplyToModel(m: SequenceModel, op: SequenceOp): SequenceModel {
+  const c = structuredClone(m);
+  const fps = c.composition.fps || 30;
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.5 / fps;
+  const byId = new Map(c.elements.map((e) => [e.id, e]));
+  const descendants = (id: string): SequenceElement[] => c.elements.filter((e) => e.parent === id).flatMap((e) => [e, ...descendants(e.id)]);
+  const shift = (e: SequenceElement, d: number) => {
+    e.start += d;
+    for (const tw of e.tweens) {
+      if (tw.start !== null) tw.start += d;
+      for (const kf of tw.keyframes) kf.time += d;
+    }
+  };
+  switch (op.op) {
+    case "timing": {
+      const e = byId.get(op.element);
+      if (!e) break;
+      if (op.start !== undefined) {
+        const d = op.start - e.start;
+        for (const x of [e, ...descendants(e.id)]) shift(x, d);
+      }
+      if (op.duration !== undefined) e.duration = op.duration;
+      break;
+    }
+    case "media": {
+      const e = byId.get(op.element);
+      if (e && op.volume !== undefined) e.volume = op.volume ?? undefined;
+      break;
+    }
+    case "move-keyframe":
+    case "remove-keyframe": {
+      const e = byId.get(op.element);
+      const time = op.op === "move-keyframe" ? op.from : op.time;
+      for (const tw of e?.tweens ?? []) {
+        const k = tw.keyframes.findIndex((kf) => near(kf.time, time));
+        if (!tw.editable || k < 0) continue;
+        if (op.op === "move-keyframe") tw.keyframes[k].time = Math.round(op.to * fps) / fps;
+        else tw.keyframes.splice(k, 1);
+        tw.start = tw.keyframes[0]?.time ?? null;
+        tw.duration = tw.keyframes.length ? tw.keyframes[tw.keyframes.length - 1].time - tw.keyframes[0].time : null;
+      }
+      break;
+    }
+    case "code-value": {
+      for (const e of c.elements)
+        for (const tw of e.tweens) {
+          if (tw.id !== op.tween || !tw.keyframes[op.index]) continue;
+          const p = tw.props[0];
+          tw.keyframes[op.index].values = { ...tw.keyframes[op.index].values, [p]: op.value };
+          if (op.index === 0) tw.fromProperties = { [p]: op.value };
+          if (op.index === tw.keyframes.length - 1) tw.properties = { [p]: op.value };
+        }
+      break;
+    }
+    default:
+      break;
+  }
+  return c;
 }
