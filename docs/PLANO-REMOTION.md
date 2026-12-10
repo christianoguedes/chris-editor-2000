@@ -1,6 +1,6 @@
 # Animações Remotion: análise e plano
 
-> **Status: plano, nada implementado.** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
+> **Status: plano, nada implementado. Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
 > O site remotion.dev está bloqueado na rede deste ambiente. Por isso as conclusões vêm do **código publicado no npm**: tipos e `dist` de `remotion`, `@remotion/player`, `@remotion/web-renderer`, `@remotion/renderer`, `@remotion/bundler`, `@remotion/studio-server` e `@remotion/codemods`. A licença foi lida no `LICENSE.md` do pacote, e a FAQ chegou por resultados de busca. As nove páginas de documentação usadas como referência estão na seção 13. Vale abri-las antes da Fase 0 para confirmar os detalhes.
 
 ## 1. Resumo
@@ -302,6 +302,19 @@ interface AnimationEngine {
 - **B.** Recurso **opcional**: o Remotion só é instalado e ligado quando o usuário declara ter uma licença ou se enquadrar na gratuita, como os CLIs de IA, que são detectados ou baixados. É mais trabalho de empacotamento, mas tira o Remotion do instalador.
 - **C.** Não adotar o Remotion e concentrar no HyperFrames (Apache-2.0), que já tem tudo isso funcionando.
 
+### 10.1 Decisão do usuário (dez/2026): opção B
+
+O produto é para qualquer pessoa, não só a UFCAT. **O Remotion não vem no instalador.**
+
+- No onboarding, ou depois em Configurações › Animações Remotion, a pessoa escolhe instalar.
+- Ela informa a chave da Company License ou declara que se enquadra na licença gratuita: indivíduo, empresa de até 3 pessoas ou organização sem fins lucrativos. A tela tem o link dos termos.
+- Os pacotes são baixados do npm para a pasta de dados do app, numa versão exata fixada, como já é feito com os CLIs de IA (`src/server/agents.ts`). A chave é segredo, guardada no SecretStore como as outras, e vai para o `licenseKey` do render.
+- Sem o Remotion instalado:
+  - um projeto com clipes Remotion abre normalmente;
+  - o clipe usa o vídeo já renderizado, se existir, ou mostra "Instale o Remotion para editar esta animação";
+  - a exportação avisa.
+- O esbuild passa a ser dependência do app (≈10 MB por plataforma), porque a compilação acontece no computador da pessoa.
+
 ## 11. Plano em fases
 
 Esforço: **P** ≈ 1 a 3 dias, **M** ≈ 1 semana, **G** ≈ 2 semanas ou mais.
@@ -321,7 +334,7 @@ Esforço: **P** ≈ 1 a 3 dias, **M** ≈ 1 semana, **G** ≈ 2 semanas ou mais.
 
 ## 12. Decisões para você
 
-1. **Licença** (seção 10): **A**, **B** ou **C**? Recomendo confirmar com o Remotion se a UFCAT precisa de licença antes de qualquer código. Se precisar e não for comprada, **C**.
+1. ~~**Licença**~~ **Decidido: B** (seção 10.1). O Remotion é instalado à parte, e a pessoa informa a licença dela ou declara a gratuita.
 2. **Render:** dentro do app (`renderMediaOnWeb`, sem Chrome nem binário nativo, recomendado) ou o render oficial no Node (mais completo, instalador maior)? A Fase 0 traz os números.
 3. **Dependências:** só o conjunto curado (recomendado: a animação funciona sem `npm install`) ou também pastas com `node_modules` próprios desde o início?
 4. **Escopo da edição visual:** só elementos `Interactive` e `interpolate()` literal (recomendado, é o que o Remotion sabe gravar) ou investir num codemod próprio para `spring()` e padrões do Claude?
