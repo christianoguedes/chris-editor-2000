@@ -61,8 +61,9 @@ export class Library {
       this.uploads,
       h(
         "div",
-        { class: "lib-drop-hint" },
-        t("library.dropHint"),
+        { class: "lib-drop-hint", title: t("library.dropHintTip") },
+        inlineIcon("upload", 12),
+        h("span", {}, t("library.dropHint")),
       ),
     );
     host.appendChild(this.root);
@@ -94,6 +95,8 @@ export class Library {
   render(): void {
     const p = this.store.project;
     const used = new Set(p.clips.map((c) => c.asset));
+    // The empty list already says how to add files: no second hint below it.
+    this.root.classList.toggle("empty", !p.assets.length);
     if (!p.assets.length) {
       this.list.replaceChildren(
         h(
