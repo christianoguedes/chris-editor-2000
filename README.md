@@ -402,19 +402,22 @@ npm run dist:mac     # (no Mac) gera release/ChrisCut-<versão>-mac-arm64.dmg (a
 
 Ícones: `build/icon.png` é o do app e `build/file-icon.png` é o **ícone de documento** dos arquivos `.chris` (quadrado, 512 ou 1024 px). Os formatos que o Windows e o Mac pedem (`build/file-icon.ico` e `build/file-icon.icns`) são gerados dele a cada build, por `scripts/file-icons.cjs` (hook `beforePack`); para trocar o ícone de documento, troque só o PNG. A associação da extensão no Windows fica em `build/installer.nsh`; no Mac, em `mac.fileAssociations` e `mac.extendInfo` do `package.json`.
 
-O workflow `.github/workflows/build.yml` faz o mesmo no GitHub Actions para cada versão. Para testar o build sem criar versão, rode o workflow à mão (aba **Actions → Testes e instaladores → Run workflow**): ele gera o `.exe` e o `.dmg` como artefatos do run, sem publicar Release.
+O workflow `.github/workflows/installers.yml` faz o mesmo no GitHub Actions para cada versão. Para testar o build sem criar versão, rode-o à mão (aba **Actions → Instaladores → Run workflow**): ele gera o `.exe` e o `.dmg` como artefatos do run, sem publicar Release.
 
 ### Versões
 
 - Cada commit na `main` (e cada pull request) só roda os testes.
-- O instalador e a Release são gerados quando uma **tag de versão** `vX.Y.Z` é enviada ([versionamento semântico](https://semver.org/lang/pt-BR/): X muda o que é incompatível, Y traz novidades, Z só corrige):
+- Uma versão sai de uma **branch `release_…` criada a partir da `main`** ([versionamento semântico](https://semver.org/lang/pt-BR/): X muda o que é incompatível, Y traz novidades, Z só corrige):
 
   ```bash
-  npm version 0.3.0 -m "Versão %s"   # atualiza o package.json, faz o commit e cria a tag v0.3.0
-  git push origin main --follow-tags
+  git fetch origin && git push origin origin/main:refs/heads/release_0.5.0   # ou release_patch / release_minor / release_major
   ```
 
-- O CI confere se a tag bate com a versão do `package.json`, roda os testes, gera o `.exe` (Windows) e o `.dmg` (Mac Apple Silicon) e publica os dois na mesma Release, com os títulos dos commits desde a versão anterior.
+- A pipeline (`.github/workflows/release.yml`) faz o resto, sem ninguém criar tag à mão:
+  1. confere que todo commit da branch já está na `main` (nada de outro lugar) e que a versão é maior que a do `package.json` e ainda não tem tag;
+  2. roda os testes e gera o `.exe` (Windows) e o `.dmg` (Mac Apple Silicon) já com a versão nova;
+  3. só se tudo passar: faz o commit "Versão X.Y.Z" (`npm version`: `package.json` e `package-lock.json`), leva-o para a `main`, cria a tag `vX.Y.Z`, publica a Release com os dois instaladores e os títulos dos commits desde a versão anterior, e apaga a branch.
+- Se algo falhar, nada é publicado: corrija na `main` e envie a branch de novo.
 
 ## Documentação
 

@@ -1,0 +1,141 @@
+# Versões: enviar uma branch release_<versão> criada a partir da main.
+#
+#   release_0.5.0                         essa versão
+#   release_patch | release_minor | release_major   a próxima (0.4.1 → 0.4.2 | 0.5.0 | 1.0.0)
+#
+# A pipeline confere que todo commit da branch já está na main (nada de outro
+# lugar), roda os testes, gera os instaladores com a versão nova e só então:
+# faz o commit "Versão X.Y.Z" (npm version: package.json e package-lock.json),
+# leva esse commit para a main, cria a tag vX.Y.Z, publica a Release do GitHub
+# com os instaladores e as notas (títulos dos commits desde a versão anterior)
+# e apaga a branch. Se algo falhar, nada é publicado: corrija na main e envie
+# a branch de novo.
+name: Versão
+
+on:
+  push:
+    branches: ["release_*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Conferir a branch e a versão
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: A branch só tem commits da main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME tem commits que não estão na main:"
+            git log --oneline origin/main.."$GITHUB_SHA"
+            exit 1
+          fi
+          echo "$GITHUB_SHA está na main"
+      - name: Versão
+        id: version
+        run: |
+          want="${GITHUB_REF_NAME#release_}"
+          cur=$(node -p "require('./package.json').version")
+          v=$(node -e '
+            const [cur, want] = process.argv.slice(1);
+            const p = (s) => /^\d+\.\d+\.\d+$/.test(s) ? s.split(".").map(Number) : null;
+            const c = p(cur);
+            if (!c) throw new Error(`package.json: versão inválida ${cur}`);
+            const next = { patch: [c[0], c[1], c[2] + 1], minor: [c[0], c[1] + 1, 0], major: [c[0] + 1, 0, 0] }[want] ?? p(want);
+            if (!next) throw new Error(`branch release_${want}: use release_X.Y.Z, release_patch, release_minor ou release_major`);
+            const gt = next[0] - c[0] || next[1] - c[1] || next[2] - c[2];
+            if (gt <= 0) throw new Error(`a versão ${next.join(".")} não é maior que a atual (${cur})`);
+            console.log(next.join("."));
+          ' "$cur" "$want") || { echo "::error::versão inválida (veja acima)"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            echo "::error::a tag v$v já existe"; exit 1
+          fi
+          echo "$cur → $v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Testes
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+
+  installers:
+    name: Instaladores
+    needs: prepare
+    uses: ./.github/workflows/installers.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+    secrets: inherit
+
+  publish:
+    name: Publicar a versão
+    needs: [prepare, tests, installers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history, for the release notes
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+      - name: Commit "Versão", main e tag
+        run: |
+          ls -l dist-release
+          ls dist-release/*.exe dist-release/*.dmg >/dev/null || { echo "::error::faltam os instaladores"; exit 1; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Same check as at the start: the main may have been rewritten meanwhile.
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_SHA não está mais na main"; exit 1; }
+          git checkout -q "$GITHUB_SHA"
+          npm version "$VERSION" --no-git-tag-version
+          git commit -q -am "Versão $VERSION"
+          git tag -a "v$VERSION" -m "Versão $VERSION"
+          tagged=$(git rev-parse HEAD)
+          # The main gets the version commit: directly when it hasn't moved, merged otherwise.
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            git checkout -q origin/main
+            git merge -q --no-edit -m "Versão $VERSION na main" "$tagged"
+          fi
+          # Both or neither.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+      - name: Release do GitHub
+        run: |
+          tag="v$VERSION"
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$tag^" 2>/dev/null || true)
+          range="${prev:+$prev..}$tag"
+          changes=$(git log --no-merges --pretty='- %s' "$range" | grep -v -E '^- (v?[0-9]+\.[0-9]+\.[0-9]+|Versão [0-9])' || true)
+          {
+            echo "## O que mudou${prev:+ desde $prev}"
+            echo
+            echo "${changes:-- (sem mudanças registradas)}"
+            echo
+            echo "## Instalação"
+            echo
+            echo '**Windows:** baixe o arquivo .exe abaixo e execute. O Windows pode avisar que o app não é reconhecido (ele não é assinado digitalmente): clique em "Mais informações" e depois em "Executar assim mesmo". Os projetos e as configurações continuam.'
+            echo
+            echo '**Mac (Apple Silicon, M1 ou mais novo):** baixe o arquivo .dmg abaixo, abra e arraste o ChrisCut para Aplicativos. Ele não é assinado pela Apple: na primeira vez, clique com o botão direito no app → **Abrir** (no macOS 15 ou mais novo, se não aparecer a opção, vá em Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**). Se o macOS disser que o app "está danificado", rode no Terminal: `xattr -dr com.apple.quarantine /Applications/ChrisCut.app`.'
+          } > notes.md
+          gh release create "$tag" dist-release/*.exe dist-release/*.dmg --verify-tag --title "ChrisCut $VERSION" --notes-file notes.md --latest
+      - name: Apagar a branch
+        if: always()
+        run: git push origin --delete "$GITHUB_REF_NAME" || true

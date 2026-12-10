@@ -66,8 +66,11 @@ beforeAll(async () => {
     await new Promise((r) => setTimeout(r, 200));
   }
   browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement", "--autoplay-policy=no-user-gesture-required"] });
-  page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  // Retina only for the screenshots (UI_SHOTS_DIR): 4× the pixels to draw on a CI machine without a GPU.
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 });
   page.on("pageerror", (e) => errors.push(e.message));
+  // A crashed page leaves every later test with "no box for …": say so.
+  page.on("crash", () => errors.push("the page crashed"));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
@@ -166,8 +169,11 @@ describe("Ctrl+D on the selected clip", () => {
 
 describe("zoom bar", () => {
   it("dragging an end zooms keeping the other end; the middle scrolls; double click fits", async () => {
+    // From the whole edit on screen, whatever an earlier test (or a first try) left.
+    await page.locator(".tl-zb-thumb").waitFor();
+    await page.dblclick(".tl-zb-thumb");
+    await expect.poll(async () => (await thumbRange()).start).toBeCloseTo(0, 2);
     const fit = await thumbRange();
-    expect(fit.start).toBeCloseTo(0, 2);
     const th = await box(".tl-zb-thumb");
     // Right handle to the middle of the bar: about half the time range shows.
     const r = await box(".tl-zb-h.r");

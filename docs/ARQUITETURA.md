@@ -290,11 +290,11 @@ Plano completo em `docs/PLANO-SEQUENCIAS.md` (seções 4, 5 e 12). O HTML é a f
 
 ### CI (GitHub Actions)
 - `.github/workflows/build.yml`: job `test` no Ubuntu (ffmpeg, xvfb, Chromium do Playwright, typecheck e todos os testes, incluindo o app Electron) a cada push e pull request.
-- Numa tag `vX.Y.Z` (igual à versão do `package.json`) ou rodando o workflow à mão (`workflow_dispatch`) rodam também:
-  - `windows`: baixa o ffmpeg, confere filtros (`zscale`, `tonemap`, `ass`, `chromakey`, `perspective`), codificadores e o decodificador VP9, roda os testes de render no Windows, confere o `claude.exe` e o HyperFrames e gera o `.exe`;
-  - `macos` (runner arm64 `macos-15`): baixa o ffmpeg estático arm64, confere os mesmos recursos, que é arm64 e que só depende de bibliotecas do sistema, roda os testes de render, mídia e HyperFrames (headless shell do Playwright) com ele, confere o CLI do Claude Code (darwin-arm64) e o HyperFrames, gera o `.dmg` e confere o `.app` (`codesign --verify --deep --strict`, assinatura válida em todo binário Mach-O, ffmpeg e Claude Code dentro do app, o Electron do app rodando).
+- `.github/workflows/installers.yml` (chamado pela versão, com a versão nova gravada no `package.json` antes do build, ou à mão):
+  - `windows`: baixa o ffmpeg, confere filtros (`zscale`, `tonemap`, `ass`, `chromakey`, `perspective`), codificadores e o decodificador VP9, roda os testes de render no Windows, confere o HyperFrames e gera o `.exe`;
+  - `macos` (runner arm64 `macos-15`): baixa o ffmpeg estático arm64, confere os mesmos recursos, que é arm64 e que só depende de bibliotecas do sistema, roda os testes de render, mídia e HyperFrames (headless shell do Playwright) com ele, confere o HyperFrames, gera o `.dmg` e confere o `.app` (`codesign --verify --deep --strict`, assinatura válida em todo binário Mach-O, ffmpeg dentro do app e **nenhum** CLI de assistente, o Electron do app rodando).
   - Os dois sobem o instalador como artefato do run.
-- Só na tag, o job `release` (depois de `test`, `windows` e `macos`) baixa os artefatos e publica uma Release com o `.exe` e o `.dmg` e as notas tiradas dos commits desde a tag anterior. À mão, nada é publicado.
+- `.github/workflows/release.yml` (push de uma branch `release_X.Y.Z` ou `release_patch|minor|major`): confere que a branch só tem commits da `main` e a versão; chama os testes e os instaladores; depois faz o commit "Versão X.Y.Z" (`npm version`), leva-o para a `main` (direto, ou com um merge se a `main` andou), cria a tag (push atômico das duas), publica a Release com o `.exe`, o `.dmg` e as notas dos commits desde a tag anterior, e apaga a branch.
 
 ## Fases
 
