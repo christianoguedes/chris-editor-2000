@@ -306,7 +306,8 @@ Plano completo em `docs/PLANO-SEQUENCIAS.md` (seções 4, 5 e 12). O HTML é a f
 6. **App e mídia** ✅: app Electron com instaladores para Windows e Mac Apple Silicon gerados no CI, Configurações (chave, modelo, esforço), HDR→SDR, proxies 720p com fps constante, forma de onda.
 7. **Agente e HyperFrames** ✅: chat com o Claude Code (age no computador, permissões com freio, login da assinatura), contexto exato em cada mensagem, screenshot sob demanda, memórias global e do projeto, animações HyperFrames como clipes, legendas animadas palavra por palavra (padrão UFCAT) na exportação.
 8. **Sequências HyperFrames** (em andamento, `docs/PLANO-SEQUENCIAS.md`): fase 1 feita — animações ao vivo no preview (HTML-in-Canvas), render só com o editor parado, vídeo em dia com preferência e mudança na pasta descartando o render; legendas animadas reais em todos os previews. Faltam o som das composições pelo mixer, a sequência (timeline interna, edição que grava o HTML) e as instâncias (`vars` por clipe).
-9. **Acabamento:** mais tipos de transição, atualização automática do app e instalador assinado.
+9. **Animações Remotion** (planejado, `docs/PLANO-REMOTION.md`): clipes React com parâmetros (esquema zod), sequência editável que grava o código (codemods do próprio Remotion), som pelo mixer, editor TSX e preview ao vivo pela mesma camada HTML-in-Canvas. Depende de uma decisão sobre a licença do Remotion.
+10. **Acabamento:** mais tipos de transição, atualização automática do app e instalador assinado.
 
 ## Limitações conhecidas
 - O tone mapping HDR é fixo (mobius, 100 nits; proxies HDR antigos são refeitos quando a cadeia muda); ainda não há ajuste por clipe.
