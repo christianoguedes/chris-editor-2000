@@ -2,7 +2,8 @@
  * The Remotion packages the editor downloads when the user installs Remotion
  * (Configurações › Animações Remotion). Generated from an npm lockfile: exact
  * versions, tarballs and sha512. Remotion never ships inside the app (license:
- * the user accepts it at install time). Bump together with the tests.
+ * the user accepts it at install time). TypeScript and React's types come along
+ * for the code editor (type checking and completions). Bump together with the tests.
  */
 export const REMOTION_VERSION = "4.0.549";
 
@@ -112,6 +113,18 @@ export const REMOTION_KIT: KitPackage[] = [
     integrity: "sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ=="
   },
   {
+    path: "@types/react",
+    version: "19.3.3",
+    tarball: "https://registry.npmjs.org/@types/react/-/react-19.3.3.tgz",
+    integrity: "sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog=="
+  },
+  {
+    path: "csstype",
+    version: "3.2.4",
+    tarball: "https://registry.npmjs.org/csstype/-/csstype-3.2.4.tgz",
+    integrity: "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="
+  },
+  {
     path: "mediabunny",
     version: "1.66.0",
     tarball: "https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.0.tgz",
@@ -146,6 +159,12 @@ export const REMOTION_KIT: KitPackage[] = [
     version: "4.0.1",
     tarball: "https://registry.npmjs.org/simplex-noise/-/simplex-noise-4.0.1.tgz",
     integrity: "sha512-zl/+bdSqW7HJOQ0oDbxrNYaF4F5ik0i7M6YOYmEoIJNtg16NpvWaTTM1Y7oV/7T0jFljawLgYPS81Uu2rsfo1A=="
+  },
+  {
+    path: "typescript",
+    version: "5.9.3",
+    tarball: "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+    integrity: "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="
   },
   {
     path: "zod",

@@ -207,11 +207,24 @@ export const spring = (o) => { rec("spring", o); return S(o); };`;
       return `import * as R from "react/jsx-runtime"; import { Internals } from "remotion";
 const wrap = (f) => (Internals.createElementSourceProxy ? Internals.createElementSourceProxy(f, null, (x) => x) : f);
 export const Fragment = R.Fragment; export const jsx = wrap(R.jsx); export const jsxs = wrap(R.jsxs);`;
+    // Live pages: each <Sequence> written in the module gets the class chris-seq-<line>-<col> (where its JSX is in
+    // the compiled module, as the probe reports it), so the editor finds it on the page (handles on the preview).
+    if (m === "jsx-live")
+      return `import * as R from "react/jsx-runtime"; import { Sequence } from "remotion";
+const tag = (f) => (type, props, key) => {
+  if (type === Sequence && props) {
+    const line = (new Error().stack || "").split("\\n")[2] || "";
+    const m = line.match(/\\/b\\/bundle\\.js[^\\s)]*?:(\\d+):(\\d+)/);
+    if (m) props = { ...props, className: [props.className, "chris-seq-" + m[1] + "-" + m[2]].filter(Boolean).join(" ") };
+  }
+  return f(type, props, key);
+};
+export const Fragment = R.Fragment; export const jsx = tag(R.jsx); export const jsxs = tag(R.jsxs);`;
     if (!CJS.has(m)) return `export * from ${JSON.stringify(m)};`;
     const keys = Object.keys(kitRequire(m) as object).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== "default");
     return `import M from ${JSON.stringify(m)}; export default M; export const { ${keys.join(", ")} } = M;`;
   };
-  const entryPoints: Record<string, string> = { runtime: runtimeFile(), "remotion-render": "chris-shared:remotion-render", "remotion-probe": "chris-shared:remotion-probe", "jsx-probe": "chris-shared:jsx-probe", "remotion-live": "chris-shared:remotion-live" };
+  const entryPoints: Record<string, string> = { runtime: runtimeFile(), "remotion-render": "chris-shared:remotion-render", "remotion-probe": "chris-shared:remotion-probe", "jsx-probe": "chris-shared:jsx-probe", "jsx-live": "chris-shared:jsx-live", "remotion-live": "chris-shared:remotion-live" };
   for (const [spec, file] of Object.entries(SHARED)) entryPoints[file.replace(/\.js$/, "")] = `chris-shared:${spec}`;
   const res = await eb.build({
     entryPoints,
@@ -246,7 +259,10 @@ export const Fragment = R.Fragment; export const jsx = wrap(R.jsx); export const
 export function importMap(vendorBase: string, mode: "live" | "probe" | "render" = "live"): string {
   const imports: Record<string, string> = {};
   for (const [spec, file] of Object.entries(SHARED)) imports[spec] = `${vendorBase}${file}`;
-  if (mode === "live") imports.remotion = `${vendorBase}remotion-live.js`;
+  if (mode === "live") {
+    imports.remotion = `${vendorBase}remotion-live.js`;
+    imports["react/jsx-runtime"] = `${vendorBase}jsx-live.js`;
+  }
   if (mode === "render") imports.remotion = `${vendorBase}remotion-render.js`;
   if (mode === "probe") {
     imports.remotion = `${vendorBase}remotion-probe.js`;
@@ -327,7 +343,12 @@ export async function bundleFiles(entry: string, key: string, publicPath: string
       absWorkingDir: path.dirname(entry),
     });
   }
-  const files = ctx.rebuild().then(
+  // One build at a time: esbuild hands a call made during a build that build's result, which may predate the files of `key`.
+  const builder = ctx;
+  const files = (cur?.files ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => builder.rebuild())
+    .then(
     (res) => {
       const out: Files = new Map();
       for (const f of res.outputFiles ?? []) out.set(path.posix.basename(f.path.replace(/\\/g, "/")), { contents: f.contents, type: mimeOf(f.path) });
@@ -356,10 +377,91 @@ export async function bundleFiles(entry: string, key: string, publicPath: string
   return files;
 }
 
+interface PreviewState {
+  ctx: import("esbuild").BuildContext;
+  overlay: Map<string, string>;
+  last: Promise<unknown>;
+}
+const previews = new Map<string, PreviewState>();
+const OVERLAY_LOADER: Record<string, "tsx" | "ts" | "jsx" | "js"> = { ".tsx": "tsx", ".ts": "ts", ".mts": "ts", ".cts": "ts", ".jsx": "jsx", ".js": "jsx", ".mjs": "js", ".cjs": "js" };
+
+/**
+ * The module as it would be with `overlay` (absolute file → text) in place of
+ * those files, nothing written: the live page shows an edit while it is
+ * dragged. Its own incremental build, without a sourcemap; one at a time.
+ */
+export async function previewBundle(entry: string, publicPath: string, overlay: Map<string, string>): Promise<string> {
+  const id = `${entry}|${publicPath}`;
+  let st = previews.get(id);
+  if (!st) {
+    const kit = requireKit();
+    const eb = await esbuild();
+    const state: PreviewState = { overlay: new Map(), last: Promise.resolve(), ctx: undefined as unknown as import("esbuild").BuildContext };
+    state.ctx = await eb.context({
+      entryPoints: { bundle: entry },
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      target: "chrome120",
+      outdir: "/b",
+      write: false,
+      jsx: "automatic",
+      plugins: [
+        {
+          name: "chris-shared-external",
+          setup(b) {
+            const exact = new RegExp(`^(${Object.keys(SHARED).map((k) => k.replace(/[/.]/g, "\\$&")).join("|")})$`);
+            b.onResolve({ filter: exact }, (a) => ({ path: a.path, external: true }));
+          },
+        },
+        {
+          name: "chris-overlay",
+          setup(b) {
+            b.onLoad({ filter: /.*/ }, (a) => {
+              const text = state.overlay.get(path.resolve(a.path));
+              const loader = OVERLAY_LOADER[path.extname(a.path).toLowerCase()];
+              return text === undefined || !loader ? undefined : { contents: text, loader, resolveDir: path.dirname(a.path) };
+            });
+          },
+        },
+      ],
+      loader: { ...ASSET_LOADERS, ".js": "jsx" },
+      publicPath: publicPath.replace(/\/$/, ""),
+      assetNames: "[name]-[hash]",
+      nodePaths: [path.join(kit, "node_modules")],
+      define: { "process.env.NODE_ENV": '"production"' },
+      logLevel: "silent",
+      absWorkingDir: path.dirname(entry),
+    });
+    st = state;
+    previews.set(id, st);
+  }
+  const s = st;
+  const run = s.last
+    .catch(() => {})
+    .then(async () => {
+      s.overlay = new Map([...overlay].map(([f, text]) => [path.resolve(f), text]));
+      try {
+        const res = await s.ctx.rebuild();
+        const js = res.outputFiles?.find((f) => /bundle\.js$/.test(f.path));
+        if (!js) throw new Error("no bundle");
+        return js.text;
+      } catch (e) {
+        const first = (e as { errors?: { text: string }[] }).errors?.[0];
+        throw new RemotionCompileError(t("remotion.compileError", { error: first?.text ?? String(e) }), []);
+      } finally {
+        s.overlay = new Map();
+      }
+    });
+  s.last = run;
+  return run;
+}
+
 /** Stops the incremental builds (server shutdown, tests). */
 export async function disposeRemotionBuilds(): Promise<void> {
-  const all = [...bundles.values()];
+  const all = [...bundles.values(), ...previews.values()];
   bundles.clear();
+  previews.clear();
   await Promise.all(all.map((b) => b.ctx.dispose().catch(() => {})));
 }
 
@@ -543,7 +645,7 @@ async function withPage<T>(a: ServedAnimation, mode: "probe" | "render", props: 
 }
 
 /** Bumped when the probe reports more: older cached probes are ignored. */
-const PROBE_VERSION = 4;
+const PROBE_VERSION = 5;
 
 /** What the probe page reports (the runtime's ProbeResult). */
 export interface RemotionProbe {
@@ -555,7 +657,7 @@ export interface RemotionProbe {
   durationInFrames: number;
   defaultProps: Record<string, unknown>;
   variables?: VariableDecl[];
-  sounds: { src: string; from: number; duration: number; startMediaFrom: number; volume: number; playbackRate: number }[];
+  sounds: { src: string; from: number; duration: number; startMediaFrom: number; volume: number; fadeIn?: number; fadeOut?: number; playbackRate: number }[];
   /** The structure (sequences, media) and the interpolate()/spring() calls, for the sequence view. */
   sequences?: RemotionProbeSequence[];
   calls?: RemotionProbeCall[];

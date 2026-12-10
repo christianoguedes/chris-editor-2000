@@ -18,6 +18,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { openSearchPanel } from "@codemirror/search";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
+import type { CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { EditorState, Prec, Transaction, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
@@ -145,7 +146,11 @@ export interface CodeViewEvents {
   change(): void;
   /** Ctrl/Cmd+S inside the editor. */
   save(): void;
+  /** Completions at `pos` (Remotion scripts: the server's TypeScript), null for none. */
+  complete?(path: string, text: string, pos: number): Promise<{ from: number; options: { label: string; type: string; detail?: string }[] } | null>;
 }
+
+const SCRIPT = /\.(tsx?|jsx?|mts|cts|mjs|cjs)$/i;
 
 export class CodeView {
   readonly view: EditorView;
@@ -179,6 +184,7 @@ export class CodeView {
         syntaxHighlighting(highlighter),
         lintGutter(),
         language(path),
+        this.completions(path),
         theme,
         // The panel is narrow next to the preview: long lines (attributes, minified CSS) wrap.
         EditorView.lineWrapping,
@@ -188,6 +194,21 @@ export class CodeView {
         }),
       ],
     });
+  }
+
+  /** A completion source for scripts, asking the host (typing a word, after ".", or Ctrl+Space). */
+  private completions(path: string): Extension {
+    const ask = this.events.complete;
+    if (!ask || !SCRIPT.test(path)) return [];
+    const source = async (ctx: CompletionContext): Promise<CompletionResult | null> => {
+      const word = ctx.matchBefore(/[\w$]+/);
+      const dot = ctx.state.sliceDoc(Math.max(0, ctx.pos - 1), ctx.pos) === ".";
+      if (!ctx.explicit && !word && !dot) return null;
+      const r = await ask(path, ctx.state.doc.toString(), ctx.pos).catch(() => null);
+      if (!r || ctx.aborted || !r.options.length) return null;
+      return { from: r.from, options: r.options.map((o) => ({ label: o.label, type: o.type, ...(o.detail ? { detail: o.detail } : {}) })), validFor: /^[\w$]*$/ };
+    };
+    return EditorState.languageData.of(() => [{ autocomplete: source }]);
   }
 
   get state(): EditorState {
@@ -219,15 +240,32 @@ export class CodeView {
     });
   }
 
-  /** Compile errors of this file (1-based line, 0-based column), shown under the code and in the gutter. */
-  setErrors(errors: { line: number; column: number; text: string }[]): void {
+  /**
+   * Problems of this file (1-based line, 0-based column), shown under the code and in the gutter:
+   * compile errors, and type errors as warnings (the code still compiles).
+   */
+  setErrors(errors: { line: number; column: number; endLine?: number; endColumn?: number; text: string; severity?: "error" | "warning" | "info" }[]): void {
     const doc = this.view.state.doc;
+    const at = (l: number, c: number) => {
+      const line = doc.line(Math.max(1, Math.min(doc.lines, l)));
+      return Math.min(line.to, line.from + Math.max(0, c));
+    };
     const list: Diagnostic[] = errors.map((e) => {
-      const line = doc.line(Math.max(1, Math.min(doc.lines, e.line)));
-      const from = Math.min(line.to, line.from + Math.max(0, e.column));
-      return { from, to: Math.min(line.to, Math.max(from + 1, from)), severity: "error", message: e.text };
+      const from = at(e.line, e.column);
+      const end = e.endLine ? at(e.endLine, e.endColumn ?? 0) : from;
+      const line = doc.lineAt(from);
+      return { from, to: end > from ? end : Math.min(line.to, from + 1), severity: e.severity ?? "error", message: e.text };
     });
     this.view.dispatch(setDiagnostics(this.view.state, list));
+  }
+
+  /** Shows a line (1-based) in the middle and puts the cursor at its start (or at `column`). */
+  reveal(line: number, column = 0): void {
+    const doc = this.view.state.doc;
+    const l = doc.line(Math.max(1, Math.min(doc.lines, line)));
+    const pos = Math.min(l.to, l.from + Math.max(0, column));
+    this.view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+    this.view.focus();
   }
 
   focus(): void {

@@ -52,7 +52,30 @@ export interface ProbeSound {
   /** Frame of the media file at its start. */
   startMediaFrom: number;
   volume: number;
+  /** Frames of the linear fade from silence at its start / to silence at its end (read from the volume per frame). */
+  fadeIn: number;
+  fadeOut: number;
   playbackRate: number;
+}
+
+/**
+ * Volume and fades from the volume an <Audio> had at each of its frames:
+ * the level it holds, and the ramps from/to silence at its edges.
+ */
+export function fitVolume(v: number[]): { volume: number; fadeIn: number; fadeOut: number } {
+  const xs = v.filter((x) => Number.isFinite(x));
+  if (!xs.length) return { volume: 1, fadeIn: 0, fadeOut: 0 };
+  const level = Math.max(...xs);
+  if (level <= 0) return { volume: 0, fadeIn: 0, fadeOut: 0 };
+  const near = (x: number) => Math.abs(x - level) < 1e-3;
+  const first = v.findIndex(near);
+  let last = v.length - 1;
+  while (last > 0 && !near(v[last])) last--;
+  // A ramp counts when it starts from silence; it ends where the level is reached.
+  const fadeIn = first > 0 && v[0] < level * 0.2 ? first : 0;
+  // The ramp to silence ends one frame after the last one (silence is reached as the sound ends).
+  const fadeOut = last < v.length - 1 && v[v.length - 1] < level * 0.2 ? v.length - last : 0;
+  return { volume: Math.round(level * 1000) / 1000, fadeIn, fadeOut };
 }
 
 /** One <Sequence>, <Audio>, <Video>, <Img>… the composition showed (deduplicated across remounts). */
@@ -297,6 +320,7 @@ interface RegisteredSequence {
 /** Seeks through every frame with the sequence registry on, collecting the <Audio> elements. */
 async function probe(c: Resolved): Promise<void> {
   const seen = new Map<string, ProbeSound>();
+  const volumes = new Map<string, number[]>();
   const all = new Map<string, RegisteredSequence>();
   const Collect = () => {
     const seqs = (Internals as unknown as { useSequenceManagerSequences(): RegisteredSequence[] }).useSequenceManagerSequences() ?? [];
@@ -364,17 +388,31 @@ async function probe(c: Resolved): Promise<void> {
     frame = f;
     flushSync(() => ref.current?.seekTo(f));
     await sleep(0);
+    // The <audio> elements on screen now: Remotion sets each one's volume for this frame (number or callback).
+    const tags = [...document.querySelectorAll("audio")];
     for (const s of all.values()) {
-      if (s.type !== "audio" || !s.src || seen.has(s.id)) continue;
-      seen.set(s.id, {
-        src: s.src,
-        from: absFrom(s),
-        duration: Math.min(s.duration, c.durationInFrames - absFrom(s)),
-        startMediaFrom: s.startMediaFrom ?? 0,
-        volume: typeof s.volume === "number" ? s.volume : 1,
-        playbackRate: (s.playbackRate ?? 1) * (s.sequencePlaybackRate ?? 1),
-      });
+      if (s.type !== "audio" || !s.src) continue;
+      if (!seen.has(s.id))
+        seen.set(s.id, {
+          src: s.src,
+          from: absFrom(s),
+          duration: Math.min(s.duration, c.durationInFrames - absFrom(s)),
+          startMediaFrom: s.startMediaFrom ?? 0,
+          volume: typeof s.volume === "number" ? s.volume : 1,
+          fadeIn: 0,
+          fadeOut: 0,
+          playbackRate: (s.playbackRate ?? 1) * (s.sequencePlaybackRate ?? 1),
+        });
+      const snd = seen.get(s.id)!;
+      const abs = new URL(s.src, location.href).href;
+      const same = tags.filter((a) => a.src === abs);
+      const k = f - snd.from;
+      if (same.length === 1 && k >= 0 && k < snd.duration) (volumes.get(s.id) ?? volumes.set(s.id, []).get(s.id)!)[k] = same[0].volume;
     }
+  }
+  for (const [id, v] of volumes) {
+    const snd = seen.get(id)!;
+    Object.assign(snd, fitVolume(Array.from({ length: snd.duration }, (_, i) => v[i] ?? NaN)));
   }
   window.__chrisCall = undefined;
   // The structure: one entry per sequence, the same one again after a remount counted once.

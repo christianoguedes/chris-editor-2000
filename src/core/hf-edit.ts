@@ -128,6 +128,8 @@ export interface SequenceElement {
   code?: { file: string; line: number; column: number };
   /** Remotion: its `style={{…}}` holds only literals, so x/y/scale/rotation/opacity can be written there. */
   codeStyle?: boolean;
+  /** Remotion: CSS selector of its node on the live page (the class the live JSX runtime gives each <Sequence>). */
+  pageNode?: string;
 }
 
 export interface SequenceVariable {
@@ -138,7 +140,15 @@ export interface SequenceVariable {
 }
 
 export interface SequenceModel {
-  composition: { id: string; width: number; height: number; duration: number | null; fps: number };
+  composition: {
+    id: string;
+    width: number;
+    height: number;
+    duration: number | null;
+    fps: number;
+    /** Remotion: where its <Composition> is declared. */
+    code?: { file: string; line: number; column: number };
+  };
   elements: SequenceElement[];
   /** Tweens on things that are not elements (plain objects, holds, unresolved targets): read-only. */
   otherTweens: SequenceTween[];

@@ -23,7 +23,7 @@ import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
 import { bundleFiles, isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
 import { remotionVariables } from "../src/core/remotion-props.js";
 import { remotionPublicSrc, remotionSequenceModel } from "../src/core/remotion-sequence.js";
-import { addInterpolatePoint, editInterpolate, jsxTagAt, offsetOf, readInterpolate, setJsxNumber, setJsxStyle, swapJsxSiblings } from "../src/core/remotion-codemod.js";
+import { addInterpolatePoint, applyEdits, audioVolumeCode, editInterpolate, frameAt, jsxTagAt, jsxTextNodes, offsetOf, readAudioVolume, readInterpolate, readSpring, setJsxNumber, setJsxStyle, setSpring, swapJsxSiblings } from "../src/core/remotion-codemod.js";
 import { z } from "zod";
 import { zColor } from "@remotion/zod-types";
 import type { Project } from "../src/schema/project.js";
@@ -296,6 +296,43 @@ describe("a Remotion animation: probe and render", () => {
     expect(swapJsxSiblings(tree, s2, s1).split("\n").slice(1, 3)).toEqual(["  <Sequence from={5} />", "  <Sequence from={0}><b>{x > 1 ? <i /> : null}</b></Sequence>"]);
     expect(() => swapJsxSiblings(tree, s1, { line: 4, column: 2 })).toThrow(t("remotionEdit.notAdjacent"));
     expect(jsxTagAt(tree, offsetOf(tree, s2)!).selfClosing).toBe(true);
+  });
+
+  it("codemod helpers: the frame variable (found, or declared, an arrow with an expression body becoming a block), texts, the <Audio>'s volume, spring()", () => {
+    // An existing `const frame = useCurrentFrame()` is used as it is.
+    const withFrame = `const A = () => {\n  const f = useCurrentFrame();\n  return <div />;\n};\n`;
+    expect(frameAt(withFrame, withFrame.indexOf("<div"))).toEqual({ name: "f", edits: [] });
+    // None: declared in the component; an arrow returning JSX directly gets a body.
+    const arrow = `import { Sequence } from "remotion";\nexport const B = () => (\n  <Sequence from={3} />\n);\n`;
+    const fa = frameAt(arrow, arrow.indexOf("<Sequence"));
+    expect(fa.name).toBe("frame");
+    const out = applyEdits(arrow, fa.edits);
+    expect(out).toContain("const frame = useCurrentFrame();");
+    expect(out).toMatch(/=> \{\n  const frame = useCurrentFrame\(\);\n  return \(\n  <Sequence from=\{3\} \/>\n\);\n\}/);
+    // A name already taken: chrisFrame.
+    const taken = `const C = () => {\n  const frame = 1;\n  return <div />;\n};\n`;
+    expect(frameAt(taken, taken.indexOf("<div")).name).toBe("chrisFrame");
+    // Texts of an element: literal text, a string in braces, an expression.
+    const jsx = `<h1>Olá {"mundo"} {nome}</h1>`;
+    const nodes = jsxTextNodes(jsx, 0);
+    expect(nodes.filter((n) => n.kind === "text").map((n) => (n as { value: string }).value.trim()).filter(Boolean)).toEqual(["Olá", "mundo"]);
+    expect(nodes.find((n) => n.kind === "expr")).toMatchObject({ code: "nome" });
+    // <Audio volume>: a number, or a linear fade in the callback.
+    const a1 = `<Audio src={s} volume={0.5} />`;
+    expect(readAudioVolume(a1, jsxTagAt(a1, 0))).toEqual({ volume: 0.5, fadeIn: 0, fadeOut: 0 });
+    const code = audioVolumeCode(0.8, 3, 6, 30)!;
+    const a2 = `<Audio src={s} volume={${code}} />`;
+    expect(readAudioVolume(a2, jsxTagAt(a2, 0))).toEqual({ volume: 0.8, fadeIn: 3, fadeOut: 6 });
+    expect(audioVolumeCode(1, 0, 0, 30)).toBeNull();
+    const a3 = `<Audio src={s} volume={vol} />`;
+    expect(readAudioVolume(a3, jsxTagAt(a3, 0))).toBeNull();
+    // spring(): literal keys read and written; a computed one locks it.
+    const sp = `const v = spring({ frame, fps, delay: 5, durationInFrames: 20, from: 0, to: 1 });`;
+    const place = { line: 1, column: sp.indexOf("spring") };
+    expect(readSpring(sp, place)).toEqual({ delay: 5, durationInFrames: 20, from: 0, to: 1 });
+    expect(setSpring(sp, place, { delay: 8, to: 2 })).toBe(`const v = spring({ frame, fps, delay: 8, durationInFrames: 20, from: 0, to: 2 });`);
+    const sp2 = `const v = spring({ frame, fps, delay: d });`;
+    expect(readSpring(sp2, { line: 1, column: sp2.indexOf("spring") })).toBeNull();
   });
 
   it("the page escapes what it embeds", () => {
@@ -625,6 +662,325 @@ describe("a Remotion clip in the editor", () => {
       expect(up.track).toBeGreaterThan(cur.model.elements.find((e) => e.label === "Fundo")!.track);
       expect((await op(cur.hash, { op: "track", element: up.id, track: up.track + 1 })).body.error).toBe(t("remotionEdit.noLayer"));
     } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
+  it("style animations: a keyframe turns x into an interpolate() in the style, more keyframes, the dissolves; moving and trimming carry them", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+    const op = async (hash: string, o: unknown) => {
+      const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+      const body = (await r.json()) as { hash: string; error?: string; model: SequenceModel };
+      expect(body.error).toBeUndefined();
+      return body;
+    };
+    const C = '{ extrapolateLeft: "clamp", extrapolateRight: "clamp" }';
+    const som = async () => {
+      const cur = await get();
+      return { cur, e: cur.model.elements.find((e) => e.label === "Som")! };
+    };
+    try {
+      let { cur, e } = await som();
+      // Stopwatch at 0.5 s (frame 15): x is animated from there to the end of "Som" (frame 45), same value.
+      let r = await op(cur.hash, { op: "keyframe", element: e.id, time: 0.5, values: { x: 0 } });
+      expect(await readFile(tsx, "utf8")).toContain(`<Sequence style={{ translate: \`\${interpolate(frame, [15, 45], [0, 0], ${C})}px 0px\` }} from={10} name="Som">`);
+      r = await op(r.hash, { op: "props", element: e.id, time: 1, values: { x: 100 } });
+      expect(await readFile(tsx, "utf8")).toContain(`interpolate(frame, [15, 30, 45], [0, 100, 0], ${C})}px 0px`);
+      ({ cur, e } = await som());
+      const tx = e.tweens.find((x) => x.props[0] === "x")!;
+      expect(tx.editable).toBe(true);
+      expect(tx.keyframes).toEqual([
+        { time: 0.5, values: { x: 0 } },
+        { time: 1, values: { x: 100 } },
+        { time: 1.5, values: { x: 0 } },
+      ]);
+      // Moving "Som" by 5 frames moves its style keyframes with it.
+      r = await op(cur.hash, { op: "timing", element: e.id, start: 0.5 });
+      expect(await readFile(tsx, "utf8")).toContain(`[20, 35, 50], [0, 100, 0]`);
+      // Dissolves: 0.2 s in, 0.1 s out, in the opacity ("Som" has no durationInFrames: it ends with the composition, frame 45).
+      r = await op(r.hash, { op: "dissolve", element: e.id, edge: "in", duration: 0.2 });
+      r = await op(r.hash, { op: "dissolve", element: e.id, edge: "out", duration: 0.1 });
+      expect(await readFile(tsx, "utf8")).toContain(`opacity: interpolate(frame, [15, 21], [0, 1], ${C}) /* dissolve in */ * interpolate(frame, [42, 45], [1, 0], ${C}) /* dissolve out */`);
+      ({ cur, e } = await som());
+      expect(e.dissolve.in?.duration).toBeCloseTo(0.2, 5);
+      expect(e.dissolve.out?.duration).toBeCloseTo(0.1, 5);
+      expect(e.tweens.filter((x) => x.dissolve).map((x) => x.dissolve).sort()).toEqual(["in", "out"]);
+      // Trimming to 0.8 s (frame 39): the dissolve out follows the end; the x keyframes stay.
+      r = await op(cur.hash, { op: "timing", element: e.id, duration: 0.8 });
+      let now = await readFile(tsx, "utf8");
+      expect(now).toContain("durationInFrames={24}");
+      expect(now).toContain(`interpolate(frame, [36, 39], [1, 0], ${C}) /* dissolve out */`);
+      expect(now).toContain("[20, 35, 50], [0, 100, 0]");
+      r = await op(r.hash, { op: "dissolve", element: e.id, edge: "in", duration: null });
+      expect(await readFile(tsx, "utf8")).toContain(`opacity: interpolate(frame, [36, 39], [1, 0], ${C}) /* dissolve out */ }}`);
+      // Removing keyframes: down to two, then the last pair becomes a fixed value.
+      ({ cur, e } = await som());
+      r = await op(cur.hash, { op: "remove-keyframe", element: e.id, time: 35 / 30, props: ["x"] });
+      expect(await readFile(tsx, "utf8")).toContain("[20, 50], [0, 0]");
+      r = await op(r.hash, { op: "remove-keyframe", element: e.id, time: 20 / 30, props: ["x", "y"] });
+      now = await readFile(tsx, "utf8");
+      expect(now).toContain('style={{ translate: "0px 0px", opacity:');
+      expect(now).not.toContain("[20, 50]");
+      ({ cur, e } = await som());
+      expect(e.tweens.filter((x) => x.props[0] === "x")).toEqual([]);
+      expect(e.base.x).toBe(0);
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
+  it("sound: the <Audio>'s volume and fades go to the code and, through the probe, to the mixer; trimBefore for where the file starts", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+    const op = async (hash: string, o: unknown) => {
+      const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+      const body = (await r.json()) as { hash: string; error?: string; model: SequenceModel };
+      expect(body.error).toBeUndefined();
+      return body;
+    };
+    const sound = async () => (await snap()).media[assetId]?.sounds?.[0];
+    try {
+      // The volume written in the code (0.5) is what the mixer plays now.
+      await expect.poll(async () => (await sound())?.volume, { timeout: 30000 }).toBe(0.5);
+      let cur = await get();
+      const audio = cur.model.elements.find((e) => e.kind === "audio")!;
+      expect(audio.volume).toBe(0.5);
+      const len = Math.round((audio.duration ?? 0) * 30);
+      let r = await op(cur.hash, { op: "media", element: audio.id, fadeIn: 0.1, fadeOut: 0.2 });
+      expect(await readFile(tsx, "utf8")).toContain(`<Audio src={staticFile("bip.mp3")} volume={(f) => interpolate(f, [0, 3, ${len - 6}, ${len}], [0, 0.5, 0.5, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })} />`);
+      r = await op(r.hash, { op: "media", element: audio.id, volume: 0.8 });
+      expect(await readFile(tsx, "utf8")).toContain(`[0, 0.8, 0.8, 0]`);
+      cur = await get();
+      const a2 = cur.model.elements.find((e) => e.kind === "audio")!;
+      expect(a2.volume).toBe(0.8);
+      expect(a2.fadeIn).toBeCloseTo(0.1, 5);
+      expect(a2.fadeOut).toBeCloseTo(0.2, 5);
+      // The probe reads the volume the <audio> had on each frame: level and ramps.
+      await expect.poll(async () => (await sound())?.volume, { timeout: 30000 }).toBe(0.8);
+      const s = (await sound())!;
+      expect(s.fadeIn).toBeCloseTo(0.1, 2);
+      expect(s.fadeOut).toBeCloseTo(0.2, 2);
+      // No fades and volume 1: the prop goes away; where the file starts is trimBefore.
+      r = await op(r.hash, { op: "media", element: audio.id, volume: 1, fadeIn: 0, fadeOut: 0 });
+      r = await op(r.hash, { op: "media", element: audio.id, mediaStart: 0.1 });
+      expect(await readFile(tsx, "utf8")).toContain('<Audio trimBefore={3} src={staticFile("bip.mp3")} />');
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
+  it("text: a literal text in the JSX is edited in place; a prop shown as {nome} edits the default in the <Composition>", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const root = path.join(dir, "animacoes", "tarja-rm", "src", "Root.tsx");
+    const [original, originalRoot] = [await readFile(tsx, "utf8"), await readFile(root, "utf8")];
+    const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+    const op = async (hash: string, o: unknown) => {
+      const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+      return (await r.json()) as { hash: string; error?: string; model: SequenceModel };
+    };
+    try {
+      let cur = await get();
+      const fill = cur.model.elements.find((e) => e.label === "<AbsoluteFill>")!;
+      expect(fill.variable).toBe("nome");
+      expect(cur.model.variables.find((v) => v.id === "nome")?.default).toBe("Ana Souza");
+      expect(cur.model.composition.code).toEqual({ file: "src/Root.tsx", line: 18, column: 4 });
+      let r = await op(cur.hash, { op: "variable", id: "nome", value: "Bia Lima" });
+      expect(r.error).toBeUndefined();
+      expect(await readFile(root, "utf8")).toBe(originalRoot.replace('defaultProps={{ nome: "Ana Souza"', 'defaultProps={{ nome: "Bia Lima"'));
+      // A literal text inside "Som" (the <Audio> has none).
+      await writeFile(tsx, original.replace('<Audio src={staticFile("bip.mp3")} volume={0.5} />', '<h1>Olá</h1>\n        <Audio src={staticFile("bip.mp3")} volume={0.5} />'));
+      cur = await get();
+      const som = cur.model.elements.find((e) => e.label === "Som")!;
+      expect(som.text).toBe("Olá");
+      r = await op(cur.hash, { op: "text", element: som.id, text: "Olá, mundo" });
+      expect(await readFile(tsx, "utf8")).toContain("<h1>Olá, mundo</h1>");
+      r = await op(r.hash, { op: "text", element: som.id, text: "a {b} <c>" });
+      expect(await readFile(tsx, "utf8")).toContain('<h1>{"a {b} <c>"}</h1>');
+      cur = await get();
+      expect(cur.model.elements.find((e) => e.label === "Som")!.text).toBe("a {b} <c>");
+      expect((await op(cur.hash, { op: "bind-variable", element: som.id, id: "x" })).error).toBe(t("remotionEdit.notEditable"));
+    } finally {
+      await writeFile(tsx, original);
+      await writeFile(root, originalRoot);
+    }
+  });
+
+  it("spring(): its start (delay), end (durationInFrames) and values (from, to) are written in its config", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+    const op = async (hash: string, o: unknown) => {
+      const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+      return (await r.json()) as { hash: string; error?: string; model: SequenceModel };
+    };
+    try {
+      await writeFile(
+        tsx,
+        original
+          .replace("interpolate, staticFile", "interpolate, spring, staticFile")
+          .replace("  return (", "  const pop = spring({ frame, fps: 30, delay: 5, durationInFrames: 10, from: 0, to: 1 });\n  return (")
+          .replace("paddingLeft: 16 }}", "paddingLeft: 16, scale: pop }}"),
+      );
+      let cur = await get();
+      const tw = cur.model.elements.flatMap((e) => e.tweens).find((x) => x.method === "spring")!;
+      expect(tw.editable).toBe(true);
+      expect(tw.keyframes.map((k) => Math.round(k.time * 30))).toEqual([5, 15]);
+      const owner = tw.targets[0];
+      let r = await op(cur.hash, { op: "move-keyframe", element: owner, from: 5 / 30, to: 8 / 30 });
+      expect(r.error).toBeUndefined();
+      expect(await readFile(tsx, "utf8")).toContain("spring({ frame, fps: 30, delay: 8, durationInFrames: 7, from: 0, to: 1 })");
+      cur = await get();
+      r = await op(cur.hash, { op: "move-keyframe", element: owner, from: 15 / 30, to: 20 / 30 });
+      expect(await readFile(tsx, "utf8")).toContain("delay: 8, durationInFrames: 12,");
+      const tw2 = (await get()).model.elements.flatMap((e) => e.tweens).find((x) => x.method === "spring")!;
+      expect(tw2.keyframes.map((k) => Math.round(k.time * 30))).toEqual([8, 20]);
+      r = await op(r.hash, { op: "code-value", tween: tw2.id, index: 1, value: 1.2 });
+      expect(await readFile(tsx, "utf8")).toContain("from: 0, to: 1.2 })");
+      expect((await op(r.hash, { op: "code-keyframe", tween: tw2.id, time: 0.5 })).error).toBe(t("remotionEdit.springTwo"));
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
+  it("server: an edit's preview is built in memory (nothing written); type errors and completions of unsaved text; code that stops compiling keeps the clip's last version, with a warning", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const post = (route: string, body: unknown) => fetch(`${srv.url}/api/sequence/${assetId}/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      const cur = (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+      const som = cur.model.elements.find((e) => e.label === "Som")!;
+      expect(som.pageNode).toMatch(/^\.chris-seq-\d+-\d+$/);
+      const r = await post("preview", { hash: cur.hash, op: { op: "timing", element: som.id, start: 0.5 } });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toMatch(/javascript/);
+      expect(await r.text()).toMatch(/from:\s*15\b/);
+      expect(await readFile(tsx, "utf8")).toBe(original);
+      expect((await post("preview", { hash: "old", op: { op: "timing", element: som.id, start: 0.5 } })).status).toBe(409);
+      // Types of the text being edited (TypeScript and React's types come with the Remotion install).
+      const types = async (text: string) => (await (await post("types", { path: "src/Tarja.tsx", text })).json()) as { available: boolean; diagnostics: { line: number; text: string; severity: string }[] };
+      expect(await types(original)).toEqual({ available: true, diagnostics: [] });
+      const bad = await types(original.replace("useCurrentFrame();", "useCurrentFrame(1);"));
+      expect(bad.diagnostics).toHaveLength(1);
+      expect(bad.diagnostics[0]).toMatchObject({ line: 5, severity: "error" });
+      expect(bad.diagnostics[0].text).toMatch(/argument/i);
+      const at = original.indexOf("interpolate(frame");
+      const partial = original.slice(0, at) + "interp" + original.slice(at + "interpolate".length);
+      const c = (await (await post("complete", { path: "src/Tarja.tsx", text: partial, pos: at + 6 })).json()) as { available: boolean; from: number; options: { label: string }[] };
+      expect(c.available).toBe(true);
+      expect(c.from).toBe(at);
+      expect(c.options.map((o) => o.label)).toContain("interpolate");
+      const tagAt = original.indexOf("<Sequence") + "<Sequence".length;
+      const props = (await (await post("complete", { path: "src/Tarja.tsx", text: original.slice(0, tagAt) + " dur" + original.slice(tagAt), pos: tagAt + 4 })).json()) as { options: { label: string }[] };
+      expect(props.options.map((o) => o.label)).toContain("durationInFrames");
+      expect((await post("types", { path: "../fora.tsx", text: "" })).status).toBe(400);
+      // Code that does not compile: the clip keeps the version that did, with a warning on it.
+      const before = (await snap()).media[assetId]!;
+      await writeFile(tsx, original.replace("const frame = useCurrentFrame();", "const frame = useCurrentFrame(;"));
+      await expect.poll(async () => (await snap()).media[assetId]?.hyperframes?.codeError, { timeout: 30000 }).toMatch(/Tarja\.tsx/);
+      const s = await snap();
+      expect(s.missing).not.toContain(assetId);
+      expect(s.media[assetId]!.hyperframes!.key).toBe(before.hyperframes!.key);
+      await page.waitForSelector(`[data-clip="${clipId}"].tl-code-error`, { timeout: 10000 });
+      await writeFile(tsx, original);
+      await expect.poll(async () => (await snap()).media[assetId]?.hyperframes?.codeError, { timeout: 30000 }).toBeUndefined();
+      await page.waitForSelector(`[data-clip="${clipId}"]:not(.tl-code-error)`, { timeout: 10000 });
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
+  it("the preview: a click selects the <Sequence> drawn there, dragging it shows at once and the release writes it; a timeline drag shows live; 'Ver no código'; type warnings and completions while typing", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const withBox = original.replace('      <Sequence from={10} name="Som">', '      <Sequence from={0} name="Caixa">\n        <div style={{ position: "absolute", left: 100, top: 200, width: 100, height: 100, background: "#0000ff" }} />\n      </Sequence>\n      <Sequence from={10} name="Som">');
+    expect(withBox).not.toBe(original);
+    const liveDoc = <T>(fn: string) => page.evaluate(`(${fn})(document.querySelector(".live-comp").contentDocument)`) as Promise<T>;
+    const blueBox = () => liveDoc<boolean>(`(d) => [...d.querySelectorAll("div")].some((x) => x.style.background.includes("0, 0, 255") && x.getBoundingClientRect().width > 0)`);
+    const seq = () => page.evaluate(() => {
+      const s = window.chrisCut.sequence as unknown as { cur: { model: SequenceModel }; busy: number; pps: number };
+      return { model: s.cur.model, busy: s.busy, pps: s.pps };
+    });
+    await writeFile(tsx, withBox);
+    page.on("dialog", (d) => void d.accept());
+    try {
+      await page.evaluate(() => window.chrisCut.seek(0.6));
+      for (let i = 0; i < 3; i++) {
+        await page.locator(`[data-clip="${clipId}"]`).dblclick({ position: { x: 12, y: 10 } });
+        const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
+          () => true,
+          () => false,
+        );
+        if (open) break;
+      }
+      await page.waitForSelector(".tl.seq .seq-el");
+      await expect.poll(async () => (await seq()).model.elements.some((e) => e.label === "Caixa"), { timeout: 20000 }).toBe(true);
+      const caixa = (await seq()).model.elements.find((e) => e.label === "Caixa")!;
+      expect(caixa.pageNode).toBeTruthy();
+      await page.evaluate(() => window.chrisCut.sequence.seek(0.2));
+      await expect.poll(() => liveDoc<boolean>(`(d) => !!d.querySelector(${JSON.stringify(caixa.pageNode)})`), { timeout: 15000 }).toBe(true);
+      // A click on the box selects its <Sequence>; the handles go around it.
+      const frame = (await page.locator(".seq-frame").boundingBox())!;
+      const k = frame.width / 360;
+      const cx = frame.x + 150 * k;
+      const cy = frame.y + 250 * k;
+      await page.mouse.click(cx, cy);
+      await expect.poll(() => page.evaluate(() => (window.chrisCut.sequence.state.selection as { element?: string } | null)?.element)).toBe(caixa.id);
+      await page.waitForSelector(".seq-handles .sel-box", { state: "visible" });
+      const sel = (await page.locator(".seq-handles .sel-box").boundingBox())!;
+      expect(Math.abs(sel.x + sel.width / 2 - cx)).toBeLessThan(3);
+      expect(Math.abs(sel.width - 100 * k)).toBeLessThan(3);
+      // Dragging: the node moves at once (nothing written yet); the release writes the translate.
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx + 20 * k, cy, { steps: 3 });
+      await page.mouse.move(cx + 40 * k, cy, { steps: 3 });
+      expect(await liveDoc<string>(`(d) => d.querySelector(${JSON.stringify(caixa.pageNode)}).style.translate`)).toMatch(/^40px( 0px)?$/);
+      expect(await readFile(tsx, "utf8")).toBe(withBox);
+      await page.mouse.up();
+      await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toContain('<Sequence style={{ translate: "40px 0px" }} from={0} name="Caixa">');
+      await page.waitForFunction(() => !(window.chrisCut.sequence as unknown as { busy: number }).busy);
+      // A timeline drag: the page runs the edit built in memory while dragging (the box starts later, so at 0.1 s it is gone).
+      await page.evaluate(() => window.chrisCut.sequence.seek(0.1));
+      await expect.poll(blueBox, { timeout: 15000 }).toBe(true);
+      const written = await readFile(tsx, "utf8");
+      const bar = (await page.locator(`.seq-el[data-el="${caixa.id}"]`).boundingBox())!;
+      const { pps } = await seq();
+      await page.mouse.move(bar.x + 20, bar.y + bar.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bar.x + 20 + 0.15 * pps, bar.y + bar.height / 2, { steps: 3 });
+      await page.mouse.move(bar.x + 20 + 0.3 * pps, bar.y + bar.height / 2, { steps: 3 });
+      await expect.poll(blueBox, { timeout: 15000 }).toBe(false);
+      expect(await readFile(tsx, "utf8")).toBe(written);
+      await page.mouse.up();
+      await expect.poll(async () => Number((await readFile(tsx, "utf8")).match(/from=\{(\d+)\} name="Caixa"/)?.[1] ?? 0), { timeout: 15000 }).toBeGreaterThan(4);
+      await page.waitForFunction(() => !(window.chrisCut.sequence as unknown as { busy: number }).busy);
+      // "Ver no código": the code panel opens at the <Sequence>'s line.
+      await page.locator(`.seq-el[data-el="${caixa.id}"]`).click({ position: { x: 30, y: 8 } });
+      await page.locator(".seq-insp .rm-code .rm-show-code").click();
+      await page.waitForSelector(".code-pane:not([hidden]) .cm-content");
+      await expect.poll(() => page.locator(".code-pane .cm-activeLine").first().textContent(), { timeout: 10000 }).toContain('name="Caixa"');
+      // A type error is a warning as soon as it is typed (not saved); completions come from TypeScript.
+      await page.locator(".code-pane .cm-content").click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.press("Control+f");
+      await page.locator(".cm-search input[name=search]").fill("useCurrentFrame();");
+      await page.locator(".cm-search input[name=search]").press("Enter");
+      await page.keyboard.press("Escape");
+      await page.keyboard.insertText("useCurrentFrame(1);");
+      await page.waitForSelector(".code-pane .cm-lint-marker-warning", { timeout: 20000 });
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("const z = interp");
+      await page.waitForSelector(".cm-tooltip-autocomplete", { timeout: 15000 });
+      expect(await page.locator(".cm-tooltip-autocomplete").textContent()).toContain("interpolate");
+      await page.keyboard.press("Escape");
+      expect(await readFile(tsx, "utf8")).not.toContain("useCurrentFrame(1)");
+    } finally {
+      await page.evaluate(() => window.chrisCut.sequence.close());
+      await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
       await writeFile(tsx, original);
     }
   });

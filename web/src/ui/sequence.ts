@@ -45,6 +45,8 @@ import { iconButton, inlineIcon } from "./icons.js";
 import { prow, scrubInput, section, type ScrubOptions } from "./inspector.js";
 import { waveformCanvas } from "./waveform.js";
 import { t } from "../../../src/i18n/index.js";
+import { keyframeValueAt } from "../../../src/core/remotion-sequence.js";
+import { SeqHandles, type HandleProp } from "./seq-handles.js";
 
 export interface SequenceEnv {
   message(text: string, kind?: "error" | "warn" | "info"): void;
@@ -162,6 +164,8 @@ export class SequenceEditor {
   private stage = div("seq-stage");
   private frameBox = div("seq-frame");
   private live: LiveComposition;
+  /** Remotion: move, scale and rotate a <Sequence> on the preview. */
+  private handles: SeqHandles;
   private sounds: SoundPool;
   private soundBox = h("div", { class: "seq-sounds", hidden: "" });
   /** The HTML the live page shows (the file, or a value being dragged): the sounds come from it. */
@@ -186,9 +190,30 @@ export class SequenceEditor {
     this.insp.hidden = true;
     this.stage.appendChild(this.frameBox);
     this.live = new LiveComposition(this.frameBox);
+    this.handles = new SeqHandles(this.frameBox, {
+      doc: () => (this.cur?.engine === "remotion" ? this.live.document : null),
+      scale: () => {
+        const w = this.model?.composition.width;
+        return w ? this.frameBox.getBoundingClientRect().width / w : 1;
+      },
+      candidates: () => {
+        if (this.cur?.engine !== "remotion") return [];
+        const half = 0.5 / this.fps;
+        return (this.model?.elements ?? []).filter((e) => e.codeStyle && e.pageNode && this.time >= e.start - half && this.time < e.start + (e.duration ?? Infinity) - half);
+      },
+      selected: () => this.selectedElement() ?? null,
+      select: (id) => {
+        this.stopPlayback();
+        this.select({ element: id });
+      },
+      values: (e) => ({ x: this.valueOf(e, "x"), y: this.valueOf(e, "y"), scale: this.valueOf(e, "scale"), rotation: this.valueOf(e, "rotation") }),
+      editable: (e, p: HandleProp) => !!e.codeStyle && !e.tweens.some((tw) => tw.id.startsWith("st-") && !tw.dissolve && tw.props.includes(p) && !tw.editable),
+      commit: (e, values, kind) =>
+        this.run([{ op: "props", element: e.id, time: r3(this.time), values }], kind === "move" ? t("inspector.position") : kind === "scale" ? t("inspector.zoom") : t("inspector.rotation")),
+    });
     document.body.appendChild(this.soundBox);
     this.sounds = new SoundPool(this.soundBox);
-    this.live.onReady = () => this.renderInspector();
+    this.live.onReady = () => (this.renderInspector(), this.handles.refresh());
     this.live.onError = (m) => this.env.message(m, "warn");
     hosts.timeline.appendChild(this.root);
     hosts.stage.appendChild(this.stage);
@@ -200,6 +225,7 @@ export class SequenceEditor {
       reloadLive: () => this.reloadLiveCode(),
       pushStep: (step) => this.store.pushExternal(step),
       message: (text, kind) => this.env.message(text, kind),
+      typed: () => this.cur?.engine === "remotion",
     });
     // The preview area itself (it narrows when the code panel opens).
     new ResizeObserver(() => this.isOpen && this.fitFrame()).observe(this.stage);
@@ -308,6 +334,7 @@ export class SequenceEditor {
     this.code.closed();
     this.stopPlayback();
     this.cancelDrag();
+    this.handles.cancel();
     clearInterval(this.pollTimer);
     this.assetId = null;
     this.clipId = null;
@@ -414,6 +441,7 @@ export class SequenceEditor {
     this.playhead.style.left = `${this.time * this.pps}px`;
     this.env.showTime(this.time, this.duration, this.fps);
     if (!this.playing && !this.shuttleRate) this.scheduleInspector();
+    this.handles.refresh();
   }
 
   private inspFrame = 0;
@@ -671,12 +699,17 @@ export class SequenceEditor {
   /** Brings the live page to another version of the code: the module is swapped in place (same frame), else the page reloads. */
   private async swapLive(key: string, live: string): Promise<void> {
     this.liveKey = key;
+    // A preview of a drag still being swapped in would land after this version.
+    await this.previewDone;
+    if (this.liveKey !== key) return;
+    this.previewed = false;
     const bundle = live.replace(/page\.html\?mode=live&k=/, "b/bundle.js?k=");
     const w = this.live.window as (Window & { __chrisHotSwap?: (b: string) => Promise<boolean> }) | null;
     const swapped = w?.__chrisHotSwap ? await w.__chrisHotSwap(bundle).catch(() => false) : false;
     if (this.liveKey !== key) return;
     if (swapped) this.live.seek(this.time);
     else await this.live.load(live, "", this.time);
+    this.handles.refresh();
   }
 
   /** A file the page uses was saved: HyperFrames reloads; Remotion compiles, swaps the module and says what does not compile. */
@@ -806,7 +839,7 @@ export class SequenceEditor {
 
   /** Watches the file: an edit by Claude or a code editor reloads the sequence (and is one undo step). */
   private async poll(): Promise<void> {
-    if (!this.isOpen || this.busy || this.drag || this.liveDragging || document.hidden) return;
+    if (!this.isOpen || this.busy || this.drag || this.liveDragging || this.handles.dragging || document.hidden) return;
     const assetId = this.assetId!;
     const r = await call<Loaded>("GET", `/api/sequence/${encodeURIComponent(assetId)}`).catch(() => null);
     if (!r?.ok || this.assetId !== assetId || this.busy || !this.cur || r.data.hash === this.cur.hash) return;
@@ -823,6 +856,7 @@ export class SequenceEditor {
 
   /** Shows an edit in the live page while a value is dragged (computed here, not written). */
   private previewLive(op: SequenceOp): void {
+    if (this.cur?.engine === "remotion") return this.previewRemotion(op);
     this.livePending = op;
     this.liveDragging = true;
     if (this.liveFrame) return;
@@ -847,7 +881,90 @@ export class SequenceEditor {
   private commitLive(op: SequenceOp, label: string): void {
     this.liveDragging = false;
     this.livePending = null;
-    void this.run([op], label);
+    void this.run([op], label).then((ok) => this.endPreview(ok));
+  }
+
+  // Remotion drags: style values go straight to the node's inline style; other edits are built in
+  // memory by the server (POST …/preview) and swapped into the page. One request at a time, the latest wins.
+  private previewNext: SequenceOp | null = null;
+  private previewDone: Promise<void> = Promise.resolve();
+  private previewBusy = false;
+  /** The page runs a module built for a drag (not the code on disk). */
+  private previewed = false;
+  /** Nodes whose inline style a drag changed, with what they had. */
+  private overridden = new Map<HTMLElement, { translate: string; scale: string; rotate: string; opacity: string }>();
+
+  private previewRemotion(op: SequenceOp): void {
+    if (op.op === "media") return; // sound: nothing to see
+    this.liveDragging = true;
+    if (op.op === "props" && this.previewStyle(op)) return;
+    this.previewNext = op;
+    if (!this.previewBusy) this.previewDone = this.pumpPreview();
+  }
+
+  /** x/y/scale/rotation/opacity of a <Sequence> at the playhead: its node shows them at once. */
+  private previewStyle(op: Extract<SequenceOp, { op: "props" }>): boolean {
+    const e = this.model?.elements.find((x) => x.id === op.element);
+    if (!e?.codeStyle || !e.pageNode || Math.abs(op.time - this.time) > 0.5 / this.fps) return false;
+    let node: HTMLElement | null = null;
+    try {
+      node = this.live.document?.querySelector<HTMLElement>(e.pageNode) ?? null;
+    } catch {
+      node = null;
+    }
+    if (!node) return false;
+    const st = node.style;
+    if (!this.overridden.has(node)) this.overridden.set(node, { translate: st.translate, scale: st.scale, rotate: st.rotate, opacity: st.opacity });
+    const v = (p: SequenceProp) => (typeof op.values[p] === "number" ? (op.values[p] as number) : this.valueOf(e, p));
+    st.translate = `${v("x")}px ${v("y")}px`;
+    st.scale = String(v("scale"));
+    st.rotate = `${v("rotation")}deg`;
+    st.opacity = String(v("opacity"));
+    this.handles.refresh();
+    return true;
+  }
+
+  private async pumpPreview(): Promise<void> {
+    this.previewBusy = true;
+    try {
+      while (this.previewNext && this.liveDragging && this.assetId && this.cur) {
+        const op = this.previewNext;
+        this.previewNext = null;
+        const r = await fetch(`/api/sequence/${encodeURIComponent(this.assetId)}/preview`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ hash: this.cur.hash, op }),
+        }).catch(() => null);
+        if (!r?.ok) continue; // not possible (or stale): the release says why
+        const js = await r.text();
+        const w = this.live.window as (Window & { __chrisHotSwap?: (b: string) => Promise<boolean>; Blob: typeof Blob; URL: typeof URL }) | null;
+        if (!this.liveDragging || !w?.__chrisHotSwap) break;
+        const url = w.URL.createObjectURL(new w.Blob([js], { type: "text/javascript" }));
+        try {
+          if (await w.__chrisHotSwap(url).catch(() => false)) {
+            this.previewed = true;
+            this.live.seek(this.time);
+            this.handles.refresh();
+          }
+        } finally {
+          w.URL.revokeObjectURL(url);
+        }
+      }
+    } finally {
+      this.previewBusy = false;
+    }
+  }
+
+  /** A drag ended: written, the new version replaces what was shown; not written, the page goes back to the code. */
+  private endPreview(ok: boolean): void {
+    this.liveDragging = false;
+    this.previewNext = null;
+    if (!ok) {
+      for (const [node, st] of this.overridden) Object.assign(node.style, st);
+      if (this.previewed && this.cur?.live) void this.swapLive(this.liveKey, this.cur.live);
+    }
+    this.overridden.clear();
+    this.handles.refresh();
   }
 
   // ------------------------------------------------------------ "Separar este clipe"
@@ -1195,11 +1312,14 @@ export class SequenceEditor {
     if (d.kind === "kf") {
       const to = Math.max(0, this.snap(d.from + dt));
       d.el.style.transform = `translateX(${(to - d.from) * this.pps}px)`;
+      if (this.cur?.engine === "remotion" && Math.abs(to - d.from) > 1e-6) this.previewRemotion({ op: "move-keyframe", element: d.element, from: d.from, to, props: d.props });
       return;
     }
     const { start, dur } = this.dragResult(d, dt);
     d.el.style.left = `${start * this.pps}px`;
     d.el.style.width = `${Math.max(2, dur * this.pps)}px`;
+    if (this.cur?.engine === "remotion" && (Math.abs(start - d.start0) > 1e-6 || Math.abs(dur - d.dur0) > 1e-6))
+      this.previewRemotion(d.mode === "move" ? { op: "timing", element: d.id, start: r3(start) } : { op: "timing", element: d.id, start: r3(start), duration: r3(dur) });
     if (d.mode === "move") {
       const lane = this.laneAt(e.clientY);
       d.el.style.transform = lane && lane !== "inner" && lane !== String(d.track0) ? "translateY(-3px)" : "";
@@ -1224,10 +1344,10 @@ export class SequenceEditor {
     const dt = (e.clientX - d.x0) / this.pps;
     if (d.kind === "kf") {
       const to = Math.max(0, this.snap(d.from + dt));
-      if (Math.abs(to - d.from) < 1e-6) return this.renderTimeline();
+      if (Math.abs(to - d.from) < 1e-6) return (this.endPreview(false), this.renderTimeline());
       void this.run([{ op: "move-keyframe", element: d.element, from: d.from, to, props: d.props }], t("sequence.moveKf"), () => {
         this.sel = { element: d.element, kf: { time: to, tween: "" } };
-      }).then((ok) => ok || this.renderTimeline());
+      }).then((ok) => (this.endPreview(ok), ok || this.renderTimeline()));
       return;
     }
     const { start, dur } = this.dragResult(d, dt);
@@ -1236,13 +1356,14 @@ export class SequenceEditor {
     if (Math.abs(start - d.start0) > 1e-6 || Math.abs(dur - d.dur0) > 1e-6)
       ops.push(d.mode === "move" ? { op: "timing", element: d.id, start: r3(start) } : { op: "timing", element: d.id, start: r3(start), duration: r3(dur) });
     if (lane && lane !== "inner" && lane !== String(d.track0)) ops.push({ op: "track", element: d.id, track: Number(lane) });
-    if (!ops.length) return this.renderTimeline();
-    void this.run(ops, ops.some((o) => o.op === "track") ? t("sequence.moveLayer") : d.mode === "move" ? t("sequence.moveEl") : t("sequence.trimEl")).then((ok) => ok || this.renderTimeline());
+    if (!ops.length) return (this.endPreview(false), this.renderTimeline());
+    void this.run(ops, ops.some((o) => o.op === "track") ? t("sequence.moveLayer") : d.mode === "move" ? t("sequence.moveEl") : t("sequence.trimEl")).then((ok) => (this.endPreview(ok), ok || this.renderTimeline()));
   }
 
   private cancelDrag(): void {
     if (!this.drag) return;
     this.drag = null;
+    if (this.liveDragging) this.endPreview(false);
     this.renderTimeline();
   }
 
@@ -1260,6 +1381,7 @@ export class SequenceEditor {
     f.style.width = `${width}px`;
     f.style.height = `${height}px`;
     f.style.transform = `scale(${s})`;
+    this.handles.refresh();
   }
 
   // ------------------------------------------------------------ inspector
@@ -1268,6 +1390,7 @@ export class SequenceEditor {
     if (!this.isOpen || !this.model) return;
     const e = this.selectedElement();
     this.insp.replaceChildren(...(e ? this.elementPanel(e) : this.compositionPanel()));
+    this.handles.refresh();
   }
 
   /** A number field: dragging shows the value, the release (or typing) writes it. */
@@ -1287,7 +1410,8 @@ export class SequenceEditor {
       {
         drag: (v) => {
           last = v;
-          if (live) this.previewLive(make(v));
+          // Remotion: every visible edit shows while dragging (the page gets a module built in memory).
+          if (live || this.cur?.engine === "remotion") this.previewLive(make(v));
         },
         dragEnd: () => {
           if (last !== null) this.commitLive(make(last), label);
@@ -1315,6 +1439,7 @@ export class SequenceEditor {
     ];
     if (m.variables.length) out.push(section([t("sequence.vars"), t("sequence.varsHint")], ...m.variables.map((v) => this.variableRow(v))));
     if (m.warnings.length) out.push(section(t("sequence.warnings"), ...m.warnings.map((w) => h("p", { class: "hint" }, w))));
+    if (m.composition.code) out.push(h("p", { class: "hint rm-code" }, `<Composition> · ${m.composition.code.file}:${m.composition.code.line} `, this.codeLink(m.composition.code)));
     out.push(
       section(
         [t("sequence.title"), t("sequence.hint")],
@@ -1340,7 +1465,12 @@ export class SequenceEditor {
 
   /** The value of a property at the playhead: what GSAP has in the live page, else the base value. */
   private valueOf(e: SequenceElement, p: SequenceProp): number {
-    const live = this.live.value(e.selector, p);
+    if (this.cur?.engine === "remotion") {
+      // The <Sequence>'s style animations only: a probed interpolate() is named after its variable, not a property.
+      const tw = e.tweens.find((x) => x.id.startsWith("st-") && !x.dissolve && x.props[0] === p && x.keyframes.length);
+      if (tw) return keyframeValueAt(tw, this.time);
+    }
+    const live = e.selector ? this.live.value(e.selector, p) : null;
     if (live !== null) return live;
     const b = Number(e.base[p]);
     return Number.isFinite(b) ? b : DEFAULTS[p];
@@ -1351,12 +1481,17 @@ export class SequenceEditor {
     const out: HTMLElement[] = [];
     const fps = this.fps;
     const tcell = (label: string, el: HTMLElement) => h("div", { class: "tcell" }, h("label", {}, label), el);
-    if (e.code) out.push(h("p", { class: "hint rm-code" }, t("remotionSeq.editable", { where: `${e.code.file}:${e.code.line}` })));
+    if (e.code) out.push(h("p", { class: "hint rm-code" }, t("remotionSeq.editable", { where: `${e.code.file}:${e.code.line}` }), " ", this.codeLink(e.code)));
     if (e.kind === "audio") {
+      const media = (field: "volume" | "fadeIn" | "fadeOut" | "mediaStart", label: string, o: ScrubOptions) =>
+        this.scrub((e[field] as number | undefined) ?? (field === "volume" ? 1 : 0), (v) => ({ op: "media", element: e.id, [field]: r3(Math.max(0, v)) }), label, o);
       out.push(
         section(
-          t("inspector.volume"),
-          prow(t("inspector.volume"), this.scrub(e.volume ?? 1, (v) => ({ op: "media", element: e.id, volume: r3(Math.max(0, v)) }), t("inspector.volume"), { step: 0.05, min: 0, max: 4, digits: 2 })),
+          [t("sequence.sound"), t("sequence.soundHint")],
+          prow(t("inspector.volume"), media("volume", t("inspector.volume"), { scale: 100, min: 0, max: 200, suffix: "%" })),
+          prow(t("timeline.fadeIn"), media("fadeIn", t("timeline.fadeIn"), { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
+          prow(t("timeline.fadeOut"), media("fadeOut", t("timeline.fadeOut"), { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
+          prow(t("sequence.mediaStart"), media("mediaStart", t("sequence.mediaStart"), { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
         ),
       );
     } else {
@@ -1371,29 +1506,52 @@ export class SequenceEditor {
       );
     }
     if (e.codeStyle) {
-      // Static values of the <Sequence>'s style (CSS translate, scale, rotate, opacity).
+      // The <Sequence>'s style (CSS translate, scale, rotate, opacity): fixed values, or keyframes of an interpolate().
       const prop = (p: SequenceProp, o: ScrubOptions = {}) =>
-        this.scrub(Number(e.base[p] ?? DEFAULTS[p]), (v) => ({ op: "base", element: e.id, values: { [p]: r3(v) } }), PROP_LABEL[p], { tip: PROP_LABEL[p], ...o });
+        this.liveScrub(this.valueOf(e, p), (v) => ({ op: "props", element: e.id, time: r3(this.time), values: { [p]: r3(v) } }), PROP_LABEL[p], { tip: PROP_LABEL[p], ...o });
       out.push(
         section(
-          t("inspector.motion"),
-          prow(t("inspector.position"), prop("x", { suffix: "X" }), prop("y", { suffix: "Y" })),
-          prow(t("inspector.zoom"), prop("scale", { scale: 100, min: 1, max: 5000, suffix: "%" })),
-          prow(t("inspector.rotation"), prop("rotation", { min: -3600, max: 3600, suffix: "°" })),
-          prow(t("inspector.opacity"), prop("opacity", { scale: 100, min: 0, max: 100, suffix: "%" })),
+          [t("inspector.motion"), t("sequence.motionHint")],
+          this.animated(e, ["x", "y"], prow(t("inspector.position"), prop("x", { suffix: "X" }), prop("y", { suffix: "Y" }))),
+          this.animated(e, ["scale"], prow(t("inspector.zoom"), prop("scale", { scale: 100, min: 1, max: 5000, suffix: "%" }))),
+          this.animated(e, ["rotation"], prow(t("inspector.rotation"), prop("rotation", { min: -3600, max: 3600, suffix: "°" }))),
+          this.animated(e, ["opacity"], prow(t("inspector.opacity"), prop("opacity", { scale: 100, min: 0, max: 100, suffix: "%" }))),
         ),
       );
+      const dis = (edge: "in" | "out") =>
+        this.scrub(e.dissolve[edge]?.duration ?? 0, (v) => ({ op: "dissolve", element: e.id, edge, duration: v > 1e-3 ? r3(v) : null }), edge === "in" ? t("sequence.dissolveIn") : t("sequence.dissolveOut"), {
+          step: 1 / fps,
+          min: 0,
+          digits: 2,
+          suffix: "s",
+          tip: t("sequence.dissolveZero"),
+        });
+      out.push(section([t("timeline.dissolve"), t("sequence.dissolveHint")], prow(t("inspector.transIn"), dis("in")), prow(t("inspector.transOut"), dis("out"))));
     }
+    if (e.text !== undefined || e.variable) out.push(this.textSection(e));
     return [...out, ...this.remotionTweens(e)];
   }
 
   /** The interpolate()/spring() calls of an element: keyframe times and values (locked when computed). */
+  /** "Ver no código": the code panel opens at that line. */
+  private codeLink(code: { file: string; line: number; column: number }): HTMLElement {
+    const where = `${code.file}:${code.line}`;
+    return h(
+      "button",
+      { class: "btn sm flat rm-show-code", type: "button", "data-tip": t("remotionSeq.showCodeTip", { where }), onclick: () => void this.code.reveal(code.file, code.line, code.column) },
+      inlineIcon("code", 12),
+      ` ${t("remotionSeq.showCode")}`,
+    );
+  }
+
   private remotionTweens(e: SequenceElement): HTMLElement[] {
     const fps = this.fps;
-    return e.tweens.map((tw) => {
+    // The style's own animations are in the Motion section.
+    return e.tweens.filter((tw) => !tw.id.startsWith("st-")).map((tw) => {
       const prop = tw.props[0] ?? "";
+      const link = tw.code ? this.codeLink(tw.code) : null;
       if (!tw.editable)
-        return section(`${tw.method} · ${prop}`, h("p", { class: "hint" }, inlineIcon("lock", 11), ` ${tw.reason ?? t("sequence.readOnly")}`));
+        return section(`${tw.method} · ${prop}`, h("p", { class: "hint" }, inlineIcon("lock", 11), ` ${tw.reason ?? t("sequence.readOnly")} `, link));
       const rows = tw.keyframes.map((kf, i) => {
         const v = kf.values[prop];
         return h(
@@ -1405,7 +1563,8 @@ export class SequenceEditor {
       });
       const add = h("button", { class: "btn sm rm-add-kf", type: "button", title: t("sequence.addKf") }, `+ ${t("sequence.addKf")}`);
       add.addEventListener("click", () => void this.run([{ op: "code-keyframe", tween: tw.id, time: r3(this.time) }], t("sequence.addKf")));
-      return section(`${tw.method} · ${prop}${tw.code ? ` · ${tw.code.file}:${tw.code.line}` : ""}`, ...rows, add);
+      // A spring() has only its start and end.
+      return section(`${tw.method} · ${prop}${tw.code ? ` · ${tw.code.file}:${tw.code.line}` : ""}`, ...rows, h("div", { class: "rm-tw-foot" }, tw.method === "spring" ? null : add, link));
     });
   }
 
@@ -1420,9 +1579,12 @@ export class SequenceEditor {
     );
     const out: HTMLElement[] = [head];
     if (e.readOnly) {
-      out.push(section(t("sequence.readOnly"), h("p", { class: "hint" }, inlineIcon("lock", 12), ` ${e.readOnly}. ${LOCK_TIP}.`)));
-      // Remotion: the element's own place is computed, its interpolate() keyframes may still be numbers in the code.
-      if (this.cur?.engine === "remotion") out.push(...this.remotionTweens(e));
+      out.push(section(t("sequence.readOnly"), h("p", { class: "hint" }, inlineIcon("lock", 12), ` ${e.readOnly}. ${LOCK_TIP}.`), e.code && this.cur?.engine === "remotion" ? this.codeLink(e.code) : null));
+      // Remotion: the element's own place is computed, its text and interpolate() keyframes may still be literals in the code.
+      if (this.cur?.engine === "remotion") {
+        if (e.text !== undefined || e.variable) out.push(this.textSection(e));
+        out.push(...this.remotionTweens(e));
+      }
       return out;
     }
     if (this.cur?.engine === "remotion") return [...out, ...this.remotionPanel(e)];
@@ -1524,7 +1686,10 @@ export class SequenceEditor {
       } else void this.run([{ op: "text", element: e.id, text: v }], t("captionStyle.text"));
     });
     const actions = h("div", { class: "seq-var-actions" });
-    if (e.variable) {
+    // Remotion: a prop is declared in the component's code (ask Claude or use the code editor to add one).
+    if (this.cur?.engine === "remotion") {
+      /* no bind/unbind */
+    } else if (e.variable) {
       actions.append(
         h("button", { class: "btn sm", "data-act": "unbind-var", onclick: () => void this.run([{ op: "unbind-variable", element: e.id }], t("sequence.unbind")) }, t("sequence.unbind")),
       );
@@ -1548,7 +1713,8 @@ export class SequenceEditor {
 
   /** Stopwatch and ◆ for a property row (the same buttons as the project inspector). */
   private animated(e: SequenceElement, props: SequenceProp[], row: HTMLElement): HTMLElement {
-    const tweens = e.tweens.filter((tt) => !tt.dissolve && tt.props.some((p) => (props as string[]).includes(p)));
+    const remotion = this.cur?.engine === "remotion";
+    const tweens = e.tweens.filter((tt) => (!remotion || tt.id.startsWith("st-")) && !tt.dissolve && tt.props.some((p) => (props as string[]).includes(p)));
     const on = tweens.length > 0;
     const editable = tweens.every((tt) => tt.editable);
     const half = 0.5 / this.fps;

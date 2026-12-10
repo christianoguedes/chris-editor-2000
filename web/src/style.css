@@ -251,6 +251,13 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .sel-box .br { left: 100%; top: 100%; cursor: nwse-resize; }
 .sel-box .rot { left: 50%; top: -26px; border-radius: 50%; cursor: grab; }
 .sel-box .rot::after { content: ""; position: absolute; left: 4px; top: 10px; width: 1.5px; height: 14px; background: var(--accent); }
+.seq-handles { z-index: 2; }
+.tl-clip.tl-code-error { box-shadow: inset 0 0 0 1.5px #f2c14e; }
+.tl-code-warn { color: #f2c14e; margin-right: 3px; font-weight: 700; }
+.rm-tw-foot { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.rm-show-code { font-size: 11px; }
+.sel-box.no-scale .h[data-h="scale"], .sel-box.no-rotate .h.rot { display: none; }
+.sel-box.rot-in .rot { top: 14px; }
 .sub-box { position: absolute; display: none; border: 1.5px dashed #f2c14e; border-radius: 4px; pointer-events: none; }
 .guide { position: absolute; display: none; background: #ff4dc4; pointer-events: none; }
 .guide.v { top: 0; bottom: 0; left: 50%; width: 1px; }

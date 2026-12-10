@@ -168,7 +168,7 @@ async function probeRemotionFolder(file: string): Promise<MediaInfo> {
     if (length === null) continue;
     const dur = Math.min(s.duration / p.fps, duration - start, (length - s.startMediaFrom / p.fps) / (s.playbackRate || 1));
     if (!(dur > 0)) continue;
-    sounds.push({ src: path.relative(root, f).split(path.sep).join("/"), kind: "audio", start, duration: dur, mediaStart: s.startMediaFrom / p.fps, rate: s.playbackRate || 1, loop: false, length, volume: s.volume, fadeIn: 0, fadeOut: 0, file: f });
+    sounds.push({ src: path.relative(root, f).split(path.sep).join("/"), kind: "audio", start, duration: dur, mediaStart: s.startMediaFrom / p.fps, rate: s.playbackRate || 1, loop: false, length, volume: s.volume, fadeIn: (s.fadeIn ?? 0) / p.fps, fadeOut: (s.fadeOut ?? 0) / p.fps, file: f });
   }
   return {
     path: marker,

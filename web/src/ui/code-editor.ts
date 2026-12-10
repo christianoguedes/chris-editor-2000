@@ -53,7 +53,20 @@ export interface CodeHost {
   reloadLive(): void | Promise<CompileError[] | null>;
   pushStep(step: ExternalStep): void;
   message(text: string, kind?: "error" | "warn" | "info"): void;
+  /** Remotion: scripts get type checking and completions from the server. */
+  typed?(): boolean;
 }
+
+/** A type error of the file shown (TypeScript on the server; same line/column convention). */
+interface TypeProblem {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  text: string;
+  severity: "error" | "warning" | "info";
+}
+const SCRIPT = /\.(tsx?|jsx?|mts|cts|mjs|cjs)$/i;
 
 interface FileDoc {
   path: string;
@@ -168,11 +181,17 @@ export class CodeEditor {
       const { CodeView } = await (viewModule ??= import("./code-view.js"));
       if (!this.open) return;
       this.body.replaceChildren();
-      this.view = new CodeView(this.body, { change: () => this.onChange(), save: () => void this.save() });
+      this.view = new CodeView(this.body, { change: () => this.onChange(), save: () => void this.save(), complete: (path, text, pos) => this.complete(path, text, pos) });
     }
     await this.loadList();
     await this.select(file ?? this.current ?? this.entryPath);
     this.view?.focus();
+  }
+
+  /** Opens the panel at a file's line (the selected element's code). */
+  async reveal(path: string, line: number, column = 0): Promise<void> {
+    await this.show(path);
+    if (this.current === path) this.view?.reveal(line, column);
   }
 
   hide(): void {
@@ -208,6 +227,9 @@ export class CodeEditor {
 
   private reset(): void {
     this.gen++;
+    clearTimeout(this.typesTimer);
+    this.typeProblems = null;
+    this.typesAvailable = true;
     this.docs.clear();
     this.files = [];
     this.current = null;
@@ -256,7 +278,9 @@ export class CodeEditor {
     }
     this.current = path;
     this.view.setState(doc.state ?? this.view.newState(doc.base, path));
+    this.typeProblems = null;
     this.showErrors();
+    this.scheduleTypes(0);
     this.renderTabs();
     this.renderNotice();
     this.renderFoot();
@@ -286,6 +310,7 @@ export class CodeEditor {
   private onChange(): void {
     const doc = this.current ? this.docs.get(this.current) : undefined;
     if (!doc || !this.view) return;
+    this.scheduleTypes();
     const dirty = this.view.text !== doc.base;
     if (dirty === doc.dirty) return;
     doc.dirty = dirty;
@@ -526,10 +551,49 @@ export class CodeEditor {
     this.showErrors();
     this.renderNotice();
   }
-  /** The errors of the file shown, under its code. */
+  /** The problems of the file shown, under its code: compile errors, and type errors as warnings. */
   private showErrors(): void {
     if (!this.view) return;
-    this.view.setErrors(this.compileErrors.filter((e) => e.path === this.current));
+    const types = this.typeProblems?.path === this.current ? this.typeProblems.list : [];
+    this.view.setErrors([
+      ...this.compileErrors.filter((e) => e.path === this.current).map((e) => ({ ...e, severity: "error" as const })),
+      ...types.map((d) => ({ ...d, severity: d.severity === "error" ? ("warning" as const) : ("info" as const) })),
+    ]);
+  }
+
+  // ------------------------------------------------------------ types (Remotion)
+
+  /** Type errors of the text shown (checked a moment after typing stops). */
+  private typeProblems: { path: string; list: TypeProblem[] } | null = null;
+  private typesTimer: ReturnType<typeof setTimeout> | undefined;
+  private typesSeq = 0;
+  /** False once the server says TypeScript is not installed (an older Remotion install). */
+  private typesAvailable = true;
+
+  private scheduleTypes(delay = 600): void {
+    clearTimeout(this.typesTimer);
+    if (!this.typesAvailable || !this.host.typed?.() || !this.current || !SCRIPT.test(this.current)) return;
+    this.typesTimer = setTimeout(() => void this.checkTypes(), delay);
+  }
+
+  private async checkTypes(): Promise<void> {
+    const path = this.current;
+    const text = this.view?.text;
+    if (!path || text === undefined) return;
+    const seq = ++this.typesSeq;
+    const gen = this.gen;
+    const r = await call<{ available: boolean; diagnostics: TypeProblem[] }>("POST", this.url("/types"), { path, text }).catch(() => null);
+    if (seq !== this.typesSeq || gen !== this.gen || !r?.ok || this.current !== path) return;
+    this.typesAvailable = r.data.available;
+    this.typeProblems = { path, list: r.data.diagnostics };
+    this.showErrors();
+  }
+
+  private async complete(path: string, text: string, pos: number): Promise<{ from: number; options: { label: string; type: string; detail?: string }[] } | null> {
+    if (!this.typesAvailable || !this.host.typed?.()) return null;
+    const r = await call<{ available: boolean; from: number; options: { label: string; type: string; detail?: string }[] }>("POST", this.url("/complete"), { path, text, pos }).catch(() => null);
+    if (!r?.ok || !r.data.available) return null;
+    return { from: r.data.from, options: r.data.options };
   }
 
   private flashTimer: ReturnType<typeof setTimeout> | undefined;

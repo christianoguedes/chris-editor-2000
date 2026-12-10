@@ -607,6 +607,15 @@ export class TimelineView {
         }
         const label = text(`${c.name ?? asset?.name ?? c.asset}${hfNote}`);
         if (hf) label.prepend(inlineIcon("motion", 12));
+        if (hf?.codeError) {
+          // Remotion: the code stopped compiling; the clip keeps playing the last version that did.
+          b.classList.add("tl-code-error");
+          b.title += `\n⚠ ${t("timeline.codeError")}\n${hf.codeError}`;
+          const warn = text("⚠");
+          warn.className = "tl-code-warn";
+          warn.setAttribute("aria-label", t("timeline.codeError"));
+          label.prepend(warn);
+        }
         if (hasLinkedCaptions(p, c.id)) {
           label.prepend(inlineIcon("link", 11));
           b.classList.add("tl-linked");

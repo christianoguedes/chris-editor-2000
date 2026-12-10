@@ -30,6 +30,8 @@ export interface MediaSummary {
     live?: string;
     /** Variables the composition declares (each clip may give its own values: `clip.variables`). */
     variables?: VariableDecl[];
+    /** Remotion: the code no longer compiles (why); the clip keeps the last version that did. */
+    codeError?: string;
   };
   /** HyperFrames animation: the sounds inside it (`url` serves each file), played by the preview's mixer. */
   sounds?: CompositionSound[];

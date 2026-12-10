@@ -77,7 +77,7 @@ import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeSh
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
 import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
-import { disposeRemotionBuilds, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
+import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
 import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
@@ -232,19 +232,31 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   /** Why an asset could not be read (a Remotion animation without Remotion installed, a code error…). */
   let mediaErrors = new Map<string, string>();
+  /**
+   * Remotion animations whose code stopped compiling (asset id → why): the media keeps the
+   * last version that worked (the preview and the export go on), the clip shows the warning.
+   */
+  let codeErrors = new Map<string, string>();
   async function refreshMedia(): Promise<void> {
     const next = new Map<string, MediaInfo>();
     const errors = new Map<string, string>();
+    const code = new Map<string, string>();
     for (const a of lp.project.assets) {
       try {
         next.set(a.id, await probes.get(assetPath(lp.dir, a.path)));
       } catch (e) {
         /* missing file: reported in the snapshot */
-        if (a.type === "remotion") errors.set(a.id, (e as Error).message);
+        if (a.type !== "remotion") continue;
+        const last = media.get(a.id);
+        if (last && installedKit()) {
+          next.set(a.id, last);
+          code.set(a.id, (e as Error).message);
+        } else errors.set(a.id, (e as Error).message);
       }
     }
     media = next;
     mediaErrors = errors;
+    codeErrors = code;
     for (const info of media.values()) queueProxy(info);
   }
 
@@ -271,11 +283,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!assets.length) return;
     let changed = false;
     for (const a of assets) {
+      let failed = false;
       const info = await probes.get(assetPath(lp.dir, a.path)).catch((e: Error) => {
+        failed = true;
         // A Remotion animation that failed (code error): changed when the message changes.
-        if (a.type === "remotion" && mediaErrors.get(a.id) !== e.message) changed = true;
+        if (a.type === "remotion" && (mediaErrors.get(a.id) ?? codeErrors.get(a.id)) !== e.message) changed = true;
         return undefined;
       });
+      // Still failing the same way: it keeps its last good version.
+      if (failed && a.type === "remotion") continue;
+      if (codeErrors.has(a.id)) changed = true;
       const old = media.get(a.id);
       if (info?.hyperframes?.key !== old?.hyperframes?.key) changed = true;
     }
@@ -311,7 +328,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const out: MediaInfo[] = [];
     for (const a of [...lp.project.assets].sort((x, y) => firstUse(x.id) - firstUse(y.id))) {
       const m = media.get(a.id);
-      if (!m?.hyperframes || seen.has(hfRenderKey(m))) continue;
+      // A version whose code no longer compiles is not rendered (its files are not that version any more).
+      if (!m?.hyperframes || seen.has(hfRenderKey(m)) || codeErrors.has(a.id)) continue;
       seen.add(hfRenderKey(m));
       out.push(m);
     }
@@ -428,6 +446,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                   ? `/rm/${encodeURIComponent(a.id)}/page.html?mode=live&k=${m.hyperframes.key}`
                   : `/hf/${encodeURIComponent(a.id)}/${encodeURIComponent(path.basename(m.hyperframes.entry))}?k=${m.hyperframes.key}`,
               variables: m.hyperframes.variables,
+              ...(codeErrors.has(a.id) ? { codeError: codeErrors.get(a.id) } : {}),
             }
           : undefined,
       };
@@ -1044,7 +1063,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   registerDriveRoutes(app, driveSvc, { jobs });
   registerExportRoutes(app, { project: () => lp, probes, jobs, drive: driveSvc });
   registerAboutRoutes(app, opts.aboutDir);
-  registerSequenceRoutes(app, { project: () => lp });
+  const sequenceRoutes = registerSequenceRoutes(app, { project: () => lp });
 
   // ---------- recursos and music catalog ----------
 
@@ -1521,6 +1540,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     close: async () => {
       clearInterval(hfTimer);
       void disposeRemotionBuilds();
+      sequenceRoutes.close();
       clearInterval(idleTimer);
       clearTimeout(hfWatchTimer);
       for (const w of hfWatchers.values()) w.close();

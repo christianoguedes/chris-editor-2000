@@ -37,16 +37,17 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, type Dirent } from "node:fs";
 import { cp, lstat, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Express, NextFunction, Request, Response } from "express";
 import { applySequenceOp, readSequence, SequenceEditError, type SequenceOp } from "../core/hf-edit.js";
 import { compositionEntry, compositionFingerprint } from "../core/hyperframes.js";
-import { bundleFiles, markerEntry, probeRemotion, RemotionCompileError, remotionMarkerFile, type RemotionMarker } from "../core/remotion.js";
+import { bundleFiles, markerEntry, previewBundle, probeRemotion, remotionKit, RemotionCompileError, remotionMarkerFile, type RemotionMarker } from "../core/remotion.js";
 import { markRemotionEditable, remotionApplyToModel, remotionEdit, remotionSequenceModel } from "../core/remotion-sequence.js";
 import { RemotionEditError } from "../core/remotion-codemod.js";
+import { RemotionTypes } from "./remotion-types.js";
 import { ProbeCache } from "../core/probe.js";
 import { ensureWaveform } from "../core/waveform.js";
 import { assetPath, portablePath, type LoadedProject } from "../core/project-io.js";
@@ -100,7 +101,8 @@ async function writeAtomic(file: string, text: string): Promise<void> {
   }
 }
 
-export function registerSequenceRoutes(app: Express, ctx: { project: () => LoadedProject }): void {
+export function registerSequenceRoutes(app: Express, ctx: { project: () => LoadedProject }): { close(): void } {
+  const types = new RemotionTypes(remotionKit);
   const probes = new ProbeCache();
   const locks = new Map<string, Promise<unknown>>();
   const serial = <T>(file: string, fn: () => Promise<T>): Promise<T> => {
@@ -156,14 +158,35 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     } catch (e) {
       throw new RouteError(422, (e as Error).message);
     }
-    const model = markRemotionEditable(remotionSequenceModel(p), (rel) => {
-      const f = remotionFile(anim, rel);
+    // The folder's scripts (where the <Composition> may be declared): no dot folders, dependencies or links.
+    const scripts: string[] = [];
+    const walk = (dir: string, depth: number) => {
+      let list: Dirent[] = [];
       try {
-        return f ? readFileSync(f, "utf8") : null;
+        list = readdirSync(dir, { withFileTypes: true });
       } catch {
-        return null;
+        return;
       }
-    });
+      for (const d of list) {
+        if (d.name.startsWith(".") || d.name === "node_modules" || d.isSymbolicLink() || scripts.length > 200) continue;
+        const full = path.join(dir, d.name);
+        if (d.isDirectory() && depth < 4) walk(full, depth + 1);
+        else if (d.isFile() && /\.[cm]?[jt]sx?$/i.test(d.name)) scripts.push(path.relative(anim.root, full).split(path.sep).join("/"));
+      }
+    };
+    walk(anim.root, 0);
+    const model = markRemotionEditable(
+      remotionSequenceModel(p),
+      (rel) => {
+        const f = remotionFile(anim, rel);
+        try {
+          return f ? readFileSync(f, "utf8") : null;
+        } catch {
+          return null;
+        }
+      },
+      scripts,
+    );
     return { key, model };
   };
   /** The composition file of a HyperFrames asset (or another .html inside its folder). */
@@ -305,6 +328,36 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
     }),
   );
 
+  // Remotion code: type errors of the text being edited (unsaved), and completions at the cursor.
+  const typesInput = async (req: Request) => {
+    const id = String(req.params.assetId);
+    const anim = animOf(id);
+    if (anim.engine !== "remotion") throw new RouteError(400, t("seqSrv.notHf"));
+    const f = await codeFile(id, req.body?.path);
+    const text = req.body?.text;
+    if (typeof text !== "string") throw new RouteError(400, "falta `text`");
+    if (Buffer.byteLength(text, "utf8") > CODE_FILE_MAX) throw new RouteError(413, t("seqSrv.tooBig"));
+    return { root: anim.root, file: f.file, text };
+  };
+  app.post(
+    "/api/sequence/:assetId/types",
+    wrap(async (req, res) => {
+      const { root, file, text } = await typesInput(req);
+      const diagnostics = types.diagnostics(root, file, text);
+      res.json(diagnostics === null ? { available: false, diagnostics: [] } : { available: true, diagnostics });
+    }),
+  );
+  app.post(
+    "/api/sequence/:assetId/complete",
+    wrap(async (req, res) => {
+      const { root, file, text } = await typesInput(req);
+      const pos = Number(req.body?.pos);
+      if (!Number.isInteger(pos) || pos < 0) throw new RouteError(400, "falta `pos`");
+      const r = types.complete(root, file, text, pos);
+      res.json(r === null ? { available: false, from: pos, options: [] } : { available: true, ...r });
+    }),
+  );
+
   // Waveform of a sound inside the composition (an <audio>/<video> src), for the sequence timeline.
   app.get(
     "/api/sequence/:assetId/waveform",
@@ -365,6 +418,36 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       const file = fileOf(id, req.query.file);
       const text = await read(file);
       res.json({ file: label(file), hash: sequenceHash(text), text, model: modelOf(text) });
+    }),
+  );
+
+  // Remotion: the module as an edit would make it, nothing written (the live page shows a drag in progress).
+  app.post(
+    "/api/sequence/:assetId/preview",
+    wrap(async (req, res) => {
+      const id = String(req.params.assetId);
+      const anim = animOf(id);
+      if (anim.engine !== "remotion") throw new RouteError(400, t("seqSrv.notHf"));
+      const op = req.body?.op as SequenceOp | undefined;
+      if (!op || typeof op !== "object" || typeof op.op !== "string") throw new RouteError(400, "falta `op`");
+      const cur = await remotionModel(anim);
+      if (req.body?.hash !== cur.key) throw new RouteError(409, t("seqSrv.animChanged"), { hash: cur.key });
+      const changed = remotionEdit(cur.model, op, (rel) => {
+        const f = remotionFile(anim, rel);
+        return f ? readFileSync(f, "utf8") : null;
+      });
+      const overlay = new Map<string, string>();
+      for (const [rel, text] of changed) {
+        const f = remotionFile(anim, rel);
+        if (f) overlay.set(f, text);
+      }
+      let js: string;
+      try {
+        js = await previewBundle(anim.entry, `/rm/${encodeURIComponent(id)}/b`, overlay);
+      } catch (e) {
+        throw new RouteError(422, (e as Error).message);
+      }
+      res.set("cache-control", "no-store").type("text/javascript").send(js);
     }),
   );
 
@@ -435,4 +518,5 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       res.json({ file: label(file), ...result });
     }),
   );
+  return { close: () => types.dispose() };
 }

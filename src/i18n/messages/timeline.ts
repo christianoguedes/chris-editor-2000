@@ -70,4 +70,5 @@ export default {
   "timeline.clips.one": { en: "{n} clip", pt: "{n} clipe", es: "{n} clip", zh: "{n} 个片段" },
   "timeline.clips.other": { en: "{n} clips", pt: "{n} clipes", es: "{n} clips", zh: "{n} 个片段" },
   "timeline.sideEnd": { en: "end", pt: "fim", es: "final", zh: "结尾" },
+  "timeline.codeError": { en: "The code does not compile: the clip shows the last version that did", pt: "O código não compila: o clipe mostra a última versão que compilou", es: "El código no compila: el clip muestra la última versión que compiló", zh: "代码无法编译：剪辑显示最后一次成功编译的版本" },
 } satisfies Msgs;

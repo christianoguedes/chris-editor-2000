@@ -157,8 +157,14 @@ export class LiveComposition {
   /** The value GSAP has for `prop` on the element at the current time (null when unknown). */
   value(selector: string, prop: string): number | null {
     const w = this.window;
-    const el = this.document?.querySelector(selector);
-    if (!w?.gsap || !el) return null;
+    if (!w?.gsap || !selector) return null;
+    let el: Element | null | undefined;
+    try {
+      el = this.document?.querySelector(selector);
+    } catch {
+      return null;
+    }
+    if (!el) return null;
     try {
       const v = Number.parseFloat(String(w.gsap.getProperty(el, prop)));
       return Number.isFinite(v) ? v : null;

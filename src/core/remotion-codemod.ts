@@ -435,24 +435,35 @@ export function readJsxStyle(text: string, tag: JsxTag): Record<string, number |
  * Sets style keys of the JSX tag at `place` (`values`: the literal source text
  * of each value, null to remove the key), creating `style={{…}}` when absent.
  */
-export function setJsxStyle(text: string, place: CodePlace, values: Record<string, string | null>): string {
+export function setJsxStyle(text: string, place: CodePlace, values: Record<string, string | null>, replaceComputed = false): string {
+  return setJsxObject(text, place, "style", values, replaceComputed);
+}
+
+/** Like setJsxStyle, for any attribute written as an object literal (`defaultProps={{…}}`). */
+export function setJsxObject(text: string, place: CodePlace, attr: string, values: Record<string, string | null>, replaceComputed = false): string {
   const pos = offsetOf(text, place);
   if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
   const tag = jsxTagAt(text, pos);
-  const a = tag.attrs.find((x) => x.name === "style");
+  const a = tag.attrs.find((x) => x.name === attr);
   const add = Object.entries(values).filter((e): e is [string, string] => e[1] !== null);
   if (!a) {
-    if (tag.attrs.some((x) => x.name === "...")) throw new RemotionEditError(t("remotionEdit.computed", { name: "style", line: place.line }));
+    if (tag.attrs.some((x) => x.name === "...")) throw new RemotionEditError(t("remotionEdit.computed", { name: attr, line: place.line }));
     if (!add.length) return text;
-    return `${text.slice(0, tag.nameEnd)} style={{ ${add.map(([k, v]) => `${k}: ${v}`).join(", ")} }}${text.slice(tag.nameEnd)}`;
+    return `${text.slice(0, tag.nameEnd)} ${attr}={{ ${add.map(([k, v]) => `${k}: ${v}`).join(", ")} }}${text.slice(tag.nameEnd)}`;
   }
   const obj = a.value?.kind === "expr" ? objectProps(text, a.value) : null;
-  if (!obj || obj.props.some((p) => p.key === null)) throw new RemotionEditError(t("remotionEdit.computed", { name: "style", line: place.line }));
+  if (!obj || obj.props.some((p) => p.key === null)) throw new RemotionEditError(t("remotionEdit.computed", { name: attr, line: place.line }));
+  return editObject(text, obj, values, replaceComputed, place.line);
+}
+
+/** Sets keys of a parsed object literal (null removes one; a key that is not a literal is refused unless `replaceComputed`). */
+function editObject(text: string, obj: NonNullable<ReturnType<typeof objectProps>>, values: Record<string, string | null>, replaceComputed: boolean, line: number): string {
+  const place = { line };
   const edits: { span: Span; text: string }[] = [];
   const missing: [string, string][] = [];
   for (const [k, v] of Object.entries(values)) {
     const p = obj.props.find((x) => x.key === k);
-    if (p && (!p.value || literalValue(text.slice(p.value.start, p.value.end)) === null)) throw new RemotionEditError(t("remotionEdit.computed", { name: k, line: place.line }));
+    if (p && (!p.value || (!replaceComputed && literalValue(text.slice(p.value.start, p.value.end)) === null))) throw new RemotionEditError(t("remotionEdit.computed", { name: k, line: place.line }));
     if (p && v !== null) edits.push({ span: p.value!, text: v });
     else if (p) {
       // The property and its comma (the one after it, or before it for the last one).
@@ -493,4 +504,571 @@ export function addInterpolatePoint(text: string, place: CodePlace, input: numbe
   let out = text.slice(0, e1.pos) + e1.text + text.slice(e1.pos);
   out = out.slice(0, e2.pos) + e2.text + out.slice(e2.pos);
   return out;
+}
+
+// ------------------------------------------------------------------ animated style
+
+/** Text edits on the original text (non-overlapping), applied from the end. */
+export interface TextEdit {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export function applyEdits(text: string, edits: TextEdit[]): string {
+  let out = text;
+  for (const e of [...edits].sort((a, b) => b.start - a.start || b.end - a.end)) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return out;
+}
+
+/** The smallest edit that turns `a` into `b`. */
+export function diffEdit(a: string, b: string): TextEdit | null {
+  if (a === b) return null;
+  let s = 0;
+  while (s < a.length && s < b.length && a[s] === b[s]) s++;
+  let ea = a.length;
+  let eb = b.length;
+  while (ea > s && eb > s && a[ea - 1] === b[eb - 1]) {
+    ea--;
+    eb--;
+  }
+  return { start: s, end: ea, text: b.slice(s, eb) };
+}
+
+/** 1-based line and 0-based column of an offset. */
+export function placeOf(text: string, offset: number): CodePlace {
+  let line = 1;
+  let last = -1;
+  for (let i = 0; i < offset; i++)
+    if (text.charCodeAt(i) === 10) {
+      line++;
+      last = i;
+    }
+  return { line, column: offset - last - 1 };
+}
+
+/** An interpolate() call written with literal ranges (`at`: where its callee starts; `span`: the whole call). */
+export interface InterpolateCall {
+  at: number;
+  span: Span;
+  input: number[];
+  output: number[];
+}
+
+/** A number style value: a literal, an interpolate() with literal ranges, or something else. */
+export type StyleNum = { kind: "static"; value: number } | ({ kind: "anim" } & InterpolateCall) | { kind: "computed" };
+
+/** The animatable part of a <Sequence>'s style: the CSS translate (x, y), scale, rotate and opacity, plus the dissolves in the opacity. */
+export interface SequenceStyle {
+  x: StyleNum;
+  y: StyleNum;
+  scale: StyleNum;
+  rotation: StyleNum;
+  opacity: StyleNum;
+  fadeIn?: InterpolateCall;
+  fadeOut?: InterpolateCall;
+}
+
+const FADE_IN = "/* dissolve in */";
+const FADE_OUT = "/* dissolve out */";
+
+/** The interpolate() call that is exactly `span` (nothing before or after it), else null. */
+function interpolateIn(text: string, span: Span): InterpolateCall | null {
+  const s = skipSpace(text, span.start);
+  const m = text.slice(s, span.end).match(/^(?:[A-Za-z_$][\w$]*\.)?interpolate\s*\(/);
+  if (!m) return null;
+  try {
+    const open = s + m[0].length - 1;
+    const end = matching(text, open);
+    if (text.slice(end, span.end).trim()) return null;
+    const args = callArgsAt(text, s);
+    if (args.length < 3) return null;
+    const ins = numberArray(text, args[1]);
+    const outs = numberArray(text, args[2]);
+    if (!ins || !outs || ins.length !== outs.length || ins.length < 2) return null;
+    return { at: s, span: { start: s, end }, input: ins.map((x) => x.value), output: outs.map((x) => x.value) };
+  } catch {
+    return null;
+  }
+}
+
+function styleNum(text: string, span: Span): StyleNum {
+  const raw = text.slice(span.start, span.end);
+  const n = plainNumber(raw);
+  if (n !== null) return { kind: "static", value: n };
+  const lit = literalValue(raw);
+  if (typeof lit === "string" && plainNumber(lit) !== null) return { kind: "static", value: plainNumber(lit)! };
+  const call = interpolateIn(text, span);
+  return call ? { kind: "anim", ...call } : { kind: "computed" };
+}
+
+/**
+ * Slots of a CSS value with a unit, written as a string ("10px 0px") or a
+ * template literal (`${interpolate(…)}px 0px`). null when it is anything else.
+ */
+function unitSlots(text: string, span: Span, unit: string, max: number): StyleNum[] | null {
+  const raw = text.slice(span.start, span.end).trim();
+  const num = plainNumber(raw);
+  if (num !== null) return num === 0 ? [{ kind: "static", value: 0 }] : null;
+  const lit = literalValue(raw);
+  const slotsOf = (pattern: string, exprs: Span[]): StyleNum[] | null => {
+    const parts = pattern.trim().split(/\s+/);
+    if (!parts.length || parts.length > max) return null;
+    const out: StyleNum[] = [];
+    for (const p of parts) {
+      const m = p.match(new RegExp(`^(?:(-?(?:\\d+\\.?\\d*|\\.\\d+))|\\u0000(\\d+))${unit}$`));
+      if (!m) return null;
+      out.push(m[1] !== undefined ? { kind: "static", value: Number(m[1]) } : styleNum(text, exprs[Number(m[2])]));
+    }
+    return out.some((x) => x.kind === "computed") ? null : out;
+  };
+  if (typeof lit === "string") return slotsOf(lit, []);
+  const s = skipSpace(text, span.start);
+  if (text[s] !== "`" || skipToken(text, s) !== span.end) return null;
+  let pattern = "";
+  const exprs: Span[] = [];
+  for (let j = s + 1; j < span.end - 1; ) {
+    if (text[j] === "$" && text[j + 1] === "{") {
+      const close = matching(text, j + 1);
+      pattern += `\u0000${exprs.length}`;
+      exprs.push({ start: j + 2, end: close - 1 });
+      j = close;
+    } else if (text[j] === "\\") return null;
+    else pattern += text[j++];
+  }
+  return slotsOf(pattern, exprs);
+}
+
+/** Splits an expression at its top-level "*" (strings, comments and brackets skipped). */
+function factors(text: string, span: Span): Span[] {
+  const out: Span[] = [];
+  let start = span.start;
+  for (let i = span.start; i < span.end; ) {
+    const sk = skipToken(text, i);
+    if (sk !== i) i = sk;
+    else if (CLOSE[text[i]]) i = matching(text, i);
+    else if (text[i] === "*") {
+      out.push({ start, end: i });
+      start = ++i;
+    } else i++;
+  }
+  out.push({ start, end: span.end });
+  return out;
+}
+
+/** The style of a <Sequence> for the editor (null when the style is not a plain object, has a spread, or the tag lays out on its own). */
+export function readSequenceStyle(text: string, tag: JsxTag): SequenceStyle | null {
+  if (tag.name !== "Sequence" || tag.attrs.some((a) => a.name === "layout")) return null;
+  const st: SequenceStyle = { x: { kind: "static", value: 0 }, y: { kind: "static", value: 0 }, scale: { kind: "static", value: 1 }, rotation: { kind: "static", value: 0 }, opacity: { kind: "static", value: 1 } };
+  const a = tag.attrs.find((x) => x.name === "style");
+  if (!a) return tag.attrs.some((x) => x.name === "...") ? null : st;
+  if (!a.value || a.value.kind !== "expr") return null;
+  const obj = objectProps(text, a.value);
+  if (!obj || obj.props.some((p) => p.key === null)) return null;
+  const C: StyleNum = { kind: "computed" };
+  for (const p of obj.props) {
+    const v = p.value;
+    if (p.key === "translate") {
+      const sl = v ? unitSlots(text, v, "px", 2) : null;
+      st.x = sl ? sl[0] : C;
+      st.y = sl ? (sl[1] ?? { kind: "static", value: 0 }) : C;
+    } else if (p.key === "rotate") {
+      const sl = v ? unitSlots(text, v, "deg", 1) : null;
+      st.rotation = sl ? sl[0] : C;
+    } else if (p.key === "scale") st.scale = v ? styleNum(text, v) : C;
+    else if (p.key === "opacity") {
+      if (!v) {
+        st.opacity = C;
+        continue;
+      }
+      let base: StyleNum | null = null;
+      for (const f of factors(text, v)) {
+        const src = text.slice(f.start, f.end);
+        const fade = src.includes(FADE_IN) ? "in" : src.includes(FADE_OUT) ? "out" : null;
+        const clean = { start: f.start, end: f.start + src.replace(FADE_IN, "").replace(FADE_OUT, "").trimEnd().length };
+        if (fade) {
+          const call = interpolateIn(text, clean);
+          if (!call || st[fade === "in" ? "fadeIn" : "fadeOut"]) {
+            base = C;
+            break;
+          }
+          st[fade === "in" ? "fadeIn" : "fadeOut"] = call;
+        } else if (base) base = C;
+        else base = styleNum(text, f);
+      }
+      st.opacity = base ?? { kind: "static", value: 1 };
+    }
+  }
+  return st;
+}
+
+/** How a style value is written: a number, the code of an existing call, or a new interpolate(). */
+export type StyleSlot = { static: number } | { code: string } | { anim: { input: number[]; output: number[] } };
+
+/** The new style values of a <Sequence> (only the keys given are written; null removes the key). */
+export interface SequenceStyleWrite {
+  translate?: [StyleSlot, StyleSlot] | null;
+  rotate?: StyleSlot | null;
+  scale?: StyleSlot | null;
+  opacity?: { base: StyleSlot; fadeIn?: StyleSlot; fadeOut?: StyleSlot } | null;
+}
+
+/** The slot of an existing value (keeps its code as written). */
+export function slotOf(text: string, v: StyleNum | InterpolateCall): StyleSlot {
+  if ("kind" in v && v.kind === "static") return { static: v.value };
+  if ("span" in v) return { code: text.slice(v.span.start, v.span.end) };
+  throw new RemotionEditError(t("remotionEdit.notEditable"));
+}
+
+const CLAMP = '{ extrapolateLeft: "clamp", extrapolateRight: "clamp" }';
+
+/**
+ * Writes style values of the <Sequence> at `place`. New interpolate() calls use
+ * the frame of the component (`const frame = useCurrentFrame()`, added when
+ * missing) and the imports from "remotion" are completed.
+ */
+export function writeSequenceStyle(text: string, place: CodePlace, w: SequenceStyleWrite): string {
+  const pos = offsetOf(text, place);
+  if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
+  const needsFrame = JSON.stringify(w).includes('"anim"');
+  const frame = needsFrame ? frameAt(text, pos) : null;
+  const slot = (s: StyleSlot): { code: string; anim: boolean } => {
+    if ("static" in s) return { code: formatNumber(s.static), anim: false };
+    if ("code" in s) return { code: s.code, anim: true };
+    return { code: `interpolate(${frame!.name}, [${s.anim.input.map(formatNumber).join(", ")}], [${s.anim.output.map(formatNumber).join(", ")}], ${CLAMP})`, anim: true };
+  };
+  const unit = (slots: StyleSlot[], u: string): string => {
+    const xs = slots.map(slot);
+    if (!xs.some((x) => x.anim)) return `"${xs.map((x) => `${x.code}${u}`).join(" ")}"`;
+    return `\`${xs.map((x) => (x.anim ? `\${${x.code}}${u}` : `${x.code}${u}`)).join(" ")}\``;
+  };
+  const values: Record<string, string | null> = {};
+  if (w.translate !== undefined) values.translate = w.translate && unit(w.translate, "px");
+  if (w.rotate !== undefined) values.rotate = w.rotate && unit([w.rotate], "deg");
+  if (w.scale !== undefined) values.scale = w.scale && slot(w.scale).code;
+  if (w.opacity !== undefined) {
+    const o = w.opacity;
+    if (!o) values.opacity = null;
+    else {
+      const parts: string[] = [];
+      const fades = [o.fadeIn && `${slot(o.fadeIn).code} ${FADE_IN}`, o.fadeOut && `${slot(o.fadeOut).code} ${FADE_OUT}`].filter((x): x is string => !!x);
+      if (!("static" in o.base) || o.base.static !== 1 || !fades.length) parts.push(slot(o.base).code);
+      parts.push(...fades);
+      values.opacity = parts.length === 1 && parts[0] === "1" ? null : parts.join(" * ");
+    }
+  }
+  const styled = diffEdit(text, setJsxStyle(text, place, values, true));
+  const edits: TextEdit[] = [...(styled ? [styled] : []), ...(frame?.edits ?? [])];
+  const uses = Object.values(values).join(" ");
+  edits.push(...remotionImports(text, [...(/\binterpolate\(/.test(uses) ? ["interpolate"] : []), ...(frame?.edits.length ? ["useCurrentFrame"] : [])]));
+  return applyEdits(text, edits);
+}
+
+/** Imports from "remotion" that are missing (edits at the top of the file). */
+export function remotionImports(text: string, names: string[]): TextEdit[] {
+  if (!names.length) return [];
+  const re = /import\s*\{([^}]*)\}\s*from\s*["']remotion["']/;
+  const m = re.exec(text);
+  if (m) {
+    const have = m[1].split(",").map((x) => x.trim().split(/\s+as\s+/).pop()!.trim()).filter(Boolean);
+    const add = names.filter((n) => !have.includes(n));
+    if (!add.length) return [];
+    const close = m.index + m[0].indexOf("}");
+    const inner = m[1].replace(/\s+$/, "");
+    const at = m.index + m[0].indexOf("{") + 1 + inner.length;
+    const comma = inner.trim() === "" ? " " : inner.trim().endsWith(",") ? " " : ", ";
+    return [{ start: at, end: close, text: `${comma}${add.join(", ")}${m[1].slice(inner.length) || " "}` }];
+  }
+  if (names.every((n) => new RegExp(`\\b${n}\\b`).test(text.replace(/\/\/.*$/gm, "")) && new RegExp(`import[^;]*\\b${n}\\b`).test(text))) return [];
+  let at = 0;
+  const imp = /^import[\s\S]*?from\s*["'][^"']+["'];?[^\n]*\n/gm;
+  for (let x = imp.exec(text); x; x = imp.exec(text)) at = x.index + x[0].length;
+  return [{ start: at, end: at, text: `import { ${names.join(", ")} } from "remotion";\n` }];
+}
+
+/** Brackets open at `pos` (outermost first), scanning the file from the start. */
+function openBrackets(text: string, pos: number): { ch: string; at: number }[] {
+  const stack: { ch: string; at: number }[] = [];
+  for (let i = 0; i < pos; ) {
+    const sk = skipToken(text, i);
+    if (sk !== i) {
+      i = sk;
+      continue;
+    }
+    const c = text[i];
+    if (CLOSE[c]) stack.push({ ch: c, at: i });
+    else if (c === ")" || c === "]" || c === "}") {
+      if (stack.length && CLOSE[stack[stack.length - 1].ch] === c) stack.pop();
+    }
+    i++;
+  }
+  return stack;
+}
+
+const NOT_FUNCTION = new Set(["if", "for", "while", "switch", "catch", "with", "return", "typeof"]);
+
+/** The functions around `pos` (outermost first): a block body ("{") or an arrow's expression body ("("). */
+function functionsAt(text: string, pos: number): { kind: "block" | "expr"; open: number }[] {
+  const out: { kind: "block" | "expr"; open: number }[] = [];
+  for (const b of openBrackets(text, pos)) {
+    const before = text.slice(Math.max(0, b.at - 400), b.at);
+    if (/=>\s*$/.test(before)) out.push({ kind: b.ch === "{" ? "block" : "expr", open: b.at });
+    else if (b.ch === "{") {
+      const m = before.match(/\)\s*(?::[^{}()=;]*)?\s*$/);
+      if (!m) continue;
+      const close = b.at - m[0].length;
+      // The "(" that the ")" closes: the name before it says whether this is a function.
+      let depth = 0;
+      let open = -1;
+      for (let i = close; i >= 0; i--) {
+        if (text[i] === ")") depth++;
+        else if (text[i] === "(" && --depth === 0) {
+          open = i;
+          break;
+        }
+      }
+      const head = open > 0 ? text.slice(Math.max(0, open - 200), open) : "";
+      const word = head.match(/([A-Za-z_$][\w$]*)\s*(?:<[^<>]*>)?\s*$/)?.[1];
+      if (/function\s*\*?\s*[\w$]*\s*(?:<[^<>]*>)?\s*$/.test(head) || (word && !NOT_FUNCTION.has(word))) out.push({ kind: "block", open: b.at });
+    }
+  }
+  return out;
+}
+
+/** True when `at` is at the top level of the block that opens at `open`. */
+function topLevel(text: string, open: number, at: number): boolean {
+  let depth = 0;
+  for (let i = open + 1; i < at; ) {
+    const sk = skipToken(text, i);
+    if (sk !== i) {
+      i = sk;
+      continue;
+    }
+    if (CLOSE[text[i]]) depth++;
+    else if (text[i] === ")" || text[i] === "]" || text[i] === "}") depth--;
+    if (depth < 0) return false;
+    i++;
+  }
+  return depth === 0;
+}
+
+/**
+ * The name of the component's frame at `pos` (a `const x = useCurrentFrame()`
+ * in a function around it), with the edits that declare it when there is none.
+ */
+export function frameAt(text: string, pos: number): { name: string; edits: TextEdit[] } {
+  const fns = functionsAt(text, pos);
+  if (!fns.length) throw new RemotionEditError(t("remotionEdit.noComponent"));
+  for (const f of [...fns].reverse()) {
+    if (f.kind !== "block") continue;
+    const re = /\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*useCurrentFrame\s*\(\s*\)/g;
+    re.lastIndex = f.open;
+    for (let m = re.exec(text); m && m.index < pos; m = re.exec(text)) if (topLevel(text, f.open, m.index)) return { name: m[1], edits: [] };
+  }
+  const f = fns[0];
+  const region = f.kind === "block" ? text.slice(f.open, matching(text, f.open)) : text.slice(f.open, matching(text, f.open));
+  const name = /\b(const|let|var)\s+frame\b|\bframe\s*[,)=:]/.test(region) ? "chrisFrame" : "frame";
+  const lineStart = text.lastIndexOf("\n", f.open) + 1;
+  const indent = text.slice(lineStart).match(/^[ \t]*/)![0];
+  if (f.kind === "block") return { name, edits: [{ start: f.open + 1, end: f.open + 1, text: `\n${indent}  const ${name} = useCurrentFrame();` }] };
+  const close = matching(text, f.open);
+  return {
+    name,
+    edits: [
+      { start: f.open, end: f.open, text: `{\n${indent}  const ${name} = useCurrentFrame();\n${indent}  return ` },
+      { start: close, end: close, text: `;\n${indent}}` },
+    ],
+  };
+}
+
+/** Shifts by `d` the inputs of every interpolate() with literal ranges inside the style of the tag at `place` (`only`: those starting at these offsets). */
+export function shiftStyleInputs(text: string, place: CodePlace, d: number, only?: (call: InterpolateCall) => boolean): string {
+  if (!d) return text;
+  const pos = offsetOf(text, place);
+  if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
+  const tag = jsxTagAt(text, pos);
+  const a = tag.attrs.find((x) => x.name === "style");
+  if (!a?.value) return text;
+  const edits: TextEdit[] = [];
+  const re = /(?:[A-Za-z_$][\w$]*\.)?interpolate\s*\(/g;
+  re.lastIndex = a.value.start;
+  for (let m = re.exec(text); m && m.index < a.value.end; m = re.exec(text)) {
+    if (m.index > 0 && /[\w$]/.test(text[m.index - 1])) continue;
+    const call = interpolateIn(text, { start: m.index, end: matching(text, m.index + m[0].length - 1) });
+    if (!call || (only && !only(call))) continue;
+    const ins = numberArray(text, callArgsAt(text, m.index)[1])!;
+    for (const it of ins) edits.push({ start: it.start, end: it.end, text: formatNumber(it.value + d) });
+  }
+  return applyEdits(text, edits);
+}
+
+// ------------------------------------------------------------------ audio volume
+
+/**
+ * The `volume` of an <Audio>: a number, or a callback with a linear fade
+ * `(f) => interpolate(f, [0, 15, 75, 90], [0, 0.8, 0.8, 0], …)` (frames of the
+ * audio). null when it is something else.
+ */
+export function readAudioVolume(text: string, tag: JsxTag): { volume: number; fadeIn: number; fadeOut: number } | null {
+  const a = tag.attrs.find((x) => x.name === "volume");
+  if (!a) return tag.attrs.some((x) => x.name === "...") ? null : { volume: 1, fadeIn: 0, fadeOut: 0 };
+  if (!a.value || a.value.kind !== "expr") return null;
+  const raw = text.slice(a.value.start, a.value.end);
+  const n = plainNumber(raw);
+  if (n !== null) return { volume: n, fadeIn: 0, fadeOut: 0 };
+  const m = raw.match(/^\s*\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*=>\s*/);
+  if (!m) return null;
+  const body = { start: a.value.start + m[0].length, end: a.value.end };
+  const call = interpolateIn(text, body);
+  if (!call) return null;
+  // The callback's parameter must be what it interpolates.
+  const first = callArgsAt(text, call.at)[0];
+  if (text.slice(first.start, first.end).trim() !== m[1]) return null;
+  const { input: i, output: o } = call;
+  const level = Math.max(...o);
+  const n0 = i.length;
+  if (n0 === 2 && o[0] === 0 && i[0] === 0) return { volume: o[1], fadeIn: i[1], fadeOut: 0 };
+  if (n0 === 2 && o[1] === 0) return { volume: o[0], fadeIn: 0, fadeOut: i[1] - i[0] };
+  if (n0 === 4 && i[0] === 0 && o[0] === 0 && o[3] === 0 && o[1] === o[2]) return { volume: level, fadeIn: i[1], fadeOut: i[3] - i[2] };
+  return null;
+}
+
+/** The code of a volume with fades (frames; `length`: frames the audio plays), for `volume={…}`; null for 1 without fades. */
+export function audioVolumeCode(volume: number, fadeIn: number, fadeOut: number, length: number): string | null {
+  const v = formatNumber(volume);
+  if (!fadeIn && !fadeOut) return volume === 1 ? null : v;
+  if (fadeIn + fadeOut > length) throw new RemotionEditError(t("remotionEdit.fadesLong"));
+  const ins: number[] = [];
+  const outs: string[] = [];
+  if (fadeIn) ins.push(0, fadeIn), outs.push("0", v);
+  if (fadeOut) ins.push(length - fadeOut, length), outs.push(v, "0");
+  return `(f) => interpolate(f, [${ins.map(formatNumber).join(", ")}], [${outs.join(", ")}], ${CLAMP})`;
+}
+
+/** Sets the volume (and fades) of the <Audio> at `place`, completing the imports. */
+export function setAudioVolume(text: string, place: CodePlace, code: string | null): string {
+  const pos = offsetOf(text, place);
+  if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
+  const tag = jsxTagAt(text, pos);
+  if (!readAudioVolume(text, tag)) throw new RemotionEditError(t("remotionEdit.computed", { name: "volume", line: place.line }));
+  const a = tag.attrs.find((x) => x.name === "volume");
+  const edits: TextEdit[] = [];
+  if (code === null) {
+    if (a) {
+      let s = a.span.start;
+      while (s > 0 && (text[s - 1] === " " || text[s - 1] === "\t")) s--;
+      edits.push({ start: s, end: a.span.end, text: "" });
+    }
+  } else if (a) edits.push({ start: a.value!.start, end: a.value!.end, text: code });
+  else edits.push({ start: tag.nameEnd, end: tag.nameEnd, text: ` volume={${code}}` });
+  if (code?.includes("interpolate(")) edits.push(...remotionImports(text, ["interpolate"]));
+  return applyEdits(text, edits);
+}
+
+// ------------------------------------------------------------------ text
+
+/** A text child of JSX: literal text (or a string in braces), or another expression in braces. */
+export type JsxTextNode = { kind: "text"; start: number; end: number; value: string } | { kind: "expr"; start: number; end: number; code: string };
+
+/** The text children of the JSX element at `pos` and of the elements inside it (attributes aside). */
+export function jsxTextNodes(text: string, pos: number): JsxTextNode[] {
+  const out: JsxTextNode[] = [];
+  const walk = (at: number): number => {
+    if (text.startsWith("<>", at)) return children(at + 2, "");
+    const tag = jsxTagAt(text, at);
+    return tag.selfClosing ? tag.end : children(tag.end, tag.name);
+  };
+  const children = (i: number, name: string): number => {
+    let runStart = i;
+    const flush = (end: number) => {
+      const raw = text.slice(runStart, end);
+      if (raw.trim()) {
+        const lead = raw.length - raw.trimStart().length;
+        out.push({ kind: "text", start: runStart + lead, end: runStart + raw.trimEnd().length, value: raw.trim().replace(/\s*\n\s*/g, " ") });
+      }
+    };
+    while (i < text.length) {
+      const c = text[i];
+      if (c === "{") {
+        flush(i);
+        const end = matching(text, i);
+        const code = text.slice(i + 1, end - 1).trim();
+        if (!code.startsWith("/*")) {
+          const str = code.match(/^(["'])((?:\\.|(?!\1)[^\\\n])*)\1$/);
+          if (str) {
+            let value: string;
+            try {
+              value = str[1] === '"' ? (JSON.parse(code) as string) : (JSON.parse(`"${str[2].replace(/"/g, '\\"').replace(/\\'/g, "'")}"`) as string);
+            } catch {
+              value = str[2];
+            }
+            out.push({ kind: "text", start: i, end, value });
+          } else if (code) out.push({ kind: "expr", start: i, end, code });
+        }
+        i = runStart = end;
+      } else if (c === "<" && text[i + 1] === "/") {
+        flush(i);
+        const m = text.slice(i).match(/^<\/\s*([A-Za-z_$][\w$.:-]*)?\s*>/);
+        if (!m || (m[1] ?? "") !== name) throw new RemotionEditError(t("remotionEdit.unreadable"));
+        return i + m[0].length;
+      } else if (c === "<") {
+        flush(i);
+        i = runStart = walk(i);
+      } else i++;
+    }
+    throw new RemotionEditError(t("remotionEdit.unreadable"));
+  };
+  walk(pos);
+  return out;
+}
+
+/** The code of a JSX text: as written when it is plain, else a string in braces. */
+export function jsxTextCode(value: string): string {
+  return /^[^{}<>\n]+$/.test(value) && value.trim() === value && value !== "" ? value : `{${JSON.stringify(value)}}`;
+}
+
+/** A literal for a value of defaultProps (string, number, boolean). */
+export function literalCode(v: unknown): string {
+  if (typeof v === "number" && Number.isFinite(v)) return formatNumber(v);
+  if (typeof v === "boolean") return String(v);
+  return JSON.stringify(String(v ?? ""));
+}
+
+// ------------------------------------------------------------------ spring()
+
+const SPRING_KEYS = ["delay", "durationInFrames", "from", "to"] as const;
+export type SpringValues = Partial<Record<(typeof SPRING_KEYS)[number], number>>;
+
+/** The literal timing of the spring({…}) at `place` (absent keys left out); null when its config is not a plain object or one of them is computed. */
+export function readSpring(text: string, place: CodePlace): SpringValues | null {
+  try {
+    const pos = offsetOf(text, place);
+    if (pos === null) return null;
+    const args = callArgsAt(text, pos);
+    const obj = args[0] ? objectProps(text, args[0]) : null;
+    if (!obj || obj.props.some((p) => p.key === null)) return null;
+    const out: SpringValues = {};
+    for (const k of SPRING_KEYS) {
+      const p = obj.props.find((x) => x.key === k);
+      if (!p) continue;
+      const v = p.value ? plainNumber(text.slice(p.value.start, p.value.end)) : null;
+      if (v === null) return null;
+      out[k] = v;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Sets (null: removes) timing keys of the spring({…}) at `place`. */
+export function setSpring(text: string, place: CodePlace, values: SpringValues | Record<string, number | null>): string {
+  const pos = offsetOf(text, place);
+  if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
+  const args = callArgsAt(text, pos);
+  const obj = args[0] ? objectProps(text, args[0]) : null;
+  if (!obj || obj.props.some((p) => p.key === null)) throw new RemotionEditError(t("remotionEdit.computedRange", { line: place.line }));
+  const code: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(values)) code[k] = v === null || v === undefined ? null : formatNumber(v);
+  return editObject(text, obj, code, false, place.line);
 }
