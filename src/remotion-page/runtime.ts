@@ -130,6 +130,9 @@ declare global {
     __chrisError?: string;
     __chrisRender?: (o: RenderOptions) => Promise<{ chunks: number; size: number }>;
     __chrisChunk?: (i: number) => string;
+    __chrisRoot?: ComponentType;
+    /** Live page: loads a new version of the module and swaps the component, keeping the frame (false: reload instead). */
+    __chrisHotSwap?: (bundle: string) => Promise<boolean>;
     __chrisCall?: (kind: string, stack: string, args: Record<string, unknown>, measureSpring: (o: Record<string, unknown>) => number) => void;
   }
 }
@@ -160,7 +163,7 @@ async function compositions(root: ComponentType): Promise<Record<string, unknown
 async function resolve(o: BootOptions): Promise<Resolved> {
   if (o.staticBase) (window as { remotion_staticBase?: string }).remotion_staticBase = o.staticBase.replace(/\/$/, "");
   const mod = (await import(o.bundle)) as Record<string, unknown>;
-  const root = (Internals.getRoot() ?? mod.RemotionRoot ?? mod.Root ?? mod.default) as ComponentType | null;
+  const root = (window.__chrisRoot ?? Internals.getRoot() ?? mod.RemotionRoot ?? mod.Root ?? mod.default) as ComponentType | null;
   if (typeof root !== "function" && typeof root !== "object") throw new Error("noRoot");
   const list = await compositions(root as ComponentType);
   const comp = (o.composition ? list.find((c) => c.id === o.composition) : list[0]) as Record<string, unknown> | undefined;
@@ -187,14 +190,24 @@ async function resolve(o: BootOptions): Promise<Resolved> {
 }
 
 /** A <Player> filling the page: no controls, transparent, paused. */
-function mountPlayer(c: Resolved, component: ComponentType<Props>, ref: React.RefObject<PlayerRef | null>, props: Props, setter?: (fn: (p: Props) => void) => void) {
+function mountPlayer(
+  c: Resolved,
+  component: ComponentType<Props>,
+  ref: React.RefObject<PlayerRef | null>,
+  props: Props,
+  setter?: (fn: (p: Props) => void) => void,
+  swapper?: (fn: (comp: ComponentType<Props>) => void) => void,
+) {
   const root = createRoot(document.getElementById("root")!);
   const App = () => {
     const [p, setP] = useState(props);
+    // A function in state must be wrapped (React would call it as an updater).
+    const [comp, setComp] = useState(() => component);
     setter?.((np) => flushSync(() => setP(np)));
+    swapper?.((nc) => flushSync(() => setComp(() => nc)));
     return h(Player, {
       ref,
-      component,
+      component: comp,
       inputProps: p,
       durationInFrames: c.durationInFrames,
       fps: c.fps,
@@ -211,10 +224,35 @@ function mountPlayer(c: Resolved, component: ComponentType<Props>, ref: React.Re
   flushSync(() => root.render(h(App)));
 }
 
-async function live(c: Resolved): Promise<void> {
+async function live(c: Resolved, o: BootOptions): Promise<void> {
   const ref = createRef<PlayerRef>();
   let setProps: ((p: Props) => void) | null = null;
-  mountPlayer(c, c.component, ref, c.props, (fn) => (setProps = fn));
+  let setComp: ((comp: ComponentType<Props>) => void) | null = null;
+  let values: Props = {};
+  mountPlayer(
+    c,
+    c.component,
+    ref,
+    c.props,
+    (fn) => (setProps = fn),
+    (fn) => (setComp = fn),
+  );
+  window.__chrisHotSwap = async (bundle) => {
+    try {
+      const next = await resolve({ ...o, bundle, props: { ...(o.props ?? {}), ...values } });
+      // Size, fps or length changed: the Player must be made again.
+      if (next.width !== c.width || next.height !== c.height || next.fps !== c.fps || next.durationInFrames !== c.durationInFrames || !setComp) return false;
+      const frame = ref.current?.getCurrentFrame() ?? 0;
+      c.defaultProps = next.defaultProps;
+      setComp(next.component);
+      setProps?.({ ...next.defaultProps, ...(o.props ?? {}), ...values });
+      flushSync(() => ref.current?.seekTo(frame));
+      return true;
+    } catch (e) {
+      console.error(e);
+      return false;
+    }
+  };
   const frameAt = (t: number) => Math.max(0, Math.min(c.durationInFrames - 1, Math.floor(t * c.fps + 1e-6)));
   window.__player = {
     seek: (t) => flushSync(() => ref.current?.seekTo(frameAt(t))),
@@ -230,6 +268,7 @@ async function live(c: Resolved): Promise<void> {
   };
   window.__chrisSetVariables = (v) => {
     if (!setProps) return false;
+    values = v;
     setProps({ ...c.defaultProps, ...v });
     return true;
   };
@@ -428,7 +467,7 @@ async function render(c: Resolved): Promise<void> {
 export async function boot(o: BootOptions): Promise<void> {
   try {
     const c = await resolve(o);
-    if (o.mode === "live") await live(c);
+    if (o.mode === "live") await live(c, o);
     else if (o.mode === "probe") await probe(c);
     else await render(c);
   } catch (e) {

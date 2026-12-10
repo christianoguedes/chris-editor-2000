@@ -39,7 +39,7 @@ import { compositionAudio, resolveSounds, soundGainAt, soundSourceTime, type Com
 import { LiveComposition } from "../engine/live-composition.js";
 import { SoundPool, type PoolSound } from "../engine/sound-pool.js";
 import type { EditorStore, ExternalStep } from "../state/store.js";
-import { CodeEditor, type CodeSaveResult } from "./code-editor.js";
+import { CodeEditor, type CodeSaveResult, type CompileError } from "./code-editor.js";
 import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { prow, scrubInput, section, type ScrubOptions } from "./inspector.js";
@@ -197,7 +197,7 @@ export class SequenceEditor {
       assetId: () => this.assetId,
       entry: () => (this.cur?.engine === "remotion" ? null : this.cur),
       saveEntry: (text, base) => this.saveText(text, base),
-      reloadLive: () => this.cur && void this.live.load(this.liveUrl(), this.cur.text, this.time),
+      reloadLive: () => this.reloadLiveCode(),
       pushStep: (step) => this.store.pushExternal(step),
       message: (text, kind) => this.env.message(text, kind),
     });
@@ -280,6 +280,7 @@ export class SequenceEditor {
     this.assetId = asset.id;
     this.clipId = clipId;
     this.cur = r.data;
+    this.liveKey = r.data.engine === "remotion" ? r.data.hash : "";
     this.sel = null;
     this.pps = 0;
     // Start at the part of the animation the clip shows.
@@ -656,14 +657,49 @@ export class SequenceEditor {
     }
   }
 
-  /** Shows a version of a Remotion animation (its page reloads when the code changed). */
+  /** Shows a version of a Remotion animation (the live page follows its code, without reloading when it can). */
   private adoptRemotion(next: Loaded): void {
     if (!this.isOpen) return;
-    const changed = next.hash !== this.cur?.hash;
     this.cur = next;
     if (this.sel && !next.model.elements.some((e) => e.id === this.sel!.element)) this.sel = null;
-    if (changed) void this.live.load(this.liveUrl(), "", this.time);
+    if (next.hash !== this.liveKey && next.live) void this.swapLive(next.hash, next.live);
     this.render();
+  }
+
+  /** Version (folder fingerprint) of the Remotion code the live page runs. */
+  private liveKey = "";
+  /** Brings the live page to another version of the code: the module is swapped in place (same frame), else the page reloads. */
+  private async swapLive(key: string, live: string): Promise<void> {
+    this.liveKey = key;
+    const bundle = live.replace(/page\.html\?mode=live&k=/, "b/bundle.js?k=");
+    const w = this.live.window as (Window & { __chrisHotSwap?: (b: string) => Promise<boolean> }) | null;
+    const swapped = w?.__chrisHotSwap ? await w.__chrisHotSwap(bundle).catch(() => false) : false;
+    if (this.liveKey !== key) return;
+    if (swapped) this.live.seek(this.time);
+    else await this.live.load(live, "", this.time);
+  }
+
+  /** A file the page uses was saved: HyperFrames reloads; Remotion compiles, swaps the module and says what does not compile. */
+  private reloadLiveCode(): void | Promise<CompileError[] | null> {
+    if (!this.cur) return;
+    if (this.cur.engine !== "remotion") {
+      void this.live.load(this.liveUrl(), this.cur.text, this.time);
+      return;
+    }
+    return this.rebuildRemotion();
+  }
+
+  private async rebuildRemotion(): Promise<CompileError[] | null> {
+    const assetId = this.assetId;
+    if (!assetId) return null;
+    const r = await call<{ hash: string; live: string; errors: CompileError[] }>("GET", `/api/sequence/${encodeURIComponent(assetId)}/build`).catch(() => null);
+    if (!r?.ok || this.assetId !== assetId) return null;
+    if (!r.data.errors.length) {
+      // The editor learns at once that it compiles; the page catches up on its own.
+      void this.swapLive(r.data.hash, r.data.live);
+      void this.refreshRemotion(assetId);
+    }
+    return r.data.errors;
   }
 
   /** The structure of the current code, once the server has probed it. */
@@ -775,11 +811,8 @@ export class SequenceEditor {
     const r = await call<Loaded>("GET", `/api/sequence/${encodeURIComponent(assetId)}`).catch(() => null);
     if (!r?.ok || this.assetId !== assetId || this.busy || !this.cur || r.data.hash === this.cur.hash) return;
     if (r.data.engine === "remotion") {
-      // The code changed (the code editor, Claude): a new structure and a new page, no undo step here.
-      this.cur = r.data;
-      if (this.sel && !r.data.model.elements.some((e) => e.id === this.sel!.element)) this.sel = null;
-      void this.live.load(this.liveUrl(), "", this.time);
-      this.render();
+      // The code changed (the code editor, Claude): a new structure and the new module, no undo step here.
+      this.adoptRemotion(r.data);
       return;
     }
     const old = this.cur;
@@ -1202,7 +1235,7 @@ export class SequenceEditor {
     const lane = d.mode === "move" ? this.laneAt(e.clientY) : null;
     if (Math.abs(start - d.start0) > 1e-6 || Math.abs(dur - d.dur0) > 1e-6)
       ops.push(d.mode === "move" ? { op: "timing", element: d.id, start: r3(start) } : { op: "timing", element: d.id, start: r3(start), duration: r3(dur) });
-    if (lane && lane !== "inner" && lane !== String(d.track0) && this.cur?.engine !== "remotion") ops.push({ op: "track", element: d.id, track: Number(lane) });
+    if (lane && lane !== "inner" && lane !== String(d.track0)) ops.push({ op: "track", element: d.id, track: Number(lane) });
     if (!ops.length) return this.renderTimeline();
     void this.run(ops, ops.some((o) => o.op === "track") ? t("sequence.moveLayer") : d.mode === "move" ? t("sequence.moveEl") : t("sequence.trimEl")).then((ok) => ok || this.renderTimeline());
   }
@@ -1333,6 +1366,21 @@ export class SequenceEditor {
           { class: "tgrid" },
           tcell(t("inspector.start"), this.scrub(e.start, (v) => ({ op: "timing", element: e.id, start: r3(Math.max(0, v)) }), t("sequence.moveEl"), { step: 1 / fps, min: 0, digits: 2, suffix: "s" })),
           tcell(t("inspector.duration"), this.scrub(e.duration ?? 0, (v) => ({ op: "timing", element: e.id, duration: r3(Math.max(1 / fps, v)) }), t("sequence.trimEl"), { step: 1 / fps, min: 1 / fps, digits: 2, suffix: "s" })),
+          tcell(t("sequence.layer"), this.scrub(e.track, (v) => ({ op: "track", element: e.id, track: Math.round(v) }), t("sequence.changeLayer"), { step: 1, min: 0, digits: 0 })),
+        ),
+      );
+    }
+    if (e.codeStyle) {
+      // Static values of the <Sequence>'s style (CSS translate, scale, rotate, opacity).
+      const prop = (p: SequenceProp, o: ScrubOptions = {}) =>
+        this.scrub(Number(e.base[p] ?? DEFAULTS[p]), (v) => ({ op: "base", element: e.id, values: { [p]: r3(v) } }), PROP_LABEL[p], { tip: PROP_LABEL[p], ...o });
+      out.push(
+        section(
+          t("inspector.motion"),
+          prow(t("inspector.position"), prop("x", { suffix: "X" }), prop("y", { suffix: "Y" })),
+          prow(t("inspector.zoom"), prop("scale", { scale: 100, min: 1, max: 5000, suffix: "%" })),
+          prow(t("inspector.rotation"), prop("rotation", { min: -3600, max: 3600, suffix: "°" })),
+          prow(t("inspector.opacity"), prop("opacity", { scale: 100, min: 0, max: 100, suffix: "%" })),
         ),
       );
     }
@@ -1355,7 +1403,9 @@ export class SequenceEditor {
           typeof v === "number" ? this.scrub(v, (x) => ({ op: "code-value", tween: tw.id, index: i, value: r3(x) }), prop, { step: 1, digits: 2, tip: prop }) : h("span", { class: "hint" }, String(v ?? "")),
         );
       });
-      return section(`${tw.method} · ${prop}${tw.code ? ` · ${tw.code.file}:${tw.code.line}` : ""}`, ...rows);
+      const add = h("button", { class: "btn sm rm-add-kf", type: "button", title: t("sequence.addKf") }, `+ ${t("sequence.addKf")}`);
+      add.addEventListener("click", () => void this.run([{ op: "code-keyframe", tween: tw.id, time: r3(this.time) }], t("sequence.addKf")));
+      return section(`${tw.method} · ${prop}${tw.code ? ` · ${tw.code.file}:${tw.code.line}` : ""}`, ...rows, add);
     });
   }
 

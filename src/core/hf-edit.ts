@@ -126,6 +126,8 @@ export interface SequenceElement {
   readOnly?: string;
   /** Remotion: where its JSX is in the code. */
   code?: { file: string; line: number; column: number };
+  /** Remotion: its `style={{…}}` holds only literals, so x/y/scale/rotation/opacity can be written there. */
+  codeStyle?: boolean;
 }
 
 export interface SequenceVariable {
@@ -619,7 +621,9 @@ export type SequenceOp =
   /** Back to static text: removes `data-var-text` (and the declaration when nothing else uses it). */
   | { op: "unbind-variable"; element: string }
   /** Remotion: the value of one keyframe of an interpolate() (`tween` id, keyframe index). */
-  | { op: "code-value"; tween: string; index: number; value: number };
+  | { op: "code-value"; tween: string; index: number; value: number }
+  /** Remotion: a new keyframe of an interpolate() at `time` (with the value it has there). */
+  | { op: "code-keyframe"; tween: string; time: number };
 
 /** Applies one operation; returns the new HTML (throws SequenceEditError when it cannot be done). */
 export function applySequenceOp(html: string, op: SequenceOp): string {

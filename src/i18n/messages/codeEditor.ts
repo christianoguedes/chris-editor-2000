@@ -30,4 +30,6 @@ export default {
   "codeEditor.modified": { en: "Modified", pt: "Modificado", es: "Modificado", zh: "已修改" },
   "codeEditor.hintUndo": { en: "Ctrl+S saves · goes into the project's Ctrl+Z", pt: "Ctrl+S salva · entra no Ctrl+Z do projeto", es: "Ctrl+S guarda · entra en el Ctrl+Z del proyecto", zh: "Ctrl+S 保存 · 可用项目的 Ctrl+Z 撤销" },
   "codeEditor.hintReload": { en: "Ctrl+S saves · the preview reloads", pt: "Ctrl+S salva · o preview recarrega", es: "Ctrl+S guarda · el preview se recarga", zh: "Ctrl+S 保存 · 预览会重新加载" },
+  "codeEditor.compileError": { en: "The code does not compile ({n} error(s)) — {where} {text}. The preview shows the last version that compiled.", pt: "O código não compila ({n} erro(s)) — {where} {text}. O preview mostra a última versão que compilou.", es: "El código no compila ({n} error(es)) — {where} {text}. La vista previa muestra la última versión que compiló.", zh: "代码无法编译（{n} 个错误）— {where} {text}。预览显示最后一个可编译的版本。" },
+  "codeEditor.openFile": { en: "Open the file", pt: "Abrir o arquivo", es: "Abrir el archivo", zh: "打开文件" },
 } satisfies Msgs;

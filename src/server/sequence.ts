@@ -44,7 +44,7 @@ import path from "node:path";
 import type { Express, NextFunction, Request, Response } from "express";
 import { applySequenceOp, readSequence, SequenceEditError, type SequenceOp } from "../core/hf-edit.js";
 import { compositionEntry, compositionFingerprint } from "../core/hyperframes.js";
-import { markerEntry, probeRemotion, remotionMarkerFile, type RemotionMarker } from "../core/remotion.js";
+import { bundleFiles, markerEntry, probeRemotion, RemotionCompileError, remotionMarkerFile, type RemotionMarker } from "../core/remotion.js";
 import { markRemotionEditable, remotionApplyToModel, remotionEdit, remotionSequenceModel } from "../core/remotion-sequence.js";
 import { RemotionEditError } from "../core/remotion-codemod.js";
 import { ProbeCache } from "../core/probe.js";
@@ -327,6 +327,28 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
       while (existsSync(dest)) dest = `${folder}-${++n}`;
       await cp(folder, dest, { recursive: true, preserveTimestamps: true });
       res.json({ path: portablePath(lp.dir, path.join(dest, path.relative(folder, entry))), name: path.basename(dest) });
+    }),
+  );
+
+  // Remotion: compiles the current code (as the live page will) and says where its errors are.
+  app.get(
+    "/api/sequence/:assetId/build",
+    wrap(async (req, res) => {
+      const id = String(req.params.assetId);
+      const anim = animOf(id);
+      if (anim.engine !== "remotion") throw new RouteError(400, t("seqSrv.notHf"));
+      const { key } = await compositionFingerprint(anim.main);
+      let errors: { path: string | null; line: number; column: number; text: string }[] = [];
+      try {
+        await bundleFiles(anim.entry, key, `/rm/${encodeURIComponent(id)}/b`);
+      } catch (e) {
+        if (!(e instanceof RemotionCompileError)) throw new RouteError(422, (e as Error).message);
+        errors = e.diagnostics.map((d) => {
+          const rel = d.file ? path.relative(anim.root, d.file) : null;
+          return { path: rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel.split(path.sep).join("/") : null, line: d.line, column: d.column, text: d.text };
+        });
+      }
+      res.set("cache-control", "no-cache").json({ hash: key, live: remotionLive(id, key), bundle: `/rm/${encodeURIComponent(id)}/b/bundle.js?k=${key}`, errors });
     }),
   );
 

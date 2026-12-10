@@ -17,6 +17,7 @@ import { json } from "@codemirror/lang-json";
 import { markdown } from "@codemirror/lang-markdown";
 import { indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { openSearchPanel } from "@codemirror/search";
+import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { EditorState, Prec, Transaction, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
@@ -176,6 +177,7 @@ export class CodeView {
         EditorState.tabSize.of(2),
         EditorState.phrases.of(PHRASES),
         syntaxHighlighting(highlighter),
+        lintGutter(),
         language(path),
         theme,
         // The panel is narrow next to the preview: long lines (attributes, minified CSS) wrap.
@@ -215,6 +217,17 @@ export class CodeView {
       changes: { from: a, to: cur.length - b, insert: text.slice(a, text.length - b) },
       annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
     });
+  }
+
+  /** Compile errors of this file (1-based line, 0-based column), shown under the code and in the gutter. */
+  setErrors(errors: { line: number; column: number; text: string }[]): void {
+    const doc = this.view.state.doc;
+    const list: Diagnostic[] = errors.map((e) => {
+      const line = doc.line(Math.max(1, Math.min(doc.lines, e.line)));
+      const from = Math.min(line.to, line.from + Math.max(0, e.column));
+      return { from, to: Math.min(line.to, Math.max(from + 1, from)), severity: "error", message: e.text };
+    });
+    this.view.dispatch(setDiagnostics(this.view.state, list));
   }
 
   focus(): void {

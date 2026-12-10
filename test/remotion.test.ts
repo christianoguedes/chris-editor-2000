@@ -23,7 +23,7 @@ import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
 import { bundleFiles, isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
 import { remotionVariables } from "../src/core/remotion-props.js";
 import { remotionPublicSrc, remotionSequenceModel } from "../src/core/remotion-sequence.js";
-import { editInterpolate, readInterpolate, setJsxNumber } from "../src/core/remotion-codemod.js";
+import { addInterpolatePoint, editInterpolate, jsxTagAt, offsetOf, readInterpolate, setJsxNumber, setJsxStyle, swapJsxSiblings } from "../src/core/remotion-codemod.js";
 import { z } from "zod";
 import { zColor } from "@remotion/zod-types";
 import type { Project } from "../src/schema/project.js";
@@ -278,6 +278,24 @@ describe("a Remotion animation: probe and render", () => {
     expect(() => setJsxNumber(src, { line: 5, column: 2 }, "durationInFrames", 3)).toThrow(t("remotionEdit.computed", { name: "durationInFrames", line: 5 }));
     // A spread may set anything: hands off.
     expect(() => setJsxNumber(src, { line: 6, column: 2 }, "from", 3)).toThrow(t("remotionEdit.computed", { name: "from", line: 6 }));
+    // New keyframes go in input order; an existing time is refused.
+    expect(addInterpolatePoint(src, x, 20, 5).split("\n")[1]).toContain("interpolate(frame, [0, /* in */ 15, 20, 30], [-360, 0, 5, 10],");
+    expect(addInterpolatePoint(src, x, 40, 1).split("\n")[1]).toContain("[0, /* in */ 15, 30, 40], [-360, 0, 10, 1],");
+    expect(() => addInterpolatePoint(src, x, 15, 1)).toThrow(t("remotionEdit.kfExists"));
+    // Style: edit literal keys, add missing ones, create style={{}} when absent; computed values are left alone.
+    expect(setJsxStyle(src, seq, { opacity: "0.5", top: "4" }).split("\n")[3]).toBe('  <Sequence name="A >" from={10} style={{ top: 4, opacity: 0.5 }}>');
+    expect(setJsxStyle(src, seq, { top: null }).split("\n")[3]).toBe('  <Sequence name="A >" from={10} style={{ }}>');
+    expect(setJsxStyle(src, { line: 5, column: 2 }, { scale: "2" }).split("\n")[4]).toBe("  <Sequence style={{ scale: 2 }} durationInFrames={dur}>");
+    const comp = "<Sequence style={{ opacity: o, translate: '10px 5px' }} />";
+    expect(() => setJsxStyle(comp, { line: 1, column: 0 }, { opacity: "1" })).toThrow(t("remotionEdit.computed", { name: "opacity", line: 1 }));
+    expect(setJsxStyle(comp, { line: 1, column: 0 }, { translate: '"1px 2px"' })).toBe("<Sequence style={{ opacity: o, translate: \"1px 2px\" }} />");
+    // Layer order: two adjacent siblings swap whole (children included); anything between them refuses.
+    const tree = ["<AbsoluteFill>", "  <Sequence from={0}><b>{x > 1 ? <i /> : null}</b></Sequence>", "  <Sequence from={5} />", "  <>{a}</>", "</AbsoluteFill>"].join("\n");
+    const s1 = { line: 2, column: 2 };
+    const s2 = { line: 3, column: 2 };
+    expect(swapJsxSiblings(tree, s2, s1).split("\n").slice(1, 3)).toEqual(["  <Sequence from={5} />", "  <Sequence from={0}><b>{x > 1 ? <i /> : null}</b></Sequence>"]);
+    expect(() => swapJsxSiblings(tree, s1, { line: 4, column: 2 })).toThrow(t("remotionEdit.notAdjacent"));
+    expect(jsxTagAt(tree, offsetOf(tree, s2)!).selfClosing).toBe(true);
   });
 
   it("the page escapes what it embeds", () => {
@@ -358,7 +376,7 @@ describe("a Remotion clip in the editor", () => {
   it("serves the page, the compiled module, public/ files and the shared modules; nothing outside the folder", async () => {
     const base = `${srv.url}/rm/${assetId}/`;
     const html = await (await fetch(base + "page.html?mode=live")).text();
-    expect(html).toContain('"remotion":"/rm/_v/remotion.js"');
+    expect(html).toContain('"remotion":"/rm/_v/remotion-live.js"');
     const js = await fetch(base + "b/bundle.js");
     expect(js.headers.get("content-type")).toMatch(/javascript/);
     const code = await js.text();
@@ -563,6 +581,77 @@ describe("a Remotion clip in the editor", () => {
     }
   });
 
+  it("more code edits: the <Sequence>'s style (position, opacity), a new keyframe, the layer order", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+    const op = async (hash: string, o: unknown) => {
+      const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+      return { status: r.status, body: (await r.json()) as { hash: string; error?: string; model: SequenceModel } };
+    };
+    try {
+      let cur = await get();
+      const som = cur.model.elements.find((e) => e.label === "Som")!;
+      expect(som.codeStyle).toBe(true);
+      expect(som.base).toMatchObject({ x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 });
+      expect(cur.model.elements.find((e) => e.label === "<AbsoluteFill>")!.codeStyle).toBeFalsy();
+      let r = await op(cur.hash, { op: "base", element: som.id, values: { x: 10, opacity: 0.5 } });
+      expect(r.status).toBe(200);
+      expect(await readFile(tsx, "utf8")).toContain('<Sequence style={{ translate: "10px 0px", opacity: 0.5 }} from={10} name="Som">');
+      r = await op(r.body.hash, { op: "base", element: som.id, values: { rotation: 15 } });
+      expect(await readFile(tsx, "utf8")).toContain('style={{ translate: "10px 0px", opacity: 0.5, rotate: "15deg" }}');
+      cur = await get();
+      expect(cur.model.elements.find((e) => e.label === "Som")!.base).toMatchObject({ x: 10, opacity: 0.5, rotation: 15 });
+      // A keyframe at 0.2 s (frame 6) with the value it has there.
+      const tw = cur.model.elements.flatMap((e) => e.tweens)[0];
+      r = await op(cur.hash, { op: "code-keyframe", tween: tw.id, time: 0.2 });
+      expect(r.status).toBe(200);
+      expect(await readFile(tsx, "utf8")).toContain("interpolate(frame, [0, 6, 15], [-360, -216, 0],");
+      expect(r.body.model.elements.flatMap((e) => e.tweens)[0].keyframes).toHaveLength(3);
+      expect((await op(r.body.hash, { op: "code-keyframe", tween: tw.id, time: 0.2 })).body.error).toBe(t("remotionEdit.kfExists"));
+      // Layer order: a second <Sequence> after "Som"; "Som" goes up (after it in the code), then there is nothing above.
+      await writeFile(tsx, original.replace("      </Sequence>\n", '      </Sequence>\n      <Sequence from={0} name="Fundo" />\n'));
+      cur = await get();
+      const s2 = cur.model.elements.find((e) => e.label === "Som")!;
+      const fundo = cur.model.elements.find((e) => e.label === "Fundo")!;
+      expect(fundo.track).toBeGreaterThan(s2.track);
+      r = await op(cur.hash, { op: "track", element: s2.id, track: s2.track + 1 });
+      expect(r.status).toBe(200);
+      const swapped = await readFile(tsx, "utf8");
+      expect(swapped.indexOf('name="Fundo"')).toBeLessThan(swapped.indexOf('name="Som"'));
+      expect(swapped).toContain('<Sequence from={0} name="Fundo" />\n      <Sequence from={10} name="Som">\n        <Audio');
+      cur = await get();
+      const up = cur.model.elements.find((e) => e.label === "Som")!;
+      expect(up.track).toBeGreaterThan(cur.model.elements.find((e) => e.label === "Fundo")!.track);
+      expect((await op(cur.hash, { op: "track", element: up.id, track: up.track + 1 })).body.error).toBe(t("remotionEdit.noLayer"));
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
+  it("a compile error: /build gives the file and line, the live page keeps the last version that compiled", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    type Build = { hash: string; bundle: string; errors: { path: string | null; line: number; column: number; text: string }[] };
+    const build = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}/build`)).json()) as Build;
+    try {
+      const ok = await build();
+      expect(ok.errors).toEqual([]);
+      const good = await (await fetch(srv.url + ok.bundle)).text();
+      await writeFile(tsx, original.replace("const frame = useCurrentFrame();", "const frame = useCurrentFrame(;"));
+      const bad = await build();
+      expect(bad.hash).not.toBe(ok.hash);
+      expect(bad.errors.length).toBeGreaterThan(0);
+      expect(bad.errors[0]).toMatchObject({ path: "src/Tarja.tsx", line: 5 });
+      // The page asks for the new key and still gets the old code.
+      const r = await fetch(srv.url + bad.bundle);
+      expect(r.status).toBe(200);
+      expect(await r.text()).toBe(good);
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
   it("in the editor: the inspector writes a keyframe value to the code, and undo puts the code back", async () => {
     const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
     const original = await readFile(tsx, "utf8");
@@ -594,6 +683,69 @@ describe("a Remotion clip in the editor", () => {
     await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toBe(original);
     await page.evaluate(() => window.chrisCut.sequence.close());
     await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
+  });
+
+  it("the code editor: saving swaps the module in the live page (no reload, same frame); a compile error is marked and the page keeps the last good code", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const liveDoc = <T>(fn: (d: Document) => T) => page.evaluate(`(${fn.toString()})(document.querySelector(".live-comp").contentDocument)`) as Promise<T>;
+    const boxWidth = () => liveDoc((d) => [...d.querySelectorAll("div")].find((x) => x.style.background && x.style.height === "100px")?.style.width ?? null);
+    async function replaceInEditor(text: string, by: string) {
+      await page.locator(".code-pane .cm-content").click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.press("Control+f");
+      const field = page.locator(".cm-search input[name=search]");
+      await field.fill("");
+      await field.pressSequentially(text);
+      await field.press("Enter");
+      await page.keyboard.press("Escape");
+      // insertText: typing "(" would add the closing ")" too.
+      await page.keyboard.insertText(by);
+      await page.keyboard.press("Control+s");
+    }
+    try {
+      await page.evaluate(() => window.chrisCut.seek(0.6));
+      for (let i = 0; i < 3; i++) {
+        await page.locator(`[data-clip="${clipId}"]`).dblclick({ position: { x: 12, y: 10 } });
+        const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
+          () => true,
+          () => false,
+        );
+        if (open) break;
+      }
+      await page.waitForSelector(".tl.seq .seq-el");
+      await expect.poll(boxWidth, { timeout: 15000 }).toBe("320px");
+      await page.evaluate(() => {
+        ((document.querySelector(".live-comp") as HTMLIFrameElement).contentWindow as unknown as { __same: string }).__same = "same-page";
+        window.chrisCut.sequence.seek(0.4);
+      });
+      if (!(await page.locator(".seq-code-btn.on").count())) await page.locator(".seq-code-btn").click();
+      await page.locator('.code-tab[data-path="src/Tarja.tsx"]').click();
+      await page.waitForSelector(".code-pane .cm-content");
+      await replaceInEditor("width: 320", "width: 321");
+      await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toContain("width: 321");
+      await expect.poll(boxWidth, { timeout: 15000 }).toBe("321px");
+      const sameFrame = () => page.evaluate(() => ((document.querySelector(".live-comp") as HTMLIFrameElement).contentWindow as unknown as { __same?: string }).__same);
+      expect(await sameFrame()).toBe("same-page");
+      // The box is where frame 12 puts it (x = -360 + 360 · 12/15 = -72).
+      expect(await liveDoc((d) => [...d.querySelectorAll("div")].find((x) => x.style.height === "100px")?.style.translate)).toMatch(/^-72(\.0+)?px/);
+      // Broken code: the error is marked at its line, the page keeps the version that compiled.
+      await replaceInEditor("useCurrentFrame();", "useCurrentFrame(;");
+      await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toContain("useCurrentFrame(;");
+      await page.waitForSelector(".code-compile", { timeout: 15000 });
+      await page.waitForSelector(".code-pane .cm-lint-marker-error", { timeout: 5000 });
+      expect(await boxWidth()).toBe("321px");
+      expect(await sameFrame()).toBe("same-page");
+      await replaceInEditor("useCurrentFrame(;", "useCurrentFrame();");
+      await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toContain("useCurrentFrame();");
+      await expect.poll(() => page.locator(".code-compile").count(), { timeout: 15000 }).toBe(0);
+      expect(await sameFrame()).toBe("same-page");
+      await expect.poll(boxWidth, { timeout: 15000 }).toBe("321px");
+    } finally {
+      await page.evaluate(() => window.chrisCut.sequence.close());
+      await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
+      await writeFile(tsx, original);
+    }
   });
 
   it("without Remotion installed, the clip says why", async () => {

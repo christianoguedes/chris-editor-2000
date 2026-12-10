@@ -6,7 +6,22 @@
  */
 import type { SequenceElement, SequenceElementKind, SequenceKeyframe, SequenceModel, SequenceOp, SequenceTween } from "./hf-edit.js";
 import { t } from "../i18n/index.js";
-import { editInterpolate, jsxTagAt, offsetOf, readInterpolate, readJsxNumber, RemotionEditError, setJsxNumber } from "./remotion-codemod.js";
+import type { SequenceValues } from "./hf-edit.js";
+import {
+  addInterpolatePoint,
+  editInterpolate,
+  formatNumber,
+  jsxTagAt,
+  type JsxTag,
+  offsetOf,
+  readInterpolate,
+  readJsxNumber,
+  readJsxStyle,
+  RemotionEditError,
+  setJsxNumber,
+  setJsxStyle,
+  swapJsxSiblings,
+} from "./remotion-codemod.js";
 
 /** One sequence the probe saw (the runtime's ProbeSequence). */
 export interface RemotionProbeSequence {
@@ -61,6 +76,34 @@ export interface RemotionSequenceInput {
 }
 
 export const REMOTION_ROOT_ID = "root";
+
+/** x/y/scale/rotation/opacity of a <Sequence>'s style (CSS translate, scale, rotate, opacity); null when one of them is not a plain literal. */
+export function remotionStyleValues(text: string, tag: JsxTag): Required<Pick<SequenceValues, "x" | "y" | "scale" | "rotation" | "opacity">> | null {
+  if (tag.name !== "Sequence" || tag.attrs.some((a) => a.name === "layout")) return null;
+  const st = readJsxStyle(text, tag);
+  if (!st) return null;
+  const num = (v: unknown, unit: string): number | null => {
+    if (typeof v === "number") return unit ? (v === 0 ? 0 : null) : v;
+    if (typeof v !== "string") return null;
+    const m = v.trim().match(new RegExp(`^(-?\\d*\\.?\\d+)${unit}$`));
+    return m ? Number(m[1]) : null;
+  };
+  let x = 0;
+  let y = 0;
+  if (st.translate !== undefined) {
+    const parts = typeof st.translate === "string" ? st.translate.trim().split(/\s+/) : [st.translate];
+    const xs = parts.map((p) => num(p, "px"));
+    if (parts.length > 2 || xs.some((v) => v === null)) return null;
+    x = xs[0]!;
+    y = xs[1] ?? 0;
+  }
+  const one = (k: string, unit: string, def: number) => (st[k] === undefined ? def : num(st[k], unit));
+  const scale = one("scale", "", 1);
+  const rotation = one("rotate", "deg", 0);
+  const opacity = one("opacity", "", 1);
+  if (scale === null || rotation === null || opacity === null) return null;
+  return { x, y, scale, rotation, opacity };
+}
 
 /** "public/x.mp3" for a staticFile() URL ("<base>/public/x.mp3"); undefined for remote or other URLs. */
 export function remotionPublicSrc(src: string | undefined): string | undefined {
@@ -242,6 +285,11 @@ export function markRemotionEditable(m: SequenceModel, read: (file: string) => s
           ? readJsxNumber(src, tag, "from") !== "computed" && readJsxNumber(src, tag, "durationInFrames") !== "computed"
           : e.kind === "audio" && readJsxNumber(src, tag, "volume") !== "computed";
       if (ok) delete e.readOnly;
+      const st = ok ? remotionStyleValues(src, tag) : null;
+      if (st) {
+        e.codeStyle = true;
+        e.base = { ...e.base, ...st };
+      }
       const vol = e.kind === "audio" ? readJsxNumber(src, tag, "volume") : undefined;
       if (typeof vol === "number") e.volume = vol;
     } catch {
@@ -340,9 +388,61 @@ export function remotionEdit(m: SequenceModel, op: SequenceOp, read: (file: stri
       out.set(tw.code.file, editInterpolate(textOf(tw.code.file), tw.code, { output: [[op.index, op.value]] }));
       return out;
     }
+    case "code-keyframe": {
+      const tw = m.elements.flatMap((e) => e.tweens).find((x) => x.id === op.tween) as (SequenceTween & { code: NonNullable<SequenceTween["code"]> }) | undefined;
+      if (!tw?.editable || !tw.code) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      const { offset } = offsetOfTween(tw);
+      const v = keyframeValueAt(tw, op.time);
+      out.set(tw.code.file, addInterpolatePoint(textOf(tw.code.file), tw.code, Math.round(op.time * fps) - offset, Math.round(v * 1000) / 1000));
+      return out;
+    }
+    case "base": {
+      const e = el(op.element);
+      if (!e.codeStyle) throw new RemotionEditError(t("remotionEdit.computed", { name: "style", line: e.code.line }));
+      const src = textOf(e.code.file);
+      const pos = offsetOf(src, e.code);
+      const cur = pos === null ? null : remotionStyleValues(src, jsxTagAt(src, pos));
+      if (!cur) throw new RemotionEditError(t("remotionEdit.computed", { name: "style", line: e.code.line }));
+      const v = { ...cur, ...op.values };
+      const f = formatNumber;
+      const set: Record<string, string> = {};
+      if (op.values.x !== undefined || op.values.y !== undefined) set.translate = `"${f(v.x)}px ${f(v.y)}px"`;
+      if (op.values.scale !== undefined) set.scale = f(v.scale);
+      if (op.values.rotation !== undefined) set.rotate = `"${f(v.rotation)}deg"`;
+      if (op.values.opacity !== undefined) set.opacity = f(Math.min(1, Math.max(0, v.opacity)));
+      if (!Object.keys(set).length) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      out.set(e.code.file, setJsxStyle(src, e.code, set));
+      return out;
+    }
+    case "track": {
+      const e = m.elements.find((x) => x.id === op.element);
+      if (!e?.code || e.id === REMOTION_ROOT_ID) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      const sibs = m.elements.filter((x) => x.parent === e.parent && x.id !== REMOTION_ROOT_ID).sort((a, b) => a.track - b.track);
+      const other = sibs[sibs.indexOf(e) + (op.track > e.track ? 1 : -1)];
+      if (!other) throw new RemotionEditError(t("remotionEdit.noLayer"));
+      if (!other.code || other.code.file !== e.code.file) throw new RemotionEditError(t("remotionEdit.notAdjacent"));
+      out.set(e.code.file, swapJsxSiblings(textOf(e.code.file), e.code, other.code));
+      return out;
+    }
     default:
       throw new RemotionEditError(t("remotionEdit.notEditable"));
   }
+}
+
+/** The value of an interpolate() tween at `time`, linear between its keyframes (held before the first and after the last). */
+function keyframeValueAt(tw: SequenceTween, time: number): number {
+  const p = tw.props[0];
+  const kfs = tw.keyframes;
+  const val = (i: number) => Number(kfs[i].values[p]);
+  if (!kfs.length) return 0;
+  if (time <= kfs[0].time) return val(0);
+  for (let i = 1; i < kfs.length; i++)
+    if (time <= kfs[i].time) {
+      const a = kfs[i - 1].time;
+      const b = kfs[i].time;
+      return b > a ? val(i - 1) + ((val(i) - val(i - 1)) * (time - a)) / (b - a) : val(i);
+    }
+  return val(kfs.length - 1);
 }
 
 /**
@@ -390,6 +490,33 @@ export function remotionApplyToModel(m: SequenceModel, op: SequenceOp): Sequence
         tw.start = tw.keyframes[0]?.time ?? null;
         tw.duration = tw.keyframes.length ? tw.keyframes[tw.keyframes.length - 1].time - tw.keyframes[0].time : null;
       }
+      break;
+    }
+    case "code-keyframe": {
+      for (const e of c.elements)
+        for (const tw of e.tweens) {
+          if (tw.id !== op.tween) continue;
+          const time = Math.round(op.time * fps) / fps;
+          if (tw.keyframes.some((kf) => near(kf.time, time))) continue;
+          const v = keyframeValueAt(tw, time);
+          tw.keyframes.push({ time, values: { [tw.props[0]]: Math.round(v * 1000) / 1000 } });
+          tw.keyframes.sort((a, b) => a.time - b.time);
+          tw.start = tw.keyframes[0].time;
+          tw.duration = tw.keyframes[tw.keyframes.length - 1].time - tw.start;
+        }
+      break;
+    }
+    case "base": {
+      const e = byId.get(op.element);
+      if (e) e.base = { ...e.base, ...op.values };
+      break;
+    }
+    case "track": {
+      const e = byId.get(op.element);
+      if (!e) break;
+      const sibs = c.elements.filter((x) => x.parent === e.parent && x.id !== REMOTION_ROOT_ID).sort((a, b) => a.track - b.track);
+      const other = sibs[sibs.indexOf(e) + (op.track > e.track ? 1 : -1)];
+      if (other) [e.track, other.track] = [other.track, e.track];
       break;
     }
     case "code-value": {

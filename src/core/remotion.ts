@@ -189,11 +189,15 @@ async function buildVendor(kit: string): Promise<Files> {
   const shim = (m: string) => {
     // Render pages: the classic <Audio> is not supported by the web renderer, and the render is silent anyway
     // (the editor mixes the sounds itself). @remotion/media's <Audio> keeps working.
-    if (m === "remotion-render") return `export * from "remotion"; export const Audio = () => null; export const Html5Audio = Audio;`;
+    // Every page's "remotion": registerRoot() keeps the latest root, so the live page can load a new version
+    // of the module (hot swap) although Remotion allows registerRoot() only once.
+    const root = `import { registerRoot as RR } from "remotion"; export const registerRoot = (c) => { window.__chrisRoot = c; try { RR(c); } catch {} };`;
+    if (m === "remotion-live") return `export * from "remotion"; ${root}`;
+    if (m === "remotion-render") return `export * from "remotion"; ${root} export const Audio = () => null; export const Html5Audio = Audio;`;
     // Probe pages: interpolate() and spring() report each call (stack, arguments) so the sequence can show
     // the animation's keyframes (src/core/remotion-sequence.ts); they return the same values.
     if (m === "remotion-probe")
-      return `import { interpolate as I, spring as S, measureSpring as M } from "remotion"; export * from "remotion";
+      return `import { interpolate as I, spring as S, measureSpring as M } from "remotion"; export * from "remotion"; ${root}
 const rec = (kind, args) => { const f = window.__chrisCall; if (f) try { f(kind, new Error().stack || "", args, M); } catch {} };
 export const interpolate = (input, inputRange, outputRange, options) => { rec("interpolate", { input, inputRange, outputRange, options }); return I(input, inputRange, outputRange, options); };
 export const spring = (o) => { rec("spring", o); return S(o); };`;
@@ -207,7 +211,7 @@ export const Fragment = R.Fragment; export const jsx = wrap(R.jsx); export const
     const keys = Object.keys(kitRequire(m) as object).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== "default");
     return `import M from ${JSON.stringify(m)}; export default M; export const { ${keys.join(", ")} } = M;`;
   };
-  const entryPoints: Record<string, string> = { runtime: runtimeFile(), "remotion-render": "chris-shared:remotion-render", "remotion-probe": "chris-shared:remotion-probe", "jsx-probe": "chris-shared:jsx-probe" };
+  const entryPoints: Record<string, string> = { runtime: runtimeFile(), "remotion-render": "chris-shared:remotion-render", "remotion-probe": "chris-shared:remotion-probe", "jsx-probe": "chris-shared:jsx-probe", "remotion-live": "chris-shared:remotion-live" };
   for (const [spec, file] of Object.entries(SHARED)) entryPoints[file.replace(/\.js$/, "")] = `chris-shared:${spec}`;
   const res = await eb.build({
     entryPoints,
@@ -242,6 +246,7 @@ export const Fragment = R.Fragment; export const jsx = wrap(R.jsx); export const
 export function importMap(vendorBase: string, mode: "live" | "probe" | "render" = "live"): string {
   const imports: Record<string, string> = {};
   for (const [spec, file] of Object.entries(SHARED)) imports[spec] = `${vendorBase}${file}`;
+  if (mode === "live") imports.remotion = `${vendorBase}remotion-live.js`;
   if (mode === "render") imports.remotion = `${vendorBase}remotion-render.js`;
   if (mode === "probe") {
     imports.remotion = `${vendorBase}remotion-probe.js`;
@@ -254,6 +259,24 @@ interface BundleState {
   key: string;
   ctx: import("esbuild").BuildContext;
   files: Promise<Files>;
+  /** The last build that compiled (the live page keeps showing it while the code has an error). */
+  good?: Files;
+}
+
+/** A compile error at a place in the animation's code. */
+export interface RemotionDiagnostic {
+  /** Absolute path of the file (null when esbuild gave none). */
+  file: string | null;
+  line: number;
+  column: number;
+  text: string;
+}
+/** A compile error: the message for the user, and each error with its place. */
+export class RemotionCompileError extends Error {
+  constructor(message: string, public diagnostics: RemotionDiagnostic[]) {
+    super(message);
+    this.name = "RemotionCompileError";
+  }
 }
 const bundles = new Map<string, BundleState>();
 
@@ -308,15 +331,23 @@ export async function bundleFiles(entry: string, key: string, publicPath: string
     (res) => {
       const out: Files = new Map();
       for (const f of res.outputFiles ?? []) out.set(path.posix.basename(f.path.replace(/\\/g, "/")), { contents: f.contents, type: mimeOf(f.path) });
+      const st = bundles.get(id);
+      if (st?.files === files) st.good = out;
       return out;
     },
     (e: { errors?: { text: string; location?: { file: string; line: number; column: number } | null }[] }) => {
       const first = e.errors?.[0];
       const where = first?.location ? `${path.basename(first.location.file)}:${first.location.line}:${first.location.column}: ` : "";
-      throw new Error(t("remotion.compileError", { error: first ? `${where}${first.text}` : String(e) }));
+      const diagnostics = (e.errors ?? []).slice(0, 50).map((x) => ({
+        file: x.location ? path.resolve(path.dirname(entry), x.location.file) : null,
+        line: x.location?.line ?? 1,
+        column: x.location?.column ?? 0,
+        text: x.text,
+      }));
+      throw new RemotionCompileError(t("remotion.compileError", { error: first ? `${where}${first.text}` : String(e) }), diagnostics);
     },
   );
-  bundles.set(id, { key, ctx, files });
+  bundles.set(id, { key, ctx, files, good: cur?.good });
   files.catch(() => {
     // Keep the context, forget the failed result: the next call builds again.
     const s = bundles.get(id);
@@ -371,7 +402,7 @@ export interface ServedAnimation {
  * `public/<path>` (staticFile) and `_v/<file>` (shared modules, any base).
  * Returns null for an unknown path.
  */
-export async function serveAnimationFile(a: ServedAnimation, base: string, rest: string, query: URLSearchParams, vendorBase: string): Promise<{ type: string; body: Uint8Array | string } | { file: string; type: string } | null> {
+export async function serveAnimationFile(a: ServedAnimation, base: string, rest: string, query: URLSearchParams, vendorBase: string, keepLastGood = false): Promise<{ type: string; body: Uint8Array | string } | { file: string; type: string } | null> {
   const root = path.dirname(a.marker);
   if (rest === "page.html") {
     const mode = (["live", "probe", "render"] as const).find((m) => m === query.get("mode")) ?? "live";
@@ -384,7 +415,15 @@ export async function serveAnimationFile(a: ServedAnimation, base: string, rest:
     return { type: MIME[".html"], body: pageHtml({ vendorBase, bundleUrl: `${base}b/bundle.js?k=${a.key}`, staticBase: `${base}public`, composition: a.composition, mode, props }) };
   }
   if (rest.startsWith("b/")) {
-    const files = await bundleFiles(a.entry, a.key, `${base}b`);
+    let files: Files;
+    try {
+      files = await bundleFiles(a.entry, a.key, `${base}b`);
+    } catch (e) {
+      // The editor's live page: the last version that compiled (the error is shown in the code editor).
+      const good = keepLastGood ? bundles.get(`${a.entry}|${base}b`)?.good : undefined;
+      if (!good) throw e;
+      files = good;
+    }
     const f = files.get(rest.slice(2));
     return f ? { type: f.type, body: f.contents } : null;
   }

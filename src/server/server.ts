@@ -77,7 +77,7 @@ import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeSh
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
 import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
-import { disposeRemotionBuilds, isRemotionPath, markerEntry, readMarker, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
+import { disposeRemotionBuilds, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
 import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
@@ -616,16 +616,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     "/rm/:assetId/*rest",
     wrap(async (req, res) => {
       const asset = lp.project.assets.find((a) => a.id === req.params.assetId);
-      const info = asset && media.get(asset.id);
-      if (!asset || asset.type !== "remotion" || info?.hyperframes?.engine !== "remotion") throw new HttpError(404, t("server.unknownAnim"));
+      if (!asset || asset.type !== "remotion") throw new HttpError(404, t("server.unknownAnim"));
+      // From the asset itself, not the media info: that one drops the animation while its code does not compile.
+      const info = media.get(asset.id);
+      const marker = remotionMarkerFile(assetPath(lp.dir, asset.path));
+      const m = await readMarker(marker).catch(() => null);
+      if (!m) throw new HttpError(404, t("server.unknownAnim"));
       const raw = (req.params as unknown as { rest: string[] | string }).rest;
       const rest = Array.isArray(raw) ? raw.join("/") : String(raw);
-      const marker = info.hyperframes.entry;
-      const m = await readMarker(marker);
       const query = new URLSearchParams(Object.entries(req.query).filter((e): e is [string, string] => typeof e[1] === "string"));
       // The folder's fingerprint now: right after an edit the page gets the new code before the media info catches up.
       const key = (await compositionFingerprint(marker)).key;
-      const out = await serveAnimationFile({ marker, entry: markerEntry(marker, m), composition: info.hyperframes.composition ?? m.composition, key }, `/rm/${encodeURIComponent(asset.id)}/`, rest, query, "/rm/_v/");
+      const out = await serveAnimationFile({ marker, entry: markerEntry(marker, m), composition: info?.hyperframes?.composition ?? m.composition, key }, `/rm/${encodeURIComponent(asset.id)}/`, rest, query, "/rm/_v/", true);
       if (!out) throw new HttpError(404, t("server.notFound"));
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("X-Content-Type-Options", "nosniff");

@@ -29,6 +29,14 @@ import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { t } from "../../../src/i18n/index.js";
 
+/** A compile error (`path` relative to the animation's folder; 1-based line, 0-based column). */
+export interface CompileError {
+  path: string | null;
+  line: number;
+  column: number;
+  text: string;
+}
+
 export type CodeSaveResult = { ok: true; hash: string } | { ok: false; conflict?: { hash: string; text: string }; error?: string };
 
 export interface CodeHost {
@@ -38,8 +46,11 @@ export interface CodeHost {
   entry(): { hash: string; text: string } | null;
   /** Writes the entry HTML if the file is still `base` (an undo step of the sequence). */
   saveEntry(text: string, base: { hash: string; text: string }): Promise<CodeSaveResult>;
-  /** Reloads the live preview (a file the page uses changed). */
-  reloadLive(): void;
+  /**
+   * Brings the live preview to the new code (a file the page uses changed).
+   * Remotion: resolves to the compile errors of the code now (empty: it compiled).
+   */
+  reloadLive(): void | Promise<CompileError[] | null>;
   pushStep(step: ExternalStep): void;
   message(text: string, kind?: "error" | "warn" | "info"): void;
 }
@@ -245,6 +256,7 @@ export class CodeEditor {
     }
     this.current = path;
     this.view.setState(doc.state ?? this.view.newState(doc.base, path));
+    this.showErrors();
     this.renderTabs();
     this.renderNotice();
     this.renderFoot();
@@ -303,7 +315,7 @@ export class CodeEditor {
         doc.hash = r.hash;
         doc.conflict = doc.external = doc.error = undefined;
         doc.dirty = this.bufferOf(doc) !== text;
-        if (!doc.entry) this.host.reloadLive();
+        if (!doc.entry) void this.liveReloaded(this.host.reloadLive());
         this.flash(t("main.saved"));
         return true;
       }
@@ -366,7 +378,7 @@ export class CodeEditor {
   /** An undo/redo wrote a file that is not the entry: the buffer and the live page follow. */
   private afterReplay(assetId: string, path: string, text: string, hash: string): void {
     if (this.host.assetId() !== assetId) return;
-    this.host.reloadLive();
+    void this.liveReloaded(this.host.reloadLive());
     const doc = this.docs.get(path);
     if (doc) this.remoteChanged(doc, { hash, text });
   }
@@ -415,7 +427,7 @@ export class CodeEditor {
       return;
     }
     if (!r.ok || r.data.hash === doc.hash || r.data.hash === doc.external?.hash) return;
-    this.host.reloadLive();
+    void this.liveReloaded(this.host.reloadLive());
     this.remoteChanged(doc, r.data);
   }
 
@@ -491,10 +503,33 @@ export class CodeEditor {
       kind = "error";
       const msg = doc.error;
       content = [h("span", {}, t("codeEditor.saveError", { msg: msg })), btn(t("common.close"), () => ((doc.error = undefined), this.renderNotice()))];
+    } else if (this.compileErrors.length) {
+      // The code does not compile: where, and the preview stays on the last version that did.
+      kind = "error";
+      const first = this.compileErrors[0];
+      const where = first.path ? `${first.path}:${first.line}:${first.column + 1}` : "";
+      const goTo = first.path && first.path !== this.current ? btn(t("codeEditor.openFile"), () => void this.select(first.path!)) : null;
+      content = [h("span", { class: "code-compile" }, t("codeEditor.compileError", { n: this.compileErrors.length, where, text: first.text })), ...(goTo ? [goTo] : [])];
     }
     this.notice.hidden = !content;
     this.notice.className = `code-notice ${kind}`;
     this.notice.replaceChildren(...(content ?? []));
+  }
+
+  /** Compile errors of the animation's code (Remotion), from the last save. */
+  private compileErrors: CompileError[] = [];
+  private async liveReloaded(p: void | Promise<CompileError[] | null>): Promise<void> {
+    if (!p) return;
+    const errors = await p.catch(() => null);
+    if (errors === null) return;
+    this.compileErrors = errors;
+    this.showErrors();
+    this.renderNotice();
+  }
+  /** The errors of the file shown, under its code. */
+  private showErrors(): void {
+    if (!this.view) return;
+    this.view.setErrors(this.compileErrors.filter((e) => e.path === this.current));
   }
 
   private flashTimer: ReturnType<typeof setTimeout> | undefined;
