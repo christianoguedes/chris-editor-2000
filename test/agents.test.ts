@@ -15,6 +15,9 @@ import { makeSample } from "../examples/make-sample.js";
 import { AgentManager } from "../src/server/agents.js";
 import { acpApproval } from "../src/server/chat-acp.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
+import { startSetupServer } from "../src/server/setup-server.js";
+import { UserSettings } from "../src/server/settings.js";
+import { chromium } from "playwright";
 import type { ChatState } from "../src/server/types.js";
 import { freshDir } from "./helpers.js";
 
@@ -42,7 +45,7 @@ describe("detection", () => {
     await writeFile(exe, process.platform === "win32" ? "@echo codex-acp 9.8.7\r\n" : "#!/bin/sh\necho codex-acp 9.8.7\n");
     await chmod(exe, 0o755);
     const keys: Record<string, string> = {};
-    const m = new AgentManager({ dir: path.join(dir, "ag1"), savedKey: (p) => keys[p], env: { PATH: bin }, home });
+    const m = new AgentManager({ dir: path.join(dir, "ag1"), savedKey: (p) => keys[p], env: { PATH: bin }, home, searchSystem: true });
     let s = await m.summary("codex");
     expect(s.install).toMatchObject({ source: "system", path: exe, version: "9.8.7" });
     expect(s.auth.ok).toBe(false);
@@ -248,5 +251,51 @@ describe("chat with an ACP agent", () => {
     expect(st.agent).toBe("claude");
     expect(st.models.some((m) => m.id.startsWith("claude-"))).toBe(true);
     expect(st.agents.map((a) => a.id)).toEqual(["claude", "codex", "gemini", "opencode"]);
+  });
+});
+
+describe("first-run setup (onboarding)", () => {
+  it("shows what it found, keeps a key from the environment, and finishes", async () => {
+    const root = path.join(dir, "onb");
+    const settings = await new UserSettings(path.join(root, "settings", "settings.json")).load();
+    expect(settings.value.onboarded).toBe(false);
+    const srv = await startSetupServer({
+      settings,
+      agents: { dir: path.join(root, "agentes"), searchSystem: false, env: { ANTHROPIC_API_KEY: "sk-ant-do-ambiente", OPENAI_API_KEY: "x" }, home: path.join(root, "home") },
+      agentAuthStatus: async () => ({ loggedIn: false }),
+    });
+    await installFake(path.join(root, "agentes"), "claude").catch(() => {});
+    const browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`${srv.url}/onboarding.html`);
+      await page.waitForSelector(".ob-hero .ob-phone");
+      await page.click("#next");
+      await page.waitForSelector('.ag-card[data-agent="opencode"]');
+      expect(await page.locator(".ag-card").count()).toBe(4);
+      await page.waitForSelector(".ob-found > span");
+      expect(await page.textContent(".ob-found")).toContain("ChatGPT (Codex): variável OPENAI_API_KEY");
+      // Claude Code does not read ANTHROPIC_API_KEY by itself: the setup offers to keep it.
+      await page.click('.ag-card[data-agent="claude"] [data-act="env-key"]');
+      await page.waitForSelector('.ag-card[data-agent="claude"].ready');
+      expect(settings.apiKey).toBe("sk-ant-do-ambiente");
+      expect(settings.value.agentAuth).toBe("apiKey");
+      await page.click("#next");
+      await page.waitForSelector(".ob-box h3");
+      await page.click("#next");
+      await page.click("#next");
+      await page.click("#next");
+      await page.waitForSelector(".ob-summary");
+      expect(await page.textContent(".ob-summary li:first-child")).toContain("Claude no chat");
+      await page.click("#next");
+      await page.waitForSelector("text=Configuração salva");
+      expect(settings.value.onboarded).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+      await srv.close();
+    }
   });
 });

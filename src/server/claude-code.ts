@@ -1,10 +1,12 @@
 /**
  * The Claude Code CLI that runs the editor's agent.
  *
- * The CLI ships inside @anthropic-ai/claude-agent-sdk (one native binary per
- * platform), so nothing has to be installed. It signs in with the user's own
- * Claude subscription (`claude auth login`), or with the API key from the
- * settings when the user picks that.
+ * The installers do not bring the CLI: it is found on the machine or
+ * downloaded on demand (agents.ts, the package the SDK itself uses). In
+ * development the SDK's own platform package is the fallback
+ * (bundledClaudeExecutable). It signs in with the user's own Claude
+ * subscription (`claude auth login`), or with the API key from the settings
+ * when the user picks that.
  *
  * Also builds the environment the CLI runs in: ffmpeg and a `hyperframes`
  * command on PATH, so the agent can create and render HyperFrames
@@ -20,7 +22,7 @@ import { ffmpegPath } from "../core/ffmpeg.js";
 
 const require = createRequire(import.meta.url);
 
-/** The CLI binary bundled with the SDK for this platform, if present. */
+/** The CLI binary of the SDK's platform package, if installed (development; the installers leave it out). */
 export function bundledClaudeExecutable(): string | undefined {
   const exe = process.platform === "win32" ? "claude.exe" : "claude";
   for (const suffix of ["", "-musl"]) {

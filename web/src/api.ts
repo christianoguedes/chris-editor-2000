@@ -12,6 +12,8 @@ import type {
   ServerEvent,
   SettingsView,
   AgentStatus,
+  AgentSummary,
+  AgentId,
   MemoryView,
   AboutView,
   LicensesView,
@@ -92,9 +94,11 @@ export const api = {
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth" | "acceleration">> & { apiKey?: string | null }) =>
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth" | "acceleration" | "agent" | "onboarded">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
+  /** Keeps the key of the ELEVENLABS_API_KEY variable. */
+  addElevenLabsEnvKey: () => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { fromEnv: true }),
   removeElevenLabsKey: (id: string) => req<SettingsView>("DELETE", `/api/settings/elevenlabs-keys/${encodeURIComponent(id)}`),
   orderElevenLabsKeys: (ids: string[]) => req<SettingsView>("PUT", "/api/settings/elevenlabs-keys/order", { ids }),
   testElevenLabsKey: (id: string) => req<{ ok: true; detail?: string }>("POST", `/api/settings/elevenlabs-keys/${encodeURIComponent(id)}/test`, {}),
@@ -113,6 +117,16 @@ export const api = {
   checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),
   chat: () => req<ChatState>("GET", "/api/chat"),
   chatPermission: (id: string, allow: boolean) => req<{ ok: true }>("POST", "/api/chat/permission", { id, allow }),
+  agents: () => req<{ agents: AgentSummary[]; default: AgentId }>("GET", "/api/agents"),
+  agentInstall: (id: AgentId) => req<AgentSummary>("POST", `/api/agents/${id}/install`, {}),
+  agentUninstall: (id: AgentId) => req<AgentSummary>("DELETE", `/api/agents/${id}`),
+  /** Sign in through an ACP agent (Codex, Gemini): it opens the browser. */
+  agentSignIn: (id: AgentId, method?: string) => req<AgentSummary>("POST", `/api/agents/${id}/login`, { method }),
+  agentSignInCancel: (id: AgentId) => req<AgentSummary>("POST", `/api/agents/${id}/login/cancel`, {}),
+  /** Saves (or with null removes) an API key of a provider: anthropic, openai, google, openrouter. */
+  agentKey: (provider: string, key: string | null) => req<{ agents: AgentSummary[] }>("PUT", `/api/agents/keys/${provider}`, { key }),
+  /** Keeps the key of an environment variable the assistant does not read by itself (ANTHROPIC_API_KEY for Claude Code). */
+  agentKeyFromEnv: (provider: string, variable: string) => req<{ agents: AgentSummary[] }>("PUT", `/api/agents/keys/${provider}`, { fromEnv: variable }),
   agent: () => req<AgentStatus>("GET", "/api/agent"),
   agentLogin: () => req<AgentStatus>("POST", "/api/agent/login", {}),
   agentLoginCode: (code: string) => req<{ ok: true }>("POST", "/api/agent/login/code", { code }),
@@ -128,7 +142,9 @@ export const api = {
     return data;
   },
   chatStop: () => req<{ ok: true }>("POST", "/api/chat/stop", {}),
-  chatConfig: (o: { model?: string; effort?: string }) => req<ChatState>("POST", "/api/chat/config", o),
+  chatConfig: (o: { model?: string; effort?: string; agent?: AgentId }) => req<ChatState>("POST", "/api/chat/config", o),
+  /** Starts the chosen assistant ahead of the first message (to list its models). */
+  chatPrepare: () => req<ChatState>("POST", "/api/chat/prepare", {}),
   chatReset: () => req<{ ok: true }>("DELETE", "/api/chat"),
   importPaths: (paths: string[]) => req<{ ids: string[] }>("POST", "/api/assets", { paths }),
   listDir: (path?: string) =>

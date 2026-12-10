@@ -11,6 +11,8 @@ export interface DesktopBridge {
   driveImport?(): Promise<void>;
   /** Back to the start screen. */
   showStart?(): Promise<void>;
+  /** The first-run setup is done: on to the start screen (or back to the open project). */
+  finishOnboarding?(): Promise<void>;
   onMenu(fn: (cmd: string) => void): void;
 }
 

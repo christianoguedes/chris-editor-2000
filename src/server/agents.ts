@@ -26,10 +26,11 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as tar from "tar";
+import type { AgentAuth, AgentId, AgentInstall, AgentSummary } from "./types.js";
 
 const require = createRequire(import.meta.url);
 
-export type AgentId = "claude" | "codex" | "gemini" | "opencode";
+export type { AgentId, AgentInstall, AgentAuth, AgentSummary };
 export const AGENT_IDS: AgentId[] = ["claude", "codex", "gemini", "opencode"];
 
 export interface AgentDef {
@@ -132,40 +133,6 @@ export const AGENTS: Record<AgentId, AgentDef> = {
   },
 };
 
-export interface AgentInstall {
-  /** "app": downloaded by ChrisCut; "system": found on the machine. */
-  source: "app" | "system";
-  path: string;
-  version?: string;
-  /** Run the file with Node (the app's Electron as Node in the desktop app). */
-  runner?: "node";
-}
-
-export interface AgentAuth {
-  ok: boolean;
-  /** How (Portuguese): "variável OPENAI_API_KEY", "conta (login do CLI)", "chave salva", "modelos gratuitos"… */
-  via?: string;
-}
-
-/** What the API returns about an assistant. */
-export interface AgentSummary {
-  id: AgentId;
-  name: string;
-  vendor: string;
-  blurb: string;
-  protocol: AgentDef["protocol"];
-  install: AgentInstall | null;
-  /** Version a download gets. */
-  available: string;
-  auth: AgentAuth;
-  /** Ready to chat: installed and signed in (or free). */
-  ready: boolean;
-  installing?: { received: number; total: number };
-  login?: { status: "running" | "error"; message?: string; url?: string };
-  error?: string;
-  savedKey?: { provider: string; label: string; url: string; saved: boolean };
-}
-
 /** How to start a process for an agent. */
 export interface LaunchSpec {
   command: string;
@@ -189,7 +156,10 @@ export interface AgentManagerOptions {
   platform?: NodeJS.Platform;
   arch?: string;
   /** Search the PATH and common folders (tests turn it off). */
+  /** Look on the PATH too (default; CHRISCUT_AGENTS_SYSTEM=0 turns it off: the tests, so they never run a real CLI). */
   searchSystem?: boolean;
+  /** Claude Code uses the saved Anthropic key (settings: "Chave da API") rather than the account. */
+  claudeKeyActive?: () => boolean;
   /** Node runtime for JS agents (default: this process, as Node). */
   node?: () => { command: string; env: Record<string, string> };
   /** Override of a definition (tests point packages at a fake registry). */
@@ -207,7 +177,8 @@ function extraDirs(home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platfo
 }
 
 export class AgentManager {
-  private readonly env: NodeJS.ProcessEnv;
+  /** Where keys in environment variables are looked for (process.env; tests give their own). */
+  readonly env: NodeJS.ProcessEnv;
   private readonly home: string;
   private readonly platform: NodeJS.Platform;
   private readonly arch: string;
@@ -218,6 +189,8 @@ export class AgentManager {
   private readonly versionCache = new Map<string, string | undefined>();
   private located = new Map<AgentId, AgentInstall | null>();
   /** Sign-in in progress, by agent (set by the routes). */
+  /** Sign-ins checked some other way (Claude Code's own status: on the Mac its account lives in the Keychain, not in a file). */
+  readonly authHints = new Map<AgentId, AgentAuth>();
   readonly logins = new Map<AgentId, { status: "running" | "error"; message?: string; url?: string }>();
   private listeners = new Set<() => void>();
 
@@ -304,7 +277,7 @@ export class AgentManager {
   /** Where the agent is: the app's copy first, then the system. */
   async locate(id: AgentId): Promise<AgentInstall | null> {
     let found = await this.appInstall(id);
-    if (!found && this.o.searchSystem !== false) {
+    if (!found && (this.o.searchSystem ?? process.env.CHRISCUT_AGENTS_SYSTEM !== "0")) {
       const f = this.findCommand(this.def(id).commands);
       if (f) found = { source: "system", path: f, version: await this.version(f) };
     }
@@ -321,11 +294,15 @@ export class AgentManager {
   auth(id: AgentId): AgentAuth {
     const d = this.def(id);
     if (d.savedKey && this.o.savedKey(d.savedKey.provider)) return { ok: true, via: "chave salva no ChrisCut" };
-    if (id === "claude" && this.o.savedKey("anthropic")) return { ok: true, via: "chave da API salva no ChrisCut" };
+    if (id === "claude" && this.o.savedKey("anthropic") && (this.o.claudeKeyActive?.() ?? true)) return { ok: true, via: "chave da API salva no ChrisCut" };
+    const hint = this.authHints.get(id);
+    if (hint?.ok) return hint;
     for (const f of d.authFiles(this.env, this.home)) if (existsSync(f)) return { ok: true, via: "conta conectada" };
-    for (const k of d.envKeys) if (this.env[k.name]) return { ok: true, via: `variável ${k.name}` };
+    // Claude Code never takes a key from the environment (the app drops it so the account wins): offer to keep it instead.
+    const envFound = d.envKeys.find((k) => this.env[k.name])?.name;
+    if (envFound && id !== "claude") return { ok: true, via: `variável ${envFound}` };
     if (d.freeTier) return { ok: true, via: d.freeTier };
-    return { ok: false };
+    return envFound ? { ok: false, envFound } : { ok: false };
   }
 
   async summary(id: AgentId): Promise<AgentSummary> {

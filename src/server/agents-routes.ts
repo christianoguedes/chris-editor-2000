@@ -7,7 +7,7 @@
  *   DELETE /api/agents/:id                   remove the app's own copy
  *   POST   /api/agents/:id/login {method?}   sign in through the agent (ACP authenticate)
  *   POST   /api/agents/:id/login/cancel
- *   PUT    /api/agents/keys/:provider {key}  save (or with "" remove) an API key
+ *   PUT    /api/agents/keys/:provider {key} | {fromEnv}  save (or with null remove) an API key, or keep one of an env var
  *   GET    /api/agent · POST /api/agent/login | /login/code | /login/cancel | /logout
  *                                            Claude Code's own sign-in (claude auth login)
  */
@@ -59,6 +59,8 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
   app.get(
     "/api/agents",
     wrap(async (_req, res) => {
+      // Claude Code's status runs its CLI: at most every 10 s here (sign-in changes refresh it anyway).
+      if ((agents.claudeExecutable() || o.claudeStatus) && Date.now() - lastClaudeCheck > 10_000) await claudeStatus().catch(() => {});
       res.json({ agents: await agents.list(), default: settings.value.agent });
     }),
   );
@@ -154,7 +156,14 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
     "/api/agents/keys/:provider",
     wrap(async (req, res) => {
       const provider = String(req.params.provider);
-      const key = typeof req.body?.key === "string" ? req.body.key : null;
+      let key = typeof req.body?.key === "string" ? req.body.key : null;
+      // {fromEnv: "ANTHROPIC_API_KEY"}: keep the key of one of the assistants' known variables.
+      if (typeof req.body?.fromEnv === "string") {
+        const known = AGENT_IDS.some((id) => agents.def(id).envKeys.some((k) => k.name === req.body.fromEnv && k.provider === provider));
+        const v = known ? agents.env[req.body.fromEnv] : undefined;
+        if (!v) throw new RouteError(400, `a variável ${String(req.body.fromEnv)} não está definida`);
+        key = v.trim();
+      }
       try {
         if (provider === "anthropic") await settings.update({ apiKey: key, agentAuth: key ? "apiKey" : settings.value.agentAuth });
         else await settings.setAgentKey(provider, key);
@@ -168,7 +177,9 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
 
   // ---- Claude Code's own sign-in ----
   const login = new LoginFlow();
+  let lastClaudeCheck = 0;
   async function claudeStatus(): Promise<AgentStatus> {
+    lastClaudeCheck = Date.now();
     await agents.locate("claude");
     const exe = agents.claudeExecutable();
     const st = o.claudeStatus
@@ -176,6 +187,10 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
       : exe
         ? await authStatus(exe, o.env())
         : { loggedIn: false, error: "O Claude Code não está instalado: instale em Configurações › Assistentes de IA." };
+    const was = agents.authHints.get("claude")?.ok ?? false;
+    if (st.loggedIn) agents.authHints.set("claude", { ok: true, via: st.email ? `conta Claude (${st.email})` : "conta Claude" });
+    else agents.authHints.delete("claude");
+    if (was !== st.loggedIn) agents.changed();
     return { ...st, agentAuth: settings.value.agentAuth, login: login.current };
   }
   login.on("state", () => void claudeStatus().then((s) => o.onClaudeStatus?.(s)));

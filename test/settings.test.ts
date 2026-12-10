@@ -1,6 +1,6 @@
 /**
- * User settings (⚙): how Claude Code signs in (account or API key; the key is
- * saved apart, never sent back), default model and effort (used by the chat),
+ * User settings (⚙): the AI assistants' cards (Claude: account or API key; the
+ * key is tried, saved apart and never sent back), default model and effort (used by the chat),
  * recursos folder, preview quality and the graphics card or processor for
  * encoding (with a fake GPU). The key check and Claude Code are
  * faked: no call to the real API or CLI.
@@ -70,26 +70,31 @@ describe("settings", () => {
     expect(getProxyShortSide()).toBe(720);
   });
 
-  it("Claude Code: shows the account state; the key fields only with \"Chave da API\"", async () => {
+  it("Assistentes de IA › Claude: shows the account state; the key field on demand", async () => {
     await page.click("#settings");
-    await expect.poll(() => page.locator(".set-acct").textContent()).toContain("não está conectado");
-    expect(await page.locator("dialog.settings button:has-text('Entrar com a conta Claude')").count()).toBe(1);
-    expect(await page.locator("dialog.settings input[type=password][placeholder^=sk-ant]").isVisible()).toBe(false);
-    await page.selectOption("dialog.settings select.set-auth", "apiKey");
-    await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).agentAuth).toBe("apiKey");
-    await expect.poll(() => page.locator("dialog.settings input[type=password][placeholder^=sk-ant]").isVisible()).toBe(true);
+    const claude = page.locator('dialog.settings .ag-card[data-agent="claude"]');
+    await expect.poll(() => claude.textContent()).toContain("Falta entrar na conta ou usar uma chave");
+    expect(await page.locator("dialog.settings .ag-card").count()).toBe(4);
+    expect(await claude.locator("input[type=password]").count()).toBe(0);
+    await claude.locator('[data-act="key"]').click();
+    await expect.poll(() => claude.locator("input[type=password]").isVisible()).toBe(true);
   });
 
   it("a wrong key is reported; a good one is saved apart and never sent back", async () => {
-    await page.fill("dialog.settings input[type=password][placeholder^=sk-ant]", "sk-ant-errada");
-    await page.click("text=Salvar chave");
+    const claude = page.locator('dialog.settings .ag-card[data-agent="claude"]');
+    await claude.locator("input[type=password]").fill("sk-ant-errada");
+    await claude.locator("button:has-text('Salvar')").click();
     await expect.poll(() => page.locator(".set-status").textContent()).toContain("Chave inválida");
-    await page.fill("dialog.settings input[type=password][placeholder^=sk-ant]", GOOD);
-    await page.click("text=Salvar chave");
-    await expect.poll(() => page.locator(".set-status").textContent()).toContain("funcionando");
-    expect(await page.locator(".set-key-state").textContent()).toContain("…wxyz");
+    expect(settings.apiKey).toBeNull();
+    await claude.locator("input[type=password]").fill(GOOD);
+    await claude.locator("button:has-text('Salvar')").click();
+    await expect.poll(() => page.locator(".set-status").textContent()).toContain("Chave salva");
+    await expect.poll(() => claude.textContent()).toContain("Conectado: chave da API salva no ChrisCut");
+    // Saving the key also switches Claude Code to it.
+    await expect.poll(() => page.locator("dialog.settings select.set-auth").inputValue()).toBe("apiKey");
     const body = await (await fetch(srv.url + "/api/settings")).text();
     expect(body).not.toContain(GOOD);
+    expect(await (await fetch(srv.url + "/api/agents")).text()).not.toContain(GOOD);
     expect(await readFile(settings.file, "utf8")).not.toContain(GOOD);
     expect(await readFile(path.join(dir, "user", "anthropic-key"), "utf8")).toBe(GOOD);
   });
@@ -124,7 +129,7 @@ describe("settings", () => {
 
   it("layout: a menu of sections beside one scrolling page", async () => {
     const nav = page.locator("dialog.settings .set-nav-item[data-sec]");
-    expect(await nav.allTextContents()).toEqual(["Geral", "Desempenho", "Claude", "Memórias", "Transcrição", "Google Drive"]);
+    expect(await nav.allTextContents()).toEqual(["Geral", "Desempenho", "Assistentes de IA", "Memórias", "Transcrição", "Google Drive"]);
     expect(await page.locator("dialog.settings .set-nav-about").textContent()).toBe("Sobre o ChrisCut");
     await page.click('dialog.settings .set-nav-item[data-sec="drive"]');
     await expect.poll(() => page.locator('dialog.settings .set-nav-item.on').getAttribute("data-sec")).toBe("drive");
@@ -159,8 +164,11 @@ describe("settings", () => {
   });
 
   it("removing the key", async () => {
-    await page.click("dialog.settings >> text=Remover");
-    await expect.poll(() => page.locator(".set-key-state").textContent()).toContain("Nenhuma chave");
+    const claude = page.locator('dialog.settings .ag-card[data-agent="claude"]');
+    await page.click('dialog.settings .set-nav-item[data-sec="assistentes"]');
+    await claude.locator('[data-act="key"]').click();
+    await claude.locator("button:has-text('Remover chave')").click();
+    await expect.poll(() => claude.textContent()).toContain("Falta entrar");
     expect(existsSync(path.join(dir, "user", "anthropic-key"))).toBe(false);
   });
 
@@ -170,7 +178,7 @@ describe("settings", () => {
     loginState = { loggedIn: true, email: "pessoa@exemplo.com" };
     await page.click("dialog.settings header button");
     await page.click("#settings");
-    await expect.poll(() => page.locator(".set-acct").textContent()).toContain("Conectado como pessoa@exemplo.com");
+    await expect.poll(() => page.locator('dialog.settings .ag-card[data-agent="claude"]').textContent()).toContain("Conectado: conta Claude (pessoa@exemplo.com)");
     await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "oi de novo" }) });
     await expect.poll(() => agent.calls.length).toBe(2);
     expect(agent.calls[1].options.env?.ANTHROPIC_API_KEY).toBeUndefined();

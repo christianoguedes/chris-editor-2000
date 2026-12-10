@@ -27,13 +27,19 @@ describe.skipIf(!canRun)("desktop app", () => {
     await rm(dir, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
     const file = await makeSample(path.join(dir, "proj"), { long: false });
-    const env = { ...process.env, CHRISCUT_SETTINGS: path.join(dir, "settings", "settings.json"), CHRISCUT_RECURSOS: path.join(dir, "rec") };
+    const env = { ...process.env, CHRISCUT_SETTINGS: path.join(dir, "settings", "settings.json"), CHRISCUT_RECURSOS: path.join(dir, "rec"), CHRISCUT_AGENTS_SYSTEM: "0" };
     const launch = (...args: string[]) => electron.launch({ args: [ROOT, "--no-sandbox", ...args], env });
 
-    // First run: start screen, no recent projects.
+    // First run: the setup (onboarding); finishing it leads to the start screen, with no recent projects.
     app = await launch();
     let w = await app.firstWindow();
+    await w.waitForSelector("body.ob .ob-hero");
+    expect(await w.textContent(".ob-body h1")).toContain("assistente de IA");
+    for (let i = 0; i < 5; i++) await w.click("#next");
+    await w.waitForSelector(".ob-summary");
+    await w.click("#next");
     await w.waitForSelector("#new");
+    expect(JSON.parse(await readFile(path.join(dir, "settings", "settings.json"), "utf8")).onboarded).toBe(true);
     expect(await w.textContent("#recent")).toContain("Nenhum projeto");
     await app.close();
 

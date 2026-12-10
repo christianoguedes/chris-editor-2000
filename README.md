@@ -6,7 +6,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 - **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
 - **Uma fonte da verdade:** o arquivo do projeto, `<nome>.chris` (JSON em UTF-8). A UI, o render e os agentes leem e escrevem o mesmo arquivo. Projetos antigos, com um `project.json`, continuam abrindo normalmente (o arquivo não é renomeado).
 
-> **Status: app para Windows (instalador `.exe`) e Mac Apple Silicon (`.dmg`, [veja abaixo](#instalação-no-mac-apple-silicon-o-app)).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com o Claude Code (que age no seu computador, com memórias), animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e instaladores (`.exe` e `.dmg`) publicados em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+> **Status: app para Windows (instalador `.exe`) e Mac Apple Silicon (`.dmg`, [veja abaixo](#instalação-no-mac-apple-silicon-o-app)).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com um assistente de IA à sua escolha — Claude, ChatGPT (Codex), Gemini ou OpenCode — que age no seu computador, com memórias; configuração inicial guiada, animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e instaladores (`.exe` e `.dmg`) publicados em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
 
 ![Editor com keyframes, cross dissolve e o chat com o Claude](docs/fase4.png)
 
@@ -44,6 +44,8 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 | Cross dissolve no estilo do Premiere (no corte, usando as alças), aparecer/sumir, com duração ajustável arrastando | ✅ |
 | Atalhos de teclado no estilo do Premiere (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, lâmina, ripple delete…) | ✅ |
 | Chat com o Claude Code dentro do editor (age no seu computador, pede permissão para apagar), com escolha de modelo e esforço | ✅ |
+| Outros assistentes no chat: ChatGPT (Codex), Gemini e OpenCode, pelos programas oficiais via ACP, baixados sob demanda e detectados se já instalados | ✅ |
+| Configuração inicial guiada (assistentes, chaves, transcrição, desempenho, pastas), com detecção do que já existe no computador | ✅ |
 | Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
 | Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline, com o som delas, ao vivo no preview sem esperar render | ✅ |
 | Abrir uma animação como sequência (duplo clique, como o aninhamento do Premiere): camadas, keyframes, inspector e preview ao vivo, gravando no HTML | ✅ (primeira versão) |
@@ -64,7 +66,7 @@ Motor de edição de vídeo não linear pensado para dois tipos de usuário: **v
 2. Execute. O Windows pode mostrar "O Windows protegeu o computador" (o instalador ainda não é assinado): clique em **Mais informações** e depois em **Executar assim mesmo**.
 3. O instalador tem uma tela de opções com a caixa **Associar arquivos .chris ao ChrisCut** (marcada por padrão): com ela, os projetos abrem no editor com um clique duplo e ganham o ícone de projeto. O app instala só para o seu usuário (sem pedir administrador), cria atalho na área de trabalho e no menu Iniciar, e já vem com o ffmpeg. Não precisa de Node nem de nada mais. Desinstalar remove a associação.
 4. Na tela inicial: **Novo projeto** (escolha uma pasta e o formato 9:16 ou 16:9; o projeto é criado como `<nome da pasta>.chris`) ou **Abrir projeto…** (um arquivo `.chris`, ou um `project.json` de projetos antigos). Os projetos recentes ficam listados.
-5. Para usar o chat, abra **⚙ Configurações → Claude Code → Entrar com a conta Claude** (assinatura Pro/Max) e termine o login no navegador. Quem preferir pode usar uma chave da API.
+5. Na primeira vez, o app abre a **configuração inicial**: escolha e baixe o assistente de IA do chat (Claude, ChatGPT, Gemini ou OpenCode), entre com a sua conta (ou use uma chave da API), e configure a transcrição, a placa de vídeo e a pasta de recursos. Ela volta pelo menu **Ajuda → Configuração inicial…**, e tudo também fica em **⚙ Configurações**.
 
 Cada versão nova (veja [Versões](#versões)) aparece em Releases com a lista do que mudou. Para atualizar, baixe e execute o instalador novo: os projetos e as configurações continuam.
 
@@ -98,8 +100,8 @@ Para Macs com chip Apple (M1 ou mais novo). Macs com processador Intel não são
    xattr -dr com.apple.quarantine /Applications/ChrisCut.app
    ```
    Depois disso ele abre normalmente.
-4. O app já vem com o ffmpeg (com legendas, HDR→SDR e VP9 para as animações) e com o Claude Code. Não precisa de Homebrew, Node nem de nada mais.
-5. Para usar o chat, abra **ChrisCut → Configurações…** (Cmd+,) **→ Claude Code → Entrar com a conta Claude**. Os arquivos `.chris` abrem no app com um clique duplo (o app se registra para eles ao ser copiado para Aplicativos). Um `project.json` antigo: botão direito no arquivo → **Abrir com** → ChrisCut.
+4. O app já vem com o ffmpeg (com legendas, HDR→SDR e VP9 para as animações). Os assistentes de IA não vêm embutidos: a configuração inicial baixa o que você escolher (ou usa o que já estiver instalado). Não precisa de Homebrew, Node nem de nada mais.
+5. Na primeira vez, o app abre a **configuração inicial** (assistente de IA, transcrição, desempenho, pastas); ela volta por **Ajuda → Configuração inicial…**. Os arquivos `.chris` abrem no app com um clique duplo (o app se registra para eles ao ser copiado para Aplicativos). Um `project.json` antigo: botão direito no arquivo → **Abrir com** → ChrisCut.
 
 Para atualizar, baixe o `.dmg` novo e arraste o app de novo para Aplicativos (substituir): os projetos e as configurações continuam. Veja também [o que muda em relação ao Windows](#o-que-muda-no-mac).
 
@@ -140,7 +142,7 @@ Para rodar a partir do código (desenvolvimento, ou para testar algo antes de um
 O que muda em relação ao Windows (vale para o app e para a instalação manual):
 
 - **Atalhos:** onde o README diz Ctrl, use **⌘ Cmd** (Cmd+K corta, Cmd+Z desfaz, Cmd+. abre o chat…). Configurações ficam em **ChrisCut → Configurações…** (Cmd+,).
-- **Claude Code** vem junto (no app, e na instalação manual pelo `npm ci`); o login da conta Claude é igual. Os comandos que ele roda usam o seu shell (normalmente o `zsh`) e enxergam o que está no Homebrew mesmo quando o app é aberto pelo Finder ou pelo Dock.
+- **Claude Code** é baixado pela configuração inicial (ou encontrado, se já estiver instalado; na instalação manual, o do `npm ci` também serve); o login da conta Claude é igual. Os comandos que ele roda usam o seu shell (normalmente o `zsh`) e enxergam o que está no Homebrew mesmo quando o app é aberto pelo Finder ou pelo Dock.
 - **HyperFrames:** na primeira animação ou legenda animada ele baixa o Chrome que usa para renderizar (uns 150 MB, uma vez só).
 - **Configurações** em `~/Library/Application Support/ChrisCut/` (`settings.json`, `memoria.md`); a chave da API, se usar, fica criptografada com o **Chaves (Keychain)** do macOS. Na primeira vez o macOS pode perguntar se o app pode usar o Chaves: clique em **Sempre Permitir**.
 - **Pendrives e cartões de memória** aparecem em **Volumes** no diálogo "Importar…".
@@ -192,6 +194,7 @@ chriscut init C:\edicoes\video2   # cria C:\edicoes\video2\video2.chris
 | `snapshot <projeto.chris> <segundos> [-o quadro.png] [--draft]` | Imagem de um quadro do vídeo final |
 | `plan <projeto.chris> [--draft]` | Mostra o comando ffmpeg e o grafo de filtros, sem renderizar |
 | `serve <projeto.chris> [--port 4800] [--open] [--recursos pasta]` | Abre o editor: servidor local + interface em http://127.0.0.1:4800 |
+| `setup [--port 4801] [--open]` | Configuração inicial no navegador: assistentes de IA, chaves, transcrição, desempenho e pastas |
 | `schema [--out arquivo]` | JSON Schema do arquivo do projeto (`.chris`) |
 
 ## Usando o editor
@@ -276,9 +279,9 @@ Dê um **duplo clique** num bloco de animação HyperFrames na timeline (ou bot�
 - **Código:** o botão **Código** da barra da sequência (ou a tecla **E**) abre um editor de código ao lado do preview, com os arquivos de texto da pasta da animação em abas (o `index.html` primeiro; também `.css`, `.js`, `.json`, `.svg`, `.md`). Tem cores por linguagem (inclusive o CSS e o JS dentro do HTML), números de linha, destaque do par de parênteses/tags, **Ctrl+F** para procurar e substituir, Ctrl+Z/Ctrl+Shift+Z da digitação e recuo automático. A bolinha amarela marca o que não foi salvo; **Ctrl+S** (ou **Salvar**) grava. Salvar o HTML principal entra no Ctrl+Z do projeto e o preview mostra na hora; salvar outro arquivo (um `.css`, por exemplo) recarrega o preview. Se o Claude ou o inspector mudarem o arquivo, o editor acompanha (mantendo o cursor) quando você não tem alterações pendentes; se tiver, ele avisa e deixa você escolher entre recarregar ou manter as suas (e, ao salvar por cima de uma versão nova, pergunta antes de sobrescrever). A borda esquerda do painel muda a largura.
 - Ainda não: "Ver no contexto" (o quadro do projeto por baixo), entrar numa composição aninhada e o som de composições aninhadas na sequência.
 
-### Chat com o Claude Code
+### Chat com o assistente de IA
 
-O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele roda o **Claude Code** no seu computador (vem junto com o app): ele não só responde, ele age. Peça em português: "põe um dissolve de meio segundo em todos os cortes", "cria uma tarja com meu nome aparecendo aqui por 4 segundos", "baixa uma animação de contagem regressiva e coloca no começo", "deixa as legendas animadas". Ele altera o arquivo do projeto, cria e renderiza animações HyperFrames, baixa arquivos, roda comandos, tira screenshots para conferir o resultado e começa renders. Cada mudança no projeto aparece na hora na timeline e se desfaz com Ctrl+Z.
+O botão **💬** (ou Ctrl + .) abre o chat à direita. Por trás dele roda um assistente no seu computador — o **Claude Code** ou, se preferir, o **ChatGPT (Codex)**, o **Gemini** ou o **OpenCode** — e ele não só responde, ele age. Peça em português: "põe um dissolve de meio segundo em todos os cortes", "cria uma tarja com meu nome aparecendo aqui por 4 segundos", "baixa uma animação de contagem regressiva e coloca no começo", "deixa as legendas animadas". Ele altera o arquivo do projeto, cria e renderiza animações HyperFrames, baixa arquivos, roda comandos, tira screenshots para conferir o resultado e começa renders. Cada mudança no projeto aparece na hora na timeline e se desfaz com Ctrl+Z.
 
 - **Contexto em toda mensagem:** o tempo exato do cursor (ex.: `00:12.400`, quadro 372) e tudo o que está na tela nesse instante (clipes de cima para baixo, com posição, zoom, opacidade e chroma; a legenda; o áudio), mais a seleção e o trecho marcado (I/O). "Aqui", "agora" e "esse clipe" funcionam.
 - **Screenshot quando ele achar preciso:** por tempo ("em 12 s"), por número do quadro ("quadro 372"), por frase falada ("onde ela diz *nossa região*") ou na posição atual do cursor; no app, também da janela do editor.
@@ -286,10 +289,12 @@ O botão **💬 Claude** (ou Ctrl + .) abre o chat à direita. Por trás dele ro
 - **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. A animação aparece **ao vivo** no preview na hora, sem esperar render, e qualquer mudança nos arquivos dela aparece em menos de um segundo. O vídeo usado na exportação é renderizado só quando o editor fica parado por alguns segundos (um por vez; qualquer clique, tecla, edição ou a reprodução interrompe, e ele recomeça quando você para); quando ele fica pronto, o preview passa a tocar o vídeo, que é mais leve. Se ainda faltar algum vídeo na hora de exportar, a exportação renderiza antes de começar. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
 - **Som nas animações:** a animação pode ter som (efeitos, música): os `<audio>` e os `<video>` com som dentro da composição tocam no preview e entram na exportação, no tempo certo, mesmo depois de mover ou aparar o bloco. O volume, os keyframes de volume, os fades e o mudo do bloco valem por cima do volume e dos fades definidos no HTML, e a forma de onda aparece no bloco. Peça ao Claude ("põe um whoosh quando o título entra"): ele coloca o arquivo na pasta da animação.
 - **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do arquivo do projeto). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
-- **Conta:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Claude Code → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): escolha "Chave da API" em **Entrar com** e cole a chave. A chave fica só no seu computador (no app, criptografada pelo Windows ou pelo Chaves do macOS); nunca a cole no chat.
-- **Créditos:** cada mensagem consome créditos da sua conta Anthropic (da API ou do limite do seu plano Claude).
+- **Qual assistente:** o seletor embaixo da caixa de texto troca de assistente (só aparecem os prontos; "Configurar assistentes…" abre as Configurações). Cada um é o programa oficial do fornecedor, baixado pelo ChrisCut na versão testada ou encontrado no computador: o Claude Code pelo Agent SDK, os outros pelo protocolo [ACP](https://agentclientprotocol.com) (Codex pelo `codex-acp`, `gemini --acp`, `opencode acp`). Todos usam as mesmas ferramentas do editor (servidas por MCP) e os mesmos freios. Ao trocar no meio da conversa, o novo assistente recebe as últimas mensagens; cada um guarda a sua sessão.
+- **Contas dos outros:** ChatGPT (conta do ChatGPT ou chave `OPENAI_API_KEY`), Gemini (conta Google ou chave `GEMINI_API_KEY`), OpenCode (funciona sem conta, com os modelos gratuitos, e usa as chaves salvas dos outros). O login abre o navegador; as chaves ficam só no seu computador. Chaves em variáveis de ambiente e logins já feitos nos programas são encontrados sozinhos.
+- **Conta do Claude:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Assistentes de IA → Claude → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): clique em **Usar uma chave da API** e cole a chave (se ela já estiver na variável `ANTHROPIC_API_KEY`, o botão **Usar essa chave** a guarda no app). A chave fica só no seu computador (no app, criptografada pelo Windows ou pelo Chaves do macOS); nunca a cole no chat.
+- **Créditos:** cada mensagem consome créditos da conta do fornecedor do assistente (da API ou do limite do seu plano); os modelos gratuitos do OpenCode não custam nada.
 - **Anexos:** o clipe 📎 (ou arrastar/colar no chat) anexa arquivos à mensagem; eles são copiados para `anexos/` na pasta do projeto e o Claude os lê de lá.
-- **Modelo** e **esforço** ficam discretos embaixo da caixa de texto. Modelo: Sonnet 5.5 (padrão), Opus 5.5, Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz). **Esforço:** de Baixo a Máximo: quanto ele pensa antes de agir. O padrão é Sonnet com esforço Médio, e muda nas Configurações; o seletor do chat muda só a conversa atual.
+- **Modelo** e **esforço** ficam discretos embaixo da caixa de texto (os modelos são os que o assistente escolhido oferece; o esforço é só do Claude). No Claude, modelo: Sonnet 5.5 (padrão), Opus 5.5, Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz). **Esforço:** de Baixo a Máximo: quanto ele pensa antes de agir. O padrão é Sonnet com esforço Médio, e muda nas Configurações; o seletor do chat muda só a conversa atual.
 - Os seus ajustes e skills do Claude Code (pasta `~/.claude`) também valem aqui.
 - A conversa fica salva em `.chris-cache/chat.json` na pasta do projeto e continua a mesma sessão do Claude Code; "Nova conversa" começa outra.
 
@@ -367,7 +372,7 @@ Onde colocar:
 
 O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferências que valem para todos os projetos:
 
-- **Claude Code**: entrar com a conta Claude (ou sair), ou usar uma chave da API (salvar, testar e remover; ela nunca volta para a tela: aparece só o final, `…wxyz`).
+- **Assistentes de IA**: para cada um (Claude, ChatGPT, Gemini, OpenCode), se está instalado (e onde), baixar ou remover, entrar com a conta ou usar uma chave da API (as chaves nunca voltam para a tela), e qual é o padrão do chat. No Claude, também se ele entra com a conta ou com a chave.
 - **Transcrição (ElevenLabs)**: a lista de chaves, em ordem (adicionar, remover, reordenar, testar).
 - **Google Drive**: o cliente OAuth, a chave do Google Picker, conectar e desconectar (veja [Google Drive](#google-drive)).
 - **Memórias do Claude**: a permanente e a do projeto, para ler, editar ou limpar.

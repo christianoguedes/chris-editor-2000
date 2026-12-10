@@ -1,0 +1,199 @@
+/**
+ * The user's settings over HTTP, shared by the editor's server and the
+ * first-run setup (onboarding) server:
+ *
+ *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
+ *   POST /api/settings/elevenlabs-keys {key, label?} | {fromEnv: true} | DELETE /api/settings/elevenlabs-keys/:id
+ *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
+ *
+ * Keys go in, never come back: the view only says where a key comes from
+ * and its last characters.
+ */
+import path from "node:path";
+import type { Express, NextFunction, Request, Response } from "express";
+import { accelerationStatus, isAcceleration } from "../core/gpu.js";
+import { CHAT_EFFORTS, CHAT_MODELS } from "./chat.js";
+import { checkElevenLabsKey, ElevenLabsError, type ElevenFetch } from "./elevenlabs.js";
+import { checkApiKey, type SettingsPatch, type UserSettings } from "./settings.js";
+import type { AccelerationView, SettingsView } from "./types.js";
+import { APP_VERSION } from "./version.js";
+
+class RouteError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface SettingsRoutesOptions {
+  settings: UserSettings;
+  /** The recursos folder in use. */
+  recursosDir(): string;
+  recursosDirIsDefault(): boolean;
+  desktop?: boolean;
+  /** Tests replace the call to Anthropic that checks a key. */
+  keyCheck?: (key: string, model: string) => Promise<void>;
+  elevenFetch: ElevenFetch;
+  /** After a change is saved (the editor applies the default model to the open chat). */
+  onPatch?: (patch: SettingsPatch) => Promise<void>;
+  env?: NodeJS.ProcessEnv;
+}
+
+export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): { view(): SettingsView } {
+  const { settings } = o;
+  const env = o.env ?? process.env;
+  const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
+    fn(req, res).catch((e: unknown) => {
+      if (e instanceof RouteError) res.status(e.status).json({ error: e.message });
+      else next(e);
+    });
+
+  function view(): SettingsView {
+    const v = settings.value;
+    const key = settings.apiKey;
+    return {
+      model: v.model,
+      effort: v.effort,
+      recursosDir: o.recursosDir(),
+      recursosDirIsDefault: o.recursosDirIsDefault(),
+      proxySize: v.proxySize,
+      acceleration: v.acceleration,
+      apiKey: key ? { source: "settings", hint: `…${key.slice(-4)}` } : { source: env.ANTHROPIC_API_KEY ? "env" : "none" },
+      agentAuth: v.agentAuth,
+      agent: v.agent,
+      onboarded: v.onboarded,
+      models: CHAT_MODELS,
+      efforts: CHAT_EFFORTS,
+      elevenLabsKeys: settings.elevenLabsSummary(),
+      elevenLabsEnv: !!env.ELEVENLABS_API_KEY,
+      settingsFile: settings.file,
+      version: APP_VERSION,
+      desktop: !!o.desktop,
+    };
+  }
+
+  app.get("/api/settings", (_req, res) => {
+    res.json(view());
+  });
+
+  app.get(
+    "/api/settings/acceleration",
+    wrap(async (_req, res) => {
+      const st = await accelerationStatus();
+      const v: AccelerationView = { ...st, platform: process.platform };
+      res.json(v);
+    }),
+  );
+
+  app.put(
+    "/api/settings",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const patch: SettingsPatch = {};
+      if (typeof b.model === "string") {
+        if (!CHAT_MODELS.some((m) => m.id === b.model)) throw new RouteError(400, `modelo desconhecido: ${b.model}`);
+        patch.model = b.model;
+      }
+      if (typeof b.effort === "string") patch.effort = b.effort as SettingsPatch["effort"];
+      if (typeof b.proxySize === "number") patch.proxySize = b.proxySize as SettingsPatch["proxySize"];
+      if (b.acceleration !== undefined) {
+        if (!isAcceleration(b.acceleration)) throw new RouteError(400, `opção de desempenho desconhecida: ${String(b.acceleration)}`);
+        patch.acceleration = b.acceleration;
+      }
+      if (typeof b.recursosDir === "string") {
+        const dir = b.recursosDir.trim();
+        if (dir && !path.isAbsolute(dir)) throw new RouteError(400, "use o caminho completo da pasta (por exemplo D:\\Recursos)");
+        patch.recursosDir = dir;
+      }
+      if (b.apiKey === null || typeof b.apiKey === "string") patch.apiKey = b.apiKey as string | null;
+      if (b.agentAuth === "subscription" || b.agentAuth === "apiKey") patch.agentAuth = b.agentAuth;
+      if (typeof b.agent === "string") patch.agent = b.agent as SettingsPatch["agent"];
+      if (typeof b.onboarded === "boolean") patch.onboarded = b.onboarded;
+      try {
+        await settings.update(patch);
+      } catch (e) {
+        throw new RouteError(400, (e as Error).message);
+      }
+      await o.onPatch?.(patch);
+      res.json(view());
+    }),
+  );
+
+  app.post(
+    "/api/settings/check-key",
+    wrap(async (req, res) => {
+      const key = typeof req.body?.apiKey === "string" && req.body.apiKey.trim() ? req.body.apiKey.trim() : settings.apiKey;
+      if (!key) throw new RouteError(400, "Nenhuma chave salva para testar.");
+      try {
+        await (o.keyCheck ?? checkApiKey)(key, settings.value.model);
+      } catch (e) {
+        throw new RouteError(400, (e as Error).message);
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---- ElevenLabs keys (transcription)
+  app.post(
+    "/api/settings/elevenlabs-keys",
+    wrap(async (req, res) => {
+      try {
+        // {fromEnv: true}: keep the key of ELEVENLABS_API_KEY (offered by the setup when it finds one).
+        if (req.body?.fromEnv === true) {
+          if (!env.ELEVENLABS_API_KEY) throw new Error("a variável ELEVENLABS_API_KEY não está definida");
+          await settings.addElevenLabsKey(env.ELEVENLABS_API_KEY.trim(), "variável ELEVENLABS_API_KEY");
+        } else await settings.addElevenLabsKey(String(req.body?.key ?? ""), typeof req.body?.label === "string" ? req.body.label : undefined);
+      } catch (e) {
+        throw new RouteError(400, (e as Error).message);
+      }
+      res.json(view());
+    }),
+  );
+  app.put(
+    "/api/settings/elevenlabs-keys/order",
+    wrap(async (req, res) => {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : null;
+      if (!ids) throw new RouteError(400, "missing `ids`");
+      try {
+        await settings.orderElevenLabsKeys(ids);
+      } catch (e) {
+        throw new RouteError(400, (e as Error).message);
+      }
+      res.json(view());
+    }),
+  );
+  app.delete(
+    "/api/settings/elevenlabs-keys/:id",
+    wrap(async (req, res) => {
+      try {
+        await settings.removeElevenLabsKey(String(req.params.id));
+      } catch (e) {
+        throw new RouteError(404, (e as Error).message);
+      }
+      res.json(view());
+    }),
+  );
+  app.post(
+    "/api/settings/elevenlabs-keys/:id/test",
+    wrap(async (req, res) => {
+      const k = settings.elevenLabsKeys.find((x) => x.id === req.params.id);
+      if (!k) throw new RouteError(404, "essa chave não existe");
+      try {
+        const r = await checkElevenLabsKey(o.elevenFetch, k.key);
+        await settings.markElevenLabsKey(k.id, { ok: true });
+        res.json({ ok: true, detail: r.detail });
+      } catch (e) {
+        if (e instanceof ElevenLabsError) {
+          // Only problems of the key itself are recorded on it (not an outage of the service).
+          if (e.nextKey) await settings.markElevenLabsKey(k.id, { error: e.message });
+          throw new RouteError(400, e.nextKey ? `Chave com problema: ${e.message}.` : `Não deu para testar: ${e.message}.`);
+        }
+        throw new RouteError(502, `Não consegui falar com a ElevenLabs: ${(e as Error).message}`);
+      }
+    }),
+  );
+
+  return { view };
+}

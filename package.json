@@ -81,7 +81,8 @@
       "electron/**/*",
       "assets/**/*",
       "build/icon.png",
-      "package.json"
+      "package.json",
+      "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**"
     ],
     "asar": false,
     "beforePack": "scripts/file-icons.cjs",

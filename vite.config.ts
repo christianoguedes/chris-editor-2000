@@ -13,8 +13,14 @@ export default defineConfig({
     target: "es2022",
     // The sequence editor loads the HyperFrames parsers (~630 kB) in a chunk of their own, on demand.
     chunkSizeWarningLimit: 800,
-    // drive.html: "Abrir do Google Drive" on the desktop app's start screen.
-    rollupOptions: { input: { main: path.resolve(import.meta.dirname, "web", "index.html"), drive: path.resolve(import.meta.dirname, "web", "drive.html") } },
+    // drive.html: "Abrir do Google Drive" on the desktop app's start screen; onboarding.html: the first-run setup.
+    rollupOptions: {
+      input: {
+        main: path.resolve(import.meta.dirname, "web", "index.html"),
+        drive: path.resolve(import.meta.dirname, "web", "drive.html"),
+        onboarding: path.resolve(import.meta.dirname, "web", "onboarding.html"),
+      },
+    },
   },
   resolve: {
     // linkedom (inside the HyperFrames parsers the sequence editor uses) tries the optional

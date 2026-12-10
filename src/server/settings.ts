@@ -1,6 +1,8 @@
 /**
  * User settings (not part of any project): the Claude API key, the default
- * model and effort of the chat, the recursos folder and the preview quality.
+ * model and effort of the chat, the chat's assistant (and model per
+ * assistant), the recursos folder, the preview quality and whether the
+ * first-run setup was done (onboarded).
  *
  * Stored in a JSON file per user (Windows: %APPDATA%\ChrisCut\settings.json;
  * elsewhere ~/.config/ChrisCut/settings.json; or CHRISCUT_SETTINGS).
@@ -16,6 +18,9 @@
  * settings.json; the client secret, the Picker API key and the refresh token
  * (with the account's email) are one JSON value
  * in a third SecretStore ("google-drive").
+ *
+ * API keys of the other assistants' providers (openai, google, openrouter…)
+ * are one JSON map in a fourth SecretStore ("agent-keys").
  */
 import { existsSync } from "node:fs";
 import { appConfigDir } from "./app-dirs.js";

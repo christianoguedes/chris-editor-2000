@@ -48,6 +48,9 @@ Uso: chriscut <comando> [opções]
         --open abre o navegador automaticamente.
         --recursos escolhe a pasta de recursos (transições, logos, vinhetas, músicas);
         padrão: Documentos/ChrisCut/Recursos.
+  setup [--port 4801] [--open]
+        Configuração inicial no navegador: assistentes de IA (baixar, entrar, chaves),
+        transcrição, desempenho e pastas.
   schema [--out arquivo.json]
         Imprime o JSON Schema do arquivo do projeto (.chris).
 
@@ -239,6 +242,15 @@ async function main(argv: string[]): Promise<void> {
       const file = need(0, "o arquivo do projeto (.chris)");
       const srv = await startServer({ projectFile: file, port: Number(o.port ?? 4800), host: o.host ?? "127.0.0.1", recursosDir: o.recursos });
       if (o.open) openBrowser(srv.url);
+      return;
+    }
+
+    case "setup": {
+      const { startSetupServer } = await import("../server/setup-server.js");
+      const { UserSettings } = await import("../server/settings.js");
+      const srv = await startSetupServer({ settings: await new UserSettings().load(), port: Number(o.port ?? 4801), openExternal: openBrowser });
+      console.log(`Configuração inicial: ${srv.url}/onboarding.html`);
+      if (o.open) openBrowser(`${srv.url}/onboarding.html`);
       return;
     }
 

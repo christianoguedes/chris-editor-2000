@@ -46,7 +46,12 @@ src/
   render/render.ts    executa o render (final ou rascunho)
   server/             Express + WebSocket + fila de jobs (+ serve a interface compilada)
   server/chat.ts      chat: Claude Code via Agent SDK, ferramentas do editor (MCP), permissões
-  server/claude-code.ts  binário do CLI, login, ambiente (atalhos hyperframes/node)
+  server/claude-code.ts  login do Claude Code, ambiente (atalhos hyperframes/node)
+  server/agents.ts    assistentes de IA: registro, detecção (PATH, logins, variáveis), download com sha512
+  server/acp.ts       cliente ACP (JSON-RPC por stdio) · server/chat-acp.ts: turno do chat por ACP
+  server/agents-routes.ts  /api/agents* e /api/agent* (login do Claude Code)
+  server/settings-routes.ts  /api/settings* (editor e configuração inicial)
+  server/setup-server.ts  servidor da configuração inicial (onboarding.html), sem projeto
   server/memory.ts    memórias global e do projeto
   core/hyperframes.ts animações HyperFrames: composição, impressão digital, render WebM com alfa
   core/hf-live.ts     composição servida ao vivo (/hf/<asset>/): caminho seguro, runtime e página muda
@@ -83,7 +88,9 @@ web/
   src/ui/timeline.ts        timeline editável (clipes, transições, keyframes, marcas, lâmina)
   src/ui/inspector.ts       propriedades do clipe, keyframes, transições, chroma, legendas
   src/ui/shortcuts.ts       tabela de atalhos (estilo Premiere) e o painel "?"
-  src/ui/chat.ts            painel do chat
+  src/ui/chat.ts            painel do chat (com o seletor de assistente)
+  src/ui/agents-panel.ts    cartões dos assistentes (Configurações e configuração inicial)
+  onboarding.html + src/onboarding.ts  configuração inicial
   src/ui/recursos.ts        aba Recursos
   src/ui/music.ts           aba Músicas (busca, pré-escuta, download)
   src/ui/player.ts          player de áudio único para pré-escuta
@@ -140,7 +147,7 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - O despacho fica em `web/src/main.ts` e a lista mostrada no painel "?" em `web/src/ui/shortcuts.ts`: mudou um, mude o outro. J/K/L acima de 1× (e para trás) posiciona o preview a cada quadro de tela, em vez de tocar os vídeos.
 
 ### Chat com o Claude Code
-- O agente é o **Claude Code** (CLI), dirigido pelo servidor com o Agent SDK (`@anthropic-ai/claude-agent-sdk`, `query()`), em `src/server/chat.ts`. O binário nativo do CLI vem no pacote do SDK para cada plataforma (`src/server/claude-code.ts`, `bundledClaudeExecutable`); nada precisa ser instalado. O instalador usa `asar: false` para o binário poder ser executado.
+- O agente é o **Claude Code** (CLI), dirigido pelo servidor com o Agent SDK (`@anthropic-ai/claude-agent-sdk`, `query()`), em `src/server/chat.ts`. O binário nativo do CLI **não** vai nos instaladores (`build.files` exclui `@anthropic-ai/claude-agent-sdk-*`): o `AgentManager` o encontra no PATH ou baixa o mesmo pacote da plataforma, na versão do SDK, para a pasta `agentes` ao lado do `settings.json`. No desenvolvimento o pacote do SDK é a reserva (`bundledClaudeExecutable`).
 - **Sessão:** `cwd` = pasta do projeto, `additionalDirectories` = recursos e a pasta temporária, `resume` com o `session_id` salvo (a conversa continua a mesma sessão), `includePartialMessages` (texto e raciocínio em streaming), `systemPrompt` = preset `claude_code` + o nosso trecho (regras, HyperFrames, memórias e o manual `docs/FORMATO-DO-PROJETO.md`), `settingSources: ["user"]` (ajustes e skills do próprio usuário) com a auto-memória do Claude Code desligada.
 - **Ferramentas do editor:** servidor MCP no próprio processo (`createSdkMcpServer`, nome `editor`, as ferramentas chegam ao modelo como `mcp__editor__*`): `get_project`, `patch_project` (JSON Patch), `update_project`, `screenshot` (por `time`, `phrase` ou `at: "cursor"`; quadro em rascunho + descrição do instante; `interface: true` captura a janela no app), `import_media`, `add_hyperframes`, `hyperframes_status`, `render_video`, `list_recursos`, `search_music`, `use_music`, `use_recurso`. Entradas validadas com Zod; as edições passam pelo mesmo `setProject` do `PUT /api/project`.
 - **Permissões (autonomia com freio):** `permissionMode: "default"` + `canUseTool`. `needsApproval` libera ferramentas de leitura e as do editor; pede aprovação para comandos que apagam (`rm`, `del`, `Remove-Item`, `git clean`…) e para escrever ou mexer fora da pasta do projeto, dos recursos e das memórias. O pedido vira um item `permission` no chat (Permitir/Negar → `POST /api/chat/permission`).
@@ -150,6 +157,15 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - **Ambiente do CLI** (`agentEnv`): PATH com a pasta `bin` das Configurações (atalhos `hyperframes` e `node`, que rodam o próprio Electron como Node) e o ffmpeg do editor; variáveis de uma sessão do Claude Code que abriu o editor são removidas.
 - A conversa (itens e `sessionId`) fica em `.chris-cache/chat.json`.
 - Os testes trocam o CLI por um agente roteirizado (`test/fake-agent.ts`, opção `agentQuery` do servidor), que chama as ferramentas do editor e pede permissão pelo mesmo `canUseTool`. Nunca chamam o CLI nem a API de verdade.
+
+### Outros assistentes (ACP) e a configuração inicial
+- **Registro** (`src/server/agents.ts`, `AGENTS`): Claude (Agent SDK), ChatGPT/Codex (`codex-acp`), Gemini (`gemini --acp`) e OpenCode (`opencode acp`), cada um com o pacote npm e a versão testada (`PINNED`), as variáveis de chave que entende e os arquivos de login do próprio CLI (`~/.codex/auth.json`, `~/.gemini/oauth_creds.json`…). `locate`: a cópia baixada pelo app (`agentes/<id>/installed.json`) e depois o PATH (`CHRISCUT_AGENTS_SYSTEM=0` desliga; os testes usam). `auth`: chave salva no app, login do CLI (no Claude, `claude auth status`, porque no Mac a conta fica no Chaves), variável de ambiente, ou os modelos gratuitos do OpenCode. O Claude Code nunca lê `ANTHROPIC_API_KEY` do ambiente (o app a retira para a conta valer): quando ela existe, a interface oferece guardá-la (`PUT /api/agents/keys/anthropic {fromEnv}`).
+- **Download** (`install`): metadados do registro npm, tarball com progresso, conferido pelo `sha512` do registro, `tar` com `strip: 1`, `chmod 755`, pasta por versão. O Gemini é um JS único rodado pelo próprio Electron como Node (`ELECTRON_RUN_AS_NODE`).
+- **ACP** (`src/server/acp.ts`): JSON-RPC 2.0 em NDJSON pelo stdio; `initialize`, `authenticate`, `session/new|load`, `session/prompt`, `session/cancel`, `session/set_config_option` (modelo) e os pedidos do agente `session/request_permission`. `src/server/chat-acp.ts` traduz `session/update` em itens do chat (texto, raciocínio, ferramentas) e aplica os mesmos freios (`acpApproval`: apagar sempre pergunta; editar fora das pastas e comandos que apagam também).
+- **Ferramentas do editor por HTTP:** `POST /mcp/editor` (MCP Streamable HTTP, sem estado, com token por sessão do chat) serve as mesmas ferramentas do Claude aos agentes ACP.
+- **Sessões e troca:** cada assistente guarda a sua sessão (`chat.json`: `agent`, `acp[agente].sessionId|model`). Ao trocar, a próxima mensagem leva as últimas falas (`handoffText`). A primeira mensagem de uma sessão ACP leva as instruções do editor (o mesmo prompt de sistema do Claude).
+- **Configuração inicial** (`web/onboarding.html`, `web/src/onboarding.ts`): boas-vindas, assistentes (`agents-panel.ts`), transcrição (com `ELEVENLABS_API_KEY` detectada), desempenho, pastas e resumo; grava `settings.onboarded`. No app, aparece enquanto `onboarded` é falso (servidor `setup-server.ts`, ou o do projeto se houver um aberto) e volta por Ajuda › Configuração inicial; fora do app, `chriscut setup --open`.
+- Testes (`test/agents.test.ts`): detecção com PATH e arquivos falsos, download de um registro npm falso (e recusa com sha512 errado), chat com um agente ACP roteirizado (`test/fake-acp-agent.mjs`: modelos, ferramentas por MCP, permissão, cancelar, login) e a configuração inicial no navegador. Nunca chamam um CLI de verdade.
 
 ### HyperFrames: animações e legendas animadas
 - **Clipes:** asset `type: "hyperframes"` com `path` = composição HTML (`src/core/hyperframes.ts`). O probe lê tamanho e duração dos atributos `data-*`; a "cópia otimizada" (proxy) do asset é o render do HyperFrames em WebM VP9 com alfa (`.chris-cache/hyperframes/<pasta>-<impressão>.webm`). O render também usa esse WebM, decodificado com `-c:v libvpx-vp9` para manter a transparência. A URL da mídia muda com a impressão, para o preview recarregar.

@@ -67,7 +67,7 @@ import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
 import { addClip, addTrack } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
-import { CHAT_EFFORTS, CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
+import { ChatSession, type AgentQuery } from "./chat.js";
 import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
@@ -75,21 +75,21 @@ import { isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js"
 import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
 import { IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core/render-policy.js";
 import { netFetch } from "./net.js";
-import { checkElevenLabsKey, ElevenLabsError, type ElevenFetch } from "./elevenlabs.js";
+import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
-import { checkApiKey, defaultSettingsDir, UserSettings, type SettingsPatch } from "./settings.js";
-import { APP_VERSION } from "./version.js";
+import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
 import { registerAboutRoutes } from "./about.js";
 import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
+import { registerSettingsRoutes } from "./settings-routes.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
-import type { AccelerationView, CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest, SettingsView } from "./types.js";
-import { accelerationStatus, isAcceleration, setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
+import type { CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest } from "./types.js";
+import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
 
 /** Built browser UI (vite build → dist/web). */
@@ -178,6 +178,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const agents = new AgentManager({
     dir: path.join(path.dirname(settings.file), "agentes"),
     savedKey: (p) => (p === "anthropic" ? (settings.apiKey ?? undefined) : settings.agentKey(p)),
+    claudeKeyActive: () => settings.value.agentAuth === "apiKey",
     ...opts.agents,
   });
   await agents.locate("claude");
@@ -1029,144 +1030,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   // ---------- user settings ----------
 
-  function settingsView(): SettingsView {
-    const v = settings.value;
-    const key = settings.apiKey;
-    return {
-      model: v.model,
-      effort: v.effort,
-      recursosDir: recursos.dir,
-      recursosDirIsDefault: !v.recursosDir && !opts.recursosDir,
-      proxySize: v.proxySize,
-      acceleration: v.acceleration,
-      apiKey: key ? { source: "settings", hint: `…${key.slice(-4)}` } : { source: process.env.ANTHROPIC_API_KEY ? "env" : "none" },
-      agentAuth: v.agentAuth,
-      models: CHAT_MODELS,
-      efforts: CHAT_EFFORTS,
-      elevenLabsKeys: settings.elevenLabsSummary(),
-      settingsFile: settings.file,
-      version: APP_VERSION,
-      desktop: !!opts.desktop,
-    };
-  }
-
-  app.get("/api/settings", (_req, res) => {
-    res.json(settingsView());
-  });
-
-  app.get(
-    "/api/settings/acceleration",
-    wrap(async (_req, res) => {
-      const st = await accelerationStatus();
-      const view: AccelerationView = { ...st, platform: process.platform };
-      res.json(view);
-    }),
-  );
-
-  app.put(
-    "/api/settings",
-    wrap(async (req, res) => {
-      const b = (req.body ?? {}) as Record<string, unknown>;
-      const patch: SettingsPatch = {};
-      if (typeof b.model === "string") {
-        if (!CHAT_MODELS.some((m) => m.id === b.model)) throw new HttpError(400, `modelo desconhecido: ${b.model}`);
-        patch.model = b.model;
-      }
-      if (typeof b.effort === "string") patch.effort = b.effort as SettingsPatch["effort"];
-      if (typeof b.proxySize === "number") patch.proxySize = b.proxySize as SettingsPatch["proxySize"];
-      if (b.acceleration !== undefined) {
-        if (!isAcceleration(b.acceleration)) throw new HttpError(400, `opção de desempenho desconhecida: ${String(b.acceleration)}`);
-        patch.acceleration = b.acceleration;
-      }
-      if (typeof b.recursosDir === "string") {
-        const dir = b.recursosDir.trim();
-        if (dir && !path.isAbsolute(dir)) throw new HttpError(400, "use o caminho completo da pasta (por exemplo D:\\Recursos)");
-        patch.recursosDir = dir;
-      }
-      if (b.apiKey === null || typeof b.apiKey === "string") patch.apiKey = b.apiKey as string | null;
-      if (b.agentAuth === "subscription" || b.agentAuth === "apiKey") patch.agentAuth = b.agentAuth;
-      try {
-        await settings.update(patch);
-      } catch (e) {
-        throw new HttpError(400, (e as Error).message);
-      }
-      // The default model/effort also applies to the open conversation.
-      if (patch.model || patch.effort) await chat.configure({ model: patch.model, effort: patch.effort });
-      res.json(settingsView());
-    }),
-  );
-
-  app.post(
-    "/api/settings/check-key",
-    wrap(async (req, res) => {
-      const key = typeof req.body?.apiKey === "string" && req.body.apiKey.trim() ? req.body.apiKey.trim() : settings.apiKey;
-      if (!key) throw new HttpError(400, "Nenhuma chave salva para testar.");
-      try {
-        await (opts.keyCheck ?? checkApiKey)(key, settings.value.model);
-      } catch (e) {
-        throw new HttpError(400, (e as Error).message);
-      }
-      res.json({ ok: true });
-    }),
-  );
-
-  // ---------- ElevenLabs keys (transcription) ----------
-
   const elevenFetch = opts.elevenLabsFetch ?? netFetch;
-  app.post(
-    "/api/settings/elevenlabs-keys",
-    wrap(async (req, res) => {
-      try {
-        await settings.addElevenLabsKey(String(req.body?.key ?? ""), typeof req.body?.label === "string" ? req.body.label : undefined);
-      } catch (e) {
-        throw new HttpError(400, (e as Error).message);
-      }
-      res.json(settingsView());
-    }),
-  );
-  app.put(
-    "/api/settings/elevenlabs-keys/order",
-    wrap(async (req, res) => {
-      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : null;
-      if (!ids) throw new HttpError(400, "missing `ids`");
-      try {
-        await settings.orderElevenLabsKeys(ids);
-      } catch (e) {
-        throw new HttpError(400, (e as Error).message);
-      }
-      res.json(settingsView());
-    }),
-  );
-  app.delete(
-    "/api/settings/elevenlabs-keys/:id",
-    wrap(async (req, res) => {
-      try {
-        await settings.removeElevenLabsKey(String(req.params.id));
-      } catch (e) {
-        throw new HttpError(404, (e as Error).message);
-      }
-      res.json(settingsView());
-    }),
-  );
-  app.post(
-    "/api/settings/elevenlabs-keys/:id/test",
-    wrap(async (req, res) => {
-      const k = settings.elevenLabsKeys.find((x) => x.id === req.params.id);
-      if (!k) throw new HttpError(404, "essa chave não existe");
-      try {
-        const r = await checkElevenLabsKey(elevenFetch, k.key);
-        await settings.markElevenLabsKey(k.id, { ok: true });
-        res.json({ ok: true, detail: r.detail });
-      } catch (e) {
-        if (e instanceof ElevenLabsError) {
-          // Only problems of the key itself are recorded on it (not an outage of the service).
-          if (e.nextKey) await settings.markElevenLabsKey(k.id, { error: e.message });
-          throw new HttpError(400, e.nextKey ? `Chave com problema: ${e.message}.` : `Não deu para testar: ${e.message}.`);
-        }
-        throw new HttpError(502, `Não consegui falar com a ElevenLabs: ${(e as Error).message}`);
-      }
-    }),
-  );
+  registerSettingsRoutes(app, {
+    settings,
+    recursosDir: () => recursos.dir,
+    recursosDirIsDefault: () => !settings.value.recursosDir && !opts.recursosDir,
+    desktop: opts.desktop,
+    keyCheck: opts.keyCheck,
+    elevenFetch,
+    // The default model/effort also applies to the open conversation.
+    onPatch: async (patch) => {
+      if (patch.model || patch.effort) await chat.configure({ model: patch.model, effort: patch.effort });
+    },
+  });
 
   // ---------- transcription and automatic cuts ----------
 

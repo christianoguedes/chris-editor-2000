@@ -14,13 +14,19 @@ import { h } from "./dom.js";
 export interface ChatEnv {
   context(): ChatContext;
   message(text: string, kind?: "error" | "warn" | "info"): void;
+  /** Opens Configurações (at the assistants). */
+  openSettings?(section?: "assistentes"): void;
 }
+
+const CONFIGURE = "__configurar";
 
 export class ChatPanel {
   private root = h("div", { class: "chat" });
   private list = h("div", { class: "chat-list" });
   private input = h("textarea", { rows: 2, placeholder: "Peça uma edição ao Claude…" });
   private send = iconButton("send", "Enviar", () => void (this.state?.busy ? api.chatStop() : this.submit()), { cls: "primary chat-send", key: "Enter" });
+  private agent = h("select", { class: "chat-agent", "data-tip": "Assistente" });
+  private title = h("span", { class: "chat-title-name" }, "Claude");
   private model = h("select", { class: "chat-model", "data-tip": "Modelo" });
   private effort = h("select", { class: "chat-effort", "data-tip": "Esforço: quanto o modelo pensa antes de agir (mais esforço = mais lento e mais caro)" });
   private files = h("input", { type: "file", multiple: true, hidden: true });
@@ -37,10 +43,11 @@ export class ChatPanel {
     const head = h(
       "div",
       { class: "chat-head" },
-      h("span", { class: "chat-title" }, inlineIcon("spark", 15), "Claude"),
+      h("span", { class: "chat-title" }, inlineIcon("spark", 15), this.title),
       h("div", { class: "spacer" }),
       iconButton("newChat", "Nova conversa (apaga esta)", () => void this.reset(), { cls: "sm flat" }),
     );
+    this.agent.addEventListener("change", () => void this.switchAgent(this.agent.value));
     this.model.addEventListener("change", () => void this.configure({ model: this.model.value }));
     this.effort.addEventListener("change", () => void this.configure({ effort: this.effort.value }));
     this.input.addEventListener("keydown", (e) => {
@@ -70,6 +77,7 @@ export class ChatPanel {
         "div",
         { class: "chat-bar" },
         iconButton("attach", "Anexar arquivos (ou arraste para cá)", () => this.files.click(), { cls: "sm flat chat-attach" }),
+        this.agent,
         this.model,
         this.effort,
         h("span", { class: "spacer" }),
@@ -95,6 +103,7 @@ export class ChatPanel {
       void this.attach(list);
     });
     this.root.append(head, this.loginNote, this.list, composer);
+    openSettingsHook = () => this.openSettings();
     host.appendChild(this.root);
     void this.load();
   }
@@ -155,14 +164,34 @@ export class ChatPanel {
     void api.agent().then((s) => this.onAgent(s), () => {});
   }
 
+  /** Assistants changed (installed, signed in): refresh the picker only, the conversation stays as it is. */
+  async onAgents(): Promise<void> {
+    if (this.agentsTimer) return;
+    this.agentsTimer = window.setTimeout(async () => {
+      this.agentsTimer = 0;
+      try {
+        const s = await api.chat();
+        if (this.state) {
+          this.state.agents = s.agents;
+          this.renderAgents();
+        }
+      } catch {
+        /* next event */
+      }
+    }, 400);
+  }
+  private agentsTimer = 0;
+  private lastClaude: AgentStatus | null = null;
+
   /** Sign-in state of Claude Code (from the server). */
   onAgent(s: AgentStatus): void {
-    const out = s.agentAuth === "subscription" && !s.loggedIn;
+    this.lastClaude = s;
+    const out = s.agentAuth === "subscription" && !s.loggedIn && (this.state?.agent ?? "claude") === "claude";
     this.loginNote.hidden = !out;
     if (out)
       this.loginNote.replaceChildren(
         h("span", {}, s.error ? `Claude Code: ${s.error}` : "O Claude Code ainda não está conectado à sua conta Claude."),
-        h("button", { class: "btn sm primary", onclick: () => document.getElementById("settings")?.click() }, "Entrar"),
+        h("button", { class: "btn sm primary", onclick: () => this.openSettings() }, "Entrar"),
       );
   }
 
@@ -183,10 +212,60 @@ export class ChatPanel {
     }
   }
 
+  private openSettings(): void {
+    if (this.env.openSettings) this.env.openSettings("assistentes");
+    else document.getElementById("settings")?.click();
+  }
+
+  private agentName(): string {
+    return this.state?.agents.find((a) => a.id === this.state!.agent)?.name ?? "assistente";
+  }
+
+  /** The assistant picker: the ready ones (and the current one), then "Configurar…". */
+  private renderAgents(): void {
+    const s = this.state!;
+    const shown = s.agents.filter((a) => a.ready || a.id === s.agent);
+    this.agent.replaceChildren(
+      ...shown.map((a) => h("option", { value: a.id, selected: a.id === s.agent }, a.ready ? a.name : `${a.name} (não configurado)`)),
+      h("option", { value: CONFIGURE }, "Configurar assistentes…"),
+    );
+    this.agent.title = `${s.agents.find((a) => a.id === s.agent)?.vendor ?? ""}`;
+    this.title.textContent = this.agentName();
+    // The top bar's chat button carries the assistant's name too.
+    const top = document.querySelector("#chatToggle .chat-toggle-name");
+    if (top) top.textContent = this.agentName();
+    this.input.placeholder = `Peça uma edição ao ${this.agentName()}…`;
+  }
+
+  private async switchAgent(id: string): Promise<void> {
+    if (id === CONFIGURE) {
+      this.agent.value = this.state?.agent ?? "claude";
+      this.openSettings();
+      return;
+    }
+    if (id === this.state?.agent) return;
+    await this.configure({ agent: id as ChatState["agent"] });
+    if (this.lastClaude) this.onAgent(this.lastClaude);
+    if (id !== "claude") {
+      // Start it now: its models show up before the first message.
+      this.model.disabled = true;
+      try {
+        this.setState(await api.chatPrepare());
+      } catch (e) {
+        this.env.message(`Chat: ${(e as Error).message}`, "error");
+      } finally {
+        this.model.disabled = false;
+      }
+    }
+  }
+
   private setState(s: ChatState): void {
     this.state = s;
+    this.renderAgents();
     this.model.replaceChildren(...s.models.map((m) => h("option", { value: m.id, selected: m.id === s.model, title: m.note }, m.label)));
+    this.model.hidden = !s.models.length;
     this.effort.replaceChildren(...s.efforts.map((e) => h("option", { value: e.id, selected: e.id === s.effort }, e.label)));
+    this.effort.hidden = !s.efforts.length;
     this.model.title = s.models.find((m) => m.id === s.model)?.note ?? "";
     this.list.replaceChildren();
     this.els = [];
@@ -199,7 +278,7 @@ export class ChatPanel {
     return h(
       "div",
       { class: "chat-empty" },
-      h("p", { class: "chat-lead" }, "O Claude Code roda no seu computador e edita junto com você:"),
+      h("p", { class: "chat-lead" }, `O ${this.agentName()} roda no seu computador e edita junto com você:`),
       h(
         "ul",
         { class: "chat-can" },
@@ -218,7 +297,13 @@ export class ChatPanel {
         "p",
         { class: "chat-cost" },
         inlineIcon("info", 13),
-        h("span", {}, "Cada mensagem consome créditos da sua conta Anthropic (da API ou do limite do seu plano Claude)."),
+        h(
+          "span",
+          {},
+          this.state?.agent === "opencode"
+            ? "Os modelos gratuitos do OpenCode não custam nada; os outros consomem créditos da conta do fornecedor."
+            : `Cada mensagem consome créditos da sua conta ${this.state?.agents.find((a) => a.id === this.state!.agent)?.vendor ?? ""} (da API ou do limite do seu plano).`,
+        ),
       ),
       h("p", { class: "chat-lead" }, "Experimente:"),
       ...[
@@ -249,7 +334,7 @@ export class ChatPanel {
     const busy = !!this.state?.busy;
     this.root.classList.toggle("busy", busy);
     setIcon(this.send, busy ? "stop" : "send");
-    this.send.dataset.tip = busy ? "Interromper o Claude" : "Enviar";
+    this.send.dataset.tip = busy ? `Interromper o ${this.agentName()}` : "Enviar";
     this.send.setAttribute("aria-label", busy ? "Parar" : "Enviar");
   }
 
@@ -269,7 +354,7 @@ export class ChatPanel {
     }
   }
 
-  private async configure(o: { model?: string; effort?: string }): Promise<void> {
+  private async configure(o: { model?: string; effort?: string; agent?: ChatState["agent"] }): Promise<void> {
     try {
       this.setState(await api.chatConfig(o));
     } catch (e) {
@@ -282,6 +367,9 @@ export class ChatPanel {
     await api.chatReset();
   }
 }
+
+/** How an error item opens Configurações (set by the panel). */
+let openSettingsHook: (() => void) | null = null;
 
 function itemEl(item: ChatItem): HTMLElement {
   switch (item.kind) {
@@ -315,7 +403,7 @@ function itemEl(item: ChatItem): HTMLElement {
       return h(
         "div",
         { class: `msg permission ${item.status}` },
-        h("div", { class: "perm-q" }, item.status === "pending" ? "O Claude quer:" : item.status === "allowed" ? "Permitido:" : "Não permitido:"),
+        h("div", { class: "perm-q" }, item.status === "pending" ? "O assistente quer:" : item.status === "allowed" ? "Permitido:" : "Não permitido:"),
         h("pre", {}, item.summary),
         item.status === "pending"
           ? h(
@@ -331,7 +419,7 @@ function itemEl(item: ChatItem): HTMLElement {
         "div",
         { class: "msg error" },
         item.text,
-        /Configurações/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => document.getElementById("settings")?.click() }, "Abrir Configurações")) : null,
+        /Configurações/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, "Abrir Configurações")) : null,
       );
   }
 }

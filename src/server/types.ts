@@ -174,9 +174,9 @@ export interface ChatState {
   models: ChatModelOption[];
   efforts: { id: ChatEffort; label: string }[];
   /** Assistant of the conversation (claude, codex, gemini, opencode). */
-  agent: string;
+  agent: AgentId;
   /** Assistants the user can pick (ready: installed and signed in). */
-  agents: { id: string; name: string; vendor: string; ready: boolean }[];
+  agents: { id: AgentId; name: string; vendor: string; ready: boolean }[];
 }
 
 /** What the UI tells the model about the editor with each message. */
@@ -293,8 +293,14 @@ export interface SettingsView {
   efforts: { id: ChatEffort; label: string }[];
   /** How Claude Code signs in: the user's Claude subscription, or the API key above. */
   agentAuth: "subscription" | "apiKey";
+  /** The chat's assistant for new conversations. */
+  agent: AgentId;
+  /** The first-run setup was finished (or skipped). */
+  onboarded: boolean;
   /** ElevenLabs keys for transcription, in the order they are tried. */
   elevenLabsKeys: ElevenLabsKeySummary[];
+  /** ELEVENLABS_API_KEY is set on this computer (offered in the setup). */
+  elevenLabsEnv: boolean;
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */
@@ -330,3 +336,44 @@ export interface LicensesView {
   /** npm packages shipped in the app (production dependencies and theirs). */
   packages: LicenseItem[];
 }
+
+// ---- AI assistants (src/server/agents.ts)
+
+export type AgentId = "claude" | "codex" | "gemini" | "opencode";
+
+export interface AgentInstall {
+  /** "app": downloaded by ChrisCut; "system": found on the machine. */
+  source: "app" | "system";
+  path: string;
+  version?: string;
+  /** Run the file with Node (the app's Electron as Node in the desktop app). */
+  runner?: "node";
+}
+
+export interface AgentAuth {
+  ok: boolean;
+  /** How (Portuguese): "variável OPENAI_API_KEY", "conta (login do CLI)", "chave salva", "modelos gratuitos"… */
+  via?: string;
+  /** A key found in this environment variable that the assistant does not use by itself (the setup offers to keep it). */
+  envFound?: string;
+}
+
+/** What the API returns about an assistant. */
+export interface AgentSummary {
+  id: AgentId;
+  name: string;
+  vendor: string;
+  blurb: string;
+  protocol: "claude-sdk" | "acp";
+  install: AgentInstall | null;
+  /** Version a download gets. */
+  available: string;
+  auth: AgentAuth;
+  /** Ready to chat: installed and signed in (or free). */
+  ready: boolean;
+  installing?: { received: number; total: number };
+  login?: { status: "running" | "error"; message?: string; url?: string };
+  error?: string;
+  savedKey?: { provider: string; label: string; url: string; saved: boolean };
+}
+

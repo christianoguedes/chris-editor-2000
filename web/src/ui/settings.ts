@@ -1,30 +1,25 @@
 /**
- * Settings (⚙): the user's own preferences, kept outside the projects — how
- * Claude Code signs in (Claude account or API key), the chat's default model
- * and effort, the agent's memories (global and of this project), the
+ * Settings (⚙): the user's own preferences, kept outside the projects — the
+ * AI assistants (download, sign-in, keys, the chat's default; see
+ * agents-panel.ts), Claude's default model and effort, the agent's memories (global and of this project), the
  * recursos folder, the preview quality, the graphics card or processor for
  * video encoding, and the ElevenLabs keys used to transcribe videos.
  *
- * Layout: a navigation column (Geral, Desempenho, Claude, Memórias,
+ * Layout: a navigation column (Geral, Desempenho, Assistentes de IA, Memórias,
  * Transcrição, Google Drive, Sobre) beside one scrolling page of sections;
  * the item of the section in view is highlighted.
  */
 import { iconButton, inlineIcon } from "./icons.js";
-import type { AgentStatus, SettingsView } from "../../../src/server/types.js";
+import type { SettingsView } from "../../../src/server/types.js";
+import { agentsPanel } from "./agents-panel.js";
 import { api } from "../api.js";
 import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
 import { driveSettingsSection } from "./drive.js";
 import { openAbout } from "./about.js";
 
-const KEY_HELP = "https://console.anthropic.com/settings/keys";
 const ELEVEN_HELP = "https://elevenlabs.io/app/settings/api-keys";
 
-/** Live updates of Claude Code's sign-in while the dialog is open (fed by main.ts from the WebSocket). */
-let agentListener: ((s: AgentStatus) => void) | null = null;
-export function settingsAgentStatus(s: AgentStatus): void {
-  agentListener?.(s);
-}
 let memoryListener: (() => void) | null = null;
 export function settingsMemoryChanged(): void {
   memoryListener?.();
@@ -32,7 +27,7 @@ export function settingsMemoryChanged(): void {
 
 export interface SettingsOptions {
   /** Scrolls to a section when the dialog opens. */
-  section?: "transcricao" | "desempenho" | "drive";
+  section?: "transcricao" | "desempenho" | "drive" | "assistentes";
 }
 
 export async function openSettings(
@@ -54,128 +49,26 @@ export async function openSettings(
     status.className = `set-status ${kind}`;
   };
 
-  // ---- Claude
-  const keyState = h("div", { class: "set-key-state" });
-  const keyInput = h("input", { type: "password", placeholder: "sk-ant-…", autocomplete: "off", spellcheck: false });
-  const showKeyState = () => {
-    keyState.className = `set-key-state ${s.apiKey.source}`;
-    keyState.textContent =
-      s.apiKey.source === "settings"
-        ? `Chave salva (${s.apiKey.hint}).`
-        : s.apiKey.source === "env"
-          ? "Usando a variável ANTHROPIC_API_KEY deste computador."
-          : "Nenhuma chave salva aqui. (Se você usa `ant auth login` neste computador, o chat usa essa conta.)";
-    removeKey.hidden = s.apiKey.source !== "settings";
-    testKey.disabled = s.apiKey.source !== "settings" && !keyInput.value.trim();
-  };
-  const saveKey = h("button", { class: "btn primary sm" }, "Salvar chave");
-  const testKey = h("button", { class: "btn sm" }, "Testar");
-  const removeKey = h("button", { class: "btn sm" }, "Remover");
-  keyInput.addEventListener("input", showKeyState);
-  saveKey.onclick = async () => {
-    const k = keyInput.value.trim();
-    if (!k) return showStatus("Cole a chave no campo.", "error");
-    try {
-      s = await api.saveSettings({ apiKey: k });
-      keyInput.value = "";
-      showKeyState();
-      showStatus("Chave salva. Testando…");
-      await api.checkKey();
-      showStatus("Chave salva e funcionando.", "ok");
-    } catch (e) {
-      showStatus((e as Error).message, "error");
-    }
-  };
-  testKey.onclick = async () => {
-    showStatus("Testando…");
-    try {
-      await api.checkKey(keyInput.value.trim() || undefined);
-      showStatus("A chave funciona.", "ok");
-    } catch (e) {
-      showStatus((e as Error).message, "error");
-    }
-  };
-  removeKey.onclick = async () => {
-    if (!confirm("Remover a chave da API salva neste computador?")) return;
-    s = await api.saveSettings({ apiKey: null });
-    showKeyState();
-    showStatus("Chave removida.");
-  };
-
-  // ---- Claude Code account
+  // ---- AI assistants (shared with the first-run setup)
+  const agents = agentsPanel({
+    message: (t, k) => showStatus(t, k === "ok" ? "ok" : k === "error" ? "error" : ""),
+    // Saving or removing Claude's key in a card changes how Claude Code signs in: keep the field below in step.
+    onUpdate: () =>
+      void api.settings().then((next) => {
+        s = next;
+        if (document.activeElement !== authMode) authMode.value = s.agentAuth;
+      }, () => {}),
+  });
   const authMode = h(
     "select",
     { class: "set-auth" },
-    h("option", { value: "subscription", selected: s.agentAuth === "subscription" }, "Minha conta Claude (assinatura Pro/Max)"),
-    h("option", { value: "apiKey", selected: s.agentAuth === "apiKey" }, "Chave da API (cobrada por uso no Claude Console)"),
+    h("option", { value: "subscription", selected: s.agentAuth === "subscription" }, "a conta Claude (assinatura Pro/Max)"),
+    h("option", { value: "apiKey", selected: s.agentAuth === "apiKey" }, "a chave da API (cobrada por uso)"),
   );
-  const acct = h("div", { class: "set-acct" });
-  const loginBox = h("div", { class: "set-login" });
-  const keyRows = h("div", {});
-  const code = h("input", { type: "text", placeholder: "cole aqui o código mostrado no navegador", autocomplete: "off", spellcheck: false });
-  let agent: AgentStatus | null = null;
-  const showAgent = (a: AgentStatus) => {
-    agent = a;
-    keyRows.hidden = s.agentAuth !== "apiKey";
-    loginBox.replaceChildren();
-    if (s.agentAuth === "apiKey") {
-      acct.className = "set-acct";
-      acct.textContent = "O Claude Code usa a chave da API abaixo.";
-      return;
-    }
-    if (a.loggedIn) {
-      acct.className = "set-acct ok";
-      acct.textContent = `Conectado${a.email ? ` como ${a.email}` : ""}${a.subscriptionType ? ` (${a.subscriptionType})` : ""}.`;
-      loginBox.append(h("button", { class: "btn sm", onclick: async () => showAgent(await api.agentLogout()) }, "Sair"));
-      return;
-    }
-    acct.className = "set-acct none";
-    acct.textContent = a.error ?? "O Claude Code ainda não está conectado à sua conta Claude.";
-    const l = a.login;
-    if (l.state === "waiting") {
-      loginBox.append(
-        h("p", { class: "hint" }, "Termine o login no navegador que abriu. Se a página mostrar um código, cole aqui:"),
-        ...(l.url ? [h("p", { class: "hint" }, "Se o navegador não abriu: ", h("a", { href: l.url, target: "_blank", rel: "noreferrer" }, "abrir a página de login"))] : []),
-        h(
-          "div",
-          { class: "set-field" },
-          code,
-          h("button", { class: "btn primary sm", onclick: async () => {
-            if (!code.value.trim()) return;
-            try {
-              await api.agentLoginCode(code.value.trim());
-              code.value = "";
-              showStatus("Código enviado. Conferindo…");
-            } catch (e) {
-              showStatus((e as Error).message, "error");
-            }
-          } }, "Enviar código"),
-          h("button", { class: "btn sm", onclick: async () => showAgent(await api.agentLoginCancel()) }, "Cancelar"),
-        ),
-      );
-    } else {
-      if (l.state === "error") loginBox.append(h("p", { class: "set-status error" }, `Login falhou: ${l.message}`));
-      loginBox.append(
-        h("button", { class: "btn primary sm", onclick: async () => {
-          try {
-            showAgent(await api.agentLogin());
-          } catch (e) {
-            showStatus((e as Error).message, "error");
-          }
-        } }, "Entrar com a conta Claude"),
-      );
-    }
-  };
   authMode.onchange = async () => {
-    await savePref({ agentAuth: authMode.value as SettingsView["agentAuth"] }, "Forma de entrar");
-    showAgent(await api.agent());
+    await savePref({ agentAuth: authMode.value as SettingsView["agentAuth"] }, "Forma de entrar do Claude");
+    void agents.refresh();
   };
-  agentListener = (a) => {
-    const was = agent?.loggedIn;
-    showAgent(a);
-    if (a.loggedIn && !was) showStatus("Claude Code conectado.", "ok");
-  };
-  void api.agent().then(showAgent, (e) => showStatus((e as Error).message, "error"));
 
   // ---- Memories
   const memGlobal = h("textarea", { rows: 6, spellcheck: false, placeholder: "(vazia) Preferências que valem para todos os projetos." });
@@ -379,7 +272,7 @@ export async function openSettings(
   // ---- Layout: a navigation column and the sections, one scrolling page.
   const row = (label: string, ...field: (HTMLElement | null)[]) => h("label", { class: "set-row" }, h("span", {}, label), h("div", { class: "set-field" }, ...field));
   const group = (...children: (HTMLElement | string | null)[]) => h("div", { class: "set-card" }, ...children);
-  type SectionId = "geral" | "desempenho" | "claude" | "memorias" | "transcricao" | "drive";
+  type SectionId = "geral" | "desempenho" | "assistentes" | "memorias" | "transcricao" | "drive";
   const sections: { id: SectionId; ico: string; label: string; el: HTMLElement }[] = [];
   const section = (id: SectionId, ico: string, label: string, heading: HTMLElement, desc: (string | HTMLElement)[] | null, ...children: (HTMLElement | null)[]) => {
     const el = h(
@@ -420,16 +313,20 @@ export async function openSettings(
       group(row("Qualidade do preview", proxy), h("p", { class: "hint" }, "Tamanho das cópias otimizadas que o editor cria para tocar o vídeo com fluidez. O render final sempre usa os originais.")),
     ),
     section(
-      "claude",
+      "assistentes",
       "spark",
-      "Claude",
-      title("Claude Code"),
-      ["O chat roda o Claude Code neste computador: ele edita o projeto, cria animações e baixa arquivos sozinho, e pede permissão antes de apagar arquivos ou mexer fora da pasta do projeto."],
-      group(row("Entrar com", authMode), acct, loginBox, keyRows),
+      "Assistentes de IA",
+      title("Assistentes de IA"),
+      [
+        "O chat roda um assistente neste computador: ele edita o projeto, cria animações e baixa arquivos sozinho, e pede permissão antes de apagar arquivos ou mexer fora da pasta do projeto. Baixe os que quiser usar; os que já estão instalados são encontrados sozinhos.",
+      ],
+      agents.el,
       group(
+        h("div", { class: "set-label" }, "Claude"),
+        row("Claude Code entra com", authMode),
         row("Modelo padrão", model),
         row("Esforço padrão", effort),
-        h("p", { class: "hint" }, "O modelo e o esforço também podem ser trocados no próprio chat; aqui fica o padrão das conversas novas."),
+        h("p", { class: "hint" }, "O assistente, o modelo e o esforço também podem ser trocados no próprio chat; aqui fica o padrão das conversas novas."),
       ),
     ),
     section(
@@ -518,22 +415,8 @@ export async function openSettings(
       ),
     ),
   );
-  keyRows.append(
-    h(
-      "p",
-      { class: "hint" },
-      "A chave é cobrada por uso numa conta do Claude Console. Crie uma em ",
-      h("a", { href: KEY_HELP, target: "_blank", rel: "noreferrer" }, "console.anthropic.com"),
-      " e cole aqui. Ela fica guardada só neste computador",
-      s.desktop ? ", protegida pelo Windows." : ".",
-    ),
-    row("Chave da API", keyInput, saveKey, testKey, removeKey),
-    keyState,
-  );
-  keyRows.hidden = s.agentAuth !== "apiKey";
-  showKeyState();
   dlg.addEventListener("close", () => {
-    agentListener = null;
+    agents.dispose();
     memoryListener = null;
     dlg.remove();
   });

@@ -83,6 +83,8 @@ export function npmPackages(root = ROOT) {
     const dir = path.join(root, ...key.split("/"));
     const pkg = readJson(path.join(dir, "package.json"));
     if (!pkg?.name) continue; // optional package of another platform: not installed, not shipped
+    // Claude Code's binary: left out of the installers (package.json build.files), downloaded on demand.
+    if (/^@anthropic-ai\/claude-agent-sdk-/.test(pkg.name)) continue;
     const id = `${pkg.name}@${pkg.version}`;
     if (seen.has(id)) continue;
     seen.set(id, { name: pkg.name, version: pkg.version ?? "", license: licenseOf(pkg), url: urlOf(pkg), texts: licenseTexts(dir, pkg) });

@@ -8,3 +8,5 @@ const worker = process.env.VITEST_POOL_ID ?? "0";
 const tmp = path.resolve(import.meta.dirname, ".tmp");
 process.env.CHRISCUT_SETTINGS = path.join(tmp, `user-settings-${worker}`, "settings.json");
 process.env.CHRISCUT_RECURSOS = path.join(tmp, `user-recursos-${worker}`);
+// Never find (or run) a real assistant CLI installed on this machine.
+process.env.CHRISCUT_AGENTS_SYSTEM = "0";

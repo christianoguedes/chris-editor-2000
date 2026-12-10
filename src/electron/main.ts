@@ -19,6 +19,7 @@ import { HOMEBREW_BIN } from "../core/ffmpeg.js";
 import { findProjectFile, isProjectFile, newProject, projectFileName, saveProject } from "../core/project-io.js";
 import { startServer, type RunningServer } from "../server/server.js";
 import { startDriveServer } from "../server/google-drive.js";
+import { startSetupServer } from "../server/setup-server.js";
 import { netFetch } from "../server/net.js";
 import { defaultSettingsDir, fileSecretStore, UserSettings, type SecretStore } from "../server/settings.js";
 
@@ -67,7 +68,9 @@ let server: RunningServer | null = null;
 let currentProject: string | null = null;
 /** Drive-only server for "Abrir do Google Drive" before any project is open. */
 let driveServer: { url: string; close: () => Promise<void> } | null = null;
-const ownUrl = (url: string) => (!!server && url.startsWith(server.url)) || (!!driveServer && url.startsWith(driveServer.url));
+/** First-run setup server (onboarding.html) before any project is open. */
+let setupServer: { url: string; close: () => Promise<void> } | null = null;
+const ownUrl = (url: string) => [server, driveServer, setupServer].some((s) => !!s && url.startsWith(s.url));
 let settings: UserSettings;
 
 async function loadState(): Promise<void> {
@@ -184,6 +187,24 @@ async function showStart(): Promise<void> {
   currentProject = null;
   buildMenu();
   await win?.loadFile(START_PAGE).catch(ignoreAbort);
+}
+
+/** The first-run setup: on the project's server when one is open, otherwise on a small server of its own. */
+async function showOnboarding(): Promise<void> {
+  let base: string;
+  try {
+    base = server ? server.url : (setupServer ??= await startSetupServer({ settings, desktop: true, openExternal: (url) => void shell.openExternal(url) })).url;
+  } catch (e) {
+    dialog.showErrorBox("Configuração inicial", (e as Error).message);
+    return showStart();
+  }
+  await win?.loadURL(`${base}/onboarding.html`).catch(ignoreAbort);
+}
+
+/** The setup is done: back to the open project, or to the start screen. */
+async function finishOnboarding(): Promise<void> {
+  if (currentProject && server) await win?.loadURL(server.url).catch(ignoreAbort);
+  else await showStart();
 }
 
 /** Opens a project file (.chris or legacy project.json): starts the server the first time, then switches. */
@@ -330,6 +351,7 @@ function buildMenu(): void {
       label: "Ajuda",
       submenu: [
         { label: "Atalhos de teclado", enabled: inProject, click: () => send("shortcuts") },
+        { label: "Configuração inicial…", click: () => void showOnboarding() },
         { label: "Documentação", click: () => void shell.openExternal("https://github.com/christianoguedes/chriscut#readme") },
         { type: "separator" },
         { label: "Sobre o ChrisCut…", enabled: inProject, click: () => send("about") },
@@ -400,6 +422,7 @@ function registerIpc(): void {
   ipcMain.handle("version", () => app.getVersion());
   ipcMain.handle("drive-import", () => driveImport());
   ipcMain.handle("show-start", () => showStart());
+  ipcMain.handle("finish-onboarding", () => finishOnboarding());
 }
 
 // ------------------------------------------------------------------ start
@@ -436,7 +459,9 @@ if (!app.requestSingleInstanceLock()) {
     win.on("closed", () => (win = null));
     const f = pendingOpen ?? projectArg(process.argv);
     pendingOpen = null;
+    // First run: the setup comes first (a project given on the command line still opens).
     if (f) await openProject(f);
+    else if (!settings.value.onboarded) await showOnboarding();
     else await showStart();
   });
 
@@ -445,6 +470,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => {
     void server?.close();
     void driveServer?.close();
+    void setupServer?.close();
     app.quit();
   });
 }

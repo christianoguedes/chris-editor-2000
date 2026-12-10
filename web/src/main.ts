@@ -14,7 +14,8 @@ import { MusicPanel } from "./ui/music.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { toggleShortcutsHelp } from "./ui/shortcuts.js";
-import { openSettings, settingsAgentStatus, settingsMemoryChanged } from "./ui/settings.js";
+import { openSettings, settingsMemoryChanged } from "./ui/settings.js";
+import { agentsChanged, agentsClaudeStatus } from "./ui/agents-panel.js";
 import { openAbout } from "./ui/about.js";
 import { TranscriptionScreen } from "./ui/transcription.js";
 import { ExportDialog } from "./ui/export.js";
@@ -128,6 +129,7 @@ for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.o
 const chat = new ChatPanel($("chat"), {
   context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack }),
   message: showMessage,
+  openSettings: (section) => void openSettings(showMessage, () => void chat.load(), { section }),
 });
 
 // The chat column: open by default on wide screens; the choice is remembered.
@@ -593,7 +595,10 @@ connectEvents(
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
     else if (ev.type === "agent") {
       chat.onAgent(ev.status);
-      settingsAgentStatus(ev.status);
+      agentsClaudeStatus(ev.status);
+    } else if (ev.type === "agents") {
+      agentsChanged();
+      void chat.onAgents();
     } else if (ev.type === "memory") settingsMemoryChanged();
     else if (ev.type === "drive") notifyDrive();
     else if (ev.type === "error") showMessage(ev.message, "error");

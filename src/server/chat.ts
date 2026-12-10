@@ -1,8 +1,11 @@
 /**
- * The editor's agent: Claude Code (the CLI) running on the user's machine.
+ * The editor's agent: Claude Code (the CLI) running on the user's machine,
+ * or another assistant's official CLI over ACP (Codex, Gemini, OpenCode; see
+ * chat-acp.ts and agents.ts), picked per conversation.
  *
- * The chat panel is a front end for the Claude Code CLI, driven through the
- * Agent SDK (which launches the CLI binary bundled with it). Claude Code has
+ * Claude Code is driven through the Agent SDK (the CLI binary is found or
+ * downloaded by agents.ts). The ACP agents get the same editor tools over
+ * MCP/HTTP (handleMcp, /mcp/editor) and the same brakes. Claude Code has
  * its own tools (files, terminal, web) plus the editor's tools, served
  * in-process over MCP: read/patch the project file (the same path the UI edits,
  * so every change shows up live and can be undone), screenshots of the edit
@@ -15,8 +18,9 @@
  *
  * Every message carries the exact edit time and what is on screen. The two
  * memories (global and project, see memory.ts) go into the system prompt.
- * The conversation (CLI session id + what the panel shows) is saved in
- * <project>/.chris-cache/chat.json.
+ * The conversation (each assistant's session id + what the panel shows) is
+ * saved in <project>/.chris-cache/chat.json; switching assistant hands the
+ * last messages over to the new one (handoffText).
  */
 import {
   createSdkMcpServer,
@@ -709,7 +713,7 @@ export class ChatSession {
     if (!this.loaded) await this.load();
     const agents = this.runtime.agents
       ? (await this.runtime.agents.list()).map((a) => ({ id: a.id, name: a.name, vendor: a.vendor, ready: a.ready }))
-      : [{ id: "claude", name: "Claude", vendor: "Anthropic", ready: true }];
+      : [{ id: "claude" as const, name: "Claude", vendor: "Anthropic", ready: true }];
     if (this.agent === "claude")
       return { items: this.items, busy: !!this.abort, model: this.model, effort: this.effort, models: CHAT_MODELS, efforts: CHAT_EFFORTS, agent: this.agent, agents };
     const acp = this.acp?.agent === this.agent ? this.acp : null;
