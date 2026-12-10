@@ -36,7 +36,8 @@ describe.skipIf(!canRun)("desktop app", () => {
     let w = await app.firstWindow();
     await w.waitForSelector("body.ob .ob-hero");
     expect(await w.textContent(".ob-body h1")).toContain(t("onboarding.h1b"));
-    for (let i = 0; i < 5; i++) await w.click("#next");
+    // Every step before the summary (one of them: Remotion animations).
+    for (let i = 0; i < 6; i++) await w.click("#next");
     await w.waitForSelector(".ob-summary");
     await w.click("#next");
     await w.waitForSelector("#new");

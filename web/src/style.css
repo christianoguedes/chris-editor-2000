@@ -1350,3 +1350,16 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .rm-actions { display: flex; gap: 8px; align-items: center; }
 .rm-actions .rm-remove { margin-left: auto; }
 .rm-actions .btn .ii { margin: 0 4px 0 0; }
+
+/* media library: animations as folders */
+.lib-group { display: flex; align-items: center; gap: 6px; margin: 10px 2px 2px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.lib-group .n { margin-left: auto; font-variant-numeric: tabular-nums; }
+.lib-group .ii { margin: 0; color: #9aa1ab; }
+.lib-files { margin: -2px 0 4px 30px; padding: 4px 8px; border-left: 1px solid var(--line); font-size: 11px; }
+.lib-files .hint { margin: 2px 0; font-size: 11px; }
+.lib-file { display: flex; gap: 8px; padding: 1px 0; color: var(--muted); }
+.lib-file .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.lib-file .s { flex: none; opacity: .7; font-variant-numeric: tabular-nums; }
+.lib-file.entry .p { color: var(--text); }
+.lib-problem { display: flex; gap: 6px; align-items: flex-start; color: #e8b04a; padding: 2px 0; }
+.lib-problem .ii { flex: none; margin-top: 1px; }

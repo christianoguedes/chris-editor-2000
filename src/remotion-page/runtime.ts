@@ -14,7 +14,8 @@
  *   synchronous) and `window.__playerReady`; `__chrisSetVariables(values)`
  *   changes the input props without a reload.
  * - probe: `window.__chrisProbe` gives size, fps, duration and default props
- *   (after `calculateMetadata`) and the sounds (<Audio> elements, found by
+ *   (after `calculateMetadata`), the props the inspector shows as fields
+ *   (`src/core/remotion-props.ts`) and the sounds (<Audio> elements, found by
  *   seeking through every frame with the sequence registry turned on).
  * - render: `window.__chrisRender(options)` renders the composition with
  *   `renderMediaOnWeb` (WebM VP9 with transparency, no sound: the editor
@@ -25,6 +26,8 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Internals } from "remotion";
 import { Player, type PlayerRef } from "@remotion/player";
+import { remotionVariables } from "../core/remotion-props.js";
+import type { VariableDecl } from "../core/hf-variables.js";
 
 type Props = Record<string, unknown>;
 
@@ -60,6 +63,8 @@ export interface ProbeResult {
   fps: number;
   durationInFrames: number;
   defaultProps: Props;
+  /** The props shown as fields in the inspector (from the zod schema, or the defaults). */
+  variables: VariableDecl[];
   sounds: ProbeSound[];
 }
 
@@ -246,6 +251,7 @@ async function probe(c: Resolved): Promise<void> {
     fps: c.fps,
     durationInFrames: c.durationInFrames,
     defaultProps: JSON.parse(JSON.stringify(c.defaultProps)),
+    variables: JSON.parse(JSON.stringify(remotionVariables(c.composition.schema, c.defaultProps))),
     sounds: [...seen.values()],
   };
 }

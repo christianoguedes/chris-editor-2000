@@ -7,12 +7,16 @@
  *    are referenced IN PLACE (a 4K original is never copied).
  *  - Dropping files from Windows Explorer onto the panel uploads a copy into
  *    <project>/media (the browser cannot reveal a dropped file's path).
+ *  - Animations (HyperFrames and Remotion) are folders: a script (.html,
+ *    .tsx, .jsx…), picked or dropped, is checked by the server and gets its
+ *    own folder in <project>/animacoes/; a whole animation folder can be
+ *    imported too. They are listed apart, each as its folder, with its files.
  */
 import { iconButton, inlineIcon } from "./icons.js";
 import { addClip, addTrack } from "../../../src/core/edit.js";
-import type { Project } from "../../../src/schema/project.js";
+import { isAnimationAsset, type Asset, type Project } from "../../../src/schema/project.js";
 import { api } from "../api.js";
-import { pickFiles } from "./filebrowser.js";
+import { pickFiles, pickFolder } from "./filebrowser.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
@@ -25,6 +29,8 @@ export interface LibraryEnv {
 }
 
 const ICON = { video: "video", image: "image", audio: "audio" } as const;
+/** Scripts that become an animation folder when imported. */
+const ANIMATION_SCRIPT = /\.(html?|tsx|jsx|ts|js|mjs)$/i;
 
 export class Library {
   private root = h("div", { class: "lib" });
@@ -32,6 +38,8 @@ export class Library {
   private uploads = h("div", { class: "lib-uploads" });
   /** Assets that have a transcript (fed by main.ts from GET /api/transcripts). */
   private transcribed = new Set<string>();
+  /** Animations whose folder is open (its files listed). */
+  private open = new Set<string>();
 
   constructor(
     host: HTMLElement,
@@ -44,6 +52,7 @@ export class Library {
       h("b", {}, t("library.media")),
       h("span", { class: "spacer" }),
       h("button", { class: "btn sm", onclick: () => this.showCredits(), title: t("library.creditsTip") }, t("library.credits")),
+      iconButton("folder", t("library.importAnimFolderTip"), () => void this.importAnimationFolder(), { cls: "sm", data: { act: "anim-folder" } }),
       h(
         "button",
         {
@@ -107,59 +116,103 @@ export class Library {
       );
       return;
     }
+    const media = p.assets.filter((a) => !isAnimationAsset(a));
+    const anims = p.assets.filter((a) => isAnimationAsset(a));
     this.list.replaceChildren(
-      ...p.assets.map((a) => {
-        const m = this.store.media[a.id];
-        const kind = m?.kind ?? a.type;
-        const meta: (string | Node)[] = [];
-        if (m) {
-          const parts: (string | Node)[][] = [];
-          if (kind !== "audio") parts.push([`${m.width}×${m.height}`]);
-          if (m.duration) parts.push([fmtDuration(m.duration)]);
-          if (kind === "video") parts.push(m.proxyReady ? [inlineIcon("check", 12), "proxy"] : [t("library.proxy")]);
-          if (this.transcribed.has(a.id)) parts.push([inlineIcon("transcript", 12), "transcrito"]);
-          parts.forEach((pt, i) => meta.push(...(i ? [" · "] : []), ...pt));
-        } else meta.push(this.store.snapshot.mediaErrors?.[a.id] ?? t("library.missing"));
-        const item = h(
-          "div",
-          {
-            class: `lib-item${m ? "" : " missing"}${used.has(a.id) ? " used" : ""}`,
-            draggable: "true",
-            title: t("library.itemTip", { path: a.path }),
-          },
-          h("span", { class: "ico" }, inlineIcon(ICON[kind as keyof typeof ICON] ?? "motion", 20)),
-          h(
-            "div",
-            { class: "txt" },
-            h("div", { class: "name" }, a.name ?? a.id),
-            h("div", { class: "meta" }, ...meta),
-          ),
-          h(
-            "div",
-            { class: "acts" },
-            m && kind !== "image"
-              ? iconButton(
-                  "transcript",
-                  this.transcribed.has(a.id) ? t("library.openTranscript") : t("library.transcribeTip"),
-                  () => this.env.transcribe(a.id),
-                  { cls: "sm flat", label: t("library.transcribe"), data: { act: "transcribe" } },
-                )
-              : null,
-            iconButton("plus", t("library.insert"), () => this.insert(a.id), { cls: "sm flat" }),
-            iconButton("close", used.has(a.id) ? t("library.inUse") : t("library.removeTip"), () => this.remove(a.id), {
-              cls: "sm flat",
-              disabled: used.has(a.id),
-              label: t("library.remove"),
+      ...media.map((a) => this.item(a, used)),
+      ...(anims.length
+        ? [
+            h("div", { class: "lib-group" }, inlineIcon("folder", 13), h("span", {}, t("library.animations")), h("span", { class: "n" }, String(anims.length))),
+            ...anims.flatMap((a) => {
+              const item = this.item(a, used);
+              item.classList.add("anim");
+              const files = h("div", { class: "lib-files", hidden: !this.open.has(a.id) });
+              if (this.open.has(a.id)) void this.loadFiles(a.id, files);
+              const toggle = iconButton(this.open.has(a.id) ? "up" : "down", t("library.animFilesTip"), () => {
+                if (this.open.has(a.id)) this.open.delete(a.id);
+                else this.open.add(a.id);
+                this.render();
+              }, { cls: "sm flat", data: { act: "files" } });
+              item.querySelector(".acts")!.prepend(toggle);
+              return [item, files];
             }),
-          ),
-        );
-        item.addEventListener("dragstart", (e) => {
-          e.dataTransfer!.setData("application/x-chris-asset", a.id);
-          e.dataTransfer!.effectAllowed = "copy";
-        });
-        return item;
-      }),
+          ]
+        : []),
     );
+  }
+
+  /** The folder of an animation (as the project stores it) and its engine. */
+  private animMeta(a: Asset): string {
+    const dir = a.path.replace(/\\/g, "/").split("/").slice(0, -1).join("/");
+    return `${a.type === "remotion" ? "Remotion" : "HyperFrames"} · ${dir ? `${dir}/` : "./"}`;
+  }
+
+  /** Lists the files of an animation's folder, and what is wrong with it. */
+  private async loadFiles(id: string, box: HTMLElement): Promise<void> {
+    box.replaceChildren(h("p", { class: "hint" }, t("common.loading")));
+    try {
+      const r = await api.assetFiles(id);
+      box.replaceChildren(
+        ...r.problems.map((pr) => h("div", { class: "lib-problem" }, inlineIcon("warning", 12), h("span", {}, pr))),
+        ...(r.own ? [] : [h("p", { class: "hint" }, t("library.animNotOwn"))]),
+        ...r.files.map((f) => h("div", { class: `lib-file${f.path === r.entry ? " entry" : ""}`, title: `${r.folder}/${f.path}` }, h("span", { class: "p" }, f.path), h("span", { class: "s" }, fmtBytes(f.size)))),
+      );
+    } catch (e) {
+      box.replaceChildren(h("p", { class: "hint" }, (e as Error).message));
+    }
+  }
+
+  private item(a: Asset, used: Set<string>): HTMLElement {
+    const m = this.store.media[a.id];
+    const kind = isAnimationAsset(a) ? "animation" : (m?.kind ?? a.type);
+    const meta: (string | Node)[] = [];
+    if (m) {
+      const parts: (string | Node)[][] = [];
+      if (kind !== "audio") parts.push([`${m.width}×${m.height}`]);
+      if (m.duration) parts.push([fmtDuration(m.duration)]);
+      if (kind === "video") parts.push(m.proxyReady ? [inlineIcon("check", 12), "proxy"] : [t("library.proxy")]);
+      if (this.transcribed.has(a.id)) parts.push([inlineIcon("transcript", 12), "transcrito"]);
+      parts.forEach((pt, i) => meta.push(...(i ? [" · "] : []), ...pt));
+    } else meta.push(this.store.snapshot.mediaErrors?.[a.id] ?? t("library.missing"));
+    if (isAnimationAsset(a)) meta.push(" · ", this.animMeta(a));
+    const item = h(
+      "div",
+      {
+        class: `lib-item${m ? "" : " missing"}${used.has(a.id) ? " used" : ""}`,
+        draggable: "true",
+        title: t("library.itemTip", { path: a.path }),
+      },
+      h("span", { class: "ico" }, inlineIcon(ICON[kind as keyof typeof ICON] ?? "motion", 20)),
+      h(
+        "div",
+        { class: "txt" },
+        h("div", { class: "name" }, a.name ?? a.id),
+        h("div", { class: "meta" }, ...meta),
+      ),
+      h(
+        "div",
+        { class: "acts" },
+        m && kind !== "image" && kind !== "animation"
+          ? iconButton(
+              "transcript",
+              this.transcribed.has(a.id) ? t("library.openTranscript") : t("library.transcribeTip"),
+              () => this.env.transcribe(a.id),
+              { cls: "sm flat", label: t("library.transcribe"), data: { act: "transcribe" } },
+            )
+          : null,
+        iconButton("plus", t("library.insert"), () => this.insert(a.id), { cls: "sm flat" }),
+        iconButton("close", used.has(a.id) ? t("library.inUse") : t("library.removeTip"), () => this.remove(a.id), {
+          cls: "sm flat",
+          disabled: used.has(a.id),
+          label: t("library.remove"),
+        }),
+      ),
+    );
+    item.addEventListener("dragstart", (e) => {
+      e.dataTransfer!.setData("application/x-chris-asset", a.id);
+      e.dataTransfer!.effectAllowed = "copy";
+    });
+    return item;
   }
 
   private insert(assetId: string): void {
@@ -277,6 +330,7 @@ export class Library {
           f,
           (p) => (bar.style.width = `${Math.round(p * 100)}%`),
         );
+        if (ANIMATION_SCRIPT.test(f.name)) this.env.message(t("library.animImported", { folder: `animacoes/${f.name.replace(/\.[^.]+$/, "")}` }), "info");
       } catch (e) {
         this.env.message(`${f.name}: ${(e as Error).message}`, "error");
       }
@@ -286,6 +340,32 @@ export class Library {
 
   private async openBrowser(): Promise<void> {
     const paths = await pickFiles({ title: t("library.importTitle"), ok: t("library.importOk") });
-    if (paths.length) await this.importPaths(paths);
+    // Scripts get an animation folder of their own; media files are referenced in place.
+    const scripts = paths.filter((f) => ANIMATION_SCRIPT.test(f));
+    const files = paths.filter((f) => !ANIMATION_SCRIPT.test(f));
+    if (files.length) await this.importPaths(files);
+    for (const f of scripts) await this.importAnimation(f);
   }
+
+  private async importAnimationFolder(): Promise<void> {
+    const dir = await pickFolder({ title: t("library.importAnimFolder"), ok: t("library.importAnimFolderOk") });
+    if (dir) await this.importAnimation(dir);
+  }
+
+  /** An animation script or folder on this computer: checked and copied to animacoes/<name>/ by the server. */
+  private async importAnimation(pathOnDisk: string): Promise<void> {
+    await this.store.flush();
+    try {
+      const r = await api.importAnimation(pathOnDisk);
+      this.env.message(t("library.animImported", { folder: r.folder }), "info");
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+    }
+  }
+}
+
+function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }

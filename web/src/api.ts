@@ -158,6 +158,8 @@ export const api = {
   chatContinue: (id: string, agent: AgentId, dir?: string) => req<ChatState>("POST", "/api/chat/sessions/continue", { id, agent, dir }),
   chatDelete: (id: string) => req<ChatState>("POST", "/api/chat/sessions/delete", { id }),
   importPaths: (paths: string[]) => req<{ ids: string[] }>("POST", "/api/assets", { paths }),
+  importAnimation: (path: string) => req<{ ids: string[]; folder: string }>("POST", "/api/animations/import", { path }),
+  assetFiles: (id: string) => req<{ folder: string; entry: string; own: boolean; files: { path: string; size: number }[]; problems: string[] }>("GET", `/api/assets/${encodeURIComponent(id)}/files`),
   listDir: (path?: string) =>
     req<FsListing>("GET", `/api/fs${path ? `?path=${encodeURIComponent(path)}` : ""}`),
   upload: async (file: File, onProgress?: (f: number) => void): Promise<{ ids: string[] }> =>

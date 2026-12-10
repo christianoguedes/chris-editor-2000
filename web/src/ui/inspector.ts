@@ -391,7 +391,7 @@ export class Inspector {
             ),
           );
 
-    const varsSec = asset?.type === "hyperframes" ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
+    const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
     return [header, timeSec, varsSec!, transformSec!, transitionSec!, chromaSec!, audioSec!, danger].filter(Boolean);

@@ -11,6 +11,9 @@
  *   POST /api/project/open   {file}       open another project (.chris, legacy project.json, or its folder)
  *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
  *   POST /api/upload?name=   raw bytes    copy an uploaded file to <project>/media and import it
+ *                                         (an animation script goes to <project>/animacoes/<name>/, checked first)
+ *   POST /api/animations/import {path}    an animation script or folder on this computer → animacoes/<name>/
+ *   GET  /api/assets/:id/files            the files of an animation's folder, and what is wrong with it
  *   POST /api/chat/attach?name=  raw bytes copy a file attached to a chat message to <project>/anexos
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
  *   GET  /media/:assetId?variant=proxy|original
@@ -64,7 +67,7 @@ import { ensureWaveform } from "../core/waveform.js";
 import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
 import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, setProxyShortSide } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
-import { isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
+import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
 import { addClip, addTrack } from "../core/edit.js";
@@ -86,6 +89,7 @@ import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
+import { AnimationImportError, checkAnimationFolder, importAnimationFolder, importAnimationScript, isAnimationScript, MAX_SCRIPT_BYTES } from "./animation-import.js";
 import { registerAboutRoutes } from "./about.js";
 import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
@@ -776,15 +780,92 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
+  /** Where imported animations go, and the frame a bare component gets. */
+  const animationImport = () => ({ dest: path.join(lp.dir, "animacoes"), ...frameSize(lp.project), fps: lp.project.format.fps });
+  /** An animation import, its errors as 400s. */
+  const importingAnimation = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof AnimationImportError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  };
+
+  /** The request body, refused past `max` bytes. */
+  async function readBody(req: Request, max: number, tooBig: string): Promise<Buffer> {
+    const parts: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > max) throw new HttpError(413, tooBig);
+      parts.push(chunk);
+    }
+    return Buffer.concat(parts);
+  }
+
+  app.post(
+    "/api/animations/import",
+    wrap(async (req, res) => {
+      const src = String(req.body?.path ?? "");
+      if (!src) throw new HttpError(400, "missing `path`");
+      const abs = path.resolve(lp.dir, src);
+      const st = await stat(abs).catch(() => null);
+      if (!st) throw new HttpError(400, t("server.fileNotFound", { file: abs }));
+      const anim = await importingAnimation(async () => {
+        if (st.isDirectory()) return importAnimationFolder(abs, animationImport());
+        if (!isAnimationScript(abs)) throw new AnimationImportError(t("animImport.badType", { file: path.basename(abs) }));
+        if (st.size > MAX_SCRIPT_BYTES) throw new AnimationImportError(t("animImport.tooBig", { file: path.basename(abs) }));
+        return importAnimationScript(path.basename(abs), await readFile(abs), animationImport());
+      });
+      const ids = await importFiles([anim.entry]);
+      res.status(201).json({ id: ids[0], ids, folder: portablePath(lp.dir, anim.folder) });
+    }),
+  );
+
+  app.get(
+    "/api/assets/:id/files",
+    wrap(async (req, res) => {
+      const a = lp.project.assets.find((x) => x.id === req.params.id);
+      if (!a || !isAnimationAsset(a)) throw new HttpError(404, t("animImport.assetNotFound", { id: String(req.params.id) }));
+      const entry = path.resolve(lp.dir, a.path);
+      const folder = path.dirname(entry);
+      const files: { path: string; size: number }[] = [];
+      const walk = async (dir: string, depth: number): Promise<void> => {
+        if (depth > 8 || files.length >= 500) return;
+        for (const e of (await readdir(dir, { withFileTypes: true }).catch(() => [])).sort((x, y) => x.name.localeCompare(y.name))) {
+          if (e.name.startsWith(".") || e.name === "node_modules") continue;
+          const full = path.join(dir, e.name);
+          if (e.isDirectory()) await walk(full, depth + 1);
+          else if (e.isFile()) files.push({ path: path.relative(folder, full).split(path.sep).join("/"), size: (await stat(full).catch(() => null))?.size ?? 0 });
+        }
+      };
+      await walk(folder, 0);
+      // A composition at the project's root shares its folder with everything else: not checked as a whole.
+      const own = path.resolve(folder) !== path.resolve(lp.dir);
+      const problems = own ? await checkAnimationFolder(folder).catch((e: Error) => [e.message]) : [];
+      res.json({ folder: portablePath(lp.dir, folder), entry: path.basename(entry), own, files: own ? files : files.filter((f) => f.path === path.basename(entry)), problems });
+    }),
+  );
+
   /**
    * Upload (drag & drop from the OS into the browser): the browser cannot tell
-   * us the file's path, so the bytes are copied to <project>/media/.
+   * us the file's path, so the bytes are copied to <project>/media/. An
+   * animation script is checked and gets a folder of its own in
+   * <project>/animacoes/ instead.
    */
   app.post(
     "/api/upload",
     wrap(async (req, res) => {
       const raw = String(req.query.name ?? "");
       const name = path.basename(raw).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+      if (name && isAnimationScript(name)) {
+        const bytes = await readBody(req, MAX_SCRIPT_BYTES, t("animImport.tooBig", { file: name }));
+        const anim = await importingAnimation(() => importAnimationScript(name, bytes, animationImport()));
+        const ids = await importFiles([anim.entry]);
+        res.status(201).json({ id: ids[0], ids, folder: portablePath(lp.dir, anim.folder) });
+        return;
+      }
       if (!name || !MEDIA_EXT.test(name)) throw new HttpError(400, t("server.badType", { raw: raw }));
       const dir = path.join(lp.dir, "media");
       await mkdir(dir, { recursive: true });
@@ -814,7 +895,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const e of entries) {
       if (e.name.startsWith(".") || e.name.startsWith("$")) continue;
       if (e.isDirectory()) dirs.push(e.name);
-      else if (e.isFile() && (MEDIA_EXT.test(e.name) || /\.html?$/i.test(e.name))) {
+      else if (e.isFile() && (MEDIA_EXT.test(e.name) || /\.(html?|tsx|jsx)$/i.test(e.name))) {
         const size = (await stat(path.join(dir, e.name)).catch(() => null))?.size ?? 0;
         files.push({ name: e.name, size });
       }

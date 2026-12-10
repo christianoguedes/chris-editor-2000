@@ -21,6 +21,11 @@ import { loadProject } from "../src/core/project-io.js";
 import { ProbeCache, probe } from "../src/core/probe.js";
 import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
 import { isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
+import { remotionVariables } from "../src/core/remotion-props.js";
+import { z } from "zod";
+import { zColor } from "@remotion/zod-types";
+import type { Project } from "../src/schema/project.js";
+import { t } from "../src/i18n/index.js";
 import { render } from "../src/render/render.js";
 import { RemotionKit } from "../src/server/remotion-kit.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
@@ -126,8 +131,49 @@ describe("a Remotion animation: probe and render", () => {
     expect(info.sounds).toHaveLength(1);
     expect(info.sounds![0]).toMatchObject({ src: "public/bip.mp3", kind: "audio", start: 10 / 30, mediaStart: 0, file: path.join(anim, "public", "bip.mp3") });
     expect(info.sounds![0].duration).toBeCloseTo(0.5, 1);
+    // No schema: the props come from the default values (a hex string is a color).
+    expect(info.hyperframes!.variables).toEqual([
+      { id: "nome", type: "string", default: "Ana Souza" },
+      { id: "cor", type: "color", default: "#e85d04" },
+    ]);
     // Cached in the folder (outside the fingerprint): a second probe does not open a browser.
     expect(existsSync(path.join(anim, ".chris-cache"))).toBe(true);
+  });
+
+  it("parameters from the composition's zod schema: types, label, limits, color, enum; objects left out", async () => {
+    const card = path.join(dir, "card");
+    await cp(FIXTURE, card, { recursive: true });
+    await writeFile(path.join(card, "remotion.chris.json"), JSON.stringify({ entry: "src/index.ts", composition: "Card" }));
+    const info = await probe(card);
+    expect(info.hyperframes!.variables).toEqual([
+      { id: "nome", type: "string", label: "Nome na tarja", maxLength: 40, default: "Card" },
+      { id: "cor", type: "color", default: "#2a9d8f" },
+      { id: "destaque", type: "boolean", default: false },
+      { id: "tamanho", type: "number", min: 10, max: 60, default: 28 },
+      { id: "estilo", type: "enum", options: [{ value: "claro" }, { value: "escuro" }], default: "claro" },
+    ]);
+  });
+
+  it("zod schemas read without running them: defaults, optional, descriptions, invalid ids", () => {
+    const s = z.object({
+      titulo: z.string().default("Olá").describe("Título"),
+      opaco: z.boolean().optional(),
+      cor: zColor().default("#fff"),
+      "bad id": z.string(),
+      n: z.number().nullable(),
+      obj: z.object({ a: z.string() }),
+    });
+    expect(remotionVariables(s, { opaco: true })).toEqual([
+      { id: "titulo", type: "string", label: "Título", default: "Olá" },
+      { id: "opaco", type: "boolean", default: true },
+      { id: "cor", type: "color", default: "#fff" },
+      { id: "n", type: "number" },
+    ]);
+    expect(remotionVariables(null, { a: "x", b: 2, c: [1], d: { e: 1 }, f: () => 1 })).toEqual([
+      { id: "a", type: "string", default: "x" },
+      { id: "b", type: "number", default: 2 },
+    ]);
+    expect(remotionVariables(z.string(), undefined)).toEqual([]);
   });
 
   it("renders a WebM with transparency: the box slides in, the rest is see-through", async () => {
@@ -244,6 +290,19 @@ describe("a Remotion clip in the editor", () => {
     expect((await fetch(`${srv.url}/rm/nao-existe/page.html`)).status).toBe(404);
   });
 
+  it("the media library lists it under Animations, as its folder, with its files", async () => {
+    const item = page.locator(".lib-item.anim").filter({ hasText: "tarja-rm" });
+    await expect.poll(() => item.count()).toBe(1);
+    expect(await page.locator(".lib-group").textContent()).toContain(t("library.animations"));
+    expect(await item.locator(".meta").textContent()).toContain("Remotion · animacoes/tarja-rm/");
+    await item.hover();
+    await item.locator('[data-act="files"]').click();
+    const files = page.locator(".lib-files:not([hidden]) .lib-file .p");
+    await expect.poll(() => files.allTextContents()).toContain("src/Tarja.tsx");
+    expect(await files.allTextContents()).toContain("public/bip.mp3");
+    expect(await page.locator(".lib-files:not([hidden]) .lib-problem").count()).toBe(0);
+  });
+
   it("without a render, the preview shows it live: the box slides in", async () => {
     expect(await page.evaluate(() => window.chrisCut.engine.liveSupported)).toBe(true);
     await page.evaluate(() => window.chrisCut.seek(1.2)); // frame 21: in place
@@ -285,6 +344,33 @@ describe("a Remotion clip in the editor", () => {
       return Number(r.match(/mean_volume: (-?[\d.]+) dB/)?.[1] ?? -99);
     };
     expect((await level(0.9)) - (await level(0.6))).toBeGreaterThan(15);
+  });
+
+  it("two lower thirds from the same folder, each with its own name and color: preview and render", async () => {
+    const s = await snap();
+    expect(s.media[assetId].hyperframes!.variables!.map((v) => v.id)).toEqual(["nome", "cor"]);
+    const p = structuredClone(s.project) as Project;
+    const first = p.clips.find((c) => c.id === clipId)!;
+    p.clips.push({ ...structuredClone(first), id: "rm2", start: 3, name: "Segunda", variables: { nome: "Bia", cor: "#0077b6" } });
+    const put = await fetch(srv.url + "/api/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(p) });
+    expect(put.status).toBe(200);
+    await page.waitForFunction(() => window.chrisCut.state().clips > 0 && window.chrisCut.store.project.clips.some((c) => c.id === "rm2"));
+    const BLUE = [0x00, 0x77, 0xb6];
+    // Live: the second clip has no render for its values yet.
+    await page.evaluate(() => window.chrisCut.seek(3.7));
+    await page.evaluate(() => window.chrisCut.engine.ready());
+    expect(near(await previewPixel(300, 1470), BLUE, 14)).toBe(true);
+    await page.evaluate(() => window.chrisCut.seek(1.2));
+    await page.evaluate(() => window.chrisCut.engine.ready());
+    expect(near(await previewPixel(300, 1470), ORANGE, 14)).toBe(true);
+    // Final render: one WebM per set of values.
+    const lp = await loadProject(path.join(dir, "Exemplo.chris"));
+    const still = path.join(dir, "out", "f2.png");
+    await render(lp, { still: true, range: { start: 3.7, end: 3.8 }, output: still, probeCache: new ProbeCache() });
+    expect(near(await pixelAt(still, 0, 300, 1470), BLUE, 14)).toBe(true);
+    const still1 = path.join(dir, "out", "f1.png");
+    await render(lp, { still: true, range: { start: 1.2, end: 1.3 }, output: still1, probeCache: new ProbeCache() });
+    expect(near(await pixelAt(still1, 0, 300, 1470), ORANGE, 14)).toBe(true);
   });
 
   it("without Remotion installed, the clip says why", async () => {

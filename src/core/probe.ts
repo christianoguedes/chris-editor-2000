@@ -184,7 +184,7 @@ async function probeRemotionFolder(file: string): Promise<MediaInfo> {
     vfr: false,
     size: fp.size,
     mtimeMs: fp.mtimeMs,
-    hyperframes: { entry: marker, key: fp.key, engine: "remotion", composition: p.id },
+    hyperframes: { entry: marker, key: fp.key, engine: "remotion", composition: p.id, ...(p.variables?.length ? { variables: p.variables } : {}) },
     alpha: true,
     ...(sounds.length ? { sounds } : {}),
   };

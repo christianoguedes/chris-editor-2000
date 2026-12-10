@@ -1,6 +1,6 @@
 # Animações Remotion: análise e plano
 
-> **Status: Fase 0 e Fase 1 feitas (seções 14 e 15). Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
+> **Status: Fases 0, 1 e 2 feitas (seções 14, 15 e 16). Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
 > O site remotion.dev está bloqueado na rede deste ambiente. Por isso as conclusões vêm do **código publicado no npm**: tipos e `dist` de `remotion`, `@remotion/player`, `@remotion/web-renderer`, `@remotion/renderer`, `@remotion/bundler`, `@remotion/studio-server` e `@remotion/codemods`. A licença foi lida no `LICENSE.md` do pacote, e a FAQ chegou por resultados de busca. As nove páginas de documentação usadas como referência estão na seção 13. Vale abri-las antes da Fase 0 para confirmar os detalhes.
 
 ## 1. Resumo
@@ -398,4 +398,14 @@ Feitas com o Remotion 4.0.549, React 19 e esbuild, no Chromium do Playwright (15
 - **Fora do conjunto, por enquanto:** `@remotion/google-fonts` (grande) e `@remotion/media`. Um asset com `composition` próprio (várias composições da mesma pasta) também ficou de fora: vale a do marcador.
 
 **Pendente da Fase 1:** a etapa de instalação no onboarding (hoje só em Configurações) e a abstração `AnimationEngine`. O HyperFrames e o Remotion compartilham o slot `MediaInfo.hyperframes` com `engine: "remotion"`, o que bastou para a fase 1.
+
+## 16. Fase 2: parâmetros e pastas de animação (dez/2026)
+
+**Feito:**
+- **Parâmetros pelo schema zod** (`src/core/remotion-props.ts`, roda na página de probe): as props de primeiro nível viram `VariableDecl` (o mesmo formato das variáveis do HyperFrames) e vão para `MediaInfo.hyperframes.variables`. Lê a estrutura do zod 4 (`_zod.def`, com fallback para o `_def` do zod 3) sem depender do zod do editor: `string` (`maxLength`), `number` (`min`/`max`), `boolean`, `enum`, cor pelo `zColor()` (descrição `__remotion-color`), rótulo pelo `.describe()`, padrão pelo `.default()` ou pelos `defaultProps`. Sem schema, os tipos saem dos `defaultProps`. O probe guardado em cache ganhou versão (`-p2`), então os antigos são refeitos.
+- **Inspetor, preview e render** reaproveitam o que já existia para o HyperFrames: a seção Textos / Variáveis aparece para qualquer animação; o preview ao vivo troca as props por `__chrisSetVariables` sem recarregar; a exportação renderiza um WebM por conjunto de valores (`proxyPath` com o hash dos valores). Teste: duas tarjas da mesma pasta, laranja e azul, no preview ao vivo e no render final.
+- **Correção:** `@remotion/zod-types` importa `remotion/no-react`, que ficava sem resolver no navegador porque o `external: ["remotion"]` do esbuild também deixa de fora os subcaminhos. Agora só os nomes exatos do import map ficam de fora; o resto é empacotado com a animação.
+- **Pastas de animação e importação de scripts** (`src/server/animation-import.ts`): `.html`, `.tsx`, `.jsx`, `.ts` e `.js` soltos na Mídia (ou escolhidos em Importar…) viram `animacoes/<nome>/`, e uma pasta inteira pode ser importada (copiada se for autocontida). O código é só analisado pelo esbuild (sem executar, com todos os imports coletados e deixados de fora); são recusados nomes inseguros, módulos do Node, `require()`, `import()` calculado, URLs, caminhos absolutos, pacotes fora do conjunto, arquivos fora da pasta e links. A Mídia lista as animações à parte, cada uma com a pasta, os arquivos e os problemas (`GET /api/assets/:id/files`).
+
+**Pendente:** várias composições da mesma pasta como assets separados; props aninhadas (objetos e listas) no inspetor.
 

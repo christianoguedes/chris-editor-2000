@@ -30,6 +30,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getHyperframesRunner } from "./hyperframes.js";
+import type { VariableDecl } from "./hf-variables.js";
 import { t } from "../i18n/index.js";
 
 export const REMOTION_MARKER = "remotion.chris.json";
@@ -264,7 +265,17 @@ export async function bundleFiles(entry: string, key: string, publicPath: string
       outdir: "/b",
       write: false,
       jsx: "automatic",
-      external: Object.keys(SHARED),
+      // Only the shared specifiers themselves: esbuild's `external: ["remotion"]` would also leave out
+      // "remotion/no-react" and the like, which no import map entry serves (they are bundled instead).
+      plugins: [
+        {
+          name: "chris-shared-external",
+          setup(b) {
+            const exact = new RegExp(`^(${Object.keys(SHARED).map((k) => k.replace(/[/.]/g, "\\$&")).join("|")})$`);
+            b.onResolve({ filter: exact }, (a) => ({ path: a.path, external: true }));
+          },
+        },
+      ],
       loader: { ...ASSET_LOADERS, ".js": "jsx" },
       publicPath: publicPath.replace(/\/$/, ""),
       assetNames: "[name]-[hash]",
@@ -474,6 +485,9 @@ async function withPage<T>(a: ServedAnimation, mode: "probe" | "render", props: 
   }
 }
 
+/** Bumped when the probe reports more: older cached probes are ignored. */
+const PROBE_VERSION = 2;
+
 /** What the probe page reports (the runtime's ProbeResult). */
 export interface RemotionProbe {
   id: string;
@@ -483,6 +497,7 @@ export interface RemotionProbe {
   fps: number;
   durationInFrames: number;
   defaultProps: Record<string, unknown>;
+  variables?: VariableDecl[];
   sounds: { src: string; from: number; duration: number; startMediaFrom: number; volume: number; playbackRate: number }[];
 }
 
@@ -491,7 +506,7 @@ export interface RemotionProbe {
  * running it in a headless browser. Cached on disk by the folder's fingerprint.
  */
 export async function probeRemotion(a: ServedAnimation, cacheDir?: string): Promise<RemotionProbe> {
-  const cache = cacheDir ? path.join(cacheDir, `${a.key}-${a.composition.replace(/[^\w-]/g, "_").slice(0, 40)}.json`) : null;
+  const cache = cacheDir ? path.join(cacheDir, `${a.key}-p${PROBE_VERSION}-${a.composition.replace(/[^\w-]/g, "_").slice(0, 40)}.json`) : null;
   if (cache && existsSync(cache)) {
     try {
       return JSON.parse(readFileSync(cache, "utf8")) as RemotionProbe;
