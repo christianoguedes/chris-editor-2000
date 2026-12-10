@@ -50,8 +50,9 @@ export interface ExportOptions {
 export const MAX_MARGIN = 10;
 
 export function defaultExportOptions(): ExportOptions {
+  // Exported videos start unticked (usually not wanted in a copy of the project); the rest ticked.
   return {
-    groups: { video: true, audio: true, image: true, hyperframes: true, subtitles: true, fonts: true, renders: true, transcripts: true, memory: true },
+    groups: { video: true, audio: true, image: true, hyperframes: true, subtitles: true, fonts: true, renders: false, transcripts: true, memory: true },
     includeUnused: false,
     mode: "copy",
     margin: 1,

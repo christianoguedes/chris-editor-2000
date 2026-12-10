@@ -359,6 +359,14 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
   it("keyframes: ⏱ on Posição then a change at another time animates x and y together; ◆ shows on the timeline; ] jumps", async () => {
     await page.evaluate(() => window.chrisCut.seek(1));
     await page.click('[data-clip="c3"]', { position: { x: 30, y: 10 } });
+    // Without keyframes the row already shows ⏱ ‹ ◆ › (previous/next disabled); ◆ adds the first one, like ⏱.
+    const row = page.locator('.insp [data-prop="xy"]');
+    expect(await row.locator(".kf").count()).toBe(4);
+    expect(await row.locator(".kf:disabled").count()).toBe(2);
+    await row.locator(".kf.dia").click();
+    expect((await clip("c3")).keyframes?.x).toHaveLength(1);
+    await page.keyboard.press("Control+z");
+    expect((await clip("c3")).keyframes?.x ?? []).toHaveLength(0);
     await page.locator('.insp [data-prop="xy"] .kf.watch').click();
     expect((await clip("c3")).keyframes?.x).toHaveLength(1);
     expect((await clip("c3")).keyframes?.y).toHaveLength(1);

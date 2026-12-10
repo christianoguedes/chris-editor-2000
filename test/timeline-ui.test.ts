@@ -286,6 +286,26 @@ describe("preview handles outside the frame", () => {
 });
 
 describe("tracks", () => {
+  it("the wheel over the track names scrolls the tracks up and down", async () => {
+    await page.evaluate(() => {
+      const st = window.chrisCut.store;
+      const p = structuredClone(st.project);
+      for (let i = 0; i < 12; i++) p.tracks.push({ id: `extra${i}`, name: `Extra ${i}` });
+      st.apply(p);
+    });
+    const heads = await box(".tl-heads");
+    await expect.poll(() => page.evaluate(() => { const s = document.querySelector(".tl-scroll")!; return s.scrollHeight > s.clientHeight; })).toBe(true);
+    const top = () => page.evaluate(() => [document.querySelector(".tl-scroll")!.scrollTop, document.querySelector(".tl-heads")!.scrollTop]);
+    expect((await top())[0]).toBe(0);
+    await page.mouse.move(heads.x + heads.width / 2, heads.y + heads.height / 2);
+    await page.mouse.wheel(0, 120);
+    await expect.poll(async () => (await top())[0]).toBeGreaterThan(0);
+    const [lanes, names] = await top();
+    expect(names).toBe(lanes);
+    await page.mouse.wheel(0, -1000);
+    await expect.poll(async () => (await top())[0]).toBe(0);
+  });
+
   it("double click on a track name renames it in place (Enter saves, Esc cancels, undo)", async () => {
     await page.dblclick('.tl-head[data-track="v2"] .name');
     const input = page.locator('.tl-head[data-track="v2"] input.rename');

@@ -184,7 +184,10 @@ describe("export (files)", () => {
   afterAll(async () => srv?.close());
 
   it("plans without writing: groups, sizes, renders and warnings", async () => {
-    const r = await api("/api/export/plan", { options: { groups: { audio: false } } });
+    const d = (await (await api("/api/export/plan", {})).json()) as ExportPlanSummary;
+    expect(d.groups.find((x) => x.key === "renders")!.selected).toBe(false); // exported videos start unticked
+    expect(d.groups.filter((x) => x.key !== "renders").every((x) => x.selected)).toBe(true);
+    const r = await api("/api/export/plan", { options: { groups: { audio: false, renders: true } } });
     expect(r.status).toBe(200);
     const s = (await r.json()) as ExportPlanSummary;
     expect(s.defaultFolderName).toBe(t("exportSrv.name", { name: "Exemplo" }));
@@ -214,7 +217,7 @@ describe("export (files)", () => {
 
   it("exports whole files into a self-contained folder that opens and renders", async () => {
     const dest = path.join(dir, "destino");
-    const job = await (await api("/api/export", { dest, options: { includeUnused: true, renders: ["render.mp4", "antigo.mp4"] } })).json();
+    const job = await (await api("/api/export", { dest, options: { includeUnused: true, groups: { renders: true }, renders: ["render.mp4", "antigo.mp4"] } })).json();
     expect(job.type).toBe("export");
     const done = await waitJob(job.id);
     expect(done.status, done.error).toBe("done");

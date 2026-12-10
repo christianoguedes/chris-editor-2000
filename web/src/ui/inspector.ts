@@ -509,9 +509,20 @@ export class Inspector {
         { class: "kfs" },
         btn("stopwatch", on ? t("inspector.animOff") : t("inspector.animOn"), () =>
           this.apply(list.reduce((p, pr) => setAnimated(p, c.id, pr, local, !on, frame), this.store.project)), on ? "on watch" : "watch"),
-        on ? btn("keyPrev", t("inspector.kfPrev"), () => this.env.seek(c.start + prev!), "flat", prev === undefined, "[") : null,
-        on ? btn("keyframe", here ? t("inspector.kfRemove") : t("inspector.kfAdd"), () => this.apply(list.reduce((p, pr) => toggleKeyframe(p, c.id, pr, local, frame), this.store.project)), here ? "on dia" : "flat dia", false, "Alt+K") : null,
-        on ? btn("keyNext", t("inspector.kfNext"), () => this.env.seek(c.start + next!), "flat", next === undefined, "]") : null,
+        // Always shown (same row layout with or without keyframes); without any, the diamond adds the first one.
+        btn("keyPrev", t("inspector.kfPrev"), () => this.env.seek(c.start + prev!), "flat", prev === undefined, "["),
+        btn(
+          "keyframe",
+          here ? t("inspector.kfRemove") : t("inspector.kfAdd"),
+          () =>
+            this.apply(
+              list.reduce((p, pr) => (on ? toggleKeyframe(p, c.id, pr, local, frame) : setAnimated(p, c.id, pr, local, true, frame)), this.store.project),
+            ),
+          here ? "on dia" : "flat dia",
+          false,
+          "Alt+K",
+        ),
+        btn("keyNext", t("inspector.kfNext"), () => this.env.seek(c.start + next!), "flat", next === undefined, "]"),
       ),
     );
     return row;

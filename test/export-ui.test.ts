@@ -48,10 +48,12 @@ describe("export dialog", () => {
     await dlg.locator('input[data-group="video"]').waitFor();
     await expect.poll(() => dlg.locator(".ex-dest").inputValue()).toBe(dir);
     expect(await dlg.locator(".ex-folder").inputValue()).toBe(t("exportSrv.name", { name: "Exemplo" }));
-    // Empty groups are only listed in one line; the single render is a plain row, checked.
+    // Empty groups are only listed in one line; the single render is a plain row, unchecked
+    // (exported videos start out of the copy; every other group starts in).
     expect(await dlg.locator('input[data-group="hyperframes"]').count()).toBe(0);
     expect(await dlg.locator(".ex-empty").textContent()).toContain(t("exportPlan.hyperframes"));
-    expect(await dlg.locator('input[data-group="renders"]').isChecked()).toBe(true);
+    expect(await dlg.locator('input[data-group="renders"]').isChecked()).toBe(false);
+    expect(await dlg.locator('.ex-group input[data-group]:not([data-group="renders"]):not(:checked)').count()).toBe(0);
     // Whole files is the default; the other modes sit under "Mais opções", closed.
     expect(await dlg.locator('input[value="copy"]').isChecked()).toBe(true);
     expect(await dlg.locator(".ex-more").getAttribute("open")).toBeNull();
@@ -60,7 +62,9 @@ describe("export dialog", () => {
 
     // "Select all" clears and selects every group.
     const all = dlg.locator(".ex-all-box");
-    expect(await all.isChecked()).toBe(true);
+    expect(await all.isChecked()).toBe(false);
+    await all.check();
+    await expect.poll(() => dlg.locator(".ex-group input:not(:checked)").count()).toBe(0);
     await all.uncheck();
     await expect.poll(() => dlg.locator(".ex-group input:checked").count()).toBe(0);
     await all.check();

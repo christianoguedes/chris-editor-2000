@@ -121,6 +121,20 @@ export class TimelineView {
     // browser's dblclick would land on the lanes, not on the clip).
     this.content.addEventListener("contextmenu", (e) => this.onContextMenu(e));
     this.scroll.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
+    // The track names follow the lanes (no scrollbar of their own): the wheel over them scrolls the lanes.
+    this.heads.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.ctrlKey || e.metaKey) return;
+        if (e.altKey) return this.onWheel(e);
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.scroll.clientHeight : 1;
+        const dy = (e.shiftKey ? 0 : e.deltaY) * unit;
+        if (!dy) return;
+        e.preventDefault();
+        this.scroll.scrollTop += dy;
+      },
+      { passive: false },
+    );
     this.scroll.addEventListener("scroll", () => {
       this.heads.scrollTop = this.scroll.scrollTop;
       this.updateZoomBar();
