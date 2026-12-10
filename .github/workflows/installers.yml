@@ -85,7 +85,8 @@ jobs:
 
   macos:
     name: App para Mac (Apple Silicon)
-    runs-on: macos-15
+    # macos-15 (arm64) often failed to get a machine ("capacity constraints"); macos-14 is also Apple Silicon.
+    runs-on: macos-14
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
