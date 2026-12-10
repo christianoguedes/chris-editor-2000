@@ -284,6 +284,9 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .tl-head .hb-i { display: none; }
 .tl-head .hb-i.on, .tl-head:hover .hb-i { display: inline-grid; }
 .tl-ruler { position: relative; border-bottom: 1px solid var(--line); cursor: pointer; }
+/* The time ruler (scrubbing) stays at the top while the tracks scroll; above the clips, under the playhead line. */
+.tl-ruler, .tl-head-ruler { position: sticky; top: 0; z-index: 6; background: var(--panel); }
+.tl-head-ruler { border-bottom: 1px solid var(--line); }
 .tl-tick { position: absolute; top: 4px; font-size: 10px; color: var(--muted); padding-left: 3px; border-left: 1px solid var(--line); height: 18px; white-space: nowrap; }
 .tl-end { position: absolute; top: 0; bottom: 0; width: 2px; background: #888a; }
 .tl-lane { position: relative; }
@@ -323,7 +326,7 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .tl-audio { background: var(--audio); }
 .tl-sub { background: var(--sub); color: #1b1405; }
 .tl-chroma { background: repeating-linear-gradient(45deg, var(--chroma) 0 6px, #279149 6px 12px); }
-.tl-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff4d4d; pointer-events: none; z-index: 2; }
+.tl-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff4d4d; pointer-events: none; z-index: 7; }
 /* active (working) track */
 .tl-head.active { box-shadow: inset 3px 0 0 var(--accent); background: #ffffff0a; }
 .tl-head.active .name { color: var(--text); }
@@ -370,7 +373,7 @@ body.dz-dragging, body.dz-dragging * { cursor: grabbing !important; user-select:
 .tl-dz-box.fade-in { background: linear-gradient(to right, #00000099, #ffffff66); }
 .tl-dz-box.fade-out { background: linear-gradient(to right, #ffffff66, #00000099); }
 
-.tl-guide { position: absolute; top: 0; bottom: 0; width: 1px; background: #ff4dc4; pointer-events: none; display: none; z-index: 2; }
+.tl-guide { position: absolute; top: 0; bottom: 0; width: 1px; background: #ff4dc4; pointer-events: none; display: none; z-index: 7; }
 
 /* ---------- jobs ---------- */
 .jobs { position: fixed; right: calc(var(--right-w, 300px) + var(--chat-w, 0px) + 12px); top: 52px; display: flex; flex-direction: column; gap: 6px; width: 280px; z-index: 5; }

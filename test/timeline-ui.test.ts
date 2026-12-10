@@ -328,6 +328,15 @@ describe("tracks", () => {
     await expect.poll(async () => (await top())[0]).toBeGreaterThan(0);
     const [lanes, names] = await top();
     expect(names).toBe(lanes);
+    // The time ruler stays at the top (both columns) and still scrubs.
+    await page.mouse.wheel(0, 2000);
+    await expect.poll(async () => (await top())[0]).toBeGreaterThan(100);
+    const sc = await box(".tl-scroll");
+    const ruler = await box(".tl-ruler");
+    expect(Math.abs(ruler.y - sc.y)).toBeLessThan(1);
+    expect(Math.abs((await box(".tl-head-ruler")).y - sc.y)).toBeLessThan(1);
+    await page.mouse.click(ruler.x + 200, ruler.y + ruler.height / 2);
+    await expect.poll(() => page.evaluate(() => window.chrisCut.state().time)).toBeGreaterThan(0);
     await page.mouse.wheel(0, -1000);
     await expect.poll(async () => (await top())[0]).toBe(0);
   });
