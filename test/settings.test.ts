@@ -116,9 +116,9 @@ describe("settings", () => {
 
   it("recursos folder and preview quality", async () => {
     const rec = path.join(dir, "MeusRecursos");
-    await page.fill("dialog.settings .set-row input[type=text]", rec);
-    await page.locator("dialog.settings .set-row input[type=text]").press("Enter");
-    await page.locator("dialog.settings .set-row input[type=text]").blur();
+    await page.fill("dialog.settings .set-row input[type=text]:not(.set-font)", rec);
+    await page.locator("dialog.settings .set-row input[type=text]:not(.set-font)").press("Enter");
+    await page.locator("dialog.settings .set-row input[type=text]:not(.set-font)").blur();
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).recursosDir).toBe(rec);
     await fetch(srv.url + "/api/recursos"); // the category folders are created when listed
     expect(existsSync(path.join(rec, "Logos"))).toBe(true);
@@ -126,6 +126,10 @@ describe("settings", () => {
     await expect.poll(() => getProxyShortSide()).toBe(480);
     const s = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
     expect(s).toMatchObject({ recursosDir: rec, recursosDirIsDefault: false, proxySize: 480 });
+    // Default caption font for new projects: any font name (the list comes from the system).
+    await page.fill("dialog.settings input.set-font", "Georgia");
+    await page.locator("dialog.settings input.set-font").press("Enter");
+    await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).captionFont).toBe("Georgia");
   });
 
   it("layout: a menu of sections beside one scrolling page", async () => {

@@ -4,6 +4,7 @@ import type {
   CatalogQuery,
   CatalogResult,
   ChatContext,
+  ChatSessionInfo,
   ChatState,
   JobSummary,
   ProjectSnapshot,
@@ -95,7 +96,7 @@ export const api = {
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale">> & { apiKey?: string | null }) =>
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale" | "captionFont">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
   /** Keeps the key of the ELEVENLABS_API_KEY variable. */
@@ -147,6 +148,10 @@ export const api = {
   /** Starts the chosen assistant ahead of the first message (to list its models). */
   chatPrepare: () => req<ChatState>("POST", "/api/chat/prepare", {}),
   chatReset: () => req<{ ok: true }>("DELETE", "/api/chat"),
+  chatSessions: (scope: "project" | "all") => req<ChatSessionInfo[]>("GET", `/api/chat/sessions?scope=${scope}`),
+  chatOpen: (id: string, dir?: string) => req<ChatState>("POST", "/api/chat/sessions/open", { id, dir }),
+  chatContinue: (id: string, agent: AgentId, dir?: string) => req<ChatState>("POST", "/api/chat/sessions/continue", { id, agent, dir }),
+  chatDelete: (id: string) => req<ChatState>("POST", "/api/chat/sessions/delete", { id }),
   importPaths: (paths: string[]) => req<{ ids: string[] }>("POST", "/api/assets", { paths }),
   listDir: (path?: string) =>
     req<FsListing>("GET", `/api/fs${path ? `?path=${encodeURIComponent(path)}` : ""}`),

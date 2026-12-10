@@ -38,7 +38,7 @@ src/
   core/encoders.ts    argumentos de H.264: libx264 ou o codificador da placa de vídeo (VideoToolbox, NVENC, Quick Sync, AMF)
   core/gpu.ts         GPU ou CPU: preferência do usuário, detecção da placa (teste de 1 quadro, uma vez por processo), volta ao libx264
   core/performance.ts desempenho do render: Máximo ou Equilibrado (threads do ffmpeg, workers do HyperFrames, prioridade)
-  core/color.ts       filtros de tone mapping HDR→SDR (zscale + tonemap hable)
+  core/color.ts       filtros de tone mapping HDR→SDR (zscale + tonemap mobius)
   core/waveform.ts    picos de áudio (50/s) para a forma de onda da timeline, em cache
   core/project-io.ts  ler e gravar o arquivo do projeto (.chris ou project.json antigo; gravação atômica), achar o projeto numa pasta, caminhos
   render/plan.ts      project → comando ffmpeg + grafo de filtros
@@ -155,7 +155,7 @@ Os módulos marcados com **[funciona no navegador]** não importam nada do Node.
 - **Memórias** (`src/server/memory.ts`): `memoria.md` global (ao lado do `settings.json`) e do projeto (ao lado do arquivo do projeto, `.chris`). Entram no prompt de sistema a cada mensagem; o agente as edita como arquivos. `GET/PUT /api/memory`; texto vazio apaga o arquivo. Depois de cada turno o servidor avisa a interface com `{type: "memory"}`.
 - **Conta:** `claude auth status --json` / `auth login --claudeai` / `auth logout` (`LoginFlow`: abre o navegador pelo `shell.openExternal` do Electron e aceita o código colado na interface). Rotas `/api/agent*`; mudanças chegam pelo WebSocket como `{type: "agent"}`. Com `agentAuth: "apiKey"`, a chave das Configurações vai como `ANTHROPIC_API_KEY` no ambiente do CLI; senão ela é retirada.
 - **Ambiente do CLI** (`agentEnv`): PATH com a pasta `bin` das Configurações (atalhos `hyperframes` e `node`, que rodam o próprio Electron como Node) e o ffmpeg do editor; variáveis de uma sessão do Claude Code que abriu o editor são removidas.
-- A conversa (itens e `sessionId`) fica em `.chris-cache/chat.json`.
+- **Histórico de conversas:** cada conversa (itens, `sessionId`, sessões ACP) fica em `.chris-cache/chats/<id>.json`; `.chris-cache/chat.json` só aponta a aberta (`{version: 3, current}`; o `chat.json` antigo, com a conversa inteira, vira a primeira do histórico ao abrir). "Nova conversa" guarda a atual. Um índice global (`chat-projects.json`, ao lado do `settings.json`) lista os projetos com conversas, para a aba "Todos os projetos". Abrir uma conversa do projeto retoma a sessão; abrir uma de outro projeto copia os itens para cá e a próxima mensagem leva as últimas falas (a sessão do CLI é da outra pasta). "Continuar com…" começa uma conversa nova com o assistente escolhido, com um item `summary` (`conversationSummary`: pedido inicial, ferramentas que rodaram e as últimas falas) que vai junto da primeira mensagem (`handoffText`). Rotas: `GET /api/chat/sessions?scope=project|all`, `POST /api/chat/sessions/open|continue|delete`.
 - Os testes trocam o CLI por um agente roteirizado (`test/fake-agent.ts`, opção `agentQuery` do servidor), que chama as ferramentas do editor e pede permissão pelo mesmo `canUseTool`. Nunca chamam o CLI nem a API de verdade.
 
 ### Outros assistentes (ACP) e a configuração inicial
@@ -227,7 +227,7 @@ Plano completo em `docs/PLANO-SEQUENCIAS.md` (seções 4, 5 e 12). O HTML é a f
 - A fila de jobs (proxies e renders) roda 2 jobs ao mesmo tempo, com progresso e cancelamento, e manda os eventos pelo WebSocket `/api/events`.
 
 ### Mídia: HDR, VFR, proxies e forma de onda
-- **HDR → SDR:** `core/color.ts` gera a cadeia `zscale` (linear) → `tonemap=hable` → `zscale` bt709. O proxy e o render usam a mesma cadeia, então o preview já mostra o resultado final. O rascunho usa os proxies (já convertidos) e não converte de novo. Para fontes HDR, o "original ao pausar" fica desligado (o navegador mostraria as cores erradas).
+- **HDR → SDR:** `core/color.ts` gera a cadeia `zscale` (linear) → `tonemap=mobius` (preserva meios-tons e cores, comprime só os realces) → `zscale` bt709. O proxy e o render usam a mesma cadeia, então o preview já mostra o resultado final. O rascunho usa os proxies (já convertidos) e não converte de novo. Para fontes HDR, o "original ao pausar" fica desligado (o navegador mostraria as cores erradas).
 - **VFR:** o proxy sai com taxa constante (`fps=`, arredondada para a taxa comum mais próxima) e o áudio com `aresample=async=1`, para o `<video>` posicionar sem derivar.
 - **Tamanho do proxy:** lado menor 720 por padrão (480/1080 nas Configurações). O tamanho entra na chave do cache, então trocar não apaga os outros.
 - **Forma de onda:** `GET /api/waveform/:assetId` devolve picos (0–255, raiz quadrada, 50 por segundo, base64), calculados uma vez por arquivo e guardados em `.chris-cache/waveforms`. A timeline desenha um `<canvas>` por clipe, escalado pelo volume.
@@ -309,7 +309,7 @@ Plano completo em `docs/PLANO-SEQUENCIAS.md` (seções 4, 5 e 12). O HTML é a f
 9. **Acabamento:** mais tipos de transição, atualização automática do app e instalador assinado.
 
 ## Limitações conhecidas
-- O tone mapping HDR é fixo (hable, 100 nits); ainda não há ajuste por clipe.
+- O tone mapping HDR é fixo (mobius, 100 nits; proxies HDR antigos são refeitos quando a cadeia muda); ainda não há ajuste por clipe.
 - Os instaladores não são assinados (aviso do SmartScreen no Windows; no Mac, assinatura ad-hoc sem notarização: botão direito → Abrir na primeira vez) e não se atualizam sozinhos. Não há build para Mac Intel.
 - Clipes de vídeo são normalizados para o `fps` do projeto (`fps=`). Ainda não há controle de velocidade nem de reverso.
 - Animações ao vivo: iframes do mesmo endereço rodam na mesma thread da interface, então muitas animações pesadas ao mesmo tempo deixam o preview lento (medido sem placa de vídeo: seção 7.5 do plano). O som de dentro das composições ainda não toca (o iframe fica mudo). HTML de terceiros roda com acesso ao endereço da API (falta o cabeçalho secreto nas mutações).

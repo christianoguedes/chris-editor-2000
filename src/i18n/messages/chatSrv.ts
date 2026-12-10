@@ -57,4 +57,5 @@ export default {
   "chatSrv.startError": { en: "Could not start Claude Code: {message}", pt: "Não consegui iniciar o Claude Code: {message}", es: "No pude iniciar Claude Code: {message}", zh: "无法启动 Claude Code：{message}" },
   "chatSrv.changes.one": { en: "{n} change", pt: "{n} mudança", es: "{n} cambio", zh: "{n} 处修改" },
   "chatSrv.changes.other": { en: "{n} changes", pt: "{n} mudanças", es: "{n} cambios", zh: "{n} 处修改" },
+  "chatSrv.noSession": { en: "conversation not found", pt: "conversa não encontrada", es: "conversación no encontrada", zh: "找不到该对话" },
 } satisfies Msgs;

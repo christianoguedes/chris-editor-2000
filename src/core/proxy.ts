@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import { BT709_TAGS, isHdrTransfer, toneMapFilters } from "./color.js";
+import { BT709_TAGS, isHdrTransfer, TONE_MAP_VERSION, toneMapFilters } from "./color.js";
 import { h264CodecArgs, encoderPixFmt, type H264Encoder } from "./encoders.js";
 import { runFfmpeg } from "./ffmpeg.js";
 import { withH264Encoder, type Acceleration } from "./gpu.js";
@@ -43,14 +43,14 @@ export const CACHE_DIR = ".chris-cache";
  * to the values that differ from the defaults) gets its own file per set of
  * values; without values it is the animation's shared render.
  */
-export function proxyPath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs" | "hyperframes">, variables?: VariableValues): string {
+export function proxyPath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs" | "hyperframes" | "transfer">, variables?: VariableValues): string {
   if (info.hyperframes) {
     const name = path.basename(path.dirname(info.hyperframes.entry)).slice(0, 40) || "animacao";
     const vars = variables && Object.keys(variables).length ? `-v${valuesKey(variables)}` : "";
     return path.join(projectDir, CACHE_DIR, "hyperframes", `${name}-${info.hyperframes.key}${vars}.webm`);
   }
   const hash = createHash("sha1")
-    .update(`${info.path}|${info.size}|${Math.round(info.mtimeMs)}|v2|${proxyShortSide}`)
+    .update(`${info.path}|${info.size}|${Math.round(info.mtimeMs)}|v2|${proxyShortSide}${isHdrTransfer(info.transfer) ? `|${TONE_MAP_VERSION}` : ""}`)
     .digest("hex")
     .slice(0, 16);
   return path.join(projectDir, CACHE_DIR, "proxies", `${path.basename(info.path, path.extname(info.path)).slice(0, 40)}-${hash}.mp4`);

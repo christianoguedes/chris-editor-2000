@@ -224,17 +224,31 @@ describe("preview handles and inspector", () => {
   it("chroma key presets, RGB color and eyedropper", async () => {
     await page.evaluate(() => window.chrisCut.seek(1.6));
     await page.click('[data-clip="t1"]');
-    await page.locator(".swatch", { hasText: t("inspector.blue") }).click();
+    // The checkbox shows or hides its options at once (it used to need another selection:
+    // the focused checkbox held the inspector's re-render back).
+    const toggle = page.locator("label.check", { hasText: t("inspector.chromaToggle") });
+    await toggle.click();
+    expect((await clip("t1")).chromaKey?.enabled).toBe(false);
+    await page.locator(".swatch[data-color]").first().waitFor({ state: "detached" });
+    await toggle.click();
+    await page.locator('.swatch[data-color="blue"]').waitFor();
+    await page.locator('.swatch[data-color="blue"]').click();
     expect((await clip("t1")).chromaKey).toMatchObject({ enabled: true, color: "blue" });
-    await page.locator(".swatch", { hasText: t("inspector.magenta") }).click();
+    await page.locator('.swatch[data-color="magenta"]').click();
     expect((await clip("t1")).chromaKey!.color).toBe("magenta");
-    const hex = page.locator("section", { hasText: t("inspector.chroma") }).locator("input.hex");
-    await hex.fill("#12AB34");
-    await hex.press("Enter");
+    // A custom color: from the color well, then its hex appears beside it and can be typed.
+    const sec = page.locator("section", { hasText: t("inspector.chroma") });
+    expect(await sec.locator("input.hex").count()).toBe(0);
+    await sec.locator(".swatch.custom input[type=color]").fill("#12ab34");
     expect((await clip("t1")).chromaKey!.color).toBe("#12AB34");
+    const hex = sec.locator("input.hex");
+    expect(await hex.inputValue()).toBe("#12AB34");
+    await hex.fill("#22BB44");
+    await hex.press("Enter");
+    expect((await clip("t1")).chromaKey!.color).toBe("#22BB44");
 
     // Eyedropper on the right side of the frame, where the transition is pure green.
-    await page.locator("button", { hasText: t("inspector.eyedropper") }).click();
+    await sec.locator(`button[aria-label="${t("inspector.pickTip")}"]`).click();
     const v = await box("#viewport");
     await page.mouse.click(v.x + v.width * 0.85, v.y + v.height * 0.5);
     const picked = (await clip("t1")).chromaKey!.color;
@@ -243,7 +257,7 @@ describe("preview handles and inspector", () => {
     expect((n >> 16) & 255).toBeLessThan(80); // R
     expect(n & 255).toBeLessThan(80); // B
 
-    await page.locator(".swatch", { hasText: t("inspector.green") }).click();
+    await page.locator('.swatch[data-color="green"]').click();
     const sim = page.locator(".f.slider", { hasText: t("inspector.tolerance") }).locator('input[type="number"]');
     await sim.fill("30");
     await sim.press("Enter");

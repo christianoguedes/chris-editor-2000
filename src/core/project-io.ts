@@ -138,13 +138,13 @@ export function assetIdFor(file: string, taken: Set<string>): string {
 }
 
 /** A new empty project with three tracks (CLI `init` and the desktop app). */
-export function newProject(name: string, aspect: "9:16" | "16:9" = "9:16", fps = 30): ProjectInput {
+export function newProject(name: string, aspect: "9:16" | "16:9" = "9:16", fps = 30, o: { captionFont?: string } = {}): ProjectInput {
   return {
     $schema: "https://raw.githubusercontent.com/christianoguedes/chriscut/main/schema/project.schema.json",
     name,
     format: { aspect, fps },
     // New projects start with the UFCAT animated subtitles (word by word, made with HyperFrames on export).
-    subtitles: { style: defaultCaptionStyle(aspect === "9:16" ? 1080 : 1920, aspect === "9:16" ? 1920 : 1080) },
+    subtitles: { style: { ...defaultCaptionStyle(aspect === "9:16" ? 1080 : 1920, aspect === "9:16" ? 1920 : 1080), ...(o.captionFont ? { fontFamily: o.captionFont } : {}) } },
     tracks: [
       { id: "v1", name: "Base" },
       { id: "v2", name: "Meio" },

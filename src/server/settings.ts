@@ -61,6 +61,8 @@ export const SettingsSchema = z.object({
   agentModels: z.record(z.string(), z.string()).default({}),
   /** Language of the app: "auto" follows the system's. */
   locale: z.enum(["auto", "en-US", "pt-BR", "es", "zh-CN"]).default("auto"),
+  /** Caption font for new projects and the "default style" button (a family installed on this computer). */
+  captionFont: z.string().min(1).max(200).optional(),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };

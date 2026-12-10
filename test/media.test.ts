@@ -6,6 +6,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import path from "node:path";
 import { proxyArgs, proxyFps } from "../src/core/proxy.js";
+import { toneMapFilters } from "../src/core/color.js";
 import { ffmpegPath, runFfmpeg } from "../src/core/ffmpeg.js";
 import { probe } from "../src/core/probe.js";
 import { ensureWaveform } from "../src/core/waveform.js";
@@ -60,6 +61,26 @@ describe("phone video", () => {
       const b = await pixelAt(out, 1, x, y);
       for (let i = 0; i < 3; i++) expect(Math.abs(a[i] - b[i]), `(${x},${y}) render ${a} proxy ${b}`).toBeLessThan(32);
     }
+  });
+
+  it("tone mapping keeps the colors of the SDR range (not pale)", async () => {
+    // SDR content encoded as real HLG (diffuse white at 203 nits), then tone mapped back.
+    const src = path.join(dir, "sdr.mkv");
+    const hdr = path.join(dir, "real-hlg.mkv");
+    await run(ffmpegPath(), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:d=1:r=30", "-frames:v", "1", "-pix_fmt", "yuv420p", src]);
+    await run(ffmpegPath(), ["-v", "error", "-y", "-i", src, "-vf",
+      "zscale=tin=bt709:min=bt709:pin=bt709:rin=tv:t=linear:m=bt709:p=bt709:r=tv:npl=203,format=gbrpf32le,zscale=p=bt2020:t=linear," +
+      "zscale=t=arib-std-b67:m=bt2020nc:p=bt2020:r=tv:npl=203,format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv",
+      "-c:v", "ffv1", "-frames:v", "1", hdr]);
+    const stats = async (file: string, filters = "") => {
+      const r = await run(ffmpegPath(), ["-v", "error", "-i", file, "-vf", `${filters}signalstats,metadata=print:file=-`, "-f", "null", "-"]);
+      const num = (k: string) => Number(new RegExp(`${k}=([\\d.]+)`).exec(r)![1]);
+      return { y: num("YAVG"), sat: num("SATAVG") };
+    };
+    const a = await stats(src);
+    const b = await stats(hdr, `${toneMapFilters("arib-std-b67")},`);
+    expect(b.y / a.y, `luma ${b.y} vs ${a.y}`).toBeGreaterThan(0.92);
+    expect(b.sat / a.sat, `saturation ${b.sat} vs ${a.sat}`).toBeGreaterThan(0.88);
   });
 
   it("the proxy of a variable frame rate video is constant and keeps the timing", async () => {

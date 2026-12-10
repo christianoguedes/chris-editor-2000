@@ -18,9 +18,13 @@
  *
  * Every message carries the exact edit time and what is on screen. The two
  * memories (global and project, see memory.ts) go into the system prompt.
- * The conversation (each assistant's session id + what the panel shows) is
- * saved in <project>/.chris-cache/chat.json; switching assistant hands the
- * last messages over to the new one (handoffText).
+ * Each conversation (each assistant's session id + what the panel shows) is
+ * saved in <project>/.chris-cache/chats/<id>.json, and chat.json names the
+ * open one; "new conversation" keeps the old ones in the history. A global
+ * index next to settings.json lists the projects that have conversations, so
+ * the history can show them all. Switching assistant hands the last messages
+ * over to the new one (handoffText); "continue with…" starts a conversation
+ * seeded with a summary of another one (conversationSummary).
  */
 import {
   createSdkMcpServer,
@@ -32,7 +36,7 @@ import {
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -44,7 +48,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { AGENT_IDS, type AgentId, type AgentManager } from "./agents.js";
+import { AGENT_IDS, AGENTS, type AgentId, type AgentManager } from "./agents.js";
 import { openAcpSession, runAcpTurn, setAcpModel, type AcpSessionState } from "./chat-acp.js";
 import type {
   CatalogQuery,
@@ -55,6 +59,7 @@ import type {
   ChatEvent,
   ChatItem,
   ChatModelOption,
+  ChatSessionInfo,
   ChatState,
   JobSummary,
 } from "./types.js";
@@ -607,6 +612,10 @@ export function needsApproval(toolName: string, input: Record<string, unknown>, 
 
 interface Saved {
   version: 2;
+  /** Conversation id (file name in chats/). */
+  id?: string;
+  created?: number;
+  updated?: number;
   model: string;
   effort: ChatEffort;
   items: ChatItem[];
@@ -620,15 +629,72 @@ interface Saved {
   handoffFrom?: number;
 }
 
+/** Pointer to the open conversation: <project>/.chris-cache/chat.json. */
+interface Pointer {
+  version: 3;
+  current: string;
+}
+
+/** A project that has conversations (global index, chat-projects.json). */
+interface IndexedProject {
+  dir: string;
+  name: string;
+  updated: number;
+}
+
+const CHATS_DIR = "chats";
+const INDEX_FILE = "chat-projects.json";
+const ID_RE = /^[a-z0-9-]{6,64}$/;
+
+function newId(): string {
+  return `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
+}
+
+/** Title for the history: the first message, shortened. */
+function titleOf(items: ChatItem[]): string {
+  const first = items.find((i) => i.kind === "user") as { text: string } | undefined;
+  const s = items.find((i) => i.kind === "summary") as Extract<ChatItem, { kind: "summary" }> | undefined;
+  const text = (first?.text ?? s?.goal ?? "").replace(/\s+/g, " ").trim();
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+}
+
+/**
+ * Summary of a conversation for another assistant to continue it: the person's
+ * first request, what was done (the editor's tools that ran) and the last messages.
+ */
+export function conversationSummary(items: ChatItem[], from: string, project?: string): Extract<ChatItem, { kind: "summary" }> {
+  const prior = items.find((i) => i.kind === "summary") as Extract<ChatItem, { kind: "summary" }> | undefined;
+  const first = items.find((i) => i.kind === "user") as { text: string } | undefined;
+  const done = [...(prior?.done ?? [])];
+  for (const it of items) if (it.kind === "tool" && it.status === "ok" && !done.includes(it.summary)) done.push(it.summary);
+  const recent: { who: "user" | "assistant"; text: string }[] = [];
+  for (const it of items)
+    if (it.kind === "user") recent.push({ who: "user", text: it.text.slice(0, 600) });
+    else if (it.kind === "assistant" && it.text.trim()) recent.push({ who: "assistant", text: it.text.slice(0, 600) });
+  return {
+    kind: "summary",
+    from,
+    ...(project ? { project } : {}),
+    goal: (prior?.goal ?? first?.text ?? "").slice(0, 800),
+    done: done.slice(-25),
+    recent: recent.slice(-6),
+  };
+}
+
 /** The last messages of the conversation, for an assistant that joins it (switch of assistant). */
 export function handoffText(items: ChatItem[], from: number, agentName: (id: string) => string): string {
   const lines: string[] = [];
   for (const it of items.slice(0, from).slice(-16)) {
-    if (it.kind === "user") lines.push(`Pessoa: ${it.text.slice(0, 800)}`);
+    if (it.kind === "summary") {
+      lines.push(`Resumo da conversa anterior (com ${agentName(it.from)}${it.project ? `, no projeto "${it.project}"` : ""}):`);
+      if (it.goal) lines.push(`- Pedido inicial da pessoa: ${it.goal}`);
+      if (it.done.length) lines.push(`- O que já foi feito no editor:\n${it.done.map((d) => `  • ${d}`).join("\n")}`);
+      for (const r of it.recent) lines.push(`${r.who === "user" ? "Pessoa" : "Assistente"}: ${r.text}`);
+      lines.push("(fim do resumo)");
+    } else if (it.kind === "user") lines.push(`Pessoa: ${it.text.slice(0, 800)}`);
     else if (it.kind === "assistant" && it.text.trim()) lines.push(`Assistente: ${it.text.slice(0, 800)}`);
     else if (it.kind === "tool") lines.push(`(ferramenta: ${it.summary.slice(0, 120)})`);
   }
-  void agentName;
   return lines.length
     ? `[Esta conversa começou com outro assistente. Últimas mensagens, para você continuar de onde parou (o estado atual do projeto está no arquivo; releia se precisar):\n${lines.join("\n")}]\n\n`
     : "";
@@ -649,6 +715,9 @@ export class ChatSession {
   private acpSaved: Partial<Record<AgentId, { sessionId?: string; model?: string }>> = {};
   private acp: AcpSessionState | null = null;
   private handoffFrom: number | undefined;
+  /** Open conversation (its file in chats/). */
+  private id = newId();
+  private created = Date.now();
   /** Token of the editor's MCP server over HTTP (ACP agents). */
   readonly mcpToken = randomBytes(24).toString("hex");
 
@@ -672,34 +741,67 @@ export class ChatSession {
   /** Cursor time sent with the current message, and the saved playhead at that moment. */
   private cursor: { time: number; savedAtSend: number } | null = null;
 
-  private get file(): string {
+  private get pointerFile(): string {
     return path.join(this.host.dir(), CACHE_DIR, "chat.json");
   }
+  private chatsDir(dir = this.host.dir()): string {
+    return path.join(dir, CACHE_DIR, CHATS_DIR);
+  }
+  private chatFile(id: string, dir = this.host.dir()): string {
+    if (!ID_RE.test(id)) throw new Error(t("chatSrv.noSession"));
+    return path.join(this.chatsDir(dir), `${id}.json`);
+  }
+  private get indexFile(): string {
+    return path.join(path.dirname(this.host.memoryFiles().global), INDEX_FILE);
+  }
+  private projectName(): string {
+    const f = this.host.projectFile();
+    return path.basename(f, path.extname(f)) === "project" ? path.basename(path.dirname(f)) : path.basename(f, path.extname(f));
+  }
 
-  async load(): Promise<void> {
-    this.loaded = true;
+  /** Clears the in-memory conversation (defaults for a new one). */
+  private blank(): void {
     this.items = [];
     this.sessionId = undefined;
     this.closeAcp();
     this.acpSaved = {};
     this.handoffFrom = undefined;
+    this.id = newId();
+    this.created = Date.now();
     const d = this.defaults();
     this.agent = d.agent && AGENT_IDS.includes(d.agent) ? d.agent : "claude";
     if (CHAT_MODELS.some((m) => m.id === d.model)) this.model = d.model;
     if (CHAT_EFFORTS.some((e) => e.id === d.effort)) this.effort = d.effort;
+  }
+
+  /** Puts a saved conversation in memory. */
+  private apply(s: Saved | { version: 1; items: ChatItem[]; model: string; effort: ChatEffort }): void {
+    this.items = s.items ?? [];
+    if (s.version === 2) {
+      this.sessionId = s.sessionId;
+      if (s.agent && AGENT_IDS.includes(s.agent)) this.agent = s.agent;
+      this.acpSaved = s.acp ?? {};
+      this.handoffFrom = s.handoffFrom;
+      if (s.id && ID_RE.test(s.id)) this.id = s.id;
+      if (s.created) this.created = s.created;
+    }
+    if (CHAT_MODELS.some((m) => m.id === s.model)) this.model = s.model;
+    if (CHAT_EFFORTS.some((e) => e.id === s.effort)) this.effort = s.effort;
+    // A request left open when the editor closed cannot be answered anymore.
+    this.items = this.items.map((it) => (it.kind === "permission" && it.status === "pending" ? { ...it, status: "denied" } : it));
+  }
+
+  async load(): Promise<void> {
+    this.loaded = true;
+    this.blank();
     try {
-      const s = JSON.parse(await readFile(this.file, "utf8")) as Saved | { version: 1; items: ChatItem[]; model: string; effort: ChatEffort };
-      this.items = s.items ?? [];
-      if (s.version === 2) {
-        this.sessionId = s.sessionId;
-        if (s.agent && AGENT_IDS.includes(s.agent)) this.agent = s.agent;
-        this.acpSaved = s.acp ?? {};
-        this.handoffFrom = s.handoffFrom;
+      const p = JSON.parse(await readFile(this.pointerFile, "utf8")) as Pointer | Saved | { version: 1; items: ChatItem[]; model: string; effort: ChatEffort };
+      if (p.version === 3) this.apply(JSON.parse(await readFile(this.chatFile(p.current), "utf8")) as Saved);
+      else {
+        // Before the history: chat.json held the one conversation. It becomes the first one in chats/.
+        this.apply(p);
+        if (this.items.length) await this.save();
       }
-      if (CHAT_MODELS.some((m) => m.id === s.model)) this.model = s.model;
-      if (CHAT_EFFORTS.some((e) => e.id === s.effort)) this.effort = s.effort;
-      // A request left open when the editor closed cannot be answered anymore.
-      this.items = this.items.map((it) => (it.kind === "permission" && it.status === "pending" ? { ...it, status: "denied" } : it));
     } catch {
       /* no saved chat */
     }
@@ -707,9 +809,166 @@ export class ChatSession {
 
   private async save(): Promise<void> {
     if (this.acp) this.acpSaved[this.acp.agent] = { ...this.acpSaved[this.acp.agent], sessionId: this.acp.sessionId };
-    const s: Saved = { version: 2, model: this.model, effort: this.effort, items: this.items, sessionId: this.sessionId, agent: this.agent, acp: this.acpSaved, handoffFrom: this.handoffFrom };
-    await mkdir(path.dirname(this.file), { recursive: true });
-    await writeFile(this.file, JSON.stringify(s), "utf8");
+    const updated = Date.now();
+    const s: Saved = {
+      version: 2,
+      id: this.id,
+      created: this.created,
+      updated,
+      model: this.model,
+      effort: this.effort,
+      items: this.items,
+      sessionId: this.sessionId,
+      agent: this.agent,
+      acp: this.acpSaved,
+      handoffFrom: this.handoffFrom,
+    };
+    await mkdir(this.chatsDir(), { recursive: true });
+    await writeFile(this.chatFile(this.id), JSON.stringify(s), "utf8");
+    await writeFile(this.pointerFile, JSON.stringify({ version: 3, current: this.id } satisfies Pointer), "utf8");
+    if (this.items.length) await this.index(updated).catch(() => {});
+  }
+
+  /** Records this project in the global index of projects with conversations. */
+  private async index(updated: number): Promise<void> {
+    const list = await this.readIndex();
+    const dir = this.host.dir();
+    const next = [{ dir, name: this.projectName(), updated }, ...list.filter((p) => p.dir !== dir)].slice(0, 200);
+    await mkdir(path.dirname(this.indexFile), { recursive: true });
+    await writeFile(this.indexFile, JSON.stringify(next), "utf8");
+  }
+  private async readIndex(): Promise<IndexedProject[]> {
+    try {
+      const v = JSON.parse(await readFile(this.indexFile, "utf8")) as IndexedProject[];
+      if (!Array.isArray(v)) return [];
+      const seen = new Set<string>();
+      return v.filter((p) => typeof p?.dir === "string" && !seen.has(path.resolve(p.dir)) && !!seen.add(path.resolve(p.dir)));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Saved conversations of a project folder, newest first (empty ones left out). */
+  private async sessionsIn(dir: string, name: string, here: boolean): Promise<ChatSessionInfo[]> {
+    let files: string[];
+    try {
+      files = (await readdir(this.chatsDir(dir))).filter((f) => f.endsWith(".json"));
+    } catch {
+      return [];
+    }
+    const out: ChatSessionInfo[] = [];
+    for (const f of files) {
+      try {
+        const s = JSON.parse(await readFile(path.join(this.chatsDir(dir), f), "utf8")) as Saved;
+        const id = s.id ?? f.slice(0, -5);
+        const current = here && id === this.id;
+        const items = current ? this.items : s.items ?? [];
+        if (!items.length) continue;
+        const agent = current ? this.agent : s.agent && AGENT_IDS.includes(s.agent) ? s.agent : "claude";
+        const agents = new Set<AgentId>([agent, ...(Object.keys(s.acp ?? {}) as AgentId[]).filter((a) => AGENT_IDS.includes(a))]);
+        if (s.sessionId) agents.add("claude");
+        out.push({
+          id,
+          title: titleOf(items),
+          agent,
+          agents: AGENT_IDS.filter((a) => agents.has(a)),
+          updated: s.updated ?? 0,
+          messages: items.filter((i) => i.kind === "user").length,
+          current,
+          project: { dir, name, here },
+        });
+      } catch {
+        /* unreadable file: skipped */
+      }
+    }
+    return out.sort((a, b) => Number(b.current) - Number(a.current) || b.updated - a.updated);
+  }
+
+  /** The history: this project's conversations, or every project's (global index). */
+  async sessions(scope: "project" | "all" = "project"): Promise<ChatSessionInfo[]> {
+    if (!this.loaded) await this.load();
+    const here = this.host.dir();
+    const mine = await this.sessionsIn(here, this.projectName(), true);
+    if (scope === "project") return mine;
+    const others: ChatSessionInfo[] = [];
+    for (const p of await this.readIndex()) {
+      if (path.resolve(p.dir) === path.resolve(here) || !existsSync(p.dir)) continue;
+      others.push(...(await this.sessionsIn(p.dir, p.name, false)));
+    }
+    return [...mine, ...others.sort((a, b) => b.updated - a.updated)];
+  }
+
+  /** Reads a conversation of this project or of another indexed project. */
+  private async readSession(id: string, dir?: string): Promise<Saved> {
+    const from = dir ?? this.host.dir();
+    if (dir && path.resolve(dir) !== path.resolve(this.host.dir()) && !(await this.readIndex()).some((p) => path.resolve(p.dir) === path.resolve(dir)))
+      throw new Error(t("chatSrv.noSession"));
+    try {
+      return JSON.parse(await readFile(this.chatFile(id, from), "utf8")) as Saved;
+    } catch {
+      throw new Error(t("chatSrv.noSession"));
+    }
+  }
+
+  private async switched(): Promise<ChatState> {
+    await this.save();
+    const st = await this.state();
+    this.host.emit({ op: "state", state: st });
+    return st;
+  }
+
+  /**
+   * Opens a conversation from the history. One of this project is resumed as it was;
+   * one of another project is copied here and the assistant gets its last messages
+   * (its own session belongs to the other folder).
+   */
+  async open(id: string, dir?: string): Promise<ChatState> {
+    if (!this.loaded) await this.load();
+    if (this.abort) throw new Error(t("chatSrv.waitSwitch"));
+    const s = await this.readSession(id, dir);
+    const other = !!dir && path.resolve(dir) !== path.resolve(this.host.dir());
+    if (!other && id === this.id) return this.state();
+    if (this.items.length) await this.save();
+    this.blank();
+    this.apply(s);
+    if (other) {
+      this.id = newId();
+      this.created = Date.now();
+      this.sessionId = undefined;
+      for (const v of Object.values(this.acpSaved)) if (v) delete v.sessionId;
+      this.handoffFrom = this.items.length;
+    }
+    return this.switched();
+  }
+
+  /** A new conversation with another assistant (or the same), seeded with a summary of this one. */
+  async continueWith(id: string, agent: string, dir?: string): Promise<ChatState> {
+    if (!this.loaded) await this.load();
+    if (this.abort) throw new Error(t("chatSrv.waitSwitch"));
+    if (!AGENT_IDS.includes(agent as AgentId)) throw new Error(`assistente desconhecido: ${agent}`);
+    const s = id === this.id && !dir ? null : await this.readSession(id, dir);
+    const items = s ? s.items ?? [] : this.items;
+    const from = (s ? s.agent : this.agent) ?? "claude";
+    const other = !!dir && path.resolve(dir) !== path.resolve(this.host.dir());
+    const project = other ? (await this.readIndex()).find((p) => path.resolve(p.dir) === path.resolve(dir!))?.name : undefined;
+    if (!items.length) throw new Error(t("chatSrv.noSession"));
+    if (this.items.length) await this.save();
+    this.blank();
+    this.agent = agent as AgentId;
+    this.items = [conversationSummary(items, from, project)];
+    this.handoffFrom = 1;
+    return this.switched();
+  }
+
+  /** Deletes a conversation of this project (the open one: a new one starts). */
+  async remove(id: string): Promise<ChatState> {
+    if (!this.loaded) await this.load();
+    if (id === this.id) {
+      if (this.abort) throw new Error(t("chatSrv.waitSwitch"));
+      this.blank();
+    }
+    await rm(this.chatFile(id), { force: true });
+    return this.switched();
   }
 
   async state(): Promise<ChatState> {
@@ -825,13 +1084,18 @@ export class ChatSession {
     return st;
   }
 
+  /** "New conversation": the open one stays in the history. */
   async reset(): Promise<void> {
     this.stop();
-    this.items = [];
-    this.sessionId = undefined;
-    this.closeAcp();
-    for (const v of Object.values(this.acpSaved)) if (v) delete v.sessionId;
-    this.handoffFrom = undefined;
+    if (!this.loaded) await this.load();
+    const keep = { agent: this.agent, model: this.model, effort: this.effort, acp: this.acpSaved };
+    if (this.items.length) await this.save();
+    this.blank();
+    // Same assistant and model as the conversation just closed.
+    this.agent = keep.agent;
+    this.model = keep.model;
+    this.effort = keep.effort;
+    for (const [a, v] of Object.entries(keep.acp)) if (v?.model) this.acpSaved[a as AgentId] = { model: v.model };
     await this.save();
     this.host.emit({ op: "state", state: await this.state() });
   }
@@ -959,7 +1223,7 @@ export class ChatSession {
       const attachedNote = files.length
         ? `[Arquivos que a pessoa anexou a esta mensagem, na pasta do projeto (leia com a ferramenta de leitura de arquivos; imagens e PDFs também):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
-      const handoff = this.handoffFrom !== undefined ? handoffText(this.items, this.handoffFrom, (id) => id) : "";
+      const handoff = this.handoffFrom !== undefined ? handoffText(this.items, this.handoffFrom, (id) => AGENTS[id as AgentId]?.name ?? id) : "";
       if (this.agent !== "claude") {
         const st = await this.ensureAcp();
         const intro = st.fresh ? `[Instruções do editor ChrisCut, valem para toda a conversa]\n${systemPrompt(this.host, memory)}\n\n` : "";

@@ -71,4 +71,6 @@ export default {
   "settings.todayAt": { en: "today at {time}", pt: "hoje às {time}", es: "hoy a las {time}", zh: "今天 {time}" },
   "settings.onDate": { en: "on {date}", pt: "em {date}", es: "el {date}", zh: "于 {date}" },
   "settings.languageHint": { en: "The app's language. “Automatic” follows the computer's.", pt: "Idioma do app. “Automático” segue o do computador.", es: "Idioma de la app. “Automático” sigue el de la computadora.", zh: "应用的语言。“自动”跟随电脑的语言。" },
+  "settings.captionFont": { en: "Caption font", pt: "Fonte da legenda", es: "Fuente del subtítulo", zh: "字幕字体" },
+  "settings.captionFontHint": { en: "Used by new projects and by \"Default style\". Any font installed on this computer works; the render uses the same one.", pt: "Usada nos projetos novos e no \"Estilo padrão\". Vale qualquer fonte instalada neste computador; o render usa a mesma.", es: "Se usa en los proyectos nuevos y en \"Estilo predeterminado\". Sirve cualquier fuente instalada en este equipo; el render usa la misma.", zh: "用于新项目和“默认样式”。可使用此电脑上安装的任何字体，渲染时使用同一字体。" },
 } satisfies Msgs;

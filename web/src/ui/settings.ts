@@ -14,6 +14,7 @@ import type { SettingsView } from "../../../src/server/types.js";
 import { agentsPanel } from "./agents-panel.js";
 import { api } from "../api.js";
 import { desktop } from "../desktop.js";
+import { fontInput } from "../system-fonts.js";
 import { h } from "./dom.js";
 import { driveSettingsSection } from "./drive.js";
 import { openAbout } from "./about.js";
@@ -128,6 +129,7 @@ export async function openSettings(
     h("option", { value: "auto", selected: s.locale === "auto" }, t("common.languageAuto")),
     ...LOCALES.map((l) => h("option", { value: l.id, selected: s.locale === l.id }, l.name)),
   );
+  const captionFont = fontInput(s.captionFont ?? "Work Sans", (v) => void savePref({ captionFont: v }, t("settings.captionFont")), { cls: "set-font" });
   lang.onchange = async () => {
     const before = getLocale();
     await savePref({ locale: lang.value as SettingsView["locale"] }, t("common.language"));
@@ -311,6 +313,7 @@ export async function openSettings(
       title(t("settings.general")),
       [t("settings.generalLead")],
       group(row(t("common.language"), lang), h("p", { class: "hint" }, t("settings.languageHint"))),
+      group(row(t("settings.captionFont"), captionFont), h("p", { class: "hint" }, t("settings.captionFontHint"))),
       group(row(t("settings.recursosDir"), dir, pick, resetDir), h("p", { class: "hint" }, t("settings.recursosHint"))),
     ),
     section(

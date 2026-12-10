@@ -18,6 +18,7 @@ import { CHROMA_PRESETS, frameSize, resolveKeyColor, type KeyProp as Animatable,
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
+import { fontInput } from "../system-fonts.js";
 import { fmtNumber, t } from "../../../src/i18n/index.js";
 
 export interface InspectorEnv {
@@ -29,6 +30,8 @@ export interface InspectorEnv {
   addDissolve(clipId: string, side: "in" | "out"): void;
   /** Starts dragging a dissolve to drop on a clip edge in the timeline. */
   dragDissolve(e: PointerEvent): void;
+  /** The caption font chosen in the settings (the default style uses it). */
+  defaultFont?(): string | undefined;
 }
 
 export interface ScrubOptions {
@@ -117,7 +120,6 @@ export function section(title: string | [string, string], ...children: (HTMLElem
   return h("section", {}, head, ...children);
 }
 
-const FONTS = ["Inter", "Arial", "Helvetica", "Roboto", "Montserrat", "Open Sans", "Poppins", "Segoe UI", "Verdana", "Impact"];
 
 export class Inspector {
   private root = h("div", { class: "insp" });
@@ -133,7 +135,9 @@ export class Inspector {
     const key = JSON.stringify(this.store.selection);
     // Only a field being edited holds the panel; a focused button must not keep stale closures.
     const a = document.activeElement;
-    const focusedInside = !!a && this.root.contains(a) && a.matches("input, textarea, select");
+    // Checkboxes, color wells and sliders commit at once: only a text field being typed in holds the panel.
+    const focusedInside =
+      !!a && this.root.contains(a) && a.matches("input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), textarea");
     if (!force && focusedInside && key === this.lastKey) return;
     this.lastKey = key;
     const sel = this.store.selection;
@@ -583,44 +587,29 @@ export class Inspector {
       else this.apply(key ? up({ chromaKey: { enabled: false } as never }) : this.store.project);
     });
 
-    const presets = h(
-      "div",
-      { class: "presets" },
-      ...(Object.entries(CHROMA_PRESETS) as [keyof typeof CHROMA_PRESETS, string][]).map(([name, hex]) =>
-        h(
-          "button",
-          {
-            class: `swatch${enabled && color === hex ? " on" : ""}`,
-            title: `${{ green: t("inspector.pureGreen"), blue: t("inspector.pureBlue"), magenta: t("inspector.magenta") }[name]} (${hex})`,
-            onclick: () => this.apply(set({ color: name })),
-          },
-          h("i", { style: { background: hex } }),
-          { green: t("inspector.green"), blue: t("inspector.blue"), magenta: t("inspector.magenta") }[name],
-        ),
+    // One row: the three usual key colors, a custom color (its hex beside it when chosen) and the eyedropper.
+    const presetHexes = Object.values(CHROMA_PRESETS) as string[];
+    const custom = enabled && !presetHexes.includes(color);
+    const names = { green: t("inspector.pureGreen"), blue: t("inspector.pureBlue"), magenta: t("inspector.magenta") };
+    const presetButtons = (Object.entries(CHROMA_PRESETS) as [keyof typeof CHROMA_PRESETS, string][]).map(([name, hex]) =>
+      h(
+        "button",
+        { class: `swatch${enabled && color === hex ? " on" : ""}`, "data-color": name, "aria-label": names[name], title: `${names[name]} (${hex})`, onclick: () => this.apply(set({ color: name })) },
+        h("i", { style: { background: hex } }),
       ),
     );
-
-    const picker = h("input", { type: "color", value: color.toLowerCase(), title: t("inspector.anyColor") });
+    const picker = h("input", { type: "color", value: color.toLowerCase(), title: t("inspector.anyColor"), "aria-label": t("inspector.anyColor") });
     picker.addEventListener("change", () => this.apply(set({ color: picker.value.toUpperCase() })));
-    const hex = h("input", { type: "text", class: "hex", value: color, maxLength: 7 });
+    const customSwatch = h("label", { class: `swatch custom${custom ? " on" : ""}`, title: t("inspector.anyColor") }, picker, h("i", { style: { background: custom ? color : "transparent" } }));
+    const hex = h("input", { type: "text", class: "hex", value: color, maxLength: 7, "aria-label": "Hex" });
     hex.addEventListener("change", () => {
       const v = hex.value.trim().toUpperCase();
       if (/^#?[0-9A-F]{6}$/.test(v)) this.apply(set({ color: v.startsWith("#") ? v : `#${v}` }));
     });
-    const rgb = parseInt(color.slice(1), 16);
-    const rgbText = h("em", {}, `RGB ${(rgb >> 16) & 255}, ${(rgb >> 8) & 255}, ${rgb & 255}`);
-    const dropper = h(
-      "button",
-      {
-        class: "btn sm",
-        title: t("inspector.pickTip"),
-        onclick: () => {
-          dropper.textContent = t("inspector.picking");
-          this.env.pickColor((picked) => this.apply(set({ color: picked })));
-        },
-      },
-      t("inspector.eyedropper"),
-    );
+    const dropper = iconButton("eyedropper", t("inspector.pickTip"), () => {
+      dropper.classList.add("on");
+      this.env.pickColor((picked) => this.apply(set({ color: picked })));
+    }, { cls: "dropper" });
 
     return this.section(
       [t("inspector.chroma"), t("inspector.chromaHint")],
@@ -629,9 +618,7 @@ export class Inspector {
         ? h(
             "div",
             {},
-            presets,
-            h("div", { class: "f" }, h("span", {}, t("inspector.color")), picker, hex, dropper),
-            h("div", { class: "f" }, h("span", {}), rgbText),
+            h("div", { class: "presets" }, ...presetButtons, customSwatch, dropper, custom ? hex : null),
             this.slider(t("inspector.tolerance"), key!.similarity, (v) => set({ similarity: Math.max(0.01, Math.min(1, v)) }), { min: 1, max: 100, step: 1, scale: 100, suffix: "%" }),
             this.slider(t("inspector.softness"), key!.blend, (v) => set({ blend: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }),
           )
@@ -700,9 +687,7 @@ export class Inspector {
       }
       return next;
     };
-    const font = h("input", { type: "text", value: st.fontFamily, list: "font-list" });
-    font.addEventListener("change", () => font.value.trim() && this.apply(setStyle({ fontFamily: font.value.trim() })));
-    const fontList = h("datalist", { id: "font-list" }, ...FONTS.map((f) => h("option", { value: f })));
+    const font = fontInput(st.fontFamily, (v) => this.apply(setStyle({ fontFamily: v })));
     const alignSel = h("select", {}, ...(["left", "center", "right"] as const).map((a) => h("option", { value: a, selected: st.align === a }, { left: t("inspector.left"), center: t("inspector.centerAlign"), right: t("inspector.right") }[a])));
     alignSel.addEventListener("change", () => this.apply(setStyle({ align: alignSel.value as typeof st.align })));
     const check = (label: string, value: boolean, fn: (v: boolean) => Project) =>
@@ -713,32 +698,51 @@ export class Inspector {
       {
         class: "btn sm",
         "data-tip": t("inspector.defaultStyleTip"),
-        onclick: () => this.apply(setStyle(defaultCaptionStyle(frame.width, frame.height))),
+        onclick: () => this.apply(setStyle({ ...defaultCaptionStyle(frame.width, frame.height), ...(this.env.defaultFont?.() ? { fontFamily: this.env.defaultFont() } : {}) })),
       },
       t("inspector.defaultStyle"),
     );
     const anim = CAPTION_ANIMATIONS.find((a) => a.id === st.animation);
+    const hasBox = !!st.backgroundColor;
 
     return [
       this.section(
-        [
-          t("inspector.captionStyle"),
-          t("inspector.captionStyleHint"),
-        ],
+        [t("inspector.captionStyle"), t("inspector.captionStyleHint")],
         h("div", { class: "f" }, h("span", {}, t("captionStyle.animation")), h("span", { class: "val" }, anim ? anim.label : t("inspector.none")), reset),
-        h("label", { class: "f" }, h("span", {}, t("captionStyle.font")), font, fontList),
+      ),
+      this.section(
+        t("captionStyle.text"),
+        h("label", { class: "f" }, h("span", {}, t("captionStyle.font")), font),
         this.slider(t("captionStyle.size"), st.fontSize, (v) => setStyle({ fontSize: Math.max(8, v) }), { min: 16, max: 200, step: 1, suffix: "px" }),
         h("div", { class: "row" }, check(t("inspector.bold"), st.bold, (v) => setStyle({ bold: v })), check(t("inspector.italic"), st.italic, (v) => setStyle({ italic: v }))),
         this.color(t("captionStyle.color"), st.color, (v) => setStyle({ color: v })),
         this.color(t("inspector.outline"), st.outlineColor, (v) => setStyle({ outlineColor: v })),
         this.slider(t("inspector.thickness"), st.outlineWidth, (v) => setStyle({ outlineWidth: Math.max(0, v) }), { min: 0, max: 20, step: 0.5, suffix: "px" }),
-        check(t("inspector.box"), !!st.backgroundColor, (v) => setStyle({ backgroundColor: v ? "#000000" : undefined })),
-        st.backgroundColor ? this.color(t("inspector.boxColor"), st.backgroundColor, (v) => setStyle({ backgroundColor: v })) : null,
-        st.backgroundColor ? this.slider(t("inspector.boxOpacity"), st.backgroundOpacity, (v) => setStyle({ backgroundOpacity: v }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
         h("div", { class: "f" }, h("span", {}, t("inspector.align")), alignSel),
-        this.num("X", st.x ?? frame.width / 2, (v) => setStyle({ x: v }), { suffix: "px" }),
-        this.num(t("inspector.yBase"), st.y ?? Math.round(frame.height * 0.8), (v) => setStyle({ y: v }), { suffix: "px" }),
-        this.num(t("inspector.maxWidth"), st.maxWidth ?? Math.round(frame.width * 0.85), (v) => setStyle({ maxWidth: Math.max(50, v) }), { suffix: "px" }),
+      ),
+      // Where the whole caption sits: X is its center (or edge, by the alignment), Y its baseline.
+      this.section(
+        [t("inspector.captionPlace"), t("inspector.captionPlaceHint")],
+        h(
+          "div",
+          { "data-prop": "caption-position" },
+          this.prow(
+            t("inspector.position"),
+            this.scrub(st.x ?? frame.width / 2, (v) => setStyle({ x: Math.round(v) }), { suffix: "X" }),
+            this.scrub(st.y ?? Math.round(frame.height * 0.8), (v) => setStyle({ y: Math.round(v) }), { suffix: "Y", tip: t("inspector.baseline") }),
+          ),
+        ),
+        h(
+          "div",
+          { "data-prop": "caption-width" },
+          this.prow(t("inspector.maxWidth"), this.scrub(st.maxWidth ?? Math.round(frame.width * 0.85), (v) => setStyle({ maxWidth: Math.max(50, Math.round(v)) }), { suffix: "px", min: 50 })),
+        ),
+      ),
+      this.section(
+        t("inspector.box"),
+        check(t("inspector.boxShow"), hasBox, (v) => setStyle({ backgroundColor: v ? "#000000" : undefined })),
+        hasBox ? this.color(t("inspector.boxColor"), st.backgroundColor!, (v) => setStyle({ backgroundColor: v })) : null,
+        hasBox ? this.slider(t("inspector.boxOpacity"), st.backgroundOpacity, (v) => setStyle({ backgroundOpacity: v }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
       ),
     ];
   }

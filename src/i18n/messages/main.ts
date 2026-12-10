@@ -27,4 +27,5 @@ export default {
   "main.error": { en: "error", pt: "erro", es: "error", zh: "错误" },
   "main.canceled": { en: "canceled", pt: "cancelado", es: "cancelado", zh: "已取消" },
   "main.connected": { en: "connected", pt: "conectado", es: "conectado", zh: "已连接" },
+  "main.stagePreparingProxies": { en: "preparing proxies", pt: "preparando proxies", es: "preparando proxies", zh: "正在准备代理文件" },
 } satisfies Msgs;

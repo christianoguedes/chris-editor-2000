@@ -5,13 +5,13 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { applyPatch, needsApproval } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
-import type { ChatState, MemoryView } from "../src/server/types.js";
+import type { ChatItem, ChatSessionInfo, ChatState, MemoryView } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
@@ -25,6 +25,7 @@ let dir: string;
 let browser: Browser;
 let page: Page;
 const errors: string[] = [];
+let firstUsers = 0;
 
 beforeAll(async () => {
   dir = await freshDir("chat");
@@ -262,10 +263,93 @@ describe("chat in the editor", () => {
     await page.waitForSelector(".msg.user");
     expect(await page.locator(".msg.user").count()).toBe(users);
     expect(existsSync(path.join(dir, ".chris-cache", "chat.json"))).toBe(true);
-    page.once("dialog", (d) => void d.accept());
+    // A new conversation: nothing to confirm, the old one stays in the history.
     await page.click(".chat-head .ib[data-icon=newChat]");
     await expect.poll(() => page.locator(".msg").count()).toBe(0);
     expect((await chatState()).items).toEqual([]);
+    firstUsers = users;
+  });
+
+  it("history: the earlier conversation is listed; opening it brings it back and resumes its session", async () => {
+    const list = (await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[];
+    expect(list).toHaveLength(1); // the new, empty conversation is not listed
+    expect(list[0]).toMatchObject({ current: false, agent: "claude", messages: firstUsers, project: { here: true } });
+    await page.click(".chat-history-btn");
+    await page.locator(".chat-session").first().waitFor();
+    expect(await page.locator(".chat-session").count()).toBe(1);
+    expect(await page.locator(".chat-session-title").innerText()).toContain(list[0].title);
+    await page.click(".chat-session");
+    await expect.poll(() => page.locator(".msg.user").count()).toBe(firstUsers);
+    expect(await page.locator(".chat-history").isHidden()).toBe(true);
+    expect(await page.locator(".chat-composer").isVisible()).toBe(true);
+    agent.script.push([{ text: "voltei" }]);
+    await post("/api/chat", { text: "continuando" });
+    await idle();
+    expect(agent.calls.at(-1)!.options.resume).toBeTruthy();
+  });
+
+  it("continue with another assistant: a new conversation seeded with a summary", async () => {
+    const [cur] = (await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[];
+    expect(cur.current).toBe(true);
+    await page.click(".chat-history-btn");
+    await page.locator(".chat-session").first().waitFor();
+    await page.locator(`.chat-session[data-session="${cur.id}"] .chat-continue`).selectOption("claude");
+    await page.locator(".msg.summary").waitFor();
+    const st = await chatState();
+    expect(st.items).toHaveLength(1);
+    const sum = st.items[0] as Extract<ChatItem, { kind: "summary" }>;
+    expect(sum).toMatchObject({ kind: "summary", from: "claude" });
+    expect(sum.goal.length).toBeGreaterThan(0);
+    expect(sum.done.length).toBeGreaterThan(0);
+    expect(sum.recent.at(-1)!.text).toBe("voltei");
+    agent.script.push([{ text: "ok" }]);
+    await post("/api/chat", { text: "segue daqui" });
+    await idle();
+    const call = agent.calls.at(-1)!;
+    expect(call.options.resume).toBeUndefined(); // a fresh session for the new conversation
+    expect(call.prompt).toContain("Resumo da conversa anterior");
+    expect(call.prompt).toContain(sum.goal.slice(0, 40));
+    // Both conversations are in the history now; the summary one is open.
+    const after = (await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[];
+    expect(after.map((s) => s.current)).toEqual([true, false]);
+  });
+
+  it("all projects: another project's conversation is listed and can be brought here", async () => {
+    const other = await freshDir("chat-other");
+    const chats = path.join(other, ".chris-cache", "chats");
+    await mkdir(chats, { recursive: true });
+    const items: ChatItem[] = [
+      { kind: "user", text: "legenda amarela no outro projeto", at: 1 },
+      { kind: "assistant", text: "feito, amarela" },
+    ];
+    await writeFile(path.join(chats, "abc123-x.json"), JSON.stringify({ version: 2, id: "abc123-x", updated: 5, model: "sonnet", effort: "medium", items, sessionId: "old", agent: "claude" }));
+    const index = path.join(path.dirname(process.env.CHRISCUT_SETTINGS!), "chat-projects.json");
+    const prev = JSON.parse(await readFile(index, "utf8")) as unknown[];
+    await writeFile(index, JSON.stringify([...prev, { dir: other, name: "Outro", updated: 5 }]));
+
+    expect(((await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[]).some((s) => !s.project.here)).toBe(false);
+    await page.click(".chat-history-btn");
+    await page.click(`.chat-scope:has-text("${t("chat.allProjects")}")`);
+    const row = page.locator('.chat-session[data-session="abc123-x"]');
+    await row.waitFor();
+    expect(await page.locator(".chat-history-project", { hasText: "Outro" }).count()).toBe(1);
+    await row.click();
+    await expect.poll(() => page.locator(".msg.user").count()).toBe(1);
+    agent.script.push([{ text: "ok" }]);
+    await post("/api/chat", { text: "aqui também" });
+    await idle();
+    const call = agent.calls.at(-1)!;
+    expect(call.options.resume).toBeUndefined(); // its session belongs to the other folder
+    expect(call.prompt).toContain("legenda amarela no outro projeto");
+    // Copied, not moved: the other project keeps its conversation.
+    expect(existsSync(path.join(chats, "abc123-x.json"))).toBe(true);
+    // Deleting a conversation here.
+    const mine = (await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[];
+    const old = mine.find((s) => !s.current)!;
+    expect((await post("/api/chat/sessions/delete", { id: old.id })).ok).toBe(true);
+    const left = (await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[];
+    expect(left.some((s) => s.id === old.id)).toBe(false);
+    expect((await post("/api/chat/sessions/open", { id: "../../etc" })).status).toBe(400);
   });
 
   it("no errors in the page", () => {

@@ -32,7 +32,9 @@
  *   POST /api/catalog/download {id}       save a track into Recursos/Músicas
  *   GET  /api/chat                        chat state (items, model, effort, options)
  *   POST /api/chat           {text, context?}   send a message to Claude (answer arrives over WS)
- *   POST /api/chat/stop | /api/chat/config {model?, effort?, agent?} | /api/chat/prepare | DELETE /api/chat
+ *   POST /api/chat/stop | /api/chat/config {model?, effort?, agent?} | /api/chat/prepare | DELETE /api/chat (new conversation)
+ *   GET  /api/chat/sessions?scope=project|all   saved conversations (history)
+ *   POST /api/chat/sessions/open {id, dir?} | /continue {id, agent, dir?} | /delete {id}
  *   GET  /api/agents · POST /api/agents/:id/install | /login … (agents-routes.ts) · POST /mcp/editor (editor tools for ACP agents)
  *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | DELETE /api/settings/elevenlabs-keys/:id
@@ -1313,6 +1315,25 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.json({ ok: true });
     }),
   );
+  // History: saved conversations (this project or all), resume, continue with another assistant, delete.
+  app.get(
+    "/api/chat/sessions",
+    wrap(async (req, res) => {
+      res.json(await chat.sessions(req.query.scope === "all" ? "all" : "project"));
+    }),
+  );
+  const chatAction = (fn: (body: Record<string, unknown>) => Promise<unknown>) =>
+    wrap(async (req, res) => {
+      try {
+        res.json(await fn((req.body ?? {}) as Record<string, unknown>));
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+    });
+  const optDir = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  app.post("/api/chat/sessions/open", chatAction((b) => chat.open(String(b.id ?? ""), optDir(b.dir))));
+  app.post("/api/chat/sessions/continue", chatAction((b) => chat.continueWith(String(b.id ?? ""), String(b.agent ?? ""), optDir(b.dir))));
+  app.post("/api/chat/sessions/delete", chatAction((b) => chat.remove(String(b.id ?? ""))));
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ProjectValidationError) {

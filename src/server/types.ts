@@ -156,7 +156,26 @@ export type ChatItem =
   | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; detail?: string; image?: string }
   | { kind: "error"; text: string }
   /** The agent wants to delete files or change something outside the project: the user allows or denies. */
-  | { kind: "permission"; id: string; summary: string; status: "pending" | "allowed" | "denied" };
+  | { kind: "permission"; id: string; summary: string; status: "pending" | "allowed" | "denied" }
+  /** Summary of an earlier conversation this one continues (another assistant or project); goes to the assistant with the first message. */
+  | { kind: "summary"; from: string; project?: string; goal: string; done: string[]; recent: { who: "user" | "assistant"; text: string }[] };
+
+/** One saved conversation, for the history list. */
+export interface ChatSessionInfo {
+  id: string;
+  title: string;
+  /** Assistant the conversation is with now. */
+  agent: AgentId;
+  /** Every assistant that took part. */
+  agents: AgentId[];
+  updated: number;
+  /** Messages the person sent. */
+  messages: number;
+  /** The open conversation of this project. */
+  current: boolean;
+  /** Project the conversation belongs to. */
+  project: { dir: string; name: string; here: boolean };
+}
 
 export interface ChatModelOption {
   id: string;
@@ -300,6 +319,8 @@ export interface SettingsView {
   /** The language setting ("auto" = the system's) and the language in use. */
   locale: "auto" | "en-US" | "pt-BR" | "es" | "zh-CN";
   activeLocale: "en-US" | "pt-BR" | "es" | "zh-CN";
+  /** Caption font for new projects and the "default style" button. */
+  captionFont?: string;
   /** ElevenLabs keys for transcription, in the order they are tried. */
   elevenLabsKeys: ElevenLabsKeySummary[];
   /** ELEVENLABS_API_KEY is set on this computer (offered in the setup). */

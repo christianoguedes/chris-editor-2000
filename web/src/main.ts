@@ -60,7 +60,11 @@ const timeline = new TimelineView($("timeline"), store, {
   openSequence: (clipId) => void openSequence(clipId),
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
+// The caption font chosen in the settings ("Default style" uses it).
+let captionFont: string | undefined;
+void api.settings().then((v) => (captionFont = v.captionFont), () => undefined);
 const inspector = new Inspector($("inspector"), store, {
+  defaultFont: () => captionFont,
   time: () => engine.time,
   seek,
   pickColor: (cb) => handles.pickColor(cb),
@@ -542,7 +546,7 @@ function showJob(job: JobSummary): void {
   }
   const pct = Math.round(job.progress * 100);
   const stage =
-    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? "preparando proxies" : job.type === "proxy" ? "proxy" : "render";
+    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" ? "proxy" : "render";
   el.className = `job ${job.status}`;
   const title =
     job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
@@ -564,12 +568,32 @@ function showJob(job: JobSummary): void {
       jobEls.delete(job.id);
     }
   };
-  if ((job.type === "proxy" || job.type === "transcribe") && job.status === "done") {
+  scheduleDismiss(job, el);
+}
+
+/**
+ * Finished notices go away by themselves: at once for the background ones
+ * (proxies, transcription), a while for a canceled job, longer for a result or an
+ * error (they hold while the pointer is over them).
+ */
+const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function scheduleDismiss(job: JobSummary, el: HTMLDivElement): void {
+  clearTimeout(dismissTimers.get(job.id));
+  dismissTimers.delete(job.id);
+  if (job.status === "running" || job.status === "queued") return;
+  const background = job.type === "proxy" || job.type === "transcribe";
+  // A background job canceled because a newer one replaced it is not news.
+  const ms = job.status === "done" ? (background ? 1500 : 15000) : job.status === "canceled" ? (background ? 800 : 4000) : 12000;
+  const remove = () => {
+    if (el.matches(":hover")) return void dismissTimers.set(job.id, setTimeout(remove, 2000));
+    el.classList.add("leaving");
     setTimeout(() => {
-      el?.remove();
-      jobEls.delete(job.id);
-    }, 1500);
-  }
+      el.remove();
+      if (jobEls.get(job.id) === el) jobEls.delete(job.id);
+    }, 250);
+    dismissTimers.delete(job.id);
+  };
+  dismissTimers.set(job.id, setTimeout(remove, ms));
 }
 function statusLabel(s: JobSummary["status"]): string {
   return { queued: t("main.queued"), running: "", done: t("main.done"), error: t("main.error"), canceled: t("main.canceled") }[s];

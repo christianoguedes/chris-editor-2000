@@ -4,6 +4,30 @@
  */
 import { contextBridge, ipcRenderer } from "electron";
 
+// macOS: Cmd+V / C / X in a text field go through the Edit menu. If the menu doesn't
+// deliver them (no menu yet, a modal), the field gets no paste/copy/cut event: the
+// main process then does the edit itself, so keys can always be pasted.
+if (process.platform === "darwin") {
+  const EDIT: Record<string, "paste" | "copy" | "cut"> = { v: "paste", c: "copy", x: "cut" };
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      const op = EDIT[e.key.toLowerCase()];
+      if (!op || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const el = e.target as HTMLElement | null;
+      if (!el?.matches?.("input, textarea, [contenteditable], [contenteditable] *")) return;
+      let fired = false;
+      const seen = () => (fired = true);
+      window.addEventListener(op, seen, { capture: true, once: true });
+      setTimeout(() => {
+        window.removeEventListener(op, seen, { capture: true });
+        if (!fired) void ipcRenderer.invoke("edit-op", op);
+      }, 60);
+    },
+    true,
+  );
+}
+
 contextBridge.exposeInMainWorld("chrisDesktop", {
   pickFolder: (start?: string): Promise<string | null> => ipcRenderer.invoke("pick-folder", start),
   pickFiles: (o: { title?: string; filters?: { name: string; extensions: string[] }[]; multi?: boolean }): Promise<string[]> =>

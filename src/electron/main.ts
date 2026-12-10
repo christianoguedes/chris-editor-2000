@@ -178,6 +178,18 @@ function createWindow(): BrowserWindow {
     });
     if (r === 1) e.preventDefault();
   });
+  // Right click on a text field: cut, copy, paste (keys are pasted, not typed).
+  w.webContents.on("context-menu", (_e, params) => {
+    if (!params.isEditable && !params.selectionText) return;
+    const f = params.editFlags;
+    Menu.buildFromTemplate([
+      { role: "cut", label: t("desktop.cut"), enabled: params.isEditable && f.canCut },
+      { role: "copy", label: t("desktop.copy"), enabled: f.canCopy },
+      { role: "paste", label: t("desktop.paste"), enabled: params.isEditable && f.canPaste },
+      { type: "separator" },
+      { role: "selectAll", label: t("desktop.selectAll"), enabled: f.canSelectAll },
+    ]).popup({ window: w });
+  });
   w.webContents.on("will-navigate", (e, url) => {
     if (url.startsWith("file:") || ownUrl(url)) return;
     e.preventDefault();
@@ -301,7 +313,7 @@ async function createProject(): Promise<void> {
   });
   if (aspect.response === 2) return;
   await mkdir(dir, { recursive: true });
-  await saveProject(file, newProject(path.basename(dir), aspect.response === 0 ? "9:16" : "16:9"));
+  await saveProject(file, newProject(path.basename(dir), aspect.response === 0 ? "9:16" : "16:9", 30, { captionFont: settings.value.captionFont }));
   await openProject(file);
 }
 
@@ -417,6 +429,11 @@ function registerIpc(): void {
     });
     return r.canceled ? [] : r.filePaths;
   });
+  ipcMain.handle("edit-op", (e, op: string) => {
+    if (op === "paste") e.sender.paste();
+    else if (op === "copy") e.sender.copy();
+    else if (op === "cut") e.sender.cut();
+  });
   ipcMain.handle("open-project", () => chooseProject());
   ipcMain.handle("new-project", () => createProject());
   ipcMain.handle("open-recent", (_e, file: string) => openProject(file));
@@ -471,6 +488,9 @@ if (!app.requestSingleInstanceLock()) {
       if (!currentProject && win?.webContents.getURL().startsWith("file:")) win.webContents.reload();
     });
     registerIpc();
+    // The menu comes first: on macOS Cmd+C/Cmd+V/Cmd+A in text fields only work
+    // through the Edit menu, and the first-run setup asks for keys to paste.
+    buildMenu();
     win = createWindow();
     win.on("closed", () => (win = null));
     const f = pendingOpen ?? projectArg(process.argv);

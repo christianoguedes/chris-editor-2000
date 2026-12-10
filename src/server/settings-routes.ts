@@ -67,6 +67,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       agent: v.agent,
       onboarded: v.onboarded,
       locale: v.locale,
+      captionFont: v.captionFont,
       activeLocale: getLocale(),
       models: CHAT_MODELS,
       efforts: CHAT_EFFORTS,
@@ -121,6 +122,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.agent === "string") patch.agent = b.agent as SettingsPatch["agent"];
       if (typeof b.onboarded === "boolean") patch.onboarded = b.onboarded;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
+      if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();
       try {
         await settings.update(patch);
       } catch (e) {

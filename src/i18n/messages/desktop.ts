@@ -49,4 +49,8 @@ export default {
   "desktop.filterChris": { en: "ChrisCut project (*.chris)", pt: "Projeto do ChrisCut (*.chris)", es: "Proyecto de ChrisCut (*.chris)", zh: "ChrisCut 项目 (*.chris)" },
   "desktop.filterLegacy": { en: "Old project (project.json)", pt: "Projeto antigo (project.json)", es: "Proyecto antiguo (project.json)", zh: "旧项目 (project.json)" },
   "desktop.windowClosed": { en: "window closed", pt: "janela fechada", es: "ventana cerrada", zh: "窗口已关闭" },
+  "desktop.cut": { en: "Cut", pt: "Recortar", es: "Cortar", zh: "剪切" },
+  "desktop.copy": { en: "Copy", pt: "Copiar", es: "Copiar", zh: "复制" },
+  "desktop.paste": { en: "Paste", pt: "Colar", es: "Pegar", zh: "粘贴" },
+  "desktop.selectAll": { en: "Select all", pt: "Selecionar tudo", es: "Seleccionar todo", zh: "全选" },
 } satisfies Msgs;

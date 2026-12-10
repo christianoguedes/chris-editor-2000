@@ -7,10 +7,10 @@
  * the project).
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
-import type { AgentStatus, ChatContext, ChatEvent, ChatItem, ChatState } from "../../../src/server/types.js";
+import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { h } from "./dom.js";
-import { t } from "../../../src/i18n/index.js";
+import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 
 export interface ChatEnv {
   context(): ChatContext;
@@ -39,6 +39,10 @@ export class ChatPanel {
   private els: HTMLElement[] = [];
   /** "Sign in" notice when Claude Code is not connected to an account. */
   private loginNote = h("div", { class: "chat-login", hidden: true });
+  /** History of conversations (replaces the conversation while open). */
+  private history = h("div", { class: "chat-history", hidden: true });
+  private historyBtn!: HTMLButtonElement;
+  private scope: "project" | "all" = "project";
 
   constructor(host: HTMLElement, private readonly env: ChatEnv) {
     const head = h(
@@ -46,6 +50,7 @@ export class ChatPanel {
       { class: "chat-head" },
       h("span", { class: "chat-title" }, inlineIcon("spark", 15), this.title),
       h("div", { class: "spacer" }),
+      (this.historyBtn = iconButton("history", t("chat.history"), () => void this.toggleHistory(), { cls: "sm flat chat-history-btn" })),
       iconButton("newChat", t("chat.newChat"), () => void this.reset(), { cls: "sm flat" }),
     );
     this.agent.addEventListener("change", () => void this.switchAgent(this.agent.value));
@@ -103,10 +108,114 @@ export class ChatPanel {
       e.stopPropagation();
       void this.attach(list);
     });
-    this.root.append(head, this.loginNote, this.list, composer);
+    this.composer = composer;
+    this.root.append(head, this.loginNote, this.list, this.history, composer);
     openSettingsHook = () => this.openSettings();
     host.appendChild(this.root);
     void this.load();
+  }
+
+  private composer!: HTMLElement;
+
+  // ------------------------------------------------------------ history
+
+  private async toggleHistory(show = this.history.hidden): Promise<void> {
+    this.history.hidden = !show;
+    this.root.classList.toggle("show-history", show);
+    this.historyBtn.classList.toggle("on", show);
+    if (show) await this.renderHistory();
+  }
+
+  private async renderHistory(): Promise<void> {
+    const tab = (scope: "project" | "all", label: string) =>
+      h("button", { class: `chat-scope${this.scope === scope ? " on" : ""}`, "aria-pressed": String(this.scope === scope), onclick: () => ((this.scope = scope), void this.renderHistory()) }, label);
+    const head = h(
+      "div",
+      { class: "chat-history-head" },
+      h("b", {}, t("chat.history")),
+      h("div", { class: "chat-scopes" }, tab("project", t("chat.thisProject")), tab("all", t("chat.allProjects"))),
+      h("span", { class: "spacer" }),
+      iconButton("close", t("chat.backToChat"), () => void this.toggleHistory(false), { cls: "sm flat" }),
+    );
+    this.history.replaceChildren(head, h("div", { class: "chat-history-empty" }, t("chat.loading")));
+    let list: ChatSessionInfo[];
+    try {
+      list = await api.chatSessions(this.scope);
+    } catch (e) {
+      this.env.message(t("chat.error", { message: (e as Error).message }), "error");
+      return;
+    }
+    const rows = list.map((s) => this.sessionRow(s));
+    let lastProject = "";
+    const body: HTMLElement[] = [];
+    for (const [i, s] of list.entries()) {
+      if (this.scope === "all" && s.project.dir !== lastProject) {
+        lastProject = s.project.dir;
+        body.push(h("div", { class: "chat-history-project", title: s.project.dir }, s.project.here ? t("chat.projectHere", { name: s.project.name }) : s.project.name));
+      }
+      body.push(rows[i]);
+    }
+    this.history.replaceChildren(head, ...(body.length ? body : [h("div", { class: "chat-history-empty" }, t("chat.noSessions"))]));
+  }
+
+  private agentLabel(id: AgentId): string {
+    return this.state?.agents.find((a) => a.id === id)?.name ?? id;
+  }
+
+  private sessionRow(s: ChatSessionInfo): HTMLElement {
+    // The ready assistants, and the conversation's own (like the picker below).
+    const ready = (this.state?.agents ?? []).filter((a) => a.ready || a.id === s.agent);
+    const cont = h(
+      "select",
+      { class: "chat-continue", "aria-label": t("chat.continueWith"), "data-tip": t("chat.continueTip") },
+      h("option", { value: "" }, t("chat.continueWith")),
+      ...ready.map((a) => h("option", { value: a.id }, a.ready ? a.name : t("chat.notConfigured", { name: a.name }))),
+    );
+    cont.addEventListener("click", (e) => e.stopPropagation());
+    cont.addEventListener("change", () => {
+      const agent = cont.value as AgentId;
+      if (agent) void this.sessionAction(() => api.chatContinue(s.id, agent, s.project.here ? undefined : s.project.dir));
+    });
+    const when = fmtDate(s.updated, { dateStyle: "short", timeStyle: "short" });
+    return h(
+      "div",
+      {
+        class: `chat-session${s.current ? " current" : ""}`,
+        role: "button",
+        tabindex: 0,
+        "data-session": s.id,
+        "data-tip": s.project.here ? t("chat.openTip") : t("chat.openOtherTip"),
+        onclick: () => void this.sessionAction(() => api.chatOpen(s.id, s.project.here ? undefined : s.project.dir)),
+        onkeydown: (e: KeyboardEvent) => e.key === "Enter" && (e.currentTarget as HTMLElement).click(),
+      },
+      h(
+        "div",
+        { class: "chat-session-main" },
+        h("div", { class: "chat-session-title" }, s.title || t("chat.untitled"), s.current ? h("span", { class: "chat-session-badge" }, t("chat.openNow")) : null),
+        h("div", { class: "chat-session-meta" }, [s.agents.map((a) => this.agentLabel(a)).join(" → "), when, tn("chat.nMessages", s.messages)].join(" · ")),
+      ),
+      h(
+        "div",
+        { class: "chat-session-actions" },
+        cont,
+        s.project.here
+          ? iconButton("trash", t("chat.deleteSession"), (e) => {
+              e.stopPropagation();
+              if (confirm(t("chat.deleteConfirm"))) void this.sessionAction(() => api.chatDelete(s.id), true);
+            }, { cls: "sm flat" })
+          : null,
+      ),
+    );
+  }
+
+  private async sessionAction(fn: () => Promise<ChatState>, stay = false): Promise<void> {
+    try {
+      this.setState(await fn());
+      if (stay) await this.renderHistory();
+      else await this.toggleHistory(false);
+    } catch (e) {
+      this.env.message(t("chat.error", { message: (e as Error).message }), "error");
+    }
   }
 
   private autosize(): void {
@@ -232,6 +341,7 @@ export class ChatPanel {
     );
     this.agent.title = `${s.agents.find((a) => a.id === s.agent)?.vendor ?? ""}`;
     this.title.textContent = this.agentName();
+    agentNameOf = (id) => s.agents.find((a) => a.id === id)?.name ?? id;
     // The top bar's chat button carries the assistant's name too.
     const top = document.querySelector("#chatToggle .chat-toggle-name");
     if (top) top.textContent = this.agentName();
@@ -363,11 +473,15 @@ export class ChatPanel {
     }
   }
 
+  /** A new conversation; the current one stays in the history. */
   private async reset(): Promise<void> {
-    if (this.state?.items.length && !confirm(t("chat.clearConfirm"))) return;
+    if (!this.history.hidden) await this.toggleHistory(false);
     await api.chatReset();
   }
 }
+
+/** Assistant names by id (set by the panel), for the summary items. */
+let agentNameOf = (id: string): string => id;
 
 /** How an error item opens Configurações (set by the panel). */
 let openSettingsHook: (() => void) | null = null;
@@ -414,6 +528,16 @@ function itemEl(item: ChatItem): HTMLElement {
               h("button", { class: "btn sm", onclick: () => void api.chatPermission(item.id, false) }, t("chat.deny")),
             )
           : null,
+      );
+    case "summary":
+      return h(
+        "details",
+        { class: "msg summary" },
+        h("summary", {}, item.project ? t("chat.summaryFromProject", { agent: agentNameOf(item.from), project: item.project }) : t("chat.summaryFrom", { agent: agentNameOf(item.from) })),
+        item.goal ? h("p", {}, h("b", {}, t("chat.summaryGoal")), " ", item.goal) : null,
+        item.done.length ? h("div", {}, h("b", {}, t("chat.summaryDone")), h("ul", {}, ...item.done.map((d) => h("li", {}, d)))) : null,
+        ...item.recent.map((r) => h("p", { class: `sum-${r.who}` }, h("b", {}, r.who === "user" ? t("chat.summaryYou") : t("chat.summaryAssistant")), " ", r.text)),
+        h("p", { class: "sum-note" }, t("chat.summaryNote")),
       );
     case "error":
       return h(

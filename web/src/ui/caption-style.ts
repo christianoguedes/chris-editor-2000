@@ -6,10 +6,10 @@
  */
 import { CAPTION_ANIMATIONS, CAPTION_PARAM_LABEL, type CaptionParam } from "../../../src/core/captions.js";
 import type { SubtitleStyle } from "../../../src/schema/project.js";
+import { fontInput } from "../system-fonts.js";
 import { h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
 
-export const CAPTION_FONTS = ["Work Sans", "Inter", "Montserrat", "Poppins", "Roboto", "Open Sans", "Arial", "Impact"];
 
 /** Builds the controls; `change` gets only the fields that changed. */
 export function captionStyleControls(st: SubtitleStyle, change: (patch: Partial<SubtitleStyle>) => void): HTMLElement {
@@ -46,8 +46,7 @@ export function captionStyleControls(st: SubtitleStyle, change: (patch: Partial<
     return h("label", { class: "f slider" }, h("span", {}, CAPTION_PARAM_LABEL[name]), range, out);
   };
 
-  const font = h("select", { class: "cs-font" }, ...[...new Set([st.fontFamily, ...CAPTION_FONTS])].map((f) => h("option", { value: f, selected: f === st.fontFamily }, f)));
-  font.addEventListener("change", () => change({ fontFamily: font.value }));
+  const font = fontInput(st.fontFamily, (v) => change({ fontFamily: v }), { cls: "cs-font" });
   const size = h("input", { type: "range", min: "24", max: "180", step: "1", value: String(Math.round(st.fontSize)), class: "cs-size" });
   const sizeOut = h("em", {}, `${Math.round(st.fontSize)} px`);
   size.addEventListener("input", () => (sizeOut.textContent = `${size.value} px`));

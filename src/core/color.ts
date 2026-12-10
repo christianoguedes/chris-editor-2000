@@ -27,13 +27,21 @@ export function untaggedAsBt709(colorSpace: string | undefined): string {
   return !colorSpace || colorSpace === "unknown" ? `${BT709_TAGS},` : "";
 }
 
-/** ffmpeg filters (comma separated) that tone map an HDR source to SDR BT.709 (limited range). */
+/** Changes whenever the tone mapping below does, so HDR proxies made with an older one are redone. */
+export const TONE_MAP_VERSION = "tm2";
+
+/**
+ * ffmpeg filters (comma separated) that tone map an HDR source to SDR BT.709 (limited range).
+ * Mobius keeps the mid-tones and colors of the SDR range almost untouched (diffuse white
+ * stays white) and only rolls off the highlights above it; hable compressed everything
+ * and left phone footage dull and pale (~20% darker, ~25% less saturated).
+ */
 export function toneMapFilters(transfer: Transfer): string {
   return [
     `zscale=tin=${transfer}:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=100`,
     "format=gbrpf32le",
     "zscale=p=bt709",
-    "tonemap=tonemap=hable:desat=0",
+    "tonemap=tonemap=mobius:param=0.5:desat=0",
     "zscale=t=bt709:m=bt709:r=tv",
     "format=yuv420p",
   ].join(",");
