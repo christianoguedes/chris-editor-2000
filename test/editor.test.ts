@@ -92,6 +92,11 @@ beforeEach(async () => {
 });
 
 describe("timeline editing", () => {
+  it("shows no connection indicator while connected to the server", async () => {
+    await expect.poll(() => page.locator("#status").isHidden()).toBe(true);
+    expect(await page.locator("#status").textContent()).toBe("");
+  });
+
   it("drags a clip later in time (with undo/redo)", async () => {
     const before = await clip("c3");
     const b = await box('[data-clip="c3"]');

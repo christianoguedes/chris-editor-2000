@@ -254,9 +254,9 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .icon.play { font-size: 16px; color: var(--text); width: 36px; }
 .time { font-variant-numeric: tabular-nums; margin-left: 10px; color: var(--muted); }
 .time #time { color: var(--text); }
-.status { color: var(--muted); font-size: 12px; }
+.status { color: #f88; font-size: 12px; font-weight: 600; }
+.status[hidden] { display: none; }
 .status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #c44; }
-.status .dot.on { background: #4c8; }
 
 /* ---------- timeline ---------- */
 .timeline { grid-area: tl; background: var(--panel); border-top: 1px solid var(--line); height: 31vh; min-height: 190px; }

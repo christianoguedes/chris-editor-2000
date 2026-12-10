@@ -36,7 +36,7 @@ import {
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -835,7 +835,10 @@ export class ChatSession {
     const dir = this.host.dir();
     const next = [{ dir, name: this.projectName(), updated }, ...list.filter((p) => p.dir !== dir)].slice(0, 200);
     await mkdir(path.dirname(this.indexFile), { recursive: true });
-    await writeFile(this.indexFile, JSON.stringify(next), "utf8");
+    // Written beside and renamed: other editors (and their windows) read this file at any time.
+    const tmp = `${this.indexFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    await writeFile(tmp, JSON.stringify(next), "utf8");
+    await rename(tmp, this.indexFile);
   }
   private async readIndex(): Promise<IndexedProject[]> {
     try {

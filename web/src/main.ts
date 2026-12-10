@@ -610,6 +610,8 @@ function escapeHtml(s: string): string {
 
 // ---------- boot ----------
 
+/** The events socket was up at least once (a later drop is reported). */
+let wasConnected = false;
 connectEvents(
   (ev) => {
     if (ev.type === "project" && ev.reason !== "hello" && store.project) store.receive(ev.snapshot);
@@ -639,7 +641,12 @@ connectEvents(
     }
   },
   (on) => {
-    $("status").innerHTML = `<span class="dot ${on ? "on" : ""}"></span>${on ? t("main.connected") : t("main.disconnected")}`;
+    // Nothing to show while connected: only a lost connection is news.
+    const status = $("status");
+    status.hidden = on;
+    status.innerHTML = on ? "" : `<span class="dot"></span>${t("main.disconnected")}`;
+    if (!on && wasConnected) showMessage(t("main.disconnected"), "error");
+    wasConnected = on;
     if (on) {
       void chat.load();
       loadTranscripts();
