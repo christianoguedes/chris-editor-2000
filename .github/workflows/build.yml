@@ -20,9 +20,14 @@ concurrency:
 
 jobs:
   test:
-    name: Testes (Linux)
+    name: Testes (Linux ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # The test files are split in two machines that run at the same time.
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,13 +35,35 @@ jobs:
           node-version: 22
           cache: npm
       - name: ffmpeg e tela virtual
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
+        # A slow Ubuntu mirror once kept this step hanging for the whole job: short network
+        # timeouts, retries and a step limit make it fail (or recover) in minutes.
+        timeout-minutes: 8
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          apt_opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          for i in 1 2 3; do
+            sudo apt-get $apt_opts update -q &&
+              sudo DEBIAN_FRONTEND=noninteractive apt-get $apt_opts install -y -q --no-install-recommends ffmpeg xvfb &&
+              exit 0
+            echo "apt falhou (tentativa $i), tentando de novo…"
+            sleep 10
+          done
+          exit 1
       - run: npm ci
+      - name: Cache do Chrome dos testes
+        id: chrome-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Chrome para os testes do preview
+        if: steps.chrome-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 8
         run: npx playwright install --with-deps chromium
       - run: npm run typecheck
       - name: Testes (renders reais, preview no Chrome e o app Electron)
-        run: xvfb-run -a npm test
+        timeout-minutes: 20
+        run: xvfb-run -a npm test -- --shard=${{ matrix.shard }}/2
         env:
           # 4 vCPUs: one Chrome per test file in parallel plus ffmpeg renders; 3 at a time leaves room.
           TEST_WORKERS: 3
