@@ -43,6 +43,7 @@
 | Permanent memory and project memory, editable in Settings | ✅ |
 | HyperFrames animations (created or downloaded by the assistant) as blocks on the timeline, with their sound, live in the preview without waiting for a render | ✅ |
 | Remotion animations (installed separately): live preview, parameters as inspector fields, render, sound | ✅ |
+| 3D (three.js), 2D and 3D physics (Matter.js, cannon-es) and data graphics (D3) bundled for HyperFrames animations, copied into the animation's folder: works offline, same result in the preview and in the render | ✅ |
 | Agent Skills for every assistant: official HyperFrames and Remotion skills plus the ChrisCut skill of each engine; engines not installed are hidden | ✅ |
 | Open an animation as a sequence (double-click, like nesting in Premiere): layers, keyframes, inspector and live preview, written back to the code | ✅ |
 | Code editor for animations next to the preview (HTML, CSS, JS, TSX and JSON with colors, search, undo; type checking and completions for Remotion), saving with Ctrl+S and the preview following | ✅ |

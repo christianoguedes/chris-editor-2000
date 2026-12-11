@@ -136,3 +136,14 @@ Repeating motion is fine: `repeat`, `yoyo` and `repeatDelay` written as numbers 
 **Generated decoration** (a starfield, particles, confetti, a grid of dots) is often easier in code. Keep it editable as a whole: put the generated pieces inside one container element with its own `id`, `class="clip"`, timing, layer and `data-label` ("Stars"), and give the container its entrance and exit as literal tweens on its `#id`. The user can then move, hide, crop, fade and reorder the whole effect; only its inner motion stays in code. Never animate the container itself inside the loop.
 
 What stays locked (the user edits the code or asks you): tweens made in loops or functions, `stagger`, computed values (`Math.random()`, JS variables), a `repeat` or `yoyo` that is not a literal, CSS `@keyframes`, canvas, WebGL, Lottie and other runtimes. Use them when the design needs them, but keep the parts the user is likely to adjust (entrance timing, position, size, texts, colors) literal and per element.
+
+## Libraries that come with the editor (3D, physics, data graphics)
+
+ChrisCut ships four browser libraries for animations, with no CDN and no internet at render time: **three.js** (`THREE`, 3D), **Matter.js** (`Matter`, 2D physics), **cannon-es** (`CANNON`, 3D physics) and **D3** (`d3`, data graphics). When an animation needs them (a 3D logo or object, things that fall and collide, an animated chart), do this:
+
+1. `list_animation_libs` shows them (id, version, global, what for).
+2. After creating the animation's folder, `add_animation_libs` with the folder and the ids copies them to `<folder>/lib/` and returns the `<script>` tags for `<head>`. Do not use a CDN and do not copy from `node_modules`.
+3. Read `references/libs.md` (this skill's file; `read_skill` with `file: "references/libs.md"`) **before writing the code**: it has the working recipe of each library. The short version: a frame is a pure function of the time in the `hf-seek` event (`e.detail.time`), physics is simulated once at load in fixed steps and looked up by time, D3 is updated from the time and never uses `transition`/`timer`, and nothing uses `requestAnimationFrame`, timers or `Math.random()`.
+4. Keep what the user may adjust editable: wrap each canvas or SVG block in its own `class="clip"` element with timing, layer and `data-label`, and tween that wrapper with literals (see above); the scene inside stays in code.
+
+PixiJS, p5.js, Rapier, troika-three-text and Lottie are not included.

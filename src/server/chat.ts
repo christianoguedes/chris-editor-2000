@@ -48,6 +48,7 @@ import { memoryForPrompt, type MemoryFiles } from "./memory.js";
 import type { SkillInfo } from "./agent-skills.js";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { animationLibs, installAnimationLibs } from "./animation-libs.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { AGENT_IDS, AGENTS, type AgentId, type AgentManager } from "./agents.js";
@@ -322,6 +323,30 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         return { content: [{ type: "text", text: `<skill name="${name}" file="${r.path}">\n${r.text}\n</skill>` }] };
       },
     },
+    list_animation_libs: {
+      description:
+        "Lists the JavaScript libraries that come with the editor for HyperFrames animations (three.js for 3D, Matter.js for 2D physics, cannon-es for 3D physics, D3 for data graphics): id, version, the global each defines and what it is for. They are not on a CDN: install the ones an animation needs with add_animation_libs, and read the chriscut-hyperframes skill (references/libs.md) for how to use each one so the render stays frame-exact.",
+      shape: {},
+      run: async () => text({ libs: animationLibs(), install: "add_animation_libs", skill: "chriscut-hyperframes › references/libs.md" }),
+    },
+    add_animation_libs: {
+      description:
+        "Copies bundled libraries into an animation's folder (<folder>/lib/<file>.js) so its HTML can load them with <script src=\"lib/three.min.js\"> (no internet, same file in the preview and in the render). folder: the animation's folder (absolute, or relative to the project folder; it must already exist). libs: ids from list_animation_libs (three, matter, cannon, d3). Returns the <script> tags to put in the composition's <head>, before your own script. Safe to repeat.",
+      shape: { folder: z.string().min(1), libs: z.array(z.string().min(1)).min(1) },
+      run: async (i) => {
+        try {
+          const { folder, libs } = i as { folder: string; libs: string[] };
+          const r = await installAnimationLibs(h.dir(), folder, libs);
+          return text({
+            ...r,
+            scripts: r.libs.map((l) => `<script src="${l.src}"></script>`),
+            note: "Put the tags in <head> before your own script. Drive every library from the paused GSAP timeline (no requestAnimationFrame, timers or real-time physics): the render asks for frames in any order. Read chriscut-hyperframes › references/libs.md.",
+          });
+        } catch (e) {
+          return { isError: true, content: [{ type: "text", text: (e as Error).message }] };
+        }
+      },
+    },
     hyperframes_status: {
       description: "Render state of the project's animations (ready, rendering, error with its message) and the variables each one declares (texts editable per clip: values in clips[].variables).",
       shape: {},
@@ -550,6 +575,7 @@ The \`hyperframes\` command is available in the terminal (the HyperFrames CLI: H
 - create it in ${path.join(localizedPath(h.dir(), "animations"), "<name>")} (\`hyperframes init --skip-skills\`, or write the index.html: a root element with data-composition-id, data-width/data-height equal to the video's size, data-duration; a paused GSAP timeline registered in window.__timelines); to download ready-made blocks: \`hyperframes catalog\` / \`hyperframes add <block>\`; \`hyperframes docs\` explains the format;
 - check it with \`hyperframes lint\` and, to see frames, \`hyperframes snapshot\`;
 - then call mcp__${EDITOR_SERVER}__add_hyperframes: the animation becomes a block on the timeline (a video with a transparent background) and the editor takes care of the render. Transparent background: do not paint the body.
+- Libraries that come with the editor (no CDN, work offline): three.js (3D), Matter.js (2D physics), cannon-es (3D physics) and D3 (data graphics). mcp__${EDITOR_SERVER}__list_animation_libs lists them; mcp__${EDITOR_SERVER}__add_animation_libs copies the ones you pick into the animation's folder (\`lib/\`) and gives the \`<script>\` tags. Read \`chriscut-hyperframes\` › references/libs.md first: every one must be driven by the paused GSAP timeline so the render is frame-exact.
 - Sound in the animation: you can put sound effects and music inside the composition with \`<audio src="sounds/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>\` (data-start in composition seconds; data-duration optional, without it it plays to the end of the file; data-playback-start skips the start of the file; data-volume is a gain, 1 = original, up to ~4; fades in seconds; \`loop\` repeats). A \`<video>\` with sound counts too (\`muted\` silences it). The file must be inside the animation's folder (relative path). The editor plays these sounds in the preview and mixes them in the export together with the animation clip's volume, fades and mute, and the waveform shows on the block. Volume animated by GSAP and sound generated by script are not included.
 - Texts editable per clip (variables): when a text of the animation should change from one use to another (name and role in a lower third, title, number), declare the variable on the root element and bind the text to it: \`data-composition-variables='[{"id":"name","type":"string","label":"Name","default":"Ana Souza"}]'\` on the element with data-composition-id and \`<h1 data-var-text="name">Ana Souza</h1>\` (leave the default text inside the element). Types: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` in CSS and \`data-var-src\` on img/video work too. Ids: letters, digits, _ and -, starting with a letter. One animation, several clips: each clip gives its values in clips[].variables (e.g. patch_project with {"op":"add","path":"/clips/3/variables","value":{"name":"João Lima","role":"Dean"}}); a missing id uses the default. The user sees these fields in the inspector (Texts / Variables) and creates variables by typing $name in a text of the sequence. The preview and the render use each clip's values. To change the text of a single clip, prefer variables to editing the HTML (the HTML applies to every clip of the animation).
 - Animated subtitles: subtitles.style.animation picks the animation of every subtitle that has each word's timing (subtitles.items[].words, from the transcription): "palavra" (Highlight, the default: the spoken word takes highlightColor), "subir" (Rise), "maquina" (Typewriter), "negrito" (Bold on speech; dimOpacity dims the others), "karaoke" (Karaoke), "caixa" (Box on the word; boxColor), "foco" (Word in focus; emphasisScale) or "none". Subtitles without words stay still. The preview, the drafts and the render show the same animation. Default style: Work Sans, highlight #FC831E, outline #0D2428. Subtitles with "clip" are linked to that clip (they move, split and go away with it); removing "clip" unlinks them. For word timings without ElevenLabs: \`hyperframes transcribe <video>\` gives word timings; convert them to timeline time and write them in subtitles.items[].words.
@@ -1496,6 +1522,10 @@ export function describeCall(name: string, input: unknown): string {
       return t("chatSrv.toolHf", { base: base(i.path) });
     case "hyperframes_status":
       return t("chatSrv.toolHfStatus");
+    case "list_animation_libs":
+      return t("chatSrv.toolLibs");
+    case "add_animation_libs":
+      return t("chatSrv.toolAddLibs", { libs: Array.isArray(i.libs) ? i.libs.map(String).join(", ") : "" });
     case "list_skills":
       return t("chatSrv.toolSkills");
     case "read_skill":

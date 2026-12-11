@@ -26,7 +26,9 @@
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "dist:mac": "npm run build && electron-builder --mac --arm64 --publish never",
     "ffmpeg:win": "powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg-win.ps1",
-    "ffmpeg:mac": "bash scripts/get-ffmpeg-mac.sh"
+    "ffmpeg:mac": "bash scripts/get-ffmpeg-mac.sh",
+    "libs:build": "node scripts/animation-libs.mjs",
+    "libs:check": "node scripts/animation-libs.mjs --check"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.13.2",
@@ -73,12 +75,16 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/ws": "^8.18.2",
+    "cannon-es": "0.20.0",
+    "d3": "7.9.2",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
+    "matter-js": "0.20.0",
     "playwright": "^1.63.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "remotion": "4.0.549",
+    "three": "0.187.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",

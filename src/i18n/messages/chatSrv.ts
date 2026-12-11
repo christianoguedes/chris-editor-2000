@@ -33,6 +33,8 @@ export default {
   "chatSrv.toolImport": { en: "Imported {files}", pt: "Importou {files} arquivo(s)", es: "Importó {files}", zh: "导入了 {files}" },
   "chatSrv.toolHf": { en: "Put the animation {base} on the timeline", pt: "Pôs a animação {base} na timeline", es: "Puso la animación {base} en la línea de tiempo", zh: "把动画 {base} 放到了时间线上" },
   "chatSrv.toolHfStatus": { en: "Checked the animations' render", pt: "Conferiu o render das animações", es: "Revisó el render de las animaciones", zh: "检查了动画的渲染" },
+  "chatSrv.toolLibs": { en: "Looked at the animation libraries", pt: "Olhou as bibliotecas de animação", es: "Miró las bibliotecas de animación", zh: "查看了动画库" },
+  "chatSrv.toolAddLibs": { en: "Added libraries to the animation ({libs})", pt: "Adicionou bibliotecas à animação ({libs})", es: "Añadió bibliotecas a la animación ({libs})", zh: "为动画添加了库（{libs}）" },
   "chatSrv.toolRecursos": { en: "Looked at the resources folder", pt: "Olhou a pasta de recursos", es: "Miró la carpeta de recursos", zh: "查看了素材文件夹" },
   "chatSrv.toolMusic": { en: "Searched music{q}{mood}", pt: "Buscou músicas{q}{mood}", es: "Buscó música{q}{mood}", zh: "搜索了音乐{q}{mood}" },
   "chatSrv.toolUseMusic": { en: "Added background music", pt: "Colocou uma música de fundo", es: "Puso música de fondo", zh: "添加了背景音乐" },

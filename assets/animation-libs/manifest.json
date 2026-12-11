@@ -1,0 +1,26 @@
+{
+  "three": {
+    "version": "0.187.0",
+    "global": "THREE",
+    "file": "three.min.js",
+    "sha256": "8450ae5160e634e67b15a32eb96da5d00a3fc51cdf92de55268fb7fb940da84a"
+  },
+  "matter": {
+    "version": "0.20.0",
+    "global": "Matter",
+    "file": "matter.min.js",
+    "sha256": "72d30be0f579eb02ce1e0b6f9d359a4f392e6837e5a26ba8be5dbee7f88e24ae"
+  },
+  "cannon": {
+    "version": "0.20.0",
+    "global": "CANNON",
+    "file": "cannon-es.min.js",
+    "sha256": "a779b34a3acead3cea5d29db93e9baa289c28b661a01b3a61c4671684c95751e"
+  },
+  "d3": {
+    "version": "7.9.2",
+    "global": "d3",
+    "file": "d3.min.js",
+    "sha256": "912111098ea99503a6f4967361d2bbdc9dbf58cf9c678c8e27e5b02d1a07f0c1"
+  }
+}
