@@ -15,6 +15,7 @@
  * to its timeline start with setpts. Geometry comes from core/layout so the
  * preview places things identically.
  */
+import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span as TimeSpan } from "../core/ducking.js";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
@@ -52,6 +53,8 @@ export interface PlanOptions {
   soundInput?: (assetId: string, index: number) => string | undefined;
   /** "Improve voice": a clip's cleaned sound (`file` starts at `start` seconds of the source), played instead of its own. */
   voiceInput?: (clipId: string) => { file: string; start: number } | undefined;
+  /** Automatic ducking: where people speak in each asset (source seconds); clips with `audio.duck` go down under it. */
+  speech?: (assetId: string) => TimeSpan[] | undefined;
   /** H.264 encoder (default libx264; a graphics card's, see core/gpu.ts). ProRes ignores it. */
   encoder?: H264Encoder;
   /** Limit ffmpeg's threads (render performance "Equilibrado"). Default: ffmpeg decides (all cores). */
@@ -118,6 +121,9 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     }
     return inputs.filter((a) => a === "-i").length - 1;
   };
+
+  // Automatic ducking: speech on the timeline, once.
+  const speechTl = opts.speech && tl.clips.some((c) => ducking(c.clip)) ? speechOnTimeline(tl.clips, opts.speech) : [];
 
   let vi = 0;
   for (const c of tl.clips) {
@@ -196,7 +202,9 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       const delayMs = Math.round(sp.at * 1000);
       // Fades/dissolves: volume follows the ramps (t = seconds since this clip's first rendered sample).
       const tt = `(t+${f(c.start + sp.skip)})`;
-      const vol = clipVolumeFilter(c, tt);
+      const ds = ducking(c.clip) ? duckSettings(c.clip.audio.duck) : undefined;
+      const duck = ds ? duckExpr(duckSpans(speechTl, ds), tt, ds, c.start + sp.skip, c.start + sp.skip + sp.take) : "";
+      const vol = clipVolumeFilter(c, tt, undefined, duck ? [duck] : []);
       graph.push(
         `[${an}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
           vol +

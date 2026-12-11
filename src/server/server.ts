@@ -89,6 +89,7 @@ import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
+import { SpeechIndex } from "./speech.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { JobQueue, type Job } from "./jobs.js";
@@ -267,6 +268,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "voice", snapshot: snapshot() }),
   });
   registerVoiceRoutes(app, voices, () => lp.dir);
+  // Automatic ducking: speech of the files that speak (speech.ts).
+  const speechIndex = new SpeechIndex({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    changed: () => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }),
+  });
 
   async function refreshMedia(): Promise<void> {
     const next = new Map<string, MediaInfo>();
@@ -290,6 +299,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     codeErrors = code;
     for (const info of media.values()) queueProxy(info);
     await voices.sync().catch(() => {});
+    await speechIndex.sync().catch(() => {});
   }
 
   function queueProxy(info: MediaInfo): void {
@@ -513,6 +523,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       timeline,
       error,
       ...(Object.keys(voice).length ? { voice } : {}),
+      ...speechIndex.snapshot(),
       fonts: fontUrls(),
     };
   }
@@ -1273,7 +1284,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     jobs,
     fetch: elevenFetch,
     agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
-    emit: (ev) => broadcast(ev),
+    emit: (ev) => {
+      broadcast(ev);
+      // A new transcript is better speech for the ducking.
+      if (ev.type === "transcript") void speechIndex.sync().then(() => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }));
+    },
   });
   registerTranscriptRoutes(app, transcripts);
 

@@ -19,6 +19,7 @@ import { clipSoundGainAt, clipSounds, compositionTimeAt, soundSourceTime, type C
 import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import type { VoiceStatus } from "../../../src/server/types.js";
+import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 
 const LOOKAHEAD = 2.0;
 const HARD_DRIFT = 0.15;
@@ -54,7 +55,7 @@ export class SoundPool {
   constructor(private readonly container: HTMLElement) {}
 
   /** Keeps the elements of the animation clips' sounds in step with the timeline clock. Call once per animation frame. */
-  sync(clips: ResolvedClip[], t: number, playing: boolean, voice?: Record<string, VoiceStatus>): void {
+  sync(clips: ResolvedClip[], t: number, playing: boolean, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>): void {
     const list: PoolSound[] = [];
     for (const c of clips) {
       const v = voice?.[c.clip.id];
@@ -66,7 +67,10 @@ export class SoundPool {
           sound: { src: v.url, kind: "audio", start: 0, duration: c.duration, mediaStart: 0, rate: 1, loop: false, volume: 1, fadeIn: 0, fadeOut: 0 },
           start: c.start,
           end: c.end,
-          gainAt: (x) => volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x),
+          gainAt: (x) => {
+            const d = duck?.get(c.clip.id);
+            return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
+          },
           sourceTimeAt: (x) => Math.max(0, sourceTimeAt(c, x) - v.start),
         });
         continue;

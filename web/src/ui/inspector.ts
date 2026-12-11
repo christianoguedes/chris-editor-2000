@@ -10,7 +10,7 @@
 import { folderName } from "../../../src/core/folder-names.js";
 import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
-  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice,
+  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipDuck, lockDuck, unlockDuck,
 
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
@@ -21,7 +21,14 @@ import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
 import { fontInput } from "../system-fonts.js";
-import { fmtNumber, t } from "../../../src/i18n/index.js";
+import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
+import { duckKeyframes, duckPlan, duckSettings, type ClipDuck } from "../../../src/core/ducking.js";
+import type { ResolvedTimeline } from "../../../src/core/timeline.js";
+
+/** Ducking off: also drops the volume keyframes a "Lock as keyframes" made. */
+function unlockAndOff(p: Project, id: string): Project {
+  return setClipDuck(unlockDuck(p, id), id, undefined);
+}
 
 export interface InspectorEnv {
   time(): number;
@@ -36,6 +43,8 @@ export interface InspectorEnv {
   cropOnPreview?(clipId: string): void;
   /** The caption font chosen in the settings (the default style uses it). */
   defaultFont?(): string | undefined;
+  /** The preview's resolved timeline (automatic ducking reads it). */
+  timelineNow?(): ResolvedTimeline | null;
 }
 
 export interface ScrubOptions {
@@ -458,6 +467,7 @@ export class Inspector {
               this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
               this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
             ),
+            asset && isAnimationAsset(asset) ? null : this.duckRows(c),
             asset && isAnimationAsset(asset) ? null : this.voiceRows(c),
           );
 
@@ -465,6 +475,60 @@ export class Inspector {
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
     return [header, timeSec, varsSec!, transformSec!, cropSec!, transitionSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+  }
+
+  /**
+   * Automatic ducking: on/off, how much it goes down, what it found, and
+   * "Lock as keyframes" / "Restore automatic".
+   */
+  private duckRows(c: Clip): HTMLElement {
+    const d = c.audio.duck;
+    const wrap = h("div", { class: "duck", "data-duck": d ? (d.locked ? "locked" : "on") : "off" });
+    const toggle = h("input", { type: "checkbox", checked: !!d, "data-act": "duck-toggle" });
+    toggle.addEventListener("change", () => this.apply(toggle.checked ? setClipDuck(this.store.project, c.id, {}) : unlockAndOff(this.store.project, c.id)));
+    wrap.append(h("label", { class: "f prow check", "data-tip": t("ducking.tip") }, h("span", {}, t("ducking.title")), h("div", { class: "vals" }, toggle)));
+    if (!d) return wrap;
+    if (d.locked) {
+      wrap.append(
+        h("p", { class: "hint" }, t("ducking.lockedHint")),
+        h("div", { class: "row end" }, h("button", { class: "btn sm", "data-act": "duck-restore", onclick: () => this.apply(unlockDuck(this.store.project, c.id)) }, t("ducking.restore"))),
+      );
+      return wrap;
+    }
+    const s = duckSettings(d);
+    wrap.append(
+      this.prow(
+        t("ducking.amount"),
+        this.scrub(-s.amount, (v) => setClipDuck(this.store.project, c.id, { ...d, amount: Math.round(Math.max(1, Math.min(40, -v)) * 10) / 10 }), { step: 0.5, min: -40, max: -1, digits: 1, suffix: " dB", tip: t("ducking.amountTip") }),
+      ),
+    );
+    const tl = this.env.timelineNow?.();
+    const plan = tl ? duckPlan(tl.clips, this.store.snapshot.speech) : new Map<string, ClipDuck>();
+    const spans = plan.get(c.id)?.spans ?? [];
+    const rc = tl?.clips.find((x) => x.clip.id === c.id);
+    const inside = rc ? spans.filter(([a, b]) => b + s.release > rc.start && a - s.lead < rc.end).length : 0;
+    const pending = (this.store.snapshot.speechPending ?? []).length > 0;
+    const state = pending ? t("ducking.finding") : inside ? tn("ducking.found", inside) : t("ducking.none");
+    wrap.append(h("p", { class: "hint duck-state", "data-state": pending ? "pending" : String(inside) }, state));
+    if (rc && inside) {
+      wrap.append(
+        h(
+          "div",
+          { class: "row end" },
+          h(
+            "button",
+            {
+              class: "btn sm",
+              "data-act": "duck-lock",
+              "data-tip": t("ducking.lockTip"),
+              onclick: () => this.apply(lockDuck(this.store.project, c.id, duckKeyframes(c, c.start, lengthOf(c, this.store.media, this.store.project.assets), spans, s))),
+            },
+            t("ducking.lock"),
+          ),
+        ),
+      );
+    }
+    return wrap;
   }
 
   /** Clip whose "Improve voice" choice (local or online) is open. */

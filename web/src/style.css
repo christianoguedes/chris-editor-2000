@@ -1461,3 +1461,7 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .voice-card small { font-size: 11px; color: var(--muted); line-height: 1.3; }
 .voice-state.ready { color: var(--chroma); }
 .voice-state.error { color: var(--danger); }
+
+/* Automatic ducking */
+.duck { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
+.tl-gain.duck polyline { stroke: #8fd3ff; }

@@ -113,7 +113,8 @@ export function placeRecurso(p0: Project, sources: Sources, o: PlaceOptions): { 
       c.transform = { ...c.transform, fit: "cover" };
       break;
     case "musicas":
-      c.audio = { ...c.audio, volume: 0.3 };
+      // Background music goes down by itself while someone speaks (core/ducking.ts).
+      c.audio = { ...c.audio, volume: 0.3, duck: {} };
       c.transitionOut = { type: "dissolve", duration: 2 };
       break;
   }

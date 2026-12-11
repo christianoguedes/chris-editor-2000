@@ -57,6 +57,10 @@ export interface ProjectSnapshot {
   error?: string;
   /** "Improve voice": state of each clip with `audio.voice` (clip id → state). */
   voice?: Record<string, VoiceStatus>;
+  /** Automatic ducking: where people speak in each file that speaks (asset id → [start, end] source seconds). */
+  speech?: Record<string, [number, number][]>;
+  /** Files whose speech is still being found (the ducking follows when it is ready). */
+  speechPending?: string[];
 }
 
 /**
@@ -71,7 +75,7 @@ export type VoiceStatus =
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;

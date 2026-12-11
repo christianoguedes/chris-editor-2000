@@ -9,6 +9,7 @@
  * otherwise live (LiveLayer, HTML-in-Canvas) when the browser supports it,
  * otherwise the WebM once it is rendered (src/core/render-policy.ts).
  */
+import { duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, placeClip, uncroppedPlacement } from "../../../src/core/layout.js";
 import { cropAt, transformAt } from "../../../src/core/animation.js";
 import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
@@ -49,6 +50,14 @@ export class PreviewEngine {
   liveQuality: number | null = null;
   private images = new Map<string, HTMLImageElement>();
   private snapshot: ProjectSnapshot | null = null;
+  private duckMemo: { tl: ResolvedTimeline; speech: unknown; plan: Map<string, ClipDuck> } | null = null;
+
+  /** Automatic ducking curves of the timeline (worked out again when the timeline or the speech changes). */
+  duckFor(tl: ResolvedTimeline): Map<string, ClipDuck> {
+    const speech = this.snapshot?.speech;
+    if (this.duckMemo?.tl !== tl || this.duckMemo.speech !== speech) this.duckMemo = { tl, speech, plan: duckPlan(tl.clips, speech) };
+    return this.duckMemo.plan;
+  }
   private project: Project | null = null;
   timeline: ResolvedTimeline | null = null;
 
@@ -340,11 +349,12 @@ export class PreviewEngine {
     const t = this._time;
     const live = this.live ? tl.clips.filter((c) => this.isLive(c)) : [];
     const voice = this.snapshot?.voice;
-    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice);
+    const duck = this.duckFor(tl);
+    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck);
     // The video just got ready: keep the live frame until the video shows this instant.
     const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
     if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));
-    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing, voice);
+    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing, voice, duck);
     this.subs.update(t);
     // A paint that never came (hidden window): draw with what there is.
     if (this.drawPending) this.flushDraw();

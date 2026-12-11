@@ -160,6 +160,9 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 | `muted` | `false` | no sound |
 | `fadeIn`, `fadeOut` | — | seconds of sound fade at the start and at the end (0 to 60). Independent of the dissolve: the two multiply, each with its own duration. Together they never exceed the clip's duration |
 | `voice` | — | "Improve voice": `{ "engine": "local" }` or `{ "engine": "elevenlabs" }`, plus `"strength"`: `"light"`, `"medium"` (default) or `"strong"` for the local engine. Absent: the clip's original sound. See below |
+| `duck` | — | automatic ducking (background music): `{}` for the defaults, or any of `"amount"` (dB lower, 1–40, default 12), `"lead"` (s before the speech, default 0.3), `"release"` (s to come back up, default 0.8), `"gap"` (pauses shorter than this keep it down, default 1). `"locked": true` after "Lock as keyframes". Absent: off. See below |
+
+**Automatic ducking** (`audio.duck`). The clip (usually music; music placed from the Music tab or the resources gets `"duck": {}`) goes down while someone speaks in the **other** audible video and audio clips, and comes back up in the pauses. It is a rule, not keyframes: the curve is worked out again from where the speech is whenever the edit changes (move, trim or add clips and it follows), and it multiplies the clip's volume, keyframes and fades. Speech comes from the file's transcript (word timings) when it was transcribed; otherwise from a voice detector (WebRTC VAD) run once per file in the background and kept in `.chris-cache/speech/`. A ducked clip never counts as speech. "Lock as keyframes" writes the curve as the clip's `volume` keyframes and sets `"locked": true` (the rule waits); "Restore automatic" removes `locked` and those keyframes. The preview, the timeline's gain line and the export use the same curve.
 
 **Improve voice** (`audio.voice`, video and audio clips, not animations). The clip plays a cleaned copy of its sound, without background noise or room echo; the source file is never changed, and removing `voice` ("Restore original audio") brings the original sound back. The copy is made in `.chris-cache/voice/` for the part of the file the clip plays (whole seconds, with one to spare on each side, so a small trim reuses it) and both the preview and the export play it. `"local"` runs DeepFilterNet on the computer (offline, free; it ships with the app); `"elevenlabs"` sends that part of the sound to the ElevenLabs Voice Isolator (online, uses the credits of the keys in Settings → Transcription, by the minute). While the copy is being made, or if it failed, the editor plays the original sound and the clip's inspector says why; the export waits for it. The command line (`chriscut render`) uses a copy already made, or makes one with the local engine.
 
@@ -367,7 +370,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice") on clips. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice") and `audio.duck` (automatic ducking) on clips. |
 
 ## Full example
 

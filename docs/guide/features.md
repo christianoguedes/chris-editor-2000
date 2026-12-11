@@ -18,6 +18,7 @@
 | Automatic proxies (cached): 720p by default (480p or 1080p in Settings), constant frame rate | ✅ |
 | HDR (iPhone/Samsung) converted to SDR in the preview and the render | ✅ |
 | Audio waveform on the timeline clips | ✅ |
+| **Automatic ducking**: background music goes down under the speech and back up in the pauses, following the edit (transcript timings or a small voice detector), with "Lock as keyframes" and "Restore automatic" | ✅ |
 | **Improve voice** per clip: local and offline (DeepFilterNet, free) or online (ElevenLabs Voice Isolator, uses credits), in the preview and the export; the original file is never changed and "Restore original audio" goes back | ✅ |
 | Settings (⚙) in sections (General, Performance, AI assistants, Memories, Transcription, Google Drive, Remotion) | ✅ |
 | Performance: encode on the **graphics card (GPU)** (NVIDIA, Intel, AMD or Apple, detected with a real test) or the **processor (CPU)**, for render, draft, proxies, export and animations. If the card fails, the processor finishes the job, with a warning | ✅ |

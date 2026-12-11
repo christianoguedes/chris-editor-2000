@@ -207,6 +207,24 @@ export const ClipAudioSchema = z.object({
       strength: z.enum(["light", "medium", "strong"]).optional(),
     })
     .optional(),
+  /**
+   * Automatic ducking (background music): while someone speaks in the other
+   * clips the clip goes down by `amount` dB, starting `lead` s before the
+   * speech and coming back up over `release` s; pauses shorter than `gap` s
+   * keep it down. A rule, worked out again whenever the edit changes.
+   * Absent: off. Defaults: 12 dB, 0.3 s, 0.8 s, 1 s. A ducked clip never
+   * counts as speech for the others.
+   */
+  duck: z
+    .object({
+      amount: z.number().min(1).max(40).optional(),
+      lead: z.number().min(0).max(3).optional(),
+      release: z.number().min(0).max(5).optional(),
+      gap: z.number().min(0).max(10).optional(),
+      /** "Lock as keyframes": the curve became `volume` keyframes; the rule waits for "Restore automatic". */
+      locked: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export const ClipSchema = z

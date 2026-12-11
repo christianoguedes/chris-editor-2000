@@ -465,6 +465,40 @@ export function updateClip(p: Project, id: string, patch: Partial<Clip>): Projec
   return next;
 }
 
+/** Automatic ducking of a clip (`undefined`: off). */
+export function setClipDuck(p: Project, id: string, duck: Clip["audio"]["duck"]): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (duck) c.audio.duck = Object.fromEntries(Object.entries(duck).filter(([, v]) => v !== undefined)) as typeof duck;
+  else delete c.audio.duck;
+  return next;
+}
+
+/** "Lock as keyframes": the ducked curve becomes the clip's volume keyframes; the rule waits, locked. */
+export function lockDuck(p: Project, id: string, keyframes: Keyframe[]): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (!c.audio.duck) return next;
+  c.audio.duck = { ...c.audio.duck, locked: true };
+  c.keyframes = { ...(c.keyframes ?? {}), volume: keyframes };
+  return next;
+}
+
+/** "Restore automatic": back to the rule; the locked volume keyframes go away. */
+export function unlockDuck(p: Project, id: string): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (!c.audio.duck) return next;
+  const { locked: _locked, ...rule } = c.audio.duck;
+  c.audio.duck = rule;
+  if (c.keyframes?.volume) {
+    const { volume: _v, ...rest } = c.keyframes;
+    if (Object.keys(rest).length) c.keyframes = rest;
+    else delete c.keyframes;
+  }
+  return next;
+}
+
 /** "Improve voice" of a clip (`undefined`: back to the original sound). */
 export function setClipVoice(p: Project, id: string, voice: Clip["audio"]["voice"]): Project {
   const next = clone(p);

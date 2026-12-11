@@ -19,6 +19,8 @@ import { ensureCaptionsVideo } from "./captions.js";
 import { customValues } from "../core/hf-variables.js";
 import { t } from "../i18n/index.js";
 import type { MediaInfo } from "../core/probe.js";
+import { ducking, speaks, type Span } from "../core/ducking.js";
+import { speechOf } from "../core/speech.js";
 import type { ResolvedClip } from "../core/timeline.js";
 import { findVoiceFile, makeVoiceFile, voiceRange, voiceTagFor, type VoiceFile } from "../core/voice.js";
 
@@ -130,6 +132,17 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     }
   }
 
+  // Automatic ducking: the speech of the files that speak (transcript, or the voice detector, kept in the cache).
+  const speech = new Map<string, Span[]>();
+  if (!opts.still && timeline.clips.some((c) => ducking(c.clip))) {
+    for (const c of timeline.clips) {
+      const info = media.get(c.asset.id);
+      if (!info || speech.has(c.asset.id) || !speaks(c)) continue;
+      opts.onProgress?.(0, t("renderSrv.stageSpeech"));
+      speech.set(c.asset.id, (await speechOf(lp.dir, c.asset.id, info, { detect: true, signal: opts.signal })) ?? []);
+    }
+  }
+
   // Animated subtitles: rendered by HyperFrames for exactly the rendered part.
   let captionsVideo: string | undefined;
   if (animatedCaptions(lp.project)) {
@@ -172,6 +185,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
       still: opts.still,
       captionsVideo,
       voiceInput: (clipId) => voiceInputs.get(clipId),
+      speech: (id) => speech.get(id),
       soundInput: (id, i) => {
         const s = media.get(id)?.sounds?.[i];
         return s && existsSync(s.file) ? s.file : undefined;

@@ -12,6 +12,7 @@
 import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import type { VoiceStatus } from "../../../src/server/types.js";
+import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 
 export const LOOKAHEAD = 2.0;
 const HARD_DRIFT = 0.15;
@@ -40,7 +41,7 @@ export class VideoPool {
   constructor(private readonly opts: PoolOptions) {}
 
   /** Keeps the elements in step with the clock. Call once per animation frame. */
-  sync(clips: ResolvedClip[], t: number, playing: boolean, fps: number, voice?: Record<string, VoiceStatus>): void {
+  sync(clips: ResolvedClip[], t: number, playing: boolean, fps: number, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>): void {
     const wanted = new Set<string>();
     const now = performance.now();
     if (playing || Math.abs(t - this.lastTime) > 1e-6) this.restingSince = now;
@@ -58,7 +59,8 @@ export class VideoPool {
       // An animation's sound plays from its own files (SoundPool), never from its render.
       // "Improve voice": the cleaned sound plays from its own file (SoundPool) once it is ready.
       el.muted = !c.audible || !!c.source.sounds || voice?.[c.clip.id]?.state === "ready";
-      el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t)));
+      const d = duck?.get(c.clip.id);
+      el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t) * (d ? duckGainAt(d.spans, t, d.settings) : 1)));
 
       if (!active) {
         if (!el.paused) el.pause();
