@@ -125,3 +125,42 @@ export function backdropSigma(blur: number, frame: Size): number {
 export function canHaveBackdrop(kind: string, alpha?: boolean): boolean {
   return (kind === "video" || kind === "image") && !alpha;
 }
+
+export interface CropRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * The crop of a clip as fractions of the source, clamped so at least 1% of
+ * each axis is left; null when nothing is cropped.
+ */
+export function cropOf(c: { left?: number; top?: number; right?: number; bottom?: number } | undefined): CropRect | null {
+  if (!c) return null;
+  const cl = (v: number | undefined) => Math.max(0, Math.min(0.99, v ?? 0));
+  let { left, top, right, bottom } = { left: cl(c.left), top: cl(c.top), right: cl(c.right), bottom: cl(c.bottom) };
+  if (left + right > 0.99) right = 0.99 - left;
+  if (top + bottom > 0.99) bottom = 0.99 - top;
+  if (left + top + right + bottom < 1e-6) return null;
+  return { left, top, right, bottom };
+}
+
+/**
+ * Placement of what is left after a crop: smaller, and its center moved
+ * (along the clip's own rotated axes) so the picture stays in place.
+ */
+export function croppedPlacement(p: ClipPlacement, crop: CropRect | null): ClipPlacement {
+  if (!crop) return p;
+  const dx = ((crop.left - crop.right) / 2) * p.width;
+  const dy = ((crop.top - crop.bottom) / 2) * p.height;
+  const r = (p.rotation * Math.PI) / 180;
+  return {
+    ...p,
+    width: p.width * (1 - crop.left - crop.right),
+    height: p.height * (1 - crop.top - crop.bottom),
+    cx: p.cx + dx * Math.cos(r) - dy * Math.sin(r),
+    cy: p.cy + dx * Math.sin(r) + dy * Math.cos(r),
+  };
+}

@@ -17,7 +17,7 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
 
 ```jsonc
 {
-  "version": "0.0.2",      // file format version (written by the editor)
+  "version": "0.0.3",      // file format version (written by the editor)
   "name": "Dean interview",
   "format": { "aspect": "9:16", "fps": 30, "background": "#000000" },
   "duration": 30,          // optional: default = end of the last clip or subtitle
@@ -133,6 +133,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   // or "duration": 6.5      // instead of "out"; required for images
   "transform": { ... },
   "chromaKey": { ... },      // optional
+  "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
   "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity and volume
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
@@ -219,6 +220,14 @@ Works like Premiere's **cross dissolve**:
 - **A clip on its own** (nothing touching): `transitionIn` makes the clip appear from transparent (video and audio) and `transitionOut` makes it vanish.
 - `cross` says whether the dissolve becomes a cross-fade when a clip touches it: `true` cross-fades (the interface writes it when the dissolve is applied to the cut between two touching clips, with Ctrl+D or by dragging); `false` keeps appearing/vanishing from transparent even if a clip is placed against it later (the interface writes it when that end is free). Without `cross` (older projects, hand-written files), it cross-fades whenever a clip touches it.
 - `duration` from 0 to 30 seconds.
+
+### `crop`
+
+```json
+"crop": { "left": 0.25, "top": 0, "right": 0.25, "bottom": 0.1, "feather": 24 }
+```
+
+Cuts the clip's edges, like Premiere's Crop effect. Each side is the **fraction of the source** taken off that edge (0–1; `0.25` = a quarter of the width); what is left **stays where it was** in the frame (cropping does not move or enlarge the picture: change `transform` for that). `feather` (output px, 0–500) softens the edges: the picture fades out over that width, inside the cropped edge. Works with position, zoom, rotation, keyframes, chroma key and dissolves; a clip's `backdrop` uses the whole picture, without the crop. Good for split screens, picture-in-picture or hiding something at the edge of the frame.
 
 ### `backdrop`
 
@@ -355,6 +364,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
 | 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) on clips. |
+| 0.0.3 | `crop` (edges and feather) on clips. |
 
 ## Full example
 

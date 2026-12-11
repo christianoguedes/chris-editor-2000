@@ -215,6 +215,22 @@ export const ClipSchema = z
     transitionOut: TransitionSchema.optional(),
     name: z.string().optional(),
     /**
+     * Crops the clip's edges, like Premiere's Crop effect: each side is a
+     * fraction of the source (0–1) taken off that edge; the rest of the
+     * picture stays where it was. `feather` softens the edges (output px).
+     */
+    crop: z
+      .object({
+        left: z.number().min(0).max(1).default(0),
+        top: z.number().min(0).max(1).default(0),
+        right: z.number().min(0).max(1).default(0),
+        bottom: z.number().min(0).max(1).default(0),
+        /** Soft edge width in output px (0 = hard edge). */
+        feather: z.number().min(0).max(500).default(0),
+      })
+      .optional()
+      .describe("Crop of the clip's edges (fractions of the source) with an optional soft edge"),
+    /**
      * Fills the whole frame behind the clip with the same picture, scaled to
      * cover the frame and blurred (e.g. a horizontal video in a vertical
      * edit). Drawn just under the clip, with the clip's opacity, fades and

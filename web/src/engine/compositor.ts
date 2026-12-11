@@ -24,6 +24,10 @@ export interface DrawItem {
   chroma?: { color: string; similarity: number; blend: number };
   /** Gaussian blur, sigma in output px (the clip's backdrop). */
   blur?: number;
+  /** Part of the source drawn, in uv (0–1): left, top, right, bottom edges (the clip's crop). */
+  uvRect?: [number, number, number, number];
+  /** Soft edge width in output px (crop feather). */
+  feather?: number;
 }
 
 const VERT = /* glsl */ `#version 300 es
@@ -49,6 +53,9 @@ uniform sampler2D u_tex;
 uniform float u_opacity;
 uniform bool u_chroma;
 uniform vec2 u_blur;         // gaussian sigma in uv units (0 = sharp)
+uniform vec4 u_uvRect;       // part of the texture drawn (crop): u0, v0, u1, v1
+uniform vec2 u_quad;         // drawn size in output px
+uniform float u_feather;     // soft edge in output px
 ${CHROMA_GLSL}
 // 9×9 taps two thirds of a sigma apart (±2.7 sigma), gaussian weights: close to ffmpeg's gblur.
 vec4 blurred(vec2 uv) {
@@ -66,9 +73,14 @@ vec4 blurred(vec2 uv) {
 }
 out vec4 outColor;
 void main() {
-  vec4 c = u_blur.x > 0.0 ? blurred(v_uv) : texture(u_tex, v_uv);
+  vec2 uv = mix(u_uvRect.xy, u_uvRect.zw, v_uv);
+  vec4 c = u_blur.x > 0.0 ? blurred(uv) : texture(u_tex, uv);
   float a = c.a;
-  if (u_chroma) a *= chromaAlpha(u_tex, v_uv);
+  if (u_chroma) a *= chromaAlpha(u_tex, uv);
+  if (u_feather > 0.0) {
+    vec2 d = min(v_uv, 1.0 - v_uv) * u_quad;
+    a *= clamp(min(d.x, d.y) / u_feather, 0.0, 1.0);
+  }
   a *= u_opacity;
   outColor = vec4(c.rgb * a, a);   // premultiplied
 }`;
@@ -95,7 +107,7 @@ export class Compositor {
     this.gl = gl;
     this.prog = this.link(VERT, FRAG);
     gl.useProgram(this.prog);
-    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur"]) {
+    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur", "u_uvRect", "u_quad", "u_feather"]) {
       this.loc[n] = gl.getUniformLocation(this.prog, n);
     }
     const buf = gl.createBuffer();
@@ -138,6 +150,10 @@ export class Compositor {
       gl.uniform1f(this.loc.u_rot, (p.rotation * Math.PI) / 180);
       gl.uniform1f(this.loc.u_opacity, p.opacity);
       gl.uniform1i(this.loc.u_chroma, it.chroma ? 1 : 0);
+      const r = it.uvRect ?? [0, 0, 1, 1];
+      gl.uniform4f(this.loc.u_uvRect, r[0], r[1], r[2], r[3]);
+      gl.uniform2f(this.loc.u_quad, p.width, p.height);
+      gl.uniform1f(this.loc.u_feather, it.feather ?? 0);
       gl.uniform2f(this.loc.u_blur, it.blur ? it.blur / p.width : 0, it.blur ? it.blur / p.height : 0);
       if (it.chroma) {
         const [u, v] = keyColorUV(it.chroma.color);

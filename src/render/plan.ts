@@ -17,7 +17,7 @@
  */
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
-import { backdropPlacement, backdropSigma, canHaveBackdrop, even, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
+import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
@@ -326,10 +326,27 @@ function buildVideoChain(
   if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
 
+  // Crop (clip.crop): cut the source's edges first; the placement below is moved so the rest stays put.
+  const crop = cropOf(c.clip.crop);
+  if (crop) {
+    const cw = 1 - crop.left - crop.right;
+    const ch = 1 - crop.top - crop.bottom;
+    parts.push(`crop=w='iw*${f(cw, 6)}':h='ih*${f(ch, 6)}':x='iw*${f(crop.left, 6)}':y='ih*${f(crop.top, 6)}'`);
+  }
+  const srcW = c.source.width * (crop ? 1 - crop.left - crop.right : 1);
+
   const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;
   if (key) {
     parts.push(`chromakey=color=${ffColor(resolveKeyColor(key.color))}:similarity=${f(key.similarity, 4)}:blend=${f(key.blend, 4)}`);
   }
+  // Soft edge (crop.feather, output px): alpha ramps up from each edge of what is left, at source resolution.
+  const feather = c.clip.crop?.feather ?? 0;
+  const featherAt = (outWidth: number): string[] => {
+    const fpx = (feather * srcW) / Math.max(1, outWidth);
+    if (fpx < 0.5) return [];
+    const ramp = `clip(min(min(X+0.5,W-X-0.5),min(Y+0.5,H-Y-0.5))/${f(fpx, 3)},0,1)`;
+    return ["format=yuva420p", `geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='alpha(X,Y)*${ramp}'`];
+  };
   // RGB sources (PNG/JPG) are converted to YUV with BT.709, matching the
   // output tag below and how the browser shows them in the preview. Video
   // sources keep their YUV values untouched.
@@ -338,7 +355,9 @@ function buildVideoChain(
   let x: number;
   let y: number;
   if (hasAnimatedGeometry(c.clip)) {
-    parts.push(...animatedGeometry(c, frame, k, fps, sp, matrix));
+    const base = placeClip({ width: c.source.width, height: c.source.height }, frame, { ...c.clip.transform, scale: 1 });
+    parts.push(...featherAt(croppedPlacement(base, crop).width));
+    parts.push(...animatedGeometry(c, frame, k, fps, sp, matrix, crop));
     x = 0;
     y = 0;
   } else {
@@ -348,15 +367,18 @@ function buildVideoChain(
       const kf = c.clip.keyframes?.[prop];
       if (kf?.length) tr[prop] = kf[0].v;
     }
-    const p = placeClip({ width: c.source.width, height: c.source.height }, frame, tr);
+    const p = croppedPlacement(placeClip({ width: c.source.width, height: c.source.height }, frame, tr), crop);
+    const soft = featherAt(p.width);
+    parts.push(...soft);
     if (p.rotation % 360 === 0) {
       const vr = visibleRegion(p, frame);
       if (!vr) return null;
       const { src, dst } = vr;
       const cropped = src.x > 1e-6 || src.y > 1e-6 || src.width < 1 - 1e-6 || src.height < 1 - 1e-6;
       if (cropped) {
-        // Crop before the chroma key (cheaper; the key only looks at a few neighbor pixels).
-        parts.splice(key ? parts.length - 1 : parts.length, 0, `crop=w='iw*${f(src.width)}':h='ih*${f(src.height)}':x='iw*${f(src.x)}':y='ih*${f(src.y)}'`);
+        // Crop before the chroma key (cheaper; the key only looks at a few neighbor pixels),
+        // but after a soft edge, which must ramp from the picture's own edges.
+        parts.splice(soft.length ? parts.length : key ? parts.length - 1 : parts.length, 0, `crop=w='iw*${f(src.width)}':h='ih*${f(src.height)}':x='iw*${f(src.x)}':y='ih*${f(src.y)}'`);
       }
       const w = even(dst.width * k);
       const h = even(dst.height * k);
@@ -445,7 +467,7 @@ function backdropChain(
  * to keep detail), then `perspective` moves the canvas corners to where the
  * clip's corners are at each frame. The result is a full-frame layer.
  */
-function animatedGeometry(c: ResolvedClip, frame: { width: number; height: number }, k: number, fps: number, sp: Span, matrix: string): string[] {
+function animatedGeometry(c: ResolvedClip, frame: { width: number; height: number }, k: number, fps: number, sp: Span, matrix: string, crop: CropRect | null): string[] {
   const base = placeClip({ width: c.source.width, height: c.source.height }, frame, { ...c.clip.transform, scale: 1 });
   const maxScale = valueRange(c.clip, "scale", 1)[1];
   const kc = Math.min(3, Math.max(1, (base.width * maxScale) / frame.width, (base.height * maxScale) / frame.height));
@@ -465,9 +487,12 @@ function animatedGeometry(c: ResolvedClip, frame: { width: number; height: numbe
   const R = `(${propExpr(c.clip, "rotation", T, 0)})*PI/180`;
   const CX = propExpr(c.clip, "x", T, frame.width / 2);
   const CY = propExpr(c.clip, "y", T, frame.height / 2);
+  // u, v: 0–1 across what is left after the crop, mapped to the whole source's box.
   const corner = (u: number, v: number) => {
-    const dx = `(${f(u - 0.5)}*${f(base.width)}*(${S}))`;
-    const dy = `(${f(v - 0.5)}*${f(base.height)}*(${S}))`;
+    const fu = crop ? crop.left + u * (1 - crop.left - crop.right) : u;
+    const fv = crop ? crop.top + v * (1 - crop.top - crop.bottom) : v;
+    const dx = `(${crop ? f(fu - 0.5, 6) : f(fu - 0.5)}*${f(base.width)}*(${S}))`;
+    const dy = `(${crop ? f(fv - 0.5, 6) : f(fv - 0.5)}*${f(base.height)}*(${S}))`;
     return {
       x: `'((${CX})+${dx}*cos(${R})-${dy}*sin(${R}))*${f(sx)}'`,
       y: `'((${CY})+${dx}*sin(${R})+${dy}*cos(${R}))*${f(sy)}'`,

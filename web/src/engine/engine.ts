@@ -9,7 +9,7 @@
  * otherwise live (LiveLayer, HTML-in-Canvas) when the browser supports it,
  * otherwise the WebM once it is rendered (src/core/render-policy.ts).
  */
-import { backdropPlacement, backdropSigma, canHaveBackdrop, placeClip } from "../../../src/core/layout.js";
+import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, placeClip } from "../../../src/core/layout.js";
 import { transformAt } from "../../../src/core/animation.js";
 import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
 import { previewSource } from "../../../src/core/render-policy.js";
@@ -421,6 +421,7 @@ export class PreviewEngine {
       if (!source) continue;
       const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;
       const size = { width: c.source.width, height: c.source.height };
+      const crop = cropOf(c.clip.crop);
       if (c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
         // Blurred copy filling the frame, under the clip.
         items.push({
@@ -438,6 +439,8 @@ export class PreviewEngine {
         dynamic: c.source.kind !== "image",
         placement: placementAt(c, frame, t),
         sourceSize: { width: c.source.width, height: c.source.height },
+        ...(crop ? { uvRect: [crop.left, crop.top, 1 - crop.right, 1 - crop.bottom] as [number, number, number, number] } : {}),
+        feather: c.clip.crop?.feather || undefined,
         chroma: key ? { color: resolveKeyColor(key.color), similarity: key.similarity, blend: key.blend } : undefined,
       });
     }
@@ -456,7 +459,8 @@ export class PreviewEngine {
 
 /** Where a clip is drawn at timeline time t: keyframes applied, opacity × transition ramps. */
 export function placementAt(c: ResolvedClip, frame: { width: number; height: number }, t: number): ReturnType<typeof placeClip> {
-  const p = placeClip({ width: c.source.width, height: c.source.height }, frame, transformAt(c.clip, t - c.clip.start));
+  // What is left after the crop (the same geometry as the render).
+  const p = croppedPlacement(placeClip({ width: c.source.width, height: c.source.height }, frame, transformAt(c.clip, t - c.clip.start)), cropOf(c.clip.crop));
   return { ...p, opacity: opacityAt(c, t) };
 }
 

@@ -386,6 +386,7 @@ export class Inspector {
         );
 
     const transitionSec = isAudio ? null : this.transitionSection(c, len);
+    const cropSec = isAudio ? null : this.cropSection(c, up);
 
     const chromaSec = isAudio ? null : this.chromaSection(c, up);
 
@@ -419,7 +420,7 @@ export class Inspector {
     const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
-    return [header, timeSec, varsSec!, transformSec!, transitionSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+    return [header, timeSec, varsSec!, transformSec!, cropSec!, transitionSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
   }
 
   private varTimer: ReturnType<typeof setTimeout> | undefined;
@@ -608,6 +609,27 @@ export class Inspector {
       h("span", { class: "dz-chip sm", "data-tip": t("inspector.dragDissolve"), onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 12), t("timeline.dissolve")),
     );
     return sec;
+  }
+
+  private cropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {
+    const cr = { left: 0, top: 0, right: 0, bottom: 0, feather: 0, ...c.crop };
+    const set = (patch: Partial<typeof cr>) => {
+      const next = { ...cr, ...patch };
+      const empty = !next.left && !next.top && !next.right && !next.bottom && !next.feather;
+      return up({ crop: empty ? undefined : next });
+    };
+    const side = (label: string, k: "left" | "top" | "right" | "bottom", other: "left" | "top" | "right" | "bottom") =>
+      this.slider(label, cr[k], (v) => set({ [k]: Math.max(0, Math.min(0.99 - cr[other], v)) }), { min: 0, max: 99, step: 1, scale: 100, suffix: "%" });
+    const reset = c.crop ? iconButton("refresh", t("inspector.reset"), () => this.apply(up({ crop: undefined })), { cls: "crop-reset" }) : null;
+    return this.section(
+      [t("inspector.crop"), t("inspector.cropHint")],
+      side(t("inspector.left"), "left", "right"),
+      side(t("inspector.cropTop"), "top", "bottom"),
+      side(t("inspector.right"), "right", "left"),
+      side(t("inspector.cropBottom"), "bottom", "top"),
+      this.slider(t("inspector.feather"), cr.feather, (v) => set({ feather: Math.max(0, Math.min(500, v)) }), { min: 0, max: 200, step: 1, suffix: " px" }),
+      reset,
+    );
   }
 
   private backdropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {

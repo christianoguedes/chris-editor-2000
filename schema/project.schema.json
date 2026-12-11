@@ -6,8 +6,8 @@
       "type": "string"
     },
     "version": {
-      "default": "0.0.2",
-      "description": "Version of the file format (0.0.2 in this app). A newer file needs a newer ChrisCut; `1` is the legacy form of 0.0.1.",
+      "default": "0.0.3",
+      "description": "Version of the file format (0.0.3 in this app). A newer file needs a newer ChrisCut; `1` is the legacy form of 0.0.1.",
       "anyOf": [
         {
           "type": "string",
@@ -530,6 +530,42 @@
           },
           "name": {
             "type": "string"
+          },
+          "crop": {
+            "description": "Crop of the clip's edges (fractions of the source) with an optional soft edge",
+            "type": "object",
+            "properties": {
+              "left": {
+                "default": 0,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "top": {
+                "default": 0,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "right": {
+                "default": 0,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "bottom": {
+                "default": 0,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "feather": {
+                "default": 0,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 500
+              }
+            }
           },
           "backdrop": {
             "description": "Blurred copy of the clip filling the frame behind it (video and image clips)",
