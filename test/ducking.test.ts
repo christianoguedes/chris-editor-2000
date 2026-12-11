@@ -332,6 +332,8 @@ describe("ducking in the render and the editor", () => {
     expect(await insp.locator('[data-act="duck-toggle"]').isChecked()).toBe(true);
     const n = s.length;
     expect(await insp.locator(".duck-state").textContent()).toBe(tn("ducking.found", n));
+    // The timeline shades each stretch where the music goes down.
+    expect(await page.locator(".tl-duck-zone").count()).toBe(n);
 
     await insp.locator('[data-act="duck-lock"]').click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "m")!.audio.duck)).toEqual({ locked: true });
@@ -341,6 +343,7 @@ describe("ducking in the render and the editor", () => {
     // Locked: the keyframes play, not the rule (same level).
     await expect.poll(() => volumeAtTime(mid)).toBeCloseTo(floor, 3);
     expect(await page.locator(".tl-gain.duck").count()).toBe(0);
+    expect(await page.locator(".tl-duck-zone").count()).toBe(0);
 
     await insp.locator('[data-act="duck-restore"]').click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "m")!.audio.duck)).toEqual({});

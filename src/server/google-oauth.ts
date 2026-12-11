@@ -59,9 +59,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** dist/google-oauth.json: next to dist/server when built, or under dist/ when running from src/. */
 export const BUILD_CONFIG_FILES = [path.resolve(HERE, "..", "google-oauth.json"), path.resolve(HERE, "..", "..", "dist", "google-oauth.json")];
 
-export const NOT_CONFIGURED = t("drive.notConfiguredOauth");
-export const NOT_CONNECTED = t("drive.connectAccount");
-export const EXPIRED = t("drive.expired");
+// Read at call time, so they follow the interface language.
+export const notConfigured = (): string => t("drive.notConfiguredOauth");
+export const notConnected = (): string => t("drive.connectAccount");
+export const expired = (): string => t("drive.expired");
 
 /** Not signed in (or the sign-in expired): the routes answer 401. */
 export class DriveAuthError extends Error {
@@ -203,7 +204,7 @@ export class GoogleAuth extends EventEmitter {
   /** Starts the sign-in: returns the consent page URL (also opened with `openExternal` when there is one). */
   async start(): Promise<{ url: string; opened: boolean }> {
     const client = this.client();
-    if (!client) throw new Error(NOT_CONFIGURED);
+    if (!client) throw new Error(notConfigured());
     this.cancel();
     const verifier = b64url(randomBytes(32));
     const challenge = b64url(createHash("sha256").update(verifier).digest());
@@ -339,8 +340,8 @@ export class GoogleAuth extends EventEmitter {
   private async refresh(): Promise<string> {
     const refreshToken = this.o.settings.googleSecrets.refreshToken;
     const client = this.client();
-    if (!client) throw new DriveAuthError(NOT_CONFIGURED);
-    if (!refreshToken) throw new DriveAuthError(this.lastError ?? NOT_CONNECTED);
+    if (!client) throw new DriveAuthError(notConfigured());
+    if (!refreshToken) throw new DriveAuthError(this.lastError ?? notConnected());
     const { status, json } = await this.tokenCall({
       client_id: client.clientId,
       client_secret: client.clientSecret,
@@ -354,10 +355,10 @@ export class GoogleAuth extends EventEmitter {
     if (json.error === "invalid_grant" || json.error === "unauthorized_client" || json.error === "invalid_client") {
       // Revoked, expired (7 days in "testing" mode) or issued by another client.
       this.access = null;
-      this.lastError = EXPIRED;
+      this.lastError = expired();
       await this.o.settings.setGoogleSecrets({ refreshToken: null, email: null });
       this.changed();
-      throw new DriveAuthError(EXPIRED);
+      throw new DriveAuthError(expired());
     }
     throw new Error(t("drive.refreshFailed", { error: String(json.error_description ?? json.error ?? `HTTP ${status}`) }));
   }

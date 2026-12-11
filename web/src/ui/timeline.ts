@@ -690,6 +690,19 @@ export class TimelineView {
     svg.appendChild(line);
     const wrap = div("tl-gain-box");
     wrap.style.height = `${waveH}px`;
+    // Where the music goes down: a shaded band per speech stretch, so a
+    // quiet track whose line only moves a few pixels still shows it.
+    if (duck) {
+      for (const [a, b] of duck.spans) {
+        const from = Math.max(0, a - duck.settings.lead - c.start);
+        const to = Math.min(len, b + duck.settings.release - c.start);
+        if (to <= from) continue;
+        const z = div("tl-duck-zone");
+        z.style.left = `${from * this.pps}px`;
+        z.style.width = `${(to - from) * this.pps}px`;
+        wrap.appendChild(z);
+      }
+    }
     wrap.appendChild(svg);
     const handle = (side: Side) => {
       const d = side === "in" ? fin : fout;

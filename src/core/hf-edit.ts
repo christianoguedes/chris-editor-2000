@@ -470,7 +470,7 @@ function load(html: string): Loaded {
     }
   }
 
-  if ([...otherTweens, ...[...info.values()].flatMap((e) => e.tweens)].some((tt7) => tt7.reason?.startsWith(CODE_DRAWN)))
+  if ([...otherTweens, ...[...info.values()].flatMap((e) => e.tweens)].some((tt7) => tt7.reason?.startsWith(codeDrawn())))
     warnings.push(t("hfEdit.perFrame"));
   for (const [el, sels] of cssAnimated) elementOf.get(el)?.cssAnimations.push(...sels);
 
@@ -619,7 +619,7 @@ function extraLiteral(v: unknown): number | boolean | undefined {
   return /^-?(\d+\.?\d*|\.\d+)$/.test(code) ? Number(code) : undefined;
 }
 const CALLBACK_KEYS = new Set(["modifiers", "onUpdate", "onStart", "onComplete", "onRepeat"]);
-const CODE_DRAWN = t("hfEdit.drawnByCode");
+const codeDrawn = (): string => t("hfEdit.drawnByCode");
 
 function readOnlyReason(a: GsapAnimation, node: AnyNode, loops: CodeRange[]): string | undefined {
   if (a.provenance && a.provenance.kind !== "literal") return a.provenance.kind === "helper" ? t("hfEdit.byFunction", { fn: a.provenance.fn ?? "?" }) : t("hfEdit.loopOrRuntime");
@@ -630,7 +630,7 @@ function readOnlyReason(a: GsapAnimation, node: AnyNode, loops: CodeRange[]): st
   if (a.hasUnresolvedVars || a.durationUnresolved) return t("hfEdit.valuesComputed");
   if (isRaw(a.position)) return t("hfEdit.posComputed");
   const callbacks = Object.keys({ ...a.properties, ...a.extras }).filter((k) => CALLBACK_KEYS.has(k));
-  if (callbacks.length) return `${CODE_DRAWN} (${callbacks.join(", ")}).`;
+  if (callbacks.length) return `${codeDrawn()} (${callbacks.join(", ")}).`;
   const values = [a.properties, a.fromProperties, ...(a.keyframes?.keyframes ?? []).map((k) => k.properties)];
   for (const v of values) for (const [k, x] of Object.entries(v ?? {})) if (isRaw(x)) return t("hfEdit.valueComputed", { prop: k });
   // repeat / yoyo / repeatDelay written as literals are kept as they are: the first cycle stays editable.

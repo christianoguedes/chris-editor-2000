@@ -23,7 +23,8 @@ export const SCRIBE_MODEL = "scribe_v1";
 
 export type ElevenFetch = typeof netFetch;
 
-export const NO_KEYS_MESSAGE = t("eleven.noKey");
+/** Read at call time, so it follows the interface language. */
+export const noKeysMessage = (): string => t("eleven.noKey");
 
 /** A failed ElevenLabs call. `nextKey`: another key may work (credits, invalid key, permission, rate limit). */
 export class ElevenLabsError extends Error {
@@ -70,7 +71,7 @@ export async function errorFrom(res: Response, feature: "stt" | "isolation" = "s
  */
 export async function withKeyFailover<T>(settings: UserSettings, call: (key: ElevenLabsKey) => Promise<T>, signal?: AbortSignal): Promise<T> {
   const keys = settings.elevenLabsKeys;
-  if (!keys.length) throw new Error(NO_KEYS_MESSAGE);
+  if (!keys.length) throw new Error(noKeysMessage());
   const failures: string[] = [];
   for (const k of keys) {
     for (let attempt = 0; ; attempt++) {
