@@ -219,6 +219,30 @@ describe("a Remotion animation: probe and render", () => {
     expect((await framePixel(out, 0.1, 200, 530))[3]).toBe(0);
   });
 
+  it("crop inside the animation renders: a <Sequence>'s crop variables (fixed and interpolate()) cut its picture through the mask", async () => {
+    const crop = path.join(dir, "tarja-crop");
+    await cp(FIXTURE, crop, { recursive: true });
+    const tsx = path.join(crop, "src", "Tarja.tsx");
+    // The box goes inside a <Sequence>, which the editor writes the crop on.
+    let src = (await readFile(tsx, "utf8")).replace(/(\s*)(<div style=\{\{ position: "absolute"[\s\S]*?<\/div>)/, '$1<Sequence name="Caixa">$1  $2$1</Sequence>');
+    const line = src.split("\n").findIndex((l) => l.includes('<Sequence name="Caixa">'));
+    const place = { line: line + 1, column: src.split("\n")[line].indexOf("<Sequence") };
+    src = writeSequenceStyle(src, place, { crop: { "--crop-right": { static: 50 }, "--crop-bottom": { anim: { input: [15, 45], output: [0, 20] } } } });
+    expect(src).toContain('"--crop-right": 50, "--crop-bottom": interpolate(frame, [15, 45], [0, 20]');
+    await writeFile(tsx, src);
+    const info = await probe(crop);
+    const out = path.join(dir, "tarja-crop.webm");
+    await renderRemotion({ marker: info.path, entry: path.join(crop, "src", "index.ts"), composition: "Tarja", key: info.hyperframes!.key }, out, { width: 360, height: 640, props: { nome: "Bia" } });
+    // Frame 30: the box (x 20–340, y 480–580) keeps its left half (the crop's right edge is at x 180) and
+    // loses its bottom 10 % of the frame (from y 576).
+    const kept = await framePixel(out, 1.0, 100, 540);
+    expect(near(kept.slice(0, 3), ORANGE, 10)).toBe(true);
+    expect(kept[3]).toBe(255);
+    expect((await framePixel(out, 1.0, 260, 540))[3]).toBe(0);
+    expect((await framePixel(out, 1.0, 100, 579))[3]).toBe(0);
+    expect((await framePixel(out, 1.0, 100, 570))[3]).toBe(255);
+  });
+
   it("a compile error comes back with the file and line", async () => {
     const bad = path.join(dir, "ruim");
     await cp(FIXTURE, bad, { recursive: true });
@@ -790,6 +814,53 @@ describe("a Remotion clip in the editor", () => {
       ({ cur, e } = await som());
       expect(e.tweens.filter((x) => x.props[0] === "x")).toEqual([]);
       expect(e.base.x).toBe(0);
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
+  it("crop inside the animation: the edges go to the <Sequence>'s style as CSS variables (fixed or interpolate()), with the mask once", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+    const op = async (hash: string, o: unknown) => {
+      const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+      const body = (await r.json()) as { hash: string; error?: string; model: SequenceModel };
+      expect(body.error).toBeUndefined();
+      return body;
+    };
+    const C = '{ extrapolateLeft: "clamp", extrapolateRight: "clamp" }';
+    try {
+      let cur = await get();
+      let e = cur.model.elements.find((x) => x.label === "Som")!;
+      // A fixed value: the variable and the mask that reads it.
+      let r = await op(cur.hash, { op: "props", element: e.id, time: 0.5, values: { "--crop-left": 20 } });
+      let now = await readFile(tsx, "utf8");
+      expect(now).toContain('"--crop-left": 20, maskImage: "linear-gradient(to right, #0000 calc(var(--crop-left, 0) * 1%)');
+      expect(now).toContain('maskComposite: "intersect", maskRepeat: "no-repeat"');
+      // Stopwatch on the top edge, then a second keyframe: an interpolate() of its own; the mask is not added again.
+      r = await op(r.hash, { op: "keyframe", element: e.id, time: 0.5, values: { "--crop-top": 0 } });
+      r = await op(r.hash, { op: "props", element: e.id, time: 1, values: { "--crop-top": 40 } });
+      now = await readFile(tsx, "utf8");
+      expect(now).toContain(`"--crop-top": interpolate(frame, [15, 30, 45], [0, 40, 0], ${C})`);
+      expect(now.split("maskImage").length - 1).toBe(1);
+      // Out of range is clamped (edges 0–100 %).
+      r = await op(r.hash, { op: "props", element: e.id, time: 0.5, values: { "--crop-left": 140 } });
+      expect(await readFile(tsx, "utf8")).toContain('"--crop-left": 100,');
+      cur = await get();
+      e = cur.model.elements.find((x) => x.label === "Som")!;
+      expect(e.base["--crop-left"]).toBe(100);
+      const top = e.tweens.find((x) => x.props[0] === "--crop-top")!;
+      expect(top.editable).toBe(true);
+      expect(top.keyframes.map((k) => [k.time, k.values["--crop-top"]])).toEqual([
+        [0.5, 0],
+        [1, 40],
+        [1.5, 0],
+      ]);
+      // The last two keyframes removed: back to a fixed value.
+      r = await op(cur.hash, { op: "remove-keyframe", element: e.id, time: 1, props: ["--crop-top"] });
+      r = await op(r.hash, { op: "remove-keyframe", element: e.id, time: 0.5, props: ["--crop-top"] });
+      expect(await readFile(tsx, "utf8")).toContain('"--crop-top": 0 }}');
     } finally {
       await writeFile(tsx, original);
     }

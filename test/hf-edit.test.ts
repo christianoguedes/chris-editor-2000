@@ -171,6 +171,29 @@ describe("sequence: edits change only what they need", () => {
     expect(apply(CAIXA, { op: "base", element: "box", values: { y: 100 } })).toBe(edited(CAIXA, ["var tl=gsap.timeline", 'gsap.set("#box",{y:100});var tl=gsap.timeline']));
   });
 
+  it("crop: the edges are CSS variables in the script (quoted keys); the element gets the mask that reads them, once", () => {
+    const out = apply(CAIXA, { op: "props", element: "box", time: 0, values: { "--crop-left": 20 } });
+    expect(out).toContain('gsap.set("#box",{"--crop-left":20});var tl=gsap.timeline');
+    expect(out).toContain('<div id="box" style="--crop-left: 0; --crop-top: 0; --crop-right: 0; --crop-bottom: 0; --crop-feather: 0; mask-image: linear-gradient(to right, #0000 calc(var(--crop-left, 0) * 1%)');
+    expect(out).toContain("mask-composite: intersect; mask-repeat: no-repeat;");
+    expect(el(readSequence(out), "box").base).toEqual({ "--crop-left": 20 });
+    // The stopwatch on the top edge, then a value at another time: keyframes of their own, the mask stays one.
+    let anim = apply(out, { op: "keyframe", element: "box", time: 0.5, values: { "--crop-top": 0 } });
+    anim = apply(anim, { op: "props", element: "box", time: 1.5, values: { "--crop-top": 60 } });
+    expect(anim.split("mask-image").length - 1).toBe(1);
+    const top = el(readSequence(anim), "box").tweens.find((tt) => tt.props.includes("--crop-top"))!;
+    expect(top.editable).toBe(true);
+    expect(top.keyframes.map((k) => [k.time, k.values["--crop-top"]])).toEqual([
+      [0.5, 0],
+      [1.5, 60],
+    ]);
+    // An existing value in the style is kept, and is what the editor reads.
+    const own = CAIXA.replace('<div id="box">', '<div id="box" style="--crop-right: 15">');
+    expect(apply(own, { op: "props", element: "box", time: 0, values: { "--crop-left": 5 } })).toContain('style="--crop-right: 15; --crop-left: 0; --crop-top: 0; --crop-bottom: 0;');
+    rejects(CAIXA, { op: "props", element: "box", time: 0, values: { "--crop-left": 120 } }, /0.*100/);
+    rejects(CAIXA, { op: "props", element: "box", time: 0, values: { "--crop-feather": -1 } }, /0.*500/);
+  });
+
   it("keyframes on a keyframed tween: add, update, move, remove", () => {
     const add = apply(TARJA, { op: "keyframe", element: "cargo", time: 0.75, values: { y: 10 } });
     expect(add).toBe(edited(TARJA, ['"0%": { y: 30, opacity: 0 }, "100%"', '"0%": { y: 30, opacity: 0 }, "50%": { y: 10 }, "100%"']));
@@ -405,6 +428,25 @@ describe("sequence: the edit renders as expected (HyperFrames CLI)", () => {
     expect(near(await pixelAt(path.join(dir, "antes.webm"), 0, 750, 450), red)).toBe(false);
     expect(near(await pixelAt(path.join(dir, "depois.webm"), 0, 750, 450), red)).toBe(true);
     expect(near(await pixelAt(path.join(dir, "depois.webm"), 0, 250, 450), red)).toBe(false);
+  });
+});
+
+describe("sequence: crop inside the animation renders (HyperFrames CLI)", () => {
+  it("a fixed left edge and an animated top edge cut the box in the rendered frame", async () => {
+    const dir = await freshDir("hf-edit-crop");
+    let html = apply(CAIXA, { op: "props", element: "box", time: 0, values: { "--crop-left": 50 } });
+    html = apply(html, { op: "keyframe", element: "box", time: 0.5, values: { "--crop-top": 0 } });
+    html = apply(html, { op: "props", element: "box", time: 1.5, values: { "--crop-top": 60 } });
+    await copyFile(require.resolve("gsap/dist/gsap.min.js"), path.join(dir, "gsap.min.js"));
+    await writeFile(path.join(dir, "index.html"), html);
+    const out = path.join(dir, "crop.webm");
+    await renderHyperframes(path.join(dir, "index.html"), out, { fps: 10, range: { start: 1, end: 1.2 } });
+    // At 1 s the box is at x 100–400, y 300–600: its left half is cut (from x 250) and the top 30 % (to y 390).
+    const red = [255, 0, 0];
+    expect(near(await pixelAt(out, 0, 320, 500), red)).toBe(true);
+    expect(near(await pixelAt(out, 0, 320, 420), red)).toBe(true);
+    expect(near(await pixelAt(out, 0, 200, 500), red)).toBe(false);
+    expect(near(await pixelAt(out, 0, 320, 340), red)).toBe(false);
   });
 });
 

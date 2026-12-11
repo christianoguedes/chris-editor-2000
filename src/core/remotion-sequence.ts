@@ -6,6 +6,7 @@
  */
 import type { SequenceElement, SequenceElementKind, SequenceKeyframe, SequenceModel, SequenceOp, SequenceTween } from "./hf-edit.js";
 import { t } from "../i18n/index.js";
+import { CROP_MAX, CROP_VARS, isCropVar, type CropVar } from "./crop-css.js";
 import type { SequenceProp, SequenceValues } from "./hf-edit.js";
 import {
   addInterpolatePoint,
@@ -104,6 +105,12 @@ export const REMOTION_ROOT_ID = "root";
 /** The props a <Sequence>'s style animates (CSS translate x/y, scale, rotate, opacity). */
 export const STYLE_PROPS = ["x", "y", "scale", "rotation", "opacity"] as const satisfies readonly SequenceProp[];
 export type StyleProp = (typeof STYLE_PROPS)[number];
+/** Everything the inspector writes in a <Sequence>'s style: the transform props and the crop variables. */
+export const STYLE_VALUES = [...STYLE_PROPS, ...CROP_VARS] as const satisfies readonly SequenceProp[];
+export type StyleValue = (typeof STYLE_VALUES)[number];
+/** The value of one of them as the style has it. */
+export const styleNumOf = (st: SequenceStyle, p: StyleValue): StyleNum => (isCropVar(p) ? st.crop[p] : st[p]);
+const clampStyle = (p: StyleValue, v: number) => (p === "opacity" ? Math.min(1, Math.max(0, v)) : isCropVar(p) ? Math.min(CROP_MAX[p], Math.max(0, v)) : v);
 
 /** True when every animatable value of the style is a literal or an interpolate() with literal ranges. */
 export function styleEditable(st: SequenceStyle | null): st is SequenceStyle {
@@ -388,7 +395,7 @@ function markEditable(m: SequenceModel, read: (file: string) => string | null, s
       for (const x of m.elements) x.tweens = x.tweens.filter((tw) => tw.id.startsWith("st-") || !(tw.code && tw.code.file === file && tw.code.line === at.line && tw.code.column === at.column));
       return at;
     };
-    const tween = (id: string, prop: StyleProp, call: InterpolateCall, dissolve?: "in" | "out"): SequenceTween => {
+    const tween = (id: string, prop: StyleValue, call: InterpolateCall, dissolve?: "in" | "out"): SequenceTween => {
       const at = drop(call);
       const keyframes = call.input.map((x, k) => ({ time: (offset + x) / fps, values: { [prop]: call.output[k] } }));
       return {
@@ -410,8 +417,8 @@ function markEditable(m: SequenceModel, read: (file: string) => string | null, s
         code: { file, line: at.line, column: at.column },
       };
     };
-    for (const p of STYLE_PROPS) {
-      const v = st[p];
+    for (const p of STYLE_VALUES) {
+      const v = styleNumOf(st, p);
       if (v.kind === "static") e.base[p] = v.value;
       else if (v.kind === "anim") {
         // tween() replaces the tween lists: make it before reading e.tweens.
@@ -521,9 +528,10 @@ function editCode(m: SequenceModel, op: SequenceOp, read: (file: string) => stri
     return { e, src, tag, st, from: f0, end, offset };
   };
   /** Writes a change of some style props (the others keep their code). */
-  const writeStyle = (s: ReturnType<typeof styled>, change: Partial<Record<StyleProp, StyleSlot>>, fades?: { in?: StyleSlot | null; out?: StyleSlot | null }) => {
+  const writeStyle = (s: ReturnType<typeof styled>, change: Partial<Record<StyleValue, StyleSlot>>, fades?: { in?: StyleSlot | null; out?: StyleSlot | null }) => {
     const slot = (p: StyleProp): StyleSlot => change[p] ?? slotOf(s.src, s.st[p]);
     const w: SequenceStyleWrite = {};
+    for (const p of CROP_VARS) if (change[p]) (w.crop ??= {})[p] = change[p];
     if (change.x || change.y) w.translate = [slot("x"), slot("y")];
     if (change.rotation) w.rotate = slot("rotation");
     if (change.scale) w.scale = slot("scale");
@@ -539,8 +547,8 @@ function editCode(m: SequenceModel, op: SequenceOp, read: (file: string) => stri
     return writeSequenceStyle(s.src, s.e.code, w);
   };
   /** Sets the value of an animated style prop at a frame (of the parent): the keyframe there, or a new one. */
-  const setStyleKey = (s: ReturnType<typeof styled>, p: StyleProp, frame: number, v: number): string => {
-    const call = s.st[p] as Extract<StyleNum, { kind: "anim" }>;
+  const setStyleKey = (s: ReturnType<typeof styled>, p: StyleValue, frame: number, v: number): string => {
+    const call = styleNumOf(s.st, p) as Extract<StyleNum, { kind: "anim" }>;
     const place = placeOf(s.src, call.at);
     const k = call.input.indexOf(frame);
     return k >= 0 ? editInterpolate(s.src, place, { output: [[k, v]], slot: call.unit }) : addInterpolatePoint(s.src, place, frame, v, call.unit);
@@ -549,14 +557,16 @@ function editCode(m: SequenceModel, op: SequenceOp, read: (file: string) => stri
   const styleValues = (id: string, time: number, values: SequenceValues, create: boolean) => {
     let file = "";
     for (const [k, v] of Object.entries(values)) {
-      if (!(STYLE_PROPS as readonly string[]).includes(k) || typeof v !== "number") throw new RemotionEditError(t("remotionEdit.notEditable"));
-      const p = k as StyleProp;
+      if (!(STYLE_VALUES as readonly string[]).includes(k) || typeof v !== "number") throw new RemotionEditError(t("remotionEdit.notEditable"));
+      const p = k as StyleValue;
       const s = styled(id);
       file = s.e.code.file;
       const frame = Math.round(time * fps) - s.offset;
-      const val = p === "opacity" ? Math.min(1, Math.max(0, v)) : v;
+      const val = clampStyle(p, v);
+      const cur = styleNumOf(s.st, p);
       let next: string;
-      if (s.st[p].kind === "anim") next = setStyleKey(s, p, frame, val);
+      if (cur.kind === "computed") throw new RemotionEditError(t("remotionEdit.computed", { name: p, line: s.e.code.line }));
+      if (cur.kind === "anim") next = setStyleKey(s, p, frame, val);
       else if (!create) next = writeStyle(s, { [p]: { static: val } });
       else {
         // A new animation: this keyframe and one at the other end of the <Sequence>, same value.
@@ -663,7 +673,7 @@ function editCode(m: SequenceModel, op: SequenceOp, read: (file: string) => stri
         if (tw.id.startsWith("st-")) {
           // Style calls are found again in the current text (an earlier edit of this op may have moved them).
           const s = styled(e.id);
-          const call = s.st[tw.props[0] as StyleProp] as Extract<StyleNum, { kind: "anim" }>;
+          const call = styleNumOf(s.st, tw.props[0] as StyleValue) as Extract<StyleNum, { kind: "anim" }>;
           out.set(tw.code.file, editInterpolate(s.src, placeOf(s.src, call.at), { input: [[k, Math.round(op.to * fps) - s.offset]], slot: call.unit }));
           continue;
         }
@@ -697,11 +707,11 @@ function editCode(m: SequenceModel, op: SequenceOp, read: (file: string) => stri
         if (tw.id.startsWith("st-") && tw.keyframes.length === 2) {
           // The last two keyframes of a style animation: what stays is the other one, as a fixed value.
           const s = styled(e.id);
-          const p = tw.props[0] as StyleProp;
+          const p = tw.props[0] as StyleValue;
           out.set(tw.code.file, writeStyle(s, { [p]: { static: Number(tw.keyframes[1 - k].values[p]) } }));
         } else if (tw.id.startsWith("st-")) {
           const s = styled(e.id);
-          const call = s.st[tw.props[0] as StyleProp] as Extract<StyleNum, { kind: "anim" }>;
+          const call = styleNumOf(s.st, tw.props[0] as StyleValue) as Extract<StyleNum, { kind: "anim" }>;
           out.set(tw.code.file, editInterpolate(s.src, placeOf(s.src, call.at), { remove: k, slot: call.unit }));
         } else out.set(tw.code.file, editInterpolate(textOf(tw.code.file), tw.code, { remove: k }));
       }
@@ -728,10 +738,10 @@ function editCode(m: SequenceModel, op: SequenceOp, read: (file: string) => stri
     }
     case "base": {
       const s = styled(op.element);
-      const change: Partial<Record<StyleProp, StyleSlot>> = {};
+      const change: Partial<Record<StyleValue, StyleSlot>> = {};
       for (const [k, v] of Object.entries(op.values)) {
-        if (!(STYLE_PROPS as readonly string[]).includes(k) || typeof v !== "number") throw new RemotionEditError(t("remotionEdit.notEditable"));
-        change[k as StyleProp] = { static: k === "opacity" ? Math.min(1, Math.max(0, v)) : v };
+        if (!(STYLE_VALUES as readonly string[]).includes(k) || typeof v !== "number") throw new RemotionEditError(t("remotionEdit.notEditable"));
+        change[k as StyleValue] = { static: clampStyle(k as StyleValue, v) };
       }
       if (!Object.keys(change).length) throw new RemotionEditError(t("remotionEdit.notEditable"));
       out.set(s.e.code.file, writeStyle(s, change));

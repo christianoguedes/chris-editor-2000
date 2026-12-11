@@ -82,9 +82,24 @@ const EDGE_PX = 7;
 const TAIL_S = 1;
 const POLL_MS = 2000;
 const LOCK_TIP = t("sequence.lockTip");
-const PROP_LABEL: Record<SequenceProp, string> = { x: "X", y: "Y", scale: t("inspector.zoom"), rotation: t("inspector.rotation"), opacity: t("inspector.opacity"), width: t("sequence.width"), height: t("sequence.height") };
-const DEFAULTS: Record<SequenceProp, number> = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, width: 0, height: 0 };
-const SEQ_PROPS = new Set<string>(["x", "y", "scale", "rotation", "opacity", "width", "height"]);
+const PROP_LABEL: Record<SequenceProp, string> = {
+  x: "X",
+  y: "Y",
+  scale: t("inspector.zoom"),
+  rotation: t("inspector.rotation"),
+  opacity: t("inspector.opacity"),
+  width: t("sequence.width"),
+  height: t("sequence.height"),
+  "--crop-left": t("inspector.left"),
+  "--crop-top": t("inspector.cropTop"),
+  "--crop-right": t("inspector.right"),
+  "--crop-bottom": t("inspector.cropBottom"),
+  "--crop-feather": t("inspector.feather"),
+};
+const DEFAULTS: Record<SequenceProp, number> = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, width: 0, height: 0, "--crop-left": 0, "--crop-top": 0, "--crop-right": 0, "--crop-bottom": 0, "--crop-feather": 0 };
+const SEQ_PROPS = new Set<string>(Object.keys(DEFAULTS));
+/** The crop edges and the soft edge, in the order the inspector shows them. */
+const CROP_ROWS: SequenceProp[] = ["--crop-left", "--crop-top", "--crop-right", "--crop-bottom", "--crop-feather"];
 
 type HfModule = typeof import("../../../src/core/hf-edit.js");
 let hfModule: Promise<HfModule> | null = null;
@@ -936,6 +951,8 @@ export class SequenceEditor {
   private previewStyle(op: Extract<SequenceOp, { op: "props" }>): boolean {
     const e = this.model?.elements.find((x) => x.id === op.element);
     if (!e?.codeStyle || !e.pageNode || Math.abs(op.time - this.time) > 0.5 / this.fps) return false;
+    // The crop needs the mask in the code: the server builds the drag in memory.
+    if (Object.keys(op.values).some((k) => k.startsWith("--crop-"))) return false;
     let node: HTMLElement | null = null;
     try {
       node = this.live.document?.querySelector<HTMLElement>(e.pageNode) ?? null;
@@ -1548,6 +1565,7 @@ export class SequenceEditor {
           this.animated(e, ["opacity"], prow(t("inspector.opacity"), prop("opacity", { scale: 100, min: 0, max: 100, suffix: "%" }))),
         ),
       );
+      out.push(this.cropSection(e));
       const dis = (edge: "in" | "out") =>
         this.scrub(e.dissolve[edge]?.duration ?? 0, (v) => ({ op: "dissolve", element: e.id, edge, duration: v > 1e-3 ? r3(v) : null }), edge === "in" ? t("sequence.dissolveIn") : t("sequence.dissolveOut"), {
           step: 1 / fps,
@@ -1560,6 +1578,29 @@ export class SequenceEditor {
     }
     if (e.text !== undefined || e.variable) out.push(this.textSection(e));
     return [...out, ...this.remotionTweens(e)];
+  }
+
+  /**
+   * Crop of the element, written in its code as CSS variables read by a mask
+   * (src/core/crop-css.ts): each edge in percent of the element's box, the soft
+   * edge in px; each one animates on its own (stopwatch).
+   */
+  private cropSection(e: SequenceElement): HTMLElement {
+    const row = (p: SequenceProp) => {
+      const feather = p === "--crop-feather";
+      const scrub = this.liveScrub(this.valueOf(e, p), (v) => ({ op: "props", element: e.id, time: r3(this.time), values: { [p]: r3(Math.max(0, Math.min(feather ? 500 : 100, v))) } }), PROP_LABEL[p], {
+        tip: PROP_LABEL[p],
+        min: 0,
+        max: feather ? 500 : 100,
+        step: 1,
+        digits: 1,
+        suffix: feather ? " px" : "%",
+      });
+      return this.animated(e, [p], prow(PROP_LABEL[p], scrub));
+    };
+    const s = section([t("inspector.crop"), t("sequence.cropHint")], ...CROP_ROWS.map(row));
+    s.classList.add("seq-crop");
+    return s;
   }
 
   /** The interpolate()/spring() calls of an element: keyframe times and values (locked when computed). */
@@ -1649,6 +1690,7 @@ export class SequenceEditor {
           hasSize ? this.animated(e, ["width", "height"], prow(t("captionStyle.size"), prop("width", { min: 0, suffix: "L" }), prop("height", { min: 0, suffix: "A" }))) : null,
         ),
       );
+      out.push(this.cropSection(e));
       if (e.timed) {
         const dis = (edge: "in" | "out") =>
           this.scrub(e.dissolve[edge]?.duration ?? 0, (v) => ({ op: "dissolve", element: e.id, edge, duration: v > 1e-3 ? r3(v) : null }), edge === "in" ? t("sequence.dissolveIn") : t("sequence.dissolveOut"), {
@@ -1744,7 +1786,8 @@ export class SequenceEditor {
   /** Stopwatch and ◆ for a property row (the same buttons as the project inspector). */
   private animated(e: SequenceElement, props: SequenceProp[], row: HTMLElement): HTMLElement {
     const remotion = this.cur?.engine === "remotion";
-    const tweens = e.tweens.filter((tt) => (!remotion || tt.id.startsWith("st-")) && !tt.dissolve && tt.props.some((p) => (props as string[]).includes(p)));
+    // A base set (gsap.set off the timeline) is a fixed value, not an animation.
+    const tweens = e.tweens.filter((tt) => (!remotion || tt.id.startsWith("st-")) && !tt.global && !tt.dissolve && tt.props.some((p) => (props as string[]).includes(p)));
     const on = tweens.length > 0;
     const editable = tweens.every((tt) => tt.editable);
     const half = 0.5 / this.fps;

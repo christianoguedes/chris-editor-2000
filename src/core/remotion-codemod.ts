@@ -10,6 +10,10 @@
  * Runs in the browser too: no Node modules.
  */
 import { t } from "../i18n/index.js";
+import { CROP_MASK_IMAGE, CROP_VARS, isCropVar, type CropVar } from "./crop-css.js";
+
+/** An object key as code: bare when it is an identifier, quoted otherwise ("--crop-left"). */
+const keyCode = (k: string) => (/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k));
 
 export class RemotionEditError extends Error {
   constructor(message: string) {
@@ -661,7 +665,7 @@ export function setJsxObject(text: string, place: CodePlace, attr: string, value
   if (!a) {
     if (tag.attrs.some((x) => x.name === "...")) throw new RemotionEditError(t("remotionEdit.computed", { name: attr, line: place.line }));
     if (!add.length) return text;
-    return `${text.slice(0, tag.nameEnd)} ${attr}={{ ${add.map(([k, v]) => `${k}: ${v}`).join(", ")} }}${text.slice(tag.nameEnd)}`;
+    return `${text.slice(0, tag.nameEnd)} ${attr}={{ ${add.map(([k, v]) => `${keyCode(k)}: ${v}`).join(", ")} }}${text.slice(tag.nameEnd)}`;
   }
   const obj = a.value?.kind === "expr" ? objectProps(text, a.value) : null;
   if (!obj || obj.props.some((p) => p.key === null)) throw new RemotionEditError(t("remotionEdit.computed", { name: attr, line: place.line }));
@@ -688,7 +692,7 @@ function editObject(text: string, obj: NonNullable<ReturnType<typeof objectProps
   }
   if (missing.length) {
     const last = obj.props[obj.props.length - 1];
-    const ins = missing.map(([k, v]) => `${k}: ${v}`).join(", ");
+    const ins = missing.map(([k, v]) => `${keyCode(k)}: ${v}`).join(", ");
     if (last) edits.push({ span: { start: last.span.end, end: last.span.end }, text: `, ${ins}` });
     else edits.push({ span: { start: obj.open + 1, end: obj.close }, text: ` ${ins} ` });
   }
@@ -795,6 +799,10 @@ export interface SequenceStyle {
   opacity: StyleNum;
   fadeIn?: InterpolateCall;
   fadeOut?: InterpolateCall;
+  /** Crop variables (src/core/crop-css.ts): "--crop-left": 20 or an interpolate(); 0 when not written. */
+  crop: Record<CropVar, StyleNum>;
+  /** The style already has the mask that reads the crop variables. */
+  cropMask: boolean;
 }
 
 const FADE_IN = "/* dissolve in */";
@@ -910,7 +918,15 @@ export function isSequenceTag(name: string): boolean {
 /** The style of a <Sequence> for the editor (null when the style is not a plain object, has a spread, or the tag lays out on its own). */
 export function readSequenceStyle(text: string, tag: JsxTag): SequenceStyle | null {
   if (!isSequenceTag(tag.name) || tag.attrs.some((a) => a.name === "layout")) return null;
-  const st: SequenceStyle = { x: { kind: "static", value: 0 }, y: { kind: "static", value: 0 }, scale: { kind: "static", value: 1 }, rotation: { kind: "static", value: 0 }, opacity: { kind: "static", value: 1 } };
+  const st: SequenceStyle = {
+    x: { kind: "static", value: 0 },
+    y: { kind: "static", value: 0 },
+    scale: { kind: "static", value: 1 },
+    rotation: { kind: "static", value: 0 },
+    opacity: { kind: "static", value: 1 },
+    crop: Object.fromEntries(CROP_VARS.map((k) => [k, { kind: "static", value: 0 }])) as Record<CropVar, StyleNum>,
+    cropMask: false,
+  };
   const a = tag.attrs.find((x) => x.name === "style");
   if (!a) return tag.attrs.some((x) => x.name === "...") ? null : st;
   if (!a.value || a.value.kind !== "expr") return null;
@@ -927,6 +943,8 @@ export function readSequenceStyle(text: string, tag: JsxTag): SequenceStyle | nu
       const sl = v ? (unitSlots(text, v, "deg", 1) ?? interpolateCalls(text, v, { unit: "deg", max: 1 })?.map((c): StyleNum => ({ kind: "anim", ...c }))) : null;
       st.rotation = sl ? sl[0] : C;
     } else if (p.key === "scale") st.scale = v ? styleNum(text, v) : C;
+    else if (p.key && isCropVar(p.key)) st.crop[p.key] = v ? styleNum(text, v) : C;
+    else if (p.key === "maskImage" || p.key === "WebkitMaskImage") st.cropMask = !!v && text.slice(v.start, v.end).includes("--crop-");
     else if (p.key === "opacity") {
       if (!v) {
         st.opacity = C;
@@ -965,6 +983,8 @@ export interface SequenceStyleWrite {
   rotate?: StyleSlot | null;
   scale?: StyleSlot | null;
   opacity?: { base: StyleSlot; fadeIn?: StyleSlot; fadeOut?: StyleSlot } | null;
+  /** Crop variables; the mask that reads them is added with the first one. */
+  crop?: Partial<Record<CropVar, StyleSlot | null>>;
 }
 
 /** The slot of an existing value (keeps its code as written). */
@@ -991,7 +1011,7 @@ const CLAMP = '{ extrapolateLeft: "clamp", extrapolateRight: "clamp" }';
 export function writeSequenceStyle(text: string, place: CodePlace, w: SequenceStyleWrite): string {
   const pos = offsetOf(text, place);
   if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
-  const slots: StyleSlot[] = [...(w.translate ?? []), w.rotate, w.scale, w.opacity?.base, w.opacity?.fadeIn, w.opacity?.fadeOut].filter((x): x is StyleSlot => !!x);
+  const slots: StyleSlot[] = [...(w.translate ?? []), w.rotate, w.scale, w.opacity?.base, w.opacity?.fadeIn, w.opacity?.fadeOut, ...Object.values(w.crop ?? {})].filter((x): x is StyleSlot => !!x);
   const needsFrame = slots.some((x) => "anim" in x && !x.anim.frameCode);
   const frame = needsFrame ? frameAt(text, pos) : null;
   const slot = (s: StyleSlot): { code: string; anim: boolean } => {
@@ -1018,6 +1038,16 @@ export function writeSequenceStyle(text: string, place: CodePlace, w: SequenceSt
       if (!("static" in o.base) || o.base.static !== 1 || !fades.length) parts.push(slot(o.base).code);
       parts.push(...fades);
       values.opacity = parts.length === 1 && parts[0] === "1" ? null : parts.join(" * ");
+    }
+  }
+  for (const [k, sl] of Object.entries(w.crop ?? {})) values[k] = sl ? slot(sl).code : null;
+  if (Object.values(w.crop ?? {}).some(Boolean)) {
+    const tag = jsxTagAt(text, pos);
+    const cur = readSequenceStyle(text, tag);
+    if (!cur?.cropMask) {
+      values.maskImage = JSON.stringify(CROP_MASK_IMAGE);
+      values.maskComposite = '"intersect"';
+      values.maskRepeat = '"no-repeat"';
     }
   }
   const styled = diffEdit(text, setJsxStyle(text, place, values, true));

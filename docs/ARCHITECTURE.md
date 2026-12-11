@@ -60,6 +60,7 @@ src/
   remotion-page/runtime.ts page side of Remotion animations (runs in the browser): live Player, probe, render
   core/remotion-props.ts  Remotion composition props (zod schema or defaultProps) → inspector variables (runs in the browser)
   core/remotion-sequence.ts the sequence of a Remotion animation (tracks, sounds, interpolate/spring keyframes) from the probe, what can be written and how edits translate (runs in the browser)
+  core/crop-css.ts          crop of an element inside an animation: the --crop-* CSS variables and the mask that reads them (HyperFrames and Remotion; runs in the browser)
   core/remotion-codemod.ts  minimal edits to Remotion code: number literals of JSX props and interpolate(), style={{}} keys, style animations, <Audio> volume, JSX text, spring(), swapping neighbouring JSX elements (runs in the browser)
   server/remotion-types.ts  types and completions for Remotion code (the TypeScript language service of the Remotion install; analysis only)
   server/agent-skills.ts    Agent Skills for every assistant: the ChrisCut ones (assets/agent-skills), the official HyperFrames ones (inside the hyperframes package) and the official Remotion ones (downloaded with the kit and checked); lists and reads them (list_skills/read_skill tools), hiding an engine that is off

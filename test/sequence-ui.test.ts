@@ -287,6 +287,32 @@ describe("sequence editor", () => {
     await poll(() => liveValue("#nome", "x")).toBe(0);
   });
 
+  it("the Crop section writes the element's crop into the HTML (variables + mask); the live page shows it; the stopwatch animates an edge; undo restores", async () => {
+    await openByDoubleClick("hf1");
+    await page.evaluate(() => window.chrisCut.sequence.seek(1));
+    await page.locator('.seq-el[data-el="nome"]').click({ position: { x: 30, y: 8 } });
+    const left = page.locator('.seq-insp .seq-crop [data-prop="--crop-left"] .sc-in').first();
+    await left.waitFor();
+    await left.click();
+    await left.fill("30");
+    await left.press("Enter");
+    await poll(readHtml).toMatch(/gsap\.set\("#nome", \{ ?"--crop-left": ?30 ?\}\);/);
+    expect(await readHtml()).toMatch(/id="nome"[^>]*style="[^"]*mask-image: linear-gradient/);
+    await settled();
+    await poll(() => liveValue("#nome", "--crop-left")).toBe(30);
+    // A fixed value is not an animation: the row keeps its stopwatch free.
+    expect(await page.locator('.seq-insp .seq-crop [data-prop="--crop-left"]').getAttribute("class")).not.toMatch(/animated/);
+    // Stopwatch on the top edge: a keyframe at the playhead.
+    await page.locator('.seq-insp .seq-crop [data-prop="--crop-top"] .watch').click();
+    await poll(readHtml).toMatch(/"--crop-top"/);
+    await settled();
+    await poll(() => page.locator('.seq-insp .seq-crop [data-prop="--crop-top"]').getAttribute("class")).toMatch(/animated/);
+    await page.keyboard.press("Control+z");
+    await settled();
+    await page.keyboard.press("Control+z");
+    await poll(readHtml).toBe(TARJA);
+  });
+
   it("dragging a keyframe moves it in the file", async () => {
     await openByDoubleClick("hf1");
     // #cargo keyframes at 0.5 and 1 s: move the second to 1.5 s.

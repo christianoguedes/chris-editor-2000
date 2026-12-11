@@ -34,6 +34,7 @@ export default {
   "hfEdit.badValue": { en: "invalid value for \"{prop}\"", pt: "valor inválido para \"{prop}\"", es: "valor no válido para \"{prop}\"", zh: "“{prop}”的值无效" },
   "hfEdit.opacityRange": { en: "opacity goes from 0 to 1", pt: "a opacidade vai de 0 a 1", es: "la opacidad va de 0 a 1", zh: "不透明度范围为 0 到 1" },
   "hfEdit.negative": { en: "\"{prop}\" cannot be negative", pt: "\"{prop}\" não pode ser negativo", es: "\"{prop}\" no puede ser negativo", zh: "“{prop}”不能为负数" },
+  "hfEdit.cropRange": { en: "\"{prop}\" goes from 0 to {max}", pt: "\"{prop}\" vai de 0 a {max}", es: "\"{prop}\" va de 0 a {max}", zh: "“{prop}”的范围是 0 到 {max}" },
   "hfEdit.nothing": { en: "no value to change", pt: "nenhum valor para alterar", es: "ningún valor para cambiar", zh: "没有要修改的值" },
   "hfEdit.invalid": { en: "invalid {label}: {value}", pt: "{label} inválido: {value}", es: "{label} no válido: {value}", zh: "{label} 无效：{value}" },
   "hfEdit.targetComputedProp": { en: "there is an animation of \"{prop}\" with a target computed in the code ({reason}): edit it in the code or ask Claude", pt: "há uma animação de \"{prop}\" com alvo calculado no código ({reason}): edite pelo código ou peça ao Claude", es: "hay una animación de \"{prop}\" con objetivo calculado en el código ({reason}): edítala en el código o pídeselo a Claude", zh: "存在目标由代码计算的“{prop}”动画（{reason}）：请在代码中编辑或让 Claude 修改" },

@@ -33,6 +33,7 @@ import { assignHfIds, EXCLUDED_TAGS } from "@hyperframes/parsers/hf-ids";
 import { decodeAuthoredAttribute, scanHtmlOpeningTags, type HtmlOpeningTagSpan } from "@hyperframes/parsers/html-attribute-spans";
 import { parseHTML } from "@hyperframes/parsers/linkedom";
 import { VARIABLE_ID } from "./hf-variables.js";
+import { CROP_MAX, CROP_VARS, cropVarIn, isCropVar, withCropStyle } from "./crop-css.js";
 import { t } from "../i18n/index.js";
 
 
@@ -41,7 +42,8 @@ import { t } from "../i18n/index.js";
 // ---------------------------------------------------------------------------
 
 /** Properties the editor animates (inspector values and keyframes). */
-export const SEQUENCE_PROPS = ["x", "y", "scale", "rotation", "opacity", "width", "height"] as const;
+/** What the inspector edits on an element; the crop is in CSS variables read by a mask (src/core/crop-css.ts). */
+export const SEQUENCE_PROPS = ["x", "y", "scale", "rotation", "opacity", "width", "height", ...CROP_VARS] as const;
 export type SequenceProp = (typeof SEQUENCE_PROPS)[number];
 export type SequenceValues = Partial<Record<SequenceProp, number>>;
 
@@ -180,8 +182,8 @@ const DISSOLVE_OUT = "chris-dissolve-out";
 const EPS = 1e-3;
 const GSAP_DEFAULT_DURATION = 0.5;
 /** Numeric properties a keyframe conversion understands. */
-const KEYFRAME_PROPS = new Set(["x", "y", "scale", "scaleX", "scaleY", "rotation", "opacity", "width", "height", "xPercent", "yPercent"]);
-const DEFAULTS: Record<string, number> = { x: 0, y: 0, rotation: 0, scale: 1, scaleX: 1, scaleY: 1, opacity: 1, xPercent: 0, yPercent: 0 };
+const KEYFRAME_PROPS = new Set<string>(["x", "y", "scale", "scaleX", "scaleY", "rotation", "opacity", "width", "height", "xPercent", "yPercent", ...CROP_VARS]);
+const DEFAULTS: Record<string, number> = { x: 0, y: 0, rotation: 0, scale: 1, scaleX: 1, scaleY: 1, opacity: 1, xPercent: 0, yPercent: 0, ...Object.fromEntries(CROP_VARS.map((p) => [p, 0])) };
 /** Tween config keys (not animated properties). */
 const CONFIG_KEYS = new Set([
   "duration", "ease", "delay", "repeat", "repeatDelay", "yoyo", "stagger", "data", "id", "overwrite", "immediateRender", "lazy",
@@ -649,11 +651,11 @@ export function applySequenceOp(html: string, op: SequenceOp): string {
     case "media":
       return setMediaProps(html, op.element, op);
     case "props":
-      return setProps(html, op.element, op.time, op.values);
+      return withCrop(setProps(html, op.element, op.time, op.values), op.element, op.values);
     case "base":
-      return setBaseValues(html, op.element, op.values);
+      return withCrop(setBaseValues(html, op.element, op.values), op.element, op.values);
     case "keyframe":
-      return setKeyframe(html, op.element, op.time, op.values);
+      return withCrop(setKeyframe(html, op.element, op.time, op.values), op.element, op.values);
     case "move-keyframe":
       return moveKeyframe(html, op.element, op.from, op.to, op.props);
     case "remove-keyframe":
@@ -729,6 +731,20 @@ function attrSplice(html: string, span: HtmlOpeningTagSpan, name: string, value:
 function stampSplice(d: Loaded, el: Element, e: SequenceElement, span: HtmlOpeningTagSpan): Splice | null {
   if (e.idSource !== "computed") return null;
   return attrSplice(d.html, span, "data-hf-id", e.id);
+}
+
+/**
+ * After an edit of crop variables: the element's inline style gets the mask
+ * that reads them (and the variables at 0, for GSAP to animate from), once.
+ */
+function withCrop(html: string, id: string, values: SequenceValues): string {
+  if (!Object.keys(values).some(isCropVar)) return html;
+  const d = load(html);
+  const { el, e, span } = element(d, id);
+  const style = attr(el, "style") ?? "";
+  const next = withCropStyle(style);
+  if (next === style) return html;
+  return finish(d, applySplices(html, [stampSplice(d, el, e, span), attrSplice(html, span, "style", next)].filter((x): x is Splice => !!x)));
 }
 
 /** Re-reads the result and checks the script still parses. */
@@ -890,6 +906,7 @@ function baseValue(d: Loaded, e: SequenceElement, el: Element, prop: string): nu
       const m = /(?:^|;)\s*opacity\s*:\s*([\d.]+)/.exec(attr(el, "style") ?? "");
       if (m) return Number(m[1]);
     }
+    if (isCropVar(prop)) return cropVarIn(attr(el, "style") ?? "", prop) ?? 0;
     return DEFAULTS[prop];
   }
   if (prop === "width" || prop === "height") {
@@ -916,6 +933,7 @@ function checkValues(values: SequenceValues): [SequenceProp, number][] {
     if (typeof v !== "number" || !Number.isFinite(v)) throw new SequenceEditError(t("hfEdit.badValue", { prop: k }));
     if (k === "opacity" && (v < 0 || v > 1)) throw new SequenceEditError(t("hfEdit.opacityRange"));
     if ((k === "width" || k === "height") && v < 0) throw new SequenceEditError(t("hfEdit.negative", { prop: k }));
+    if (isCropVar(k) && (v < 0 || v > CROP_MAX[k])) throw new SequenceEditError(t("hfEdit.cropRange", { prop: k, max: CROP_MAX[k] }));
     out.push([k as SequenceProp, v]);
   }
   if (!out.length) throw new SequenceEditError(t("hfEdit.nothing"));
