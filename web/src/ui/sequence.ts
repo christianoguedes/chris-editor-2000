@@ -1270,10 +1270,23 @@ export class SequenceEditor {
   }
 
   private renderBar(): void {
-    const back = h("button", { class: "seq-crumb", "data-tip": t("sequence.back"), "data-key": "Esc", onclick: () => this.close() }, t("inspector.project"));
-    const icon = inlineIcon("motion", 13);
+    // Chips like the project's name next to the logo: the project (click to go back) › the open sequence.
+    const project = this.store.project.name || t("inspector.project");
+    const back = h(
+      "button",
+      { class: "seq-crumb", "data-tip": t("sequence.back"), "data-key": "Esc", "aria-label": t("sequence.back"), onclick: () => this.close() },
+      inlineIcon("video", 13),
+      h("span", { class: "seq-chip-text" }, project),
+    );
+    const name = this.name();
     this.toolbar.replaceChildren(
-      h("nav", { class: "seq-crumbs", "aria-label": t("sequence.nav") }, back, h("span", { class: "seq-sep" }, "›"), h("span", { class: "seq-name" }, icon, this.name())),
+      h(
+        "nav",
+        { class: "seq-crumbs", "aria-label": t("sequence.nav") },
+        back,
+        h("span", { class: "seq-sep" }, "›"),
+        h("span", { class: "seq-name", title: name, "aria-current": "page" }, inlineIcon("motion", 13), h("span", { class: "seq-chip-text" }, name)),
+      ),
       h("span", { class: "seq-file", title: this.cur?.file ?? "" }, this.cur?.file ?? ""),
       div("tb-spacer"),
       this.code.button(),

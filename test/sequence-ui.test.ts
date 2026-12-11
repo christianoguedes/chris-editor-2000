@@ -119,7 +119,10 @@ describe("sequence editor", () => {
   it("double click on an animation opens it as a sequence: lanes, elements (with the sound), tweens, locks, trimmed part", async () => {
     await openByDoubleClick("hf1");
     expect(await seqState()).toMatchObject({ assetId: "tarja", clipId: "hf1" });
-    await poll(() => page.locator(".seq-crumbs").textContent()).toMatch(/Project\s*›\s*tarja/);
+    // Project › sequence as chips, like the project's name next to the logo: the project's name (click: back), then the animation.
+    await poll(() => page.locator(".seq-crumbs").textContent()).toMatch(/Exemplo\s*›\s*tarja/);
+    expect(await page.locator(".seq-crumbs .seq-name").getAttribute("aria-current")).toBe("page");
+    expect(await page.locator(".seq-crumbs .seq-crumb").getAttribute("data-tip")).toBe(t("sequence.back"));
     // One lane per data-track-index (3 = the sound, highest first), then the elements without timing of their own.
     const lanes = await page.locator(".tl.seq [data-lane]").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.lane));
     expect(lanes).toEqual(["3", "2", "1", "0", "inner"]);
@@ -519,6 +522,32 @@ describe("sequence editor", () => {
     await settled();
     await page.keyboard.press("Control+z");
     await poll(readHtml).toBe(TARJA);
+  });
+
+  it("a narrow window: the preview, its handles and the transport stay inside their column (nothing over the inspector)", async () => {
+    const inside = () =>
+      page.evaluate(() => {
+        const r = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+        const center = r(".center"), insp = r("#inspector");
+        const frame = window.chrisCut.sequence.isOpen ? r(".seq-frame") : r("#viewport");
+        return { center: center.right <= insp.left + 1, frame: frame.right <= center.right + 1 && frame.left >= center.left - 1, transport: r(".transport").right <= center.right + 1 };
+      });
+    try {
+      for (const open of [true, false]) {
+        if (open) await openByDoubleClick("hf1");
+        else await page.evaluate(() => window.chrisCut.sequence.close());
+        for (const [w, hh] of [[1100, 700], [960, 640]]) {
+          await page.setViewportSize({ width: w, height: hh });
+          await poll(inside).toEqual({ center: true, frame: true, transport: true });
+        }
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
+      // The play button is still there; the frame steps went away first.
+      await page.setViewportSize({ width: 1100, height: 700 });
+      expect(await page.locator("#play").isVisible()).toBe(true);
+    } finally {
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
   });
 
   it("no page errors", () => {
