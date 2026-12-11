@@ -21,6 +21,7 @@ import type {
 import type { JobSummary } from "../../../src/server/types.js";
 import { desktop } from "../desktop.js";
 import { fmtBytes, h } from "./dom.js";
+import { PROJECT_TOO_NEW, updateRequiredView } from "./update-required.js";
 import { pickFolder } from "./filebrowser.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 
@@ -601,7 +602,7 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
           job = await driveApi.job(job.id);
         }
         jobId = "";
-        if (job.status !== "done") throw new Error(job.status === "canceled" ? t("drive.downloadCanceled") : (job.error ?? "falhou"));
+        if (job.status !== "done") throw Object.assign(new Error(job.status === "canceled" ? t("drive.downloadCanceled") : (job.error ?? t("drive.failed"))), { code: job.errorCode });
         const r = job.result as DriveImportResult;
         for (const w of r.warnings) env.message(w, "warn");
         finished = true;
@@ -611,7 +612,8 @@ export async function openDriveImport(env: DriveImportEnv): Promise<void> {
         jobId = "";
         go.disabled = false;
         progress.hidden = false;
-        progress.replaceChildren(error((e as Error).message));
+        // A project from a newer ChrisCut: the message and the button to update.
+        progress.replaceChildren((e as { code?: string }).code === PROJECT_TOO_NEW ? updateRequiredView((e as Error).message, "tr-error update-required") : error((e as Error).message));
       }
     };
   };

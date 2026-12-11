@@ -1,6 +1,7 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
 import { applyIcons, icon, inlineIcon, setIcon } from "./ui/icons.js";
 import { h } from "./ui/dom.js";
+import { PROJECT_TOO_NEW, updateButton } from "./ui/update-required.js";
 import { installTooltips } from "./ui/tooltip.js";
 import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
@@ -306,6 +307,8 @@ function savePlayhead(): void {
 
 /** The project file on disk is invalid: shown until it is fixed. */
 let fileError = "";
+/** Its code: "project_too_new" adds the update button to the message. */
+let fileErrorCode = "";
 
 function updateHeader(): void {
   const p = store.project;
@@ -317,7 +320,7 @@ function updateHeader(): void {
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
   const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.map((id) => (store.snapshot.mediaErrors?.[id] ? `${id} (${store.snapshot.mediaErrors[id]})` : id)).join(", ") }) : ""].filter(Boolean);
-  if (problems.length) showMessage(problems.join("\n"), "error");
+  if (problems.length) showMessage(problems.join("\n"), "error", fileError && fileErrorCode === PROJECT_TOO_NEW ? updateButton() : undefined);
   else if (engine.timeline?.warnings.length) showMessage(engine.timeline.warnings.join("\n"), "warn");
   else hideMessage("auto");
 }
@@ -332,10 +335,11 @@ function updateSaveState(): void {
 }
 
 let messageOwner = "";
-function showMessage(text: string, kind: "error" | "warn" | "info" = "error"): void {
+function showMessage(text: string, kind: "error" | "warn" | "info" = "error", action?: HTMLElement): void {
   const m = $("message");
   m.hidden = !text;
   m.textContent = text;
+  if (action) m.append(h("div", { class: "message-action" }, action));
   m.className = `message ${kind}`;
   messageOwner = kind === "error" ? "user" : "auto";
 }
@@ -709,6 +713,7 @@ connectEvents(
     else if (ev.type === "error") showMessage(ev.message, "error");
     else if (ev.type === "file-error") {
       fileError = ev.message ? t("main.fileError", { message: ev.message }) : "";
+      fileErrorCode = (ev.message && ev.code) || "";
       updateHeader();
     }
   },

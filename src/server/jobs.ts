@@ -2,6 +2,12 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 
+/** The `code` of an error that has one (ProjectTooNewError: "project_too_new"). */
+function errorCodeOf(e: unknown): { errorCode?: string } {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? { errorCode: code } : {};
+}
+
 export type JobStatus = "queued" | "running" | "done" | "error" | "canceled";
 
 export interface Job {
@@ -13,6 +19,8 @@ export interface Job {
   stage?: string;
   result?: unknown;
   error?: string;
+  /** A machine-readable reason, when the error has one (e.g. "project_too_new"). */
+  errorCode?: string;
   createdAt: number;
   finishedAt?: number;
   /** Asset the job works on (transcribe jobs). */
@@ -88,7 +96,7 @@ export class JobQueue extends EventEmitter {
       })
         .then((result) => this.finish(job, "done", { progress: 1, result }))
         .catch((e: Error) =>
-          this.finish(job, ctl.signal.aborted ? "canceled" : "error", ctl.signal.aborted ? {} : { error: e.message }),
+          this.finish(job, ctl.signal.aborted ? "canceled" : "error", ctl.signal.aborted ? {} : { error: e.message, ...errorCodeOf(e) }),
         )
         .finally(() => {
           this.running--;

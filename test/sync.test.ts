@@ -10,6 +10,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { contentKey } from "../src/core/content-key.js";
+import { APP_RELEASES_URL } from "../src/schema/doc-version.js";
 import { loadProject } from "../src/core/project-io.js";
 import { render } from "../src/render/render.js";
 import type { Project, ProjectInput } from "../src/schema/project.js";
@@ -174,6 +175,18 @@ describe("project file → editor (an agent edits the file)", () => {
     expect(((await r2.json()).details.project as Project).subtitles.items[0].text).toBe("Agente");
     expect((await onDisk()).subtitles.items[0].text).toBe("Agente");
     await expect.poll(async () => (await inUi()).subtitles.items[0].text).toBe("Agente");
+  });
+
+  it("a file from a newer ChrisCut keeps the last good state and offers the update", async () => {
+    const good = await readFile(file, "utf8");
+    await writeFile(file, JSON.stringify({ ...JSON.parse(good), version: "999.0.0" }, null, 2));
+    const button = page.locator("#message a.update-app");
+    await expect.poll(() => button.count(), { timeout: 10000 }).toBe(1);
+    expect(await button.getAttribute("href")).toBe(APP_RELEASES_URL);
+    expect(await button.getAttribute("target")).toBe("_blank");
+    expect(await page.locator("#message").textContent()).toContain("999.0.0");
+    await writeFile(file, good);
+    await expect.poll(() => page.locator("#message a.update-app").count(), { timeout: 10000 }).toBe(0);
   });
 
   it("a broken file keeps the last good state on screen and says what is wrong", async () => {

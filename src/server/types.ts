@@ -66,6 +66,8 @@ export interface JobSummary {
   stage?: string;
   result?: unknown;
   error?: string;
+  /** A machine-readable reason, when the error has one ("project_too_new": the project needs a newer ChrisCut). */
+  errorCode?: string;
   createdAt: number;
   finishedAt?: number;
   /** Asset the job works on (transcribe jobs), to match a running job to its video after a reload. */
@@ -279,7 +281,7 @@ export type ServerEvent =
   | { type: "transcript"; assetId: string }
   | { type: "error"; message: string }
   /** The project file on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
-  | { type: "file-error"; message: string | null };
+  | { type: "file-error"; message: string | null; code?: string };
 
 /** User settings as the UI sees them (GET /api/settings). The key itself is never sent. */
 /**

@@ -541,7 +541,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!existsSync(file) || file !== lp.file) return;
       if (!fileError) {
         fileError = true;
-        broadcast({ type: "file-error", message: (e as Error).message });
+        const code = (e as { code?: unknown }).code;
+        broadcast({ type: "file-error", message: (e as Error).message, ...(typeof code === "string" ? { code } : {}) });
       }
       return;
     }

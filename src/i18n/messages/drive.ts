@@ -105,4 +105,5 @@ export default {
   "drive.pickerExpiredRetry": { en: "this picker window expired; try again", pt: "esta janela de escolha expirou; tente de novo", es: "esta ventana de selección caducó; inténtalo de nuevo", zh: "此选择窗口已过期；请重试" },
   "drive.pickerNotConfigured": { en: "Google Picker is not set up", pt: "o Google Picker não está configurado", es: "Google Picker no está configurado", zh: "Google Picker 尚未设置" },
   "drive.pickerExpired": { en: "this picker window expired", pt: "esta janela de escolha expirou", es: "esta ventana de selección caducó", zh: "此选择窗口已过期" },
+  "drive.failed": { en: "the download failed", pt: "o download falhou", es: "la descarga falló", zh: "下载失败" },
 } satisfies Msgs;

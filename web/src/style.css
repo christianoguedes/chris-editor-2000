@@ -236,6 +236,9 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 }
 .message.warn { background: #3a321d; border-color: #6b5a2a; }
 .message.info { background: #1d2a3a; border-color: #2a4a6b; }
+.message-action { margin-top: 8px; }
+.update-app { display: inline-block; text-decoration: none; }
+.update-required p { margin: 0 0 8px; white-space: pre-wrap; }
 
 /* preview handles */
 .handles { position: absolute; inset: 0; z-index: 3; }

@@ -1,15 +1,17 @@
 /**
  * The desktop app (Electron), run from the sources: start screen, opening a
- * project, the settings, the menu and the recent projects. Needs a display
+ * project, the settings, the menu, the recent projects and a project from a
+ * newer ChrisCut. Needs a display
  * (on Linux CI: xvfb-run); skipped without one.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { t } from "../src/i18n/index.js";
+import { APP_RELEASES_URL } from "../src/schema/doc-version.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const MAIN = path.join(ROOT, "dist", "electron", "main.js");
@@ -70,5 +72,31 @@ describe.skipIf(!canRun)("desktop app", () => {
     expect(await w.textContent("#recent li .name")).toBe("Exemplo");
     await w.click("#recent li button");
     await w.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 30000 });
+
+    // A project saved by a newer ChrisCut: a dialog offers the update (the releases page) and nothing opens.
+    const newer = path.join(dir, "futuro", "Futuro.chris");
+    await mkdir(path.dirname(newer), { recursive: true });
+    await writeFile(newer, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), version: "999.0.0" }));
+    await app.evaluate(({ dialog, shell }) => {
+      const g = globalThis as unknown as { __calls: unknown[] };
+      g.__calls = [];
+      // The native dialog cannot be clicked from a test: record it and answer "Download the update".
+      dialog.showMessageBox = (async (...a: unknown[]) => {
+        g.__calls.push({ box: a.at(-1) });
+        return { response: 0, checkboxChecked: false };
+      }) as typeof dialog.showMessageBox;
+      shell.openExternal = (async (url: string) => {
+        g.__calls.push({ url });
+      }) as typeof shell.openExternal;
+    });
+    const before = w.url();
+    await w.evaluate((f) => (window.chrisDesktop as unknown as { openRecent(file: string): Promise<void> }).openRecent(f), newer);
+    const calls = (await app.evaluate(() => (globalThis as unknown as { __calls: unknown[] }).__calls)) as [{ box: { buttons: string[]; detail: string; title: string } }, { url: string }];
+    expect(calls[0].box.title).toBe(t("docVersion.title"));
+    expect(calls[0].box.buttons).toEqual([t("docVersion.download"), t("docVersion.cancel")]);
+    expect(calls[0].box.detail).toContain("999.0.0");
+    expect(calls[1]).toEqual({ url: APP_RELEASES_URL });
+    expect(w.url()).toBe(before);
+    expect(JSON.parse(await readFile(path.join(dir, "settings", "desktop.json"), "utf8")).recent).not.toContain(newer);
   });
 });

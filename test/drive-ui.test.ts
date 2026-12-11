@@ -14,6 +14,7 @@ import { UserSettings } from "../src/server/settings.js";
 import { FakeGoogle } from "./fake-google.js";
 import { freshDir } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
+import { APP_RELEASES_URL } from "../src/schema/doc-version.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 let srv: RunningServer;
@@ -126,6 +127,26 @@ describe("Google Drive UI", () => {
     await picker.close();
     await dlg.locator("footer .btn", { hasText: t("common.back") }).click();
     await dlg.locator(".drive-project").first().waitFor();
+    await dlg.locator("header .ib[aria-label=Close]").click();
+    await expect.poll(() => page.locator("dialog.drive-import").count()).toBe(0);
+  });
+
+  it("a project from a newer ChrisCut is not opened: the message offers the update", async () => {
+    // A folder the app made (inside its ChrisCut folder) holding a project of a future format version.
+    const entregas = [...fake.files.values()].find((f) => f.name === "Entregas")!;
+    const future = fake.add({ name: "Do futuro", parents: [entregas.parents[0]] });
+    fake.add({ name: "Futuro.chris", mimeType: "application/json", parents: [future.id], data: Buffer.from(JSON.stringify({ version: "999.0.0", newThing: true })) });
+    await page.click("#driveImport");
+    const dlg = page.locator("dialog.drive-import");
+    await dlg.locator(".drive-project", { hasText: "Do futuro" }).click();
+    await dlg.locator(".drive-go").click();
+    const link = dlg.locator(".update-required a.update-app");
+    await link.waitFor({ timeout: 20_000 });
+    expect(await link.getAttribute("href")).toBe(APP_RELEASES_URL);
+    expect(await dlg.locator(".update-required").textContent()).toContain("999.0.0");
+    // Nothing was opened: the editor still has its project.
+    const snap = (await (await fetch(`${srv.url}/api/project`)).json()) as { file: string };
+    expect(snap.file).not.toContain("Do futuro");
     await dlg.locator("header .ib[aria-label=Close]").click();
     await expect.poll(() => page.locator("dialog.drive-import").count()).toBe(0);
   });
