@@ -1176,6 +1176,51 @@ describe("a Remotion clip in the editor", () => {
     await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
   });
 
+  it("crop on the preview of a <Sequence>: handles over it; dragging the right edge and Enter write --crop-right in its style; undo puts the code back", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    await page.evaluate(() => window.chrisCut.seek(1));
+    for (let i = 0; i < 3; i++) {
+      await page.locator(`[data-clip="${clipId}"]`).dblclick({ position: { x: 12, y: 10 } });
+      const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
+        () => true,
+        () => false,
+      );
+      if (open) break;
+    }
+    await page.waitForSelector(".tl.seq .seq-el");
+    const id = await page.evaluate(() => {
+      const m = (window.chrisCut.sequence as unknown as { cur: { model: SequenceModel } }).cur.model;
+      return m.elements.find((e) => e.codeStyle && e.pageNode && e.start <= 1 && 1 < e.start + (e.duration ?? 99))!.id;
+    });
+    await page.locator(`.seq-el[data-el="${id}"]`).click({ position: { x: 30, y: 8 } });
+    try {
+      // The playhead is before the element: the button goes to where it shows.
+      await page.evaluate(() => window.chrisCut.sequence.seek(0));
+      await page.locator(".seq-insp .seq-crop .crop-on-preview").click();
+      const b = page.locator(".seq-crop-layer.on .sc-box");
+      await b.waitFor();
+      const bb = (await b.boundingBox())!;
+      const r = (await page.locator(".seq-crop-layer.on .sc-box .ch.r").boundingBox())!;
+      const y = r.y + r.height / 2;
+      await page.mouse.move(r.x + r.width / 2, y);
+      await page.mouse.down();
+      for (let i = 1; i <= 8; i++) await page.mouse.move(r.x + r.width / 2 - (bb.width * 0.3 * i) / 8, y);
+      await page.mouse.up();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toMatch(/"--crop-right": ?(2[89]|3[01])(\.\d)?/);
+      expect(await readFile(tsx, "utf8")).toMatch(/maskImage/);
+      await page.waitForFunction(() => !(window.chrisCut.sequence as unknown as { busy: number }).busy);
+      await page.locator(".tl.seq").click({ position: { x: 5, y: 5 } }).catch(() => {});
+      await page.keyboard.press("Control+z");
+      await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toBe(original);
+    } finally {
+      await writeFile(tsx, original);
+      await page.evaluate(() => window.chrisCut.sequence.close());
+      await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
+    }
+  });
+
   it("the code editor: saving swaps the module in the live page (no reload, same frame); a compile error is marked and the page keeps the last good code", async () => {
     const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
     const original = await readFile(tsx, "utf8");

@@ -112,6 +112,46 @@ export function scrubInput(value: number, on: { drag(v: number): void; dragEnd()
   return h("span", { class: "sc" }, input, o.suffix ? h("em", {}, o.suffix) : null);
 }
 
+/**
+ * A value changed by dragging its text sideways (the label and the number
+ * together, like a slider without the track): Shift = 10×, Alt = fine.
+ * `drag` runs live, `dragEnd` on release. Values are unscaled, as in scrubInput.
+ */
+export function dragText(label: string, value: number, on: { drag(v: number): void; dragEnd(): void }, o: ScrubOptions = {}): HTMLElement {
+  const k = o.scale ?? 1;
+  const digits = o.digits ?? 0;
+  const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
+  const fmt = (v: number) => fmtNumber(Math.round(v * 10 ** digits) / 10 ** digits, { maximumFractionDigits: digits, useGrouping: false });
+  const val = h("b", {}, `${fmt(value * k)}${o.suffix ?? ""}`);
+  const el = h("div", { class: "f drag-text", "data-tip": o.tip ?? "" }, h("span", {}, label), val, h("i", { class: "dt-arrows" }, "↔"));
+  el.addEventListener("pointerdown", (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const x0 = e.clientX;
+    const v0 = value * k;
+    let dragged = false;
+    document.body.classList.add("scrubbing");
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0;
+      if (!dragged && Math.abs(dx) < 3) return;
+      dragged = true;
+      const mul = ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1;
+      const v = clamp(v0 + Math.round(dx * (o.perPx ?? 1)) * (o.step ?? 1) * mul);
+      val.textContent = `${fmt(v)}${o.suffix ?? ""}`;
+      on.drag(v / k);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("scrubbing");
+      if (dragged) on.dragEnd();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  });
+  return el;
+}
+
 /** A property row: label, values, then (for animatable ones) the keyframe buttons. */
 export function prow(label: string, ...vals: (HTMLElement | null)[]): HTMLElement {
   return h("div", { class: "f prow" }, h("span", {}, label), h("div", { class: "vals" }, ...vals));
@@ -617,26 +657,19 @@ export class Inspector {
     const frame = frameSize(this.store.project);
     const local = this.env.time() - c.start;
     const opposite = { cropLeft: "cropRight", cropRight: "cropLeft", cropTop: "cropBottom", cropBottom: "cropTop" } as const;
-    // Each edge: its value at the playhead; with the stopwatch on, a change adds a keyframe there.
-    const side = (label: string, prop: keyof typeof opposite) =>
-      this.animated(
-        c,
-        prop,
-        local,
-        this.slider(
-          label,
-          propValue(c, prop, local, frame),
-          (v) => {
-            const tt = this.env.time() - c.start;
-            const max = 0.99 - propValue(c, opposite[prop], tt, frame);
-            return setPropAt(this.store.project, c.id, prop, tt, Math.max(0, Math.min(max, v)));
-          },
-          { min: 0, max: 99, step: 1, scale: 100, suffix: "%" },
-        ),
-      );
+    // One stopwatch for the whole crop: once animated, a change keys every edge at the playhead.
+    const keyed = CROP_PROPS.some((pr) => c.keyframes?.[pr]?.length);
+    const setEdge = (prop: keyof typeof opposite, v: number): Project => {
+      const tt = this.env.time() - c.start;
+      const max = 0.99 - propValue(c, opposite[prop], tt, frame);
+      const value = Math.max(0, Math.min(max, v));
+      if (!keyed) return setPropAt(this.store.project, c.id, prop, tt, value);
+      return CROP_PROPS.reduce((p, pr) => setPropAt(p, c.id, pr, tt, pr === prop ? value : propValue(c, pr, tt, frame)), this.store.project);
+    };
+    const edge = (prop: keyof typeof opposite, tip: string) =>
+      this.scrub(propValue(c, prop, local, frame), (v) => setEdge(prop, v), { min: 0, max: 99, step: 1, scale: 100, suffix: "%", tip });
     const feather = c.crop?.feather ?? 0;
     const setFeather = (v: number) => up({ crop: { left: 0, top: 0, right: 0, bottom: 0, ...c.crop, feather: Math.max(0, Math.min(500, v)) } });
-    const keyed = CROP_PROPS.some((pr) => c.keyframes?.[pr]?.length);
     const reset =
       c.crop || keyed
         ? iconButton(
@@ -653,16 +686,21 @@ export class Inspector {
     const onPreview = this.env.cropOnPreview
       ? h("button", { class: "crop-on-preview", title: t("inspector.cropOnPreviewHint"), onclick: () => this.env.cropOnPreview?.(c.id) }, t("inspector.cropOnPreview"))
       : null;
-    return this.section(
+    const sec = this.section(
       [t("inspector.crop"), t("inspector.cropHint")],
       onPreview,
-      side(t("inspector.left"), "cropLeft"),
-      side(t("inspector.cropTop"), "cropTop"),
-      side(t("inspector.right"), "cropRight"),
-      side(t("inspector.cropBottom"), "cropBottom"),
-      this.slider(t("inspector.feather"), feather, setFeather, { min: 0, max: 200, step: 1, suffix: " px" }),
+      this.animated(c, [...CROP_PROPS], local, this.prow(t("inspector.cropTB"), edge("cropTop", t("inspector.cropTop")), edge("cropBottom", t("inspector.cropBottom")))),
+      this.prow(t("inspector.cropLR"), edge("cropLeft", t("inspector.left")), edge("cropRight", t("inspector.right"))),
+      dragText(
+        t("inspector.feather"),
+        feather,
+        { drag: (v) => this.store.transient(setFeather(v)), dragEnd: () => this.store.commit() },
+        { min: 0, max: 500, step: 1, suffix: " px", tip: t("inspector.featherDrag") },
+      ),
       reset,
     );
+    sec.classList.add("crop-sec");
+    return sec;
   }
 
   private backdropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {

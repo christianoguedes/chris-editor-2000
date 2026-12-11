@@ -262,20 +262,34 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .crop-box, .crop-full { position: absolute; display: none; pointer-events: none; }
 .crop-full { border: 1px dashed #fff9; }
 .crop-box { border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0009; }
-.crop-box .ch { position: absolute; pointer-events: auto; background: #fff; box-shadow: 0 0 0 1px #0009; border-radius: 2px; }
-.crop-box .tl, .crop-box .tr, .crop-box .bl, .crop-box .br { width: 14px; height: 14px; margin: -7px 0 0 -7px; }
-.crop-box .t, .crop-box .b { width: 22px; height: 6px; margin: -3px 0 0 -11px; left: 50%; cursor: ns-resize; }
-.crop-box .l, .crop-box .r { width: 6px; height: 22px; margin: -11px 0 0 -3px; top: 50%; cursor: ew-resize; }
-.crop-box .tl { left: 0; top: 0; cursor: nwse-resize; }
-.crop-box .tr { left: 100%; top: 0; cursor: nesw-resize; }
-.crop-box .bl { left: 0; top: 100%; cursor: nesw-resize; }
-.crop-box .br { left: 100%; top: 100%; cursor: nwse-resize; }
-.crop-box .t { top: 0; }
-.crop-box .b { top: 100%; }
-.crop-box .l { left: 0; }
-.crop-box .r { left: 100%; }
+.crop-box .ch, .sc-box .ch { position: absolute; pointer-events: auto; background: #fff; box-shadow: 0 0 0 1px #0009; border-radius: 2px; }
+.crop-box .tl, .sc-box .tl, .crop-box .tr, .sc-box .tr, .crop-box .bl, .sc-box .bl, .crop-box .br, .sc-box .br { width: 14px; height: 14px; margin: -7px 0 0 -7px; }
+.crop-box .t, .sc-box .t, .crop-box .b, .sc-box .b { width: 22px; height: 6px; margin: -3px 0 0 -11px; left: 50%; cursor: ns-resize; }
+.crop-box .l, .sc-box .l, .crop-box .r, .sc-box .r { width: 6px; height: 22px; margin: -11px 0 0 -3px; top: 50%; cursor: ew-resize; }
+.crop-box .tl, .sc-box .tl { left: 0; top: 0; cursor: nwse-resize; }
+.crop-box .tr, .sc-box .tr { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-box .bl, .sc-box .bl { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-box .br, .sc-box .br { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-box .t, .sc-box .t { top: 0; }
+.crop-box .b, .sc-box .b { top: 100%; }
+.crop-box .l, .sc-box .l { left: 0; }
+.crop-box .r, .sc-box .r { left: 100%; }
 .handles.cropping { cursor: move; }
 .crop-on-preview { width: 100%; margin-bottom: 6px; }
+/* A value changed by dragging its text (the crop's soft edge). */
+.drag-text { cursor: ew-resize; user-select: none; display: flex; align-items: center; gap: 8px; }
+.drag-text > span { color: var(--muted); }
+.drag-text > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.drag-text .dt-arrows { font-style: normal; color: var(--muted); opacity: 0.6; font-size: 11px; }
+.drag-text:hover .dt-arrows, .drag-text:hover > span { color: var(--accent); opacity: 1; }
+/* Crop mode on the sequence preview: the element whole, what the crop cuts shaded, handles on the kept part. */
+.seq-crop-layer { position: absolute; inset: 0; z-index: 3; display: none; cursor: default; }
+.seq-crop-layer.on { display: block; }
+.seq-crop-layer .sc-full { position: absolute; border: 1px dashed #fff9; pointer-events: none; }
+.seq-crop-layer .sc-shade { position: absolute; inset: 0; overflow: hidden; }
+.seq-crop-layer .sc-hole { position: absolute; box-shadow: 0 0 0 9999px #000a; }
+.seq-crop-layer .sc-box { position: absolute; display: block; cursor: move; pointer-events: auto; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0009; }
+.seq-insp.cropping .seq-crop .crop-on-preview { background: var(--accent); color: #fff; }
 .seq-handles { z-index: 2; }
 .tl-clip.tl-code-error { box-shadow: inset 0 0 0 1.5px #f2c14e; }
 .tl-code-warn { color: #f2c14e; margin-right: 3px; font-weight: 700; }
@@ -1395,3 +1409,6 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .lib-file.entry .p { color: var(--text); }
 .lib-problem { display: flex; gap: 6px; align-items: flex-start; color: #e8b04a; padding: 2px 0; }
 .lib-problem .ii { flex: none; margin-top: 1px; }
+.seq-crop-layer .sc-box .tl, .seq-crop-layer .sc-box .tr, .seq-crop-layer .sc-box .bl, .seq-crop-layer .sc-box .br { width: 10px; height: 10px; margin: -5px 0 0 -5px; }
+.seq-crop-layer .sc-box .t, .seq-crop-layer .sc-box .b { width: 16px; height: 5px; margin: -2.5px 0 0 -8px; }
+.seq-crop-layer .sc-box .l, .seq-crop-layer .sc-box .r { width: 5px; height: 16px; margin: -8px 0 0 -2.5px; }

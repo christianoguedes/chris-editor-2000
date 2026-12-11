@@ -67,7 +67,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
-    // Dispatched by PreviewHandles (ui/handles.ts): dblclick and a capture-phase keydown while cropping.
+    // Dispatched by PreviewHandles (ui/handles.ts) and, in the sequence editor, SeqCrop (ui/seq-crop.ts): dblclick and a capture-phase keydown while cropping.
     title: t("shortcuts.cropMode"),
     items: [
       [t("shortcuts.keyDblClickPreview"), t("shortcuts.cropEnter")],

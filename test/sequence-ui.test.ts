@@ -287,12 +287,16 @@ describe("sequence editor", () => {
     await poll(() => liveValue("#nome", "x")).toBe(0);
   });
 
-  it("the Crop section writes the element's crop into the HTML (variables + mask); the live page shows it; the stopwatch animates an edge; undo restores", async () => {
+  it("the Crop section (edges grouped Top·Bottom / Left·Right, feather by dragging its text) writes the crop into the HTML; one stopwatch keys the whole crop; undo restores", async () => {
     await openByDoubleClick("hf1");
     await page.evaluate(() => window.chrisCut.sequence.seek(1));
     await page.locator('.seq-el[data-el="nome"]').click({ position: { x: 30, y: 8 } });
-    const left = page.locator('.seq-insp .seq-crop [data-prop="--crop-left"] .sc-in').first();
-    await left.waitFor();
+    const rows = page.locator(".seq-insp .seq-crop .prow");
+    await rows.first().waitFor();
+    expect(await rows.count()).toBe(2);
+    expect(await page.locator(".seq-insp .seq-crop .watch").count()).toBe(1);
+    // Left is the first value of the Left · Right row.
+    const left = rows.nth(1).locator(".sc-in").first();
     await left.click();
     await left.fill("30");
     await left.press("Enter");
@@ -300,15 +304,52 @@ describe("sequence editor", () => {
     expect(await readHtml()).toMatch(/id="nome"[^>]*style="[^"]*mask-image: linear-gradient/);
     await settled();
     await poll(() => liveValue("#nome", "--crop-left")).toBe(30);
-    // A fixed value is not an animation: the row keeps its stopwatch free.
-    expect(await page.locator('.seq-insp .seq-crop [data-prop="--crop-left"]').getAttribute("class")).not.toMatch(/animated/);
-    // Stopwatch on the top edge: a keyframe at the playhead.
-    await page.locator('.seq-insp .seq-crop [data-prop="--crop-top"] .watch').click();
-    await poll(readHtml).toMatch(/"--crop-top"/);
+    expect(await page.locator(".seq-insp .seq-crop .anim").getAttribute("class")).not.toMatch(/animated/);
+    // Feather: drag its text sideways.
+    const fb = await box('.seq-insp .seq-crop .drag-text[data-prop="--crop-feather"]');
+    await drag({ x: fb.x + 20, y: fb.y + fb.height / 2 }, { x: fb.x + 60, y: fb.y + fb.height / 2 });
+    await poll(readHtml).toMatch(/"--crop-feather": ?[1-9]/);
     await settled();
-    await poll(() => page.locator('.seq-insp .seq-crop [data-prop="--crop-top"]').getAttribute("class")).toMatch(/animated/);
-    await page.keyboard.press("Control+z");
+    // The one stopwatch: a keyframe with every crop value at the playhead.
+    await page.locator(".seq-insp .seq-crop .watch").click();
+    await poll(readHtml).toMatch(/"--crop-top"[^)]*"--crop-right"|"--crop-right"[^)]*"--crop-top"/);
     await settled();
+    await poll(() => page.locator(".seq-insp .seq-crop .anim").getAttribute("class")).toMatch(/animated/);
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("Control+z");
+      await settled();
+    }
+    await poll(readHtml).toBe(TARJA);
+  });
+
+  it("crop on the preview: handles over the element; dragging an edge and Enter write one op; Esc drops; the mask is lifted only meanwhile", async () => {
+    await openByDoubleClick("hf1");
+    await page.evaluate(() => window.chrisCut.sequence.seek(1));
+    await page.locator('.seq-el[data-el="nome"]').click({ position: { x: 30, y: 8 } });
+    await page.locator(".seq-insp .seq-crop .crop-on-preview").click();
+    const boxSel = ".seq-crop-layer.on .sc-box";
+    await page.locator(boxSel).waitFor();
+    const mask = () =>
+      page.evaluate(() => (document.querySelector<HTMLIFrameElement>(".live-comp")?.contentDocument?.querySelector("#nome") as HTMLElement | null)?.style.getPropertyValue("mask-image") ?? "");
+    const r = await page.locator(`${boxSel} .ch.r`).boundingBox();
+    const b = await box(boxSel);
+    const y = r!.y + r!.height / 2;
+    await drag({ x: r!.x + r!.width / 2, y }, { x: r!.x + r!.width / 2 - b.width * 0.25, y });
+    // Esc: nothing written.
+    await page.keyboard.press("Escape");
+    await poll(() => page.locator(".seq-crop-layer.on").count()).toBe(0);
+    expect(await readHtml()).toBe(TARJA);
+    // Again, Enter keeps: only the right edge, about 25 %.
+    await page.locator(".seq-insp .seq-crop .crop-on-preview").click();
+    await page.locator(boxSel).waitFor();
+    expect(await mask()).toBe("none");
+    const r2 = await page.locator(`${boxSel} .ch.r`).boundingBox();
+    await drag({ x: r2!.x + r2!.width / 2, y }, { x: r2!.x + r2!.width / 2 - b.width * 0.25, y });
+    await page.keyboard.press("Enter");
+    await poll(readHtml).toMatch(/"--crop-right": ?2[3-7](\.\d)?/);
+    expect(await readHtml()).not.toMatch(/"--crop-left": ?[1-9]/);
+    await settled();
+    await poll(mask).toMatch(/linear-gradient/);
     await page.keyboard.press("Control+z");
     await poll(readHtml).toBe(TARJA);
   });

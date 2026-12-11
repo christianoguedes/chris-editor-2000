@@ -53,6 +53,7 @@ export default {
   "sequence.kindNested": { en: "nested composition", pt: "composição aninhada", es: "composición anidada", zh: "嵌套合成" },
   "sequence.layer": { en: "Layer", pt: "Camada", es: "Capa", zh: "图层" },
   "sequence.changeLayer": { en: "Change layer", pt: "Mudar de camada", es: "Cambiar de capa", zh: "更改图层" },
+  "sequence.cropNoNode": { en: "This element is not on the preview right now: move the cursor to where it shows.", pt: "Este elemento não está no preview agora: leve o cursor para onde ele aparece.", es: "Este elemento no está en el preview ahora: lleva el cursor a donde aparece.", zh: "该元素当前不在预览中：请把光标移到它出现的位置。" },
   "sequence.cropHint": {
     en: "Cuts the element's edges inside the animation, as a percentage of its box; the soft edge fades them in pixels. Written in the animation's code (CSS variables --crop-left… read by a mask), so the preview and the export show the same thing. Each edge animates on its own with its clock.",
     pt: "Corta as bordas do elemento dentro da animação, em porcentagem da caixa dele; a borda suave esfuma em pixels. Vai para o código da animação (variáveis CSS --crop-left… lidas por uma máscara), então o preview e a exportação mostram o mesmo. Cada borda anima sozinha com o seu relógio.",

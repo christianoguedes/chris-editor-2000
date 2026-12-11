@@ -226,31 +226,56 @@ describe("crop: preview matches the render", () => {
     await expect.poll(() => page.locator(".crop-box").isVisible()).toBe(false);
   });
 
-  it("edits the crop from the inspector", async () => {
+  it("edits the crop from the inspector: edges grouped (Top · Bottom, Left · Right), the soft edge by dragging its text", async () => {
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "pip" }));
-    const row = page.locator(".f", { hasText: t("inspector.feather") }).locator('input[type="number"]');
-    await row.fill("50");
-    await row.press("Enter");
+    const sec = page.locator("section.crop-sec");
+    // Two rows of two values, and one stopwatch for the whole crop.
+    await expect.poll(() => sec.locator(".prow").count()).toBe(2);
+    expect(await sec.locator(".kf.watch").count()).toBe(1);
+    const lr = sec.locator(".prow").nth(1).locator(".sc-in");
+    await lr.nth(1).click();
+    await lr.nth(1).fill("25");
+    await lr.nth(1).press("Enter");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.crop?.right)).toBe(0.25);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.crop?.right)).toBe(0.15);
+    // Soft edge: dragging the text 20 px to the right adds 20 (from 30).
+    const ft = (await sec.locator(".drag-text").boundingBox())!;
+    await page.mouse.move(ft.x + 10, ft.y + ft.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(ft.x + 20, ft.y + ft.height / 2, { steps: 2 });
+    await page.mouse.move(ft.x + 30, ft.y + ft.height / 2, { steps: 2 });
+    await page.mouse.up();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.crop?.feather)).toBe(50);
     await page.locator("button.crop-reset").click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.crop)).toBeUndefined();
     await page.keyboard.press("Control+z");
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.crop?.left)).toBe(0.2);
+    await page.keyboard.press("Control+z");
   });
 
-  it("the stopwatch on an edge records crop keyframes", async () => {
+  it("one stopwatch for the crop: it keys every edge; a later change keys them all again at that time", async () => {
     await page.evaluate(() => window.chrisCut.seek(0.3));
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "pip" }));
-    const row = page.locator('.anim[data-prop="cropRight"]');
-    await row.locator(".kf.watch").click();
-    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.keyframes?.cropRight?.length)).toBe(1);
+    const sec = page.locator("section.crop-sec");
+    await sec.locator(".kf.watch").click();
+    const kf = () =>
+      page.evaluate(() => {
+        const c = window.chrisCut.store.project.clips.find((c) => c.id === "pip")!;
+        return (["cropLeft", "cropTop", "cropRight", "cropBottom"] as const).map((p) => c.keyframes?.[p]?.map((k) => k.v) ?? []);
+      });
+    await expect.poll(kf).toEqual([[0.2], [0.1], [0.15], [0.2]]);
     await page.evaluate(() => window.chrisCut.seek(1.2));
-    const box = row.locator('input[type="number"]');
-    await box.fill("40");
-    await box.press("Enter");
-    await expect
-      .poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.keyframes?.cropRight?.map((k) => k.v)))
-      .toEqual([0.15, 0.4]);
+    const right = sec.locator(".prow").nth(1).locator(".sc-in").nth(1);
+    await right.click();
+    await right.fill("40");
+    await right.press("Enter");
+    await expect.poll(kf).toEqual([
+      [0.2, 0.2],
+      [0.1, 0.1],
+      [0.15, 0.4],
+      [0.2, 0.2],
+    ]);
   });
 
   it("no errors in the page", () => {

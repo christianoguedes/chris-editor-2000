@@ -32,7 +32,7 @@
  * <audio>) is heard at once. Files come from the /hf/ route (path kept inside
  * the animation's folder). The main preview's sounds are suspended meanwhile.
  */
-import type { SequenceElement, SequenceModel, SequenceOp, SequenceProp, SequenceTween, SequenceVariable } from "../../../src/core/hf-edit.js";
+import type { SequenceElement, SequenceModel, SequenceOp, SequenceProp, SequenceTween, SequenceValues, SequenceVariable } from "../../../src/core/hf-edit.js";
 import { lengthOf } from "../../../src/core/edit.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
 import type { ChatSequenceContext } from "../../../src/server/types.js";
@@ -43,11 +43,12 @@ import type { EditorStore, ExternalStep } from "../state/store.js";
 import { CodeEditor, type CodeSaveResult, type CompileError } from "./code-editor.js";
 import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
-import { prow, scrubInput, section, type ScrubOptions } from "./inspector.js";
+import { dragText, prow, scrubInput, section, type ScrubOptions } from "./inspector.js";
 import { waveformCanvas } from "./waveform.js";
 import { t } from "../../../src/i18n/index.js";
 import { keyframeValueAt } from "../../../src/core/remotion-sequence.js";
 import { SeqHandles, type HandleProp } from "./seq-handles.js";
+import { SeqCrop, type CropEdges } from "./seq-crop.js";
 
 export interface SequenceEnv {
   message(text: string, kind?: "error" | "warn" | "info"): void;
@@ -182,6 +183,9 @@ export class SequenceEditor {
   private live: LiveComposition;
   /** Remotion: move, scale and rotate a <Sequence> on the preview. */
   private handles: SeqHandles;
+  private cropper: SeqCrop;
+  /** Playhead when crop mode started (moving it ends the mode). */
+  private cropTime = 0;
   private sounds: SoundPool;
   private soundBox = h("div", { class: "seq-sounds", hidden: "" });
   /** The HTML the live page shows (the file, or a value being dragged): the sounds come from it. */
@@ -226,6 +230,29 @@ export class SequenceEditor {
       editable: (e, p: HandleProp) => !!e.codeStyle && !e.tweens.some((tw) => tw.id.startsWith("st-") && !tw.dissolve && tw.props.includes(p) && !tw.editable),
       commit: (e, values, kind) =>
         this.run([{ op: "props", element: e.id, time: r3(this.time), values }], kind === "move" ? t("inspector.position") : kind === "scale" ? t("inspector.zoom") : t("inspector.rotation")),
+    });
+    const EDGE: Record<keyof CropEdges, SequenceProp> = { left: "--crop-left", top: "--crop-top", right: "--crop-right", bottom: "--crop-bottom" };
+    this.cropper = new SeqCrop(this.frameBox, {
+      doc: () => this.live.document,
+      scale: () => {
+        const w = this.model?.composition.width;
+        return w ? this.frameBox.getBoundingClientRect().width / w : 1;
+      },
+      node: (e) => this.pageNode(e),
+      values: (e) => ({ left: this.valueOf(e, "--crop-left"), top: this.valueOf(e, "--crop-top"), right: this.valueOf(e, "--crop-right"), bottom: this.valueOf(e, "--crop-bottom") }),
+      current: (e) => this.isOpen && this.selectedElement()?.id === e.id && Math.abs(this.time - this.cropTime) < 0.5 / this.fps,
+      commit: (e, changed) =>
+        this.run([this.cropOp(e, Object.fromEntries(Object.entries(changed).map(([k, v]) => [EDGE[k as keyof CropEdges], v])))], t("inspector.crop")),
+      changed: (on) => {
+        this.insp.classList.toggle("cropping", on);
+        this.frameBox.classList.toggle("cropping", on);
+      },
+    });
+    // Double click on an element in the preview: crop mode on it.
+    this.frameBox.addEventListener("dblclick", (ev) => {
+      if (this.cropper.active) return;
+      const e = this.elementAt(ev.clientX, ev.clientY);
+      if (e) this.startCrop(e);
     });
     document.body.appendChild(this.soundBox);
     this.sounds = new SoundPool(this.soundBox);
@@ -380,6 +407,7 @@ export class SequenceEditor {
     this.stopPlayback();
     this.cancelDrag();
     this.handles.cancel();
+    void this.cropper.end(false);
     clearInterval(this.pollTimer);
     this.assetId = null;
     this.clipId = null;
@@ -1289,6 +1317,82 @@ export class SequenceEditor {
     this.renderTimeline();
     this.renderInspector();
   }
+  /** The node of an element on the live page (Remotion: its <Sequence>'s node; HyperFrames: its selector). */
+  private pageNode(e: SequenceElement): HTMLElement | null {
+    const sel = this.cur?.engine === "remotion" ? e.pageNode : e.selector;
+    if (!sel) return null;
+    try {
+      return (this.live.document?.querySelector(sel) as HTMLElement | null) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Elements whose crop can be edited: drawn, editable, on screen at the playhead. */
+  private croppable(e: SequenceElement): boolean {
+    if (e.kind === "audio" || e.readOnly) return false;
+    if (this.cur?.engine === "remotion" && !e.codeStyle) return false;
+    const half = 0.5 / this.fps;
+    return this.time >= e.start - half && this.time < e.start + (e.duration ?? Infinity) - half;
+  }
+
+  /** The innermost croppable element drawn under a screen point. */
+  private elementAt(clientX: number, clientY: number): SequenceElement | null {
+    const doc = this.live.document;
+    const w = this.model?.composition.width;
+    if (!doc || !w) return null;
+    const r = this.frameBox.getBoundingClientRect();
+    const k = r.width / w;
+    const list = (this.model?.elements ?? []).filter((e) => this.croppable(e));
+    for (const hit of doc.elementsFromPoint((clientX - r.left) / k, (clientY - r.top) / k))
+      for (let n: Element | null = hit; n; n = n.parentElement) {
+        const e = list.find((x) => {
+          const sel = this.cur?.engine === "remotion" ? x.pageNode : x.selector;
+          try {
+            return !!sel && n!.matches(sel);
+          } catch {
+            return false;
+          }
+        });
+        if (e) return e;
+      }
+    return null;
+  }
+
+  /** Crop mode on the preview for an element (handles over its picture, as in Canva). */
+  private startCrop(e: SequenceElement): void {
+    if (e.kind === "audio" || e.readOnly || (this.cur?.engine === "remotion" && !e.codeStyle)) return;
+    this.stopPlayback();
+    if (this.sel?.element !== e.id) this.select({ element: e.id });
+    // Off screen at the playhead: go to where it shows (a little after it starts, past an entrance).
+    const seeked = !this.croppable(e);
+    if (seeked) this.seek(r3(e.start + Math.min(0.5, (e.duration ?? 1) / 2)));
+    // The live page may take a few frames to draw it there.
+    let tries = seeked ? 30 : 0;
+    const go = () => {
+      if (!this.isOpen || this.selectedElement()?.id !== e.id) return;
+      this.cropTime = this.time;
+      if (this.cropper.start(e)) return;
+      if (tries-- > 0) requestAnimationFrame(go);
+      else this.env.message(t("sequence.cropNoNode"), "warn");
+    };
+    go();
+  }
+
+  /**
+   * A crop edit at the playhead. One stopwatch and one keyframe for the whole crop: once it is
+   * animated, every value is written at that time (the ones not given keep what they show).
+   */
+  private cropOp(e: SequenceElement, changes: Partial<Record<SequenceProp, number>>): SequenceOp {
+    const remotion = this.cur?.engine === "remotion";
+    const keyed = e.tweens.some((tt) => (!remotion || tt.id.startsWith("st-")) && !tt.global && !tt.dissolve && tt.props.some((p) => CROP_ROWS.includes(p as SequenceProp)));
+    const clamp = (p: SequenceProp, v: number) => r3(Math.max(0, Math.min(p === "--crop-feather" ? 500 : 100, v)));
+    const values: SequenceValues = keyed
+      ? Object.fromEntries(CROP_ROWS.map((x) => [x, clamp(x, changes[x] ?? this.valueOf(e, x))]))
+      : Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, clamp(k as SequenceProp, v as number)]));
+    return { op: "props", element: e.id, time: r3(this.time), values };
+  }
+
   private selectedElement(): SequenceElement | undefined {
     return this.model?.elements.find((e) => e.id === this.sel?.element);
   }
@@ -1586,19 +1690,34 @@ export class SequenceEditor {
    * edge in px; each one animates on its own (stopwatch).
    */
   private cropSection(e: SequenceElement): HTMLElement {
-    const row = (p: SequenceProp) => {
-      const feather = p === "--crop-feather";
-      const scrub = this.liveScrub(this.valueOf(e, p), (v) => ({ op: "props", element: e.id, time: r3(this.time), values: { [p]: r3(Math.max(0, Math.min(feather ? 500 : 100, v))) } }), PROP_LABEL[p], {
-        tip: PROP_LABEL[p],
-        min: 0,
-        max: feather ? 500 : 100,
-        step: 1,
-        digits: 1,
-        suffix: feather ? " px" : "%",
-      });
-      return this.animated(e, [p], prow(PROP_LABEL[p], scrub));
-    };
-    const s = section([t("inspector.crop"), t("sequence.cropHint")], ...CROP_ROWS.map(row));
+    // One stopwatch and one keyframe for the whole crop: once animated, a change keys every value at the playhead.
+    const op = (p: SequenceProp, v: number): SequenceOp => this.cropOp(e, { [p]: v });
+    const edge = (p: SequenceProp) => this.liveScrub(this.valueOf(e, p), (v) => op(p, v), PROP_LABEL[p], { tip: PROP_LABEL[p], min: 0, max: 100, step: 1, digits: 1, suffix: "%" });
+    let last: number | null = null;
+    const feather = dragText(
+      PROP_LABEL["--crop-feather"],
+      this.valueOf(e, "--crop-feather"),
+      {
+        drag: (v) => {
+          last = v;
+          this.previewLive(op("--crop-feather", v));
+        },
+        dragEnd: () => {
+          if (last !== null) this.commitLive(op("--crop-feather", last), PROP_LABEL["--crop-feather"]);
+          last = null;
+        },
+      },
+      { min: 0, max: 500, step: 1, suffix: " px", tip: t("inspector.featherDrag") },
+    );
+    feather.dataset.prop = "--crop-feather";
+    const onPreview = h("button", { class: "crop-on-preview", type: "button", title: t("inspector.cropOnPreviewHint"), onclick: () => this.startCrop(e) }, t("inspector.cropOnPreview"));
+    const s = section(
+      [t("inspector.crop"), t("sequence.cropHint")],
+      onPreview,
+      this.animated(e, CROP_ROWS, prow(t("inspector.cropTB"), edge("--crop-top"), edge("--crop-bottom"))),
+      prow(t("inspector.cropLR"), edge("--crop-left"), edge("--crop-right")),
+      feather,
+    );
     s.classList.add("seq-crop");
     return s;
   }

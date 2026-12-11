@@ -75,6 +75,7 @@ export class PreviewHandles {
       "keydown",
       (e) => {
         if (!this.cropping || (e.key !== "Enter" && e.key !== "Escape")) return;
+        if ((e.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable]")) return;
         e.preventDefault();
         e.stopPropagation();
         this.endCrop(e.key === "Enter");
