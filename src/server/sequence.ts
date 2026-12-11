@@ -6,7 +6,9 @@
  *   GET  /api/sequence/:assetId?file=          → {file, hash, text, model}
  *   POST /api/sequence/:assetId/op  {hash, op, file?}
  *        → {hash, before, after, model}; 409 {error, hash, text, model} when the file changed since `hash`;
- *          422 {error} when the edit cannot be done (read-only target, invalid value)
+ *          422 {error} when the edit cannot be done (read-only target, invalid value);
+ *          with `check: true` nothing is written and the reply adds `pages: {before, after}`, both
+ *          versions as the live preview serves them ("make editable" compares them frame by frame)
  *   PUT  /api/sequence/:assetId     {hash, text, file?}   (undo/redo: writes `text` if the file is still `hash`)
  *
  * `file` (optional) is a composition inside the asset's folder (a nested
@@ -44,6 +46,7 @@ import path from "node:path";
 import type { Express, NextFunction, Request, Response } from "express";
 import { applySequenceOp, readSequence, SequenceEditError, type SequenceOp } from "../core/hf-edit.js";
 import { compositionEntry, compositionFingerprint } from "../core/hyperframes.js";
+import { injectLive } from "../core/hf-live.js";
 import { bundleFiles, markerEntry, previewBundle, probeRemotion, remotionKit, RemotionCompileError, remotionMarkerFile, type RemotionMarker } from "../core/remotion.js";
 import { markRemotionEditable, remotionApplyToModel, remotionEdit, remotionSequenceModel } from "../core/remotion-sequence.js";
 import { RemotionEditError } from "../core/remotion-codemod.js";
@@ -494,6 +497,11 @@ export function registerSequenceRoutes(app: Express, ctx: { project: () => Loade
         const hash = sequenceHash(before);
         if (req.body?.hash !== hash) throw new RouteError(409, t("seqSrv.animChanged"), { hash, text: before, model: modelOf(before) });
         const after = applySequenceOp(before, op);
+        // `check`: nothing written; both versions as the live preview loads them, for the editor to compare.
+        if (req.body?.check === true) {
+          const page = (html: string) => injectLive(html, { runtimeUrl: "/hf/_lib/runtime.js" });
+          return { hash, before, after, model: modelOf(after), pages: { before: page(before), after: page(after) } };
+        }
         if (after !== before) await writeAtomic(file, after);
         return { hash: sequenceHash(after), before, after, model: modelOf(after) };
       });

@@ -131,7 +131,7 @@ Each piece is an element with its own id, layer, name, timing and tweens; texts 
 
 The same lower third "adjusted by the AI" could build the pieces in a loop and stagger them: shorter, but its timing and motion would be locked in the editor.
 
-Repeating motion is fine: `repeat`, `yoyo` and `repeatDelay` written as numbers (`tl.to("#star", { y: -20, duration: 1.5, repeat: 3, yoyo: true }, 0)`) keep the tween editable; the editor edits the first cycle and keeps the repetition as written. Prefer a number of repeats that fits the duration over `repeat: -1`.
+Repeating motion is fine: `repeat`, `yoyo` and `repeatDelay` written as numbers (`tl.to("#star", { y: -20, duration: 1.5, repeat: 3, yoyo: true }, 0)`) keep the tween editable; the editor edits the first cycle and keeps the repetition as written. Prefer a number of repeats that fits the duration over `repeat: -1`. The editor also has **Make editable**, which rewrites a literal repeat, a simple `stagger` (`each`/`amount` with `from` start/end/center/edges) or a tween on several elements as one tween per cycle or element, after checking frame by frame that it plays the same; it refuses when tweens after it are placed relatively (`"<"`, `"+=0.2"`, no position), so give later tweens absolute positions.
 
 **Generated decoration** (a starfield, particles, confetti, a grid of dots) is often easier in code. Keep it editable as a whole: put the generated pieces inside one container element with its own `id`, `class="clip"`, timing, layer and `data-label` ("Stars"), and give the container its entrance and exit as literal tweens on its `#id`. The user can then move, hide, crop, fade and reorder the whole effect; only its inner motion stays in code. Never animate the container itself inside the loop.
 

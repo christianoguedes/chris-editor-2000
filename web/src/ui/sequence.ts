@@ -50,6 +50,7 @@ import { keyframeValueAt } from "../../../src/core/remotion-sequence.js";
 import { SeqHandles, type HandleProp } from "./seq-handles.js";
 import { SeqCrop, type CropEdges } from "./seq-crop.js";
 import { openMenu, type MenuItem } from "./menu.js";
+import { compareFrames, sampleFrames, sampleTimes, type FrameDifference } from "../../../src/core/hf-compare.js";
 
 export interface SequenceEnv {
   message(text: string, kind?: "error" | "warn" | "info"): void;
@@ -651,7 +652,7 @@ export class SequenceEditor {
     if (s && !s.kf) return this.deleteElement(s.element);
     if (!s?.kf) return;
     const tw = this.selectedElement()?.tweens.find((tt) => tt.id === s.kf!.tween);
-    if (tw && !tw.editable) return this.env.message(`${tw.reason ?? t("sequence.readOnly")}. ${LOCK_TIP}.`, "info");
+    if (tw && !tw.editable) return this.env.message(`${tw.reason ?? t("sequence.readOnly")}. ${tw.unroll ? t("sequence.unrollPointer") : `${LOCK_TIP}.`}`, "info");
     const props = tw ? tw.props.filter((p): p is SequenceProp => SEQ_PROPS.has(p)) : undefined;
     void this.run([{ op: "remove-keyframe", element: s.element, time: s.kf.time, props: props?.length ? props : undefined }], t("sequence.removeKf"), () => {
       this.sel = { element: s.element };
@@ -1953,6 +1954,84 @@ export class SequenceEditor {
     });
   }
 
+  /** "Make editable": tweens that repeat, stagger or animate several elements, each with its button. */
+  private unrollSection(list: SequenceTween[]): HTMLElement {
+    const rows = list.map((tw) => {
+      const rep = tw.repeat;
+      const what =
+        tw.unroll === "repeat" && rep
+          ? t("sequence.unrollRepeat", { n: rep.count < 0 ? "∞" : String(rep.count), yoyo: rep.yoyo ? " (yoyo)" : "" })
+          : t(tw.unroll === "stagger" ? "sequence.unrollStagger" : "sequence.unrollTargets", { n: tw.targets.length });
+      return h(
+        "div",
+        { class: "seq-unroll" },
+        h("span", {}, `${tw.method} ${tw.props.join(", ")}: ${what}`),
+        h("button", { class: "btn sm", type: "button", "data-tip": t("sequence.unrollTip"), onclick: () => void this.unroll(tw) }, t("sequence.unroll")),
+      );
+    });
+    return section([t("sequence.unrollTitle"), t("sequence.unrollHint")], ...rows);
+  }
+
+  /**
+   * Rewrites the tween as plain ones (one per cycle or per element) only after
+   * both versions played the same at every frame, forward and backward; else
+   * nothing changes and the editor says where they differ.
+   */
+  private async unroll(tw: SequenceTween): Promise<void> {
+    const cur = this.cur;
+    const assetId = this.assetId;
+    if (!cur || !assetId || this.checking) return;
+    this.checking = true;
+    try {
+      const r = await call<{ error?: string; pages?: { before: string; after: string } }>("POST", `/api/sequence/${encodeURIComponent(assetId)}/op`, { hash: cur.hash, op: { op: "unroll", tween: tw.id }, check: true });
+      if (!r.ok || !r.data.pages) return this.env.message(r.data.error ?? t("sequence.editError", { status: r.status }), r.status === 409 ? "warn" : "error");
+      this.env.message(t("sequence.unrollChecking"), "info");
+      let diff: FrameDifference | null;
+      try {
+        diff = await this.compareVersions(cur.model, r.data.pages);
+      } catch (e) {
+        return this.env.message(t("sequence.unrollCheckFailed", { message: (e as Error).message }), "error");
+      }
+      if (this.cur !== cur) return this.env.message(t("sequence.changedOutside"), "warn");
+      if (diff) return this.env.message(t("sequence.unrollDiffers", { time: r3(diff.time) }), "warn");
+      if (await this.run([{ op: "unroll", tween: tw.id }], t("sequence.unroll"))) this.env.message(t("sequence.unrolled"), "info");
+    } finally {
+      this.checking = false;
+    }
+  }
+  private checking = false;
+
+  /** Loads both versions in hidden frames and compares what each element looks like at every frame. */
+  private async compareVersions(model: SequenceModel, pages: { before: string; after: string }): Promise<FrameDifference | null> {
+    const { width, height, fps } = model.composition;
+    const duration = model.composition.duration ?? Math.max(1, ...model.elements.map((e) => e.start + (e.duration ?? 0)));
+    const times = sampleTimes(duration, fps || 30);
+    const base = new URL(this.liveUrl(), location.href).href;
+    const sample = async (html: string) => {
+      const f = document.createElement("iframe");
+      f.className = "seq-check";
+      f.style.cssText = `position:fixed;left:-30000px;top:0;width:${width || 1080}px;height:${height || 1920}px;border:0;visibility:hidden;pointer-events:none`;
+      const tag = `<base href="${base.replace(/"/g, "&quot;")}">`;
+      f.srcdoc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + tag) : tag + html;
+      const loaded = new Promise<void>((resolve) => (f.onload = () => resolve()));
+      document.body.append(f);
+      try {
+        await loaded;
+        const w = f.contentWindow as (Window & { __player?: { seek?: unknown }; __timelines?: Record<string, unknown> }) | null;
+        const started = performance.now();
+        while (!w?.__player?.seek && !Object.keys(w?.__timelines ?? {}).length) {
+          if (performance.now() - started > 8000) throw new Error(t("engine.animationNoResponse"));
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        await f.contentDocument?.fonts?.ready;
+        return sampleFrames(w!, times);
+      } finally {
+        f.remove();
+      }
+    };
+    return compareFrames(await sample(pages.before), await sample(pages.after), times);
+  }
+
   private elementPanel(e: SequenceElement): HTMLElement[] {
     const kindLabel = { visual: "elemento", audio: t("inspector.kindAudio"), video: t("inspector.kindVideo"), composition: t("sequence.kindNested") }[e.kind];
     const head = h(
@@ -1973,6 +2052,8 @@ export class SequenceEditor {
       return out;
     }
     if (this.cur?.engine === "remotion") return [...out, ...this.remotionPanel(e)];
+    const unrollable = e.tweens.filter((tw) => tw.unroll);
+    if (unrollable.length) out.push(this.unrollSection(unrollable));
     const fps = this.fps;
     if (e.timed) {
       const tcell = (label: string, el: HTMLElement) => h("div", { class: "tcell" }, h("label", {}, label), el);

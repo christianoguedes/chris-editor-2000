@@ -81,6 +81,8 @@ export interface SequenceTween {
   dissolve?: "in" | "out";
   /** Element ids this tween animates. */
   targets: string[];
+  /** "Make editable" can rewrite it as plain tweens (one per cycle or per element), playing the same. */
+  unroll?: UnrollKind;
   /** GSAP repeat (count -1 = forever), kept as written; start/duration/keyframes are the first cycle. */
   repeat?: { count: number; yoyo?: true; delay?: number };
   editable: boolean;
@@ -91,6 +93,9 @@ export interface SequenceTween {
   /** Remotion: the input range the probe saw (frames of the call), to check what the code says. */
   codeInput?: number[];
 }
+
+/** What "make editable" undoes: a repeat (repeat/yoyo), a stagger, or one tween on several elements. */
+export type UnrollKind = "repeat" | "stagger" | "targets";
 
 export interface SequenceElement {
   /** Stable id: the `id` attribute, else `data-hf-id`, else the HyperFrames hf-id computed from the content. */
@@ -492,7 +497,17 @@ function load(html: string): Loaded {
     warnings,
   };
   if (parsed?.timelineVar) model.timelineVar = parsed.timelineVar;
-  return { html, doc, root, rootSpan: spans.get(root), declarer, spans, computed, script, parsed, model, byId, info, tags };
+  const loaded: Loaded = { html, doc, root, rootSpan: spans.get(root), declarer, spans, computed, script, parsed, model, byId, info, tags };
+  // Which tweens "make editable" can rewrite (repeats, staggers, several targets).
+  for (const tw of new Set([...info.values()].flatMap((e) => e.tweens))) {
+    if (!tw.repeat && tw.editable) continue;
+    try {
+      tw.unroll = planUnroll(loaded, tw.id).kind;
+    } catch {
+      /* stays as it is */
+    }
+  }
+  return loaded;
 }
 
 function safeQuery(doc: Document, sel: string): Element[] {
@@ -681,7 +696,9 @@ export type SequenceOp =
    * tracks are renumbered and each timed element's z-index follows, so the order
    * is also what paints on top.
    */
-  | { op: "layer-order"; order: number[] };
+  | { op: "layer-order"; order: number[] }
+  /** "Make editable": a tween that repeats, staggers or animates several elements becomes plain tweens (see unrollTween). */
+  | { op: "unroll"; tween: string };
 
 /** Applies one operation; returns the new HTML (throws SequenceEditError when it cannot be done). */
 export function applySequenceOp(html: string, op: SequenceOp): string {
@@ -724,6 +741,8 @@ export function applySequenceOp(html: string, op: SequenceOp): string {
       return setMuted(html, op.element, op.muted);
     case "layer-order":
       return setLayerOrder(html, op.order);
+    case "unroll":
+      return unrollTween(html, op.tween);
     default:
       throw new SequenceEditError(t("hfEdit.unknownOp", { op: (op as { op: string }).op }));
   }
@@ -1887,4 +1906,314 @@ function applyTagSplices(html: string, splices: Splice[]): string {
     else merged.push({ ...s });
   }
   return applySplices(html, merged);
+}
+
+// --- make editable (unroll) ---------------------------------------------------
+
+/** Most statements one "make editable" may write. */
+const UNROLL_MAX = 200;
+/** Config keys a tween being unrolled may carry (copied as they are). */
+const UNROLL_KEEP = new Set(["duration", "ease", "data", "overwrite", "transformOrigin", "lazy"]);
+const fmt6 = (v: number) => {
+  const r = Math.round(v * 1e6) / 1e6;
+  return String(r === 0 ? 0 : r);
+};
+
+/**
+ * The ease GSAP plays on the way back of a yoyo, written as a forward ease:
+ * `E'(p) = 1 - E(1 - p)`. GSAP builds every `.in` from its `.out` that way (and
+ * `.inOut` is symmetric), so swapping in/out is exact. null for eases that are
+ * not mirrors of each other (steps, custom, slow, rough…).
+ */
+export function mirrorEase(ease: string): string | null {
+  const s = ease.trim();
+  if (/^(none|linear|power0)(\.(in|out|inOut))?$/i.test(s) || /^(Power0|Linear)\.ease(In|Out|InOut|None)$/.test(s)) return s;
+  const m = /^(power[1-4]|quad|cubic|quart|quint|strong|sine|expo|circ|back|elastic|bounce)(?:\.(in|out|inOut))?(\([\d.\s,]*\))?$/.exec(s);
+  if (m) {
+    const type = m[2] ?? "out";
+    return `${m[1]}.${type === "in" ? "out" : type === "out" ? "in" : "inOut"}${m[3] ?? ""}`;
+  }
+  const legacy = /^(Power[1-4]|Quad|Cubic|Quart|Quint|Strong|Sine|Expo|Circ|Back|Elastic|Bounce)\.ease(In|Out|InOut)$/.exec(s);
+  if (legacy) return `${legacy[1]}.ease${legacy[2] === "In" ? "Out" : legacy[2] === "Out" ? "In" : "InOut"}`;
+  return null;
+}
+
+/** GSAP's `distribute()` for a stagger along a line (no grid, axis, ease or random): each target's offset. */
+export function staggerOffsets(n: number, s: { each?: number; amount?: number; from?: string | number }): number[] {
+  const from = s.from ?? 0;
+  const ratio = typeof from === "string" ? ({ center: 0.5, edges: 0.5, end: 1 } as Record<string, number>)[from] ?? 0 : null;
+  const origin = ratio !== null ? n * ratio - 0.5 : from;
+  const d = Array.from({ length: n }, (_, j) => Math.abs(j - (origin as number)));
+  const max = Math.max(...d);
+  const min = Math.min(...d);
+  const v = (s.amount || (s.each ?? 0) * (n - 1) || 0) * (from === "edges" ? -1 : 1);
+  const b = v < 0 ? -v : 0;
+  return d.map((x) => {
+    const l = (x - min) / (max - min) || 0;
+    return Math.round((b + l * v) * 1e7) / 1e7;
+  });
+}
+
+interface UnrollPlan {
+  kind: UnrollKind;
+  /** Text range of the statement in the script, and what replaces it. */
+  start: number;
+  end: number;
+  text: string;
+  /** Elements whose computed id gets written (`data-hf-id`). */
+  stamps: Splice[];
+}
+
+const literalOf = (n: AnyNode): { ok: boolean; value?: number | string | boolean } => {
+  if (n?.type === "Literal" && (typeof n.value === "number" || typeof n.value === "string" || typeof n.value === "boolean")) return { ok: true, value: n.value };
+  if (n?.type === "UnaryExpression" && n.operator === "-" && n.argument?.type === "Literal" && typeof n.argument.value === "number") return { ok: true, value: -n.argument.value };
+  return { ok: false };
+};
+
+/** Removes properties from an object literal's text (`text` is the object, `obj` its node, `base` its offset). */
+function withoutProps(script: string, obj: AnyNode, keys: Set<string>): Splice[] {
+  const props: AnyNode[] = obj.properties;
+  const out: Splice[] = [];
+  props.forEach((p, i) => {
+    if (!keys.has(propKey(p) ?? "")) return;
+    const next = props[i + 1];
+    const prev = props[i - 1];
+    if (next) out.push({ start: p.start, end: next.start, text: "" });
+    else if (prev && !keys.has(propKey(prev) ?? "")) out.push({ start: prev.end, end: p.end, text: "" });
+    else out.push({ start: p.start, end: p.end, text: "" });
+  });
+  return out;
+}
+
+/** Why a tween cannot be made editable, or how. */
+function planUnroll(d: Loaded, tweenId: string): UnrollPlan {
+  const no = (reason: string): never => {
+    throw new SequenceEditError(t("hfEdit.unrollNo", { reason }));
+  };
+  if (!d.script || !d.parsed?.hasTimeline) no(t("hfEdit.noTimeline"));
+  const script = d.script!.text;
+  const parsed = d.parsed!;
+  const l = parsed.located.find((x) => x.id === tweenId);
+  if (!l) throw new SequenceEditError(t("hfEdit.noTween", { id: tweenId }));
+  const a = l.animation;
+  const node = l.call.node;
+  if (l.call.global || a.global) no(t("hfEdit.unrollBase"));
+  if (a.provenance && a.provenance.kind !== "literal") no(a.provenance.kind === "helper" ? t("hfEdit.byFunction", { fn: a.provenance.fn ?? "?" }) : t("hfEdit.loopOrRuntime"));
+  const loops = loopRanges(parsed.ast);
+  const inside = loops.find((r) => r.start <= node.start && node.end <= r.end);
+  if (inside) no(inside.kind === "loop" ? t("hfEdit.inLoop") : t("hfEdit.inFunction"));
+  if (a.hasUnresolvedSelector || a.hasPartialSelector) no(t("hfEdit.targetComputed"));
+  if (a.keyframes || a.hasUnresolvedKeyframes || a.arcPath) no(t("hfEdit.unrollKeyframes"));
+  if (a.method === "set") no(t("hfEdit.unrollSet"));
+  if (typeof a.resolvedStart !== "number") no(t("hfEdit.posComputed"));
+  // One statement holding only this call, on the timeline.
+  const ctx = statementAt(parsed.ast, node.start);
+  if (!ctx || ctx.stmt.type !== "ExpressionStatement" || ctx.stmt.expression !== node || node.callee?.type !== "MemberExpression" || node.callee.object?.type !== "Identifier" || node.callee.object.name !== parsed.timelineVar)
+    no(t("hfEdit.unrollChain"));
+  const target = node.arguments[0];
+  if (target?.type !== "Literal" || typeof target.value !== "string") no(t("hfEdit.targetComputed"));
+  const vars = l.call.varsArg;
+  const fromArg = l.call.fromArg;
+  if (vars?.type !== "ObjectExpression" || (a.method === "fromTo" && fromArg?.type !== "ObjectExpression")) no(t("hfEdit.valuesComputed"));
+  // Every key: an animated value written as a literal, or config this knows.
+  const cfg: Record<string, AnyNode> = {};
+  const animated = (obj: AnyNode) => {
+    const out: Record<string, AnyNode> = {};
+    for (const p of obj.properties) {
+      const k = propKey(p);
+      if (!k || p.type !== "Property" || p.computed || p.kind !== "init" || p.method || p.shorthand) no(t("hfEdit.valuesComputed"));
+      if (CONFIG_KEYS.has(k!) || k === "stagger") {
+        if (obj === fromArg) no(t("hfEdit.uses", { what: k }));
+        if (!UNROLL_KEEP.has(k!) && !["repeat", "yoyo", "repeatDelay", "stagger"].includes(k!)) no(t("hfEdit.uses", { what: k }));
+        cfg[k!] = p.value;
+        continue;
+      }
+      if (!literalOf(p.value).ok) no(t("hfEdit.valueComputed", { prop: k }));
+      out[k!] = p.value;
+    }
+    return out;
+  };
+  const toVals = animated(vars);
+  const fromVals = fromArg ? animated(fromArg) : {};
+  if (cfg.ease && !(cfg.ease.type === "Literal" && typeof cfg.ease.value === "string")) no(t("hfEdit.valuesComputed"));
+  if (cfg.yoyo && !(cfg.yoyo.type === "Literal" && typeof cfg.yoyo.value === "boolean")) no(t("hfEdit.valuesComputed"));
+  const numCfg = (k: string): number | undefined => {
+    if (!cfg[k]) return undefined;
+    const v = literalOf(cfg[k]);
+    if (!v.ok || typeof v.value !== "number") return no(t("hfEdit.valuesComputed"));
+    return v.value;
+  };
+  const duration = numCfg("duration") ?? GSAP_DEFAULT_DURATION;
+  const repeat = numCfg("repeat") ?? 0;
+  const repeatDelay = numCfg("repeatDelay") ?? 0;
+  const yoyo = cfg.yoyo?.value === true;
+  // Later statements placed after this one (relative or implicit positions) would move.
+  const after = parsed.located.filter((x) => x.call.node.start > ctx!.stmt.end && !x.animation.global);
+  if (after.some((x) => x.animation.implicitPosition || typeof x.animation.position !== "number") || /\.\s*(add|addLabel|call|addPause|shiftChildren)\s*\(/.test(script.slice(ctx!.stmt.end)))
+    no(t("hfEdit.unrollRelative"));
+  if (/\bgsap\s*\.\s*defaults\s*\(/.test(script)) no(t("hfEdit.unrollDefaults"));
+  const S = a.resolvedStart!;
+  const style = objectStyle(script, vars);
+  const sp = style.comma === ", " ? " " : "";
+  const tl = parsed.timelineVar;
+  const q = script[target.start];
+  const els = safeQuery(d.doc, target.value);
+  const stmtText = script.slice(ctx!.stmt.start, ctx!.stmt.end);
+  const rel = (s: Splice[]): Splice[] => s.map((x) => ({ start: x.start - ctx!.stmt.start, end: x.end - ctx!.stmt.start, text: x.text }));
+  const posSplice = (value: number): Splice => {
+    const pa = l.call.positionArg;
+    if (pa) return { start: pa.start, end: pa.end, text: fmt6(value) };
+    const last = node.arguments[node.arguments.length - 1];
+    return { start: last.end, end: last.end, text: `${style.comma}${fmt6(value)}` };
+  };
+  const indent = "\n" + lineIndent(script, ctx!.stmt.start);
+  const stamps: Splice[] = [];
+  const selectorOf = (el: Element): string => {
+    const e = [...d.info.values()].find((x) => d.byId.get(x.id) === el);
+    const span = d.spans.get(el);
+    if (!e || !span || e.readOnly) return no(t("hfEdit.unrollTargets"));
+    const st = stampSplice(d, el, e, span);
+    if (st) stamps.push(st);
+    return e.selector;
+  };
+
+  if (cfg.stagger || els.length > 1) {
+    if (repeat !== 0 || cfg.yoyo || cfg.repeatDelay) no(t("hfEdit.unrollStaggerRepeat"));
+    if (!els.length || els.length > UNROLL_MAX) no(t("hfEdit.unrollTargets"));
+    let spec: { each?: number; amount?: number; from?: string | number } = {};
+    const moved: string[] = [];
+    if (cfg.stagger) {
+      const s = cfg.stagger;
+      const lit = literalOf(s);
+      if (lit.ok && typeof lit.value === "number") spec = { each: lit.value };
+      else if (s.type === "ObjectExpression") {
+        for (const p of s.properties) {
+          const k = propKey(p);
+          const v = literalOf(p.value);
+          if (!k || !v.ok) no(t("hfEdit.unrollStagger"));
+          if ((k === "each" || k === "amount") && typeof v.value === "number") spec[k] = v.value;
+          else if (k === "from" && (["start", "end", "center", "edges"].includes(String(v.value)) || (typeof v.value === "number" && Number.isInteger(v.value)))) spec.from = v.value as string | number;
+          else if (["repeat", "yoyo", "repeatDelay"].includes(k!)) moved.push(script.slice(p.start, p.end));
+          else no(t("hfEdit.unrollStagger"));
+        }
+      } else no(t("hfEdit.unrollStagger"));
+    }
+    const offsets = staggerOffsets(els.length, spec);
+    const staggerProp = vars.properties.find((p: AnyNode) => propKey(p) === "stagger");
+    const copies = els.map((el, i) => {
+      const sel = selectorOf(el);
+      // The selector in the call's quotes, or the other ones when it holds them (`[data-hf-id="…"]`).
+      const quote = sel.includes(q) ? (q === '"' ? "'" : '"') : q;
+      const edits: Splice[] = [{ start: target.start, end: target.end, text: quote + sel + quote }, posSplice(S + offsets[i])];
+      if (staggerProp) {
+        if (moved.length) edits.push({ start: staggerProp.start, end: staggerProp.end, text: moved.join(style.comma) });
+        else edits.push(...withoutProps(script, vars, new Set(["stagger"])));
+      }
+      return applySplices(stmtText, rel(edits));
+    });
+    return { kind: cfg.stagger ? "stagger" : "targets", start: ctx!.stmt.start, end: ctx!.stmt.end, text: copies.join(indent), stamps };
+  }
+
+  // Repeat: each cycle its own tween.
+  if (repeat === 0) no(t("hfEdit.unrollNothing"));
+  const el = els[0];
+  if (!el) no(t("hfEdit.unrollTargets"));
+  selectorOf(el);
+  const e = [...d.info.values()].find((x) => d.byId.get(x.id) === el)!;
+  if (!(duration > 0) || repeatDelay < 0) no(t("hfEdit.valuesComputed"));
+  const cycle = duration + repeatDelay;
+  const total = d.model.composition.duration;
+  let cycles = repeat + 1;
+  if (repeat < 0) {
+    if (total === null) no(t("hfEdit.unrollForever"));
+    cycles = Math.max(1, Math.ceil((total! - S) / cycle - 1e-9));
+  }
+  if (cycles > UNROLL_MAX) no(t("hfEdit.unrollMany", { n: cycles, max: UNROLL_MAX }));
+  const props = [...new Set([...Object.keys(toVals), ...Object.keys(fromVals)])];
+  const span: [number, number] = [S, S + cycles * cycle];
+  // The implicit side of to()/from() is the element's own value: nothing else may animate it before or during the repeats.
+  const others = e.tweens.filter((x) => x.id !== a.id && !x.global && x.props.some((p) => props.includes(p)));
+  for (const o of others) {
+    if (o.start === null || o.duration === null) no(t("hfEdit.unrollOthers"));
+    const overlaps = o.start! < span[1] && o.start! + o.duration! > span[0];
+    const before = a.method !== "fromTo" && o.start! < S;
+    if (overlaps || before) no(t("hfEdit.unrollOthers"));
+  }
+  const text = (n: AnyNode) => script.slice(n.start, n.end);
+  const startVals: Record<string, string> = {};
+  const endVals: Record<string, string> = {};
+  const base = (p: string): string => fmt6(baseValue(d, e, el, p));
+  const numeric = (n: AnyNode | undefined): boolean => {
+    const v = n ? literalOf(n) : { ok: false as const };
+    return v.ok && typeof v.value === "number";
+  };
+  const relative = (n: AnyNode): boolean => {
+    const v = literalOf(n);
+    return v.ok && typeof v.value === "string" && /^[-+*/]=/.test(v.value.trim());
+  };
+  for (const p of props) {
+    if (a.method === "to") {
+      if (!numeric(toVals[p])) no(t("hfEdit.unrollUnit", { prop: p }));
+      startVals[p] = base(p);
+      endVals[p] = text(toVals[p]);
+    } else if (a.method === "from") {
+      if (!numeric(toVals[p])) no(t("hfEdit.unrollUnit", { prop: p }));
+      startVals[p] = text(toVals[p]);
+      endVals[p] = base(p);
+    } else {
+      const f = fromVals[p];
+      const to = toVals[p];
+      if (!f || !to) no(t("hfEdit.unrollUnit", { prop: p }));
+      if (relative(f) || relative(to)) no(t("hfEdit.unrollUnit", { prop: p }));
+      startVals[p] = text(f);
+      endVals[p] = text(to);
+    }
+  }
+  let ease = cfg.ease ? String(cfg.ease.value) : null;
+  if (!ease) {
+    const decl = parsed.timelineDeclaration ? script.slice(parsed.timelineDeclaration.start, parsed.timelineDeclaration.end) : "";
+    if (/defaults/.test(decl)) {
+      const m = /\bease\s*:\s*(["'])([^"']+)\1/.exec(decl);
+      if (/\bease\s*:/.test(decl) && !m) no(t("hfEdit.unrollDefaults"));
+      ease = m ? m[2] : null;
+    }
+  }
+  const effective = ease ?? "power1.out";
+  const back = yoyo ? mirrorEase(effective) : effective;
+  if (back === null) no(t("hfEdit.unrollEase", { ease: effective }));
+  const keep: string[] = vars.properties
+    .filter((p: AnyNode) => {
+      const k = propKey(p) ?? "";
+      return UNROLL_KEEP.has(k) && k !== "duration" && k !== "ease";
+    })
+    .map((p: AnyNode) => script.slice(p.start, p.end));
+  const obj = (vals: Record<string, string>, extra: string[]) =>
+    `{${sp}${[...Object.entries(vals).map(([k, v]) => `${cssIdent.test(k) ? k : JSON.stringify(k)}${style.colon}${v}`), ...extra].join(style.comma)}${sp}}`;
+  const first = applySplices(stmtText, rel(withoutProps(script, vars, new Set(["repeat", "yoyo", "repeatDelay"]))));
+  const out = [first];
+  // GSAP shows the end of a cycle at the very time the next one starts: where the next cycle jumps
+  // back (no yoyo), it starts a hair later so that frame still shows the end.
+  const hair = yoyo ? 0 : 0.0001;
+  for (let k = 1; k < cycles; k++) {
+    const backward = yoyo && k % 2 === 1;
+    const [f, to] = backward ? [endVals, startVals] : [startVals, endVals];
+    const easeCode = backward ? `ease${style.colon}${JSON.stringify(back)}` : cfg.ease ? `ease${style.colon}${text(cfg.ease)}` : null;
+    const extra = [`duration${style.colon}${fmt6(duration)}`, ...(easeCode ? [easeCode] : []), ...keep, `immediateRender${style.colon}false`];
+    out.push(`${tl}.fromTo(${text(target)}${style.comma}${obj(f, [])}${style.comma}${obj(to, extra)}${style.comma}${fmt6(S + k * cycle + hair)});`);
+  }
+  return { kind: "repeat", start: ctx!.stmt.start, end: ctx!.stmt.end, text: out.join(indent), stamps };
+}
+
+/**
+ * "Make editable": a tween that repeats (repeat/yoyo), staggers over several
+ * elements or animates several at once becomes plain tweens, one per cycle or
+ * per element, that play the same. Refused (SequenceEditError) when that
+ * cannot be written exactly; the editor also compares both versions frame by
+ * frame before it keeps the result.
+ */
+export function unrollTween(html: string, tweenId: string): string {
+  const d = load(html);
+  const plan = planUnroll(d, tweenId);
+  const script = applySplices(d.script!.text, [{ start: plan.start, end: plan.end, text: plan.text }]);
+  return finish(d, withScript(d, script, plan.stamps));
 }
