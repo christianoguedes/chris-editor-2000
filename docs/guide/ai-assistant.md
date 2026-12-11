@@ -2,6 +2,8 @@
 
 [← Guide](README.md) · [README](../../README.md)
 
+![The assistant placed a lower third and a chart, then summed up what it did](../screenshots/editor.png)
+
 The **💬** button (or Ctrl + .) opens the chat on the right. Behind it runs an assistant on your computer, **Claude Code** or, if you prefer, **ChatGPT (Codex)**, **Gemini** or **OpenCode**, and it doesn't just answer, it acts. Ask in your own words: "put a half-second dissolve on every cut", "make a lower third with my name showing here for 4 seconds", "turn this landing page into a 10-second vertical video", "make a bar chart of these numbers", "animate the subtitles". It changes the project file, creates and renders animations, downloads files, runs commands, takes screenshots to check the result and starts renders. Every change in the project shows up on the timeline at once and undoes with Ctrl+Z.
 
 - **Context in every message:** the exact cursor time (e.g. `00:12.400`, frame 372) and everything on screen at that instant (clips from top to bottom, with position, scale, opacity and chroma; the subtitle; the audio), plus the selection, the marked range (I/O) and the open sequence.

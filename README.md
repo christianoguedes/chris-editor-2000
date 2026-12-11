@@ -38,7 +38,18 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 - **🖐 And a real editor for you.** Premiere-style shortcuts, keyframes, dissolves, chroma key, multi-track audio with waveforms, a sequence editor that opens an animation from the inside, a code editor with live preview, and a GPU render in full quality.
 - **📄 One source of truth.** The whole edit is a plain JSON file, `<name>.chris`. You, the interface, the render and any AI agent read and write the same file. No lock-in, no hidden state.
 
-![The editor: timeline with keyframes and dissolves, live preview and the AI chat](docs/fase4.png)
+![The editor: Claude added a HyperFrames lower third and a Remotion chart, the subtitles pop word by word, and every change sits on the timeline](docs/screenshots/editor.png)
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/sequence.png" alt="An animation opened as a sequence: its layers and keyframes on the timeline"></td>
+<td width="50%"><img src="docs/screenshots/remotion.png" alt="A Remotion chart: its zod parameters become inspector fields"></td>
+</tr>
+<tr>
+<td align="center"><sub><b>Sequences:</b> open an animation and edit it from the inside</sub></td>
+<td align="center"><sub><b>Remotion:</b> the zod schema becomes inspector fields</sub></td>
+</tr>
+</table>
 
 ## Features
 

@@ -2,6 +2,8 @@
 
 [← Guide](README.md) · [README](../../README.md)
 
+![A HyperFrames lower third opened as a sequence: one layer per element, keyframes as diamonds](../screenshots/sequence.png)
+
 **Double-click** an animation block on the timeline (or right-click › **Open sequence**). The animation opens in place of the timeline, like a nested sequence in Premiere, with the `Project › <name>` trail on top; **Esc** or a click on **Project** goes back. **Animated subtitles** don't open as a sequence: double-clicking them still edits the text.
 
 - **Layers:** one per `data-track-index` (HyperFrames) or per `<Sequence>` (Remotion), with each element of the animation as a block (text, image, **audio with its waveform**, video, composition). Under each element, its animations as bars, with diamonds on the keyframes. The range the project clip doesn't show is dimmed.

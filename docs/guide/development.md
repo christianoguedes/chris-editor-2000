@@ -92,3 +92,7 @@ npm run typecheck
 npm run build     # builds the CLI/server and the interface (dist/web)
 npm run web:dev   # interface with hot reload (together with: npm run dev -- serve <project.chris>)
 ```
+
+## Screenshots
+
+The images in the README and in this guide come from `npm run screenshots` (`scripts/screenshots.ts`). It builds a demo project from generated media (an interview, b-roll, a logo, music, a HyperFrames lower third and a Remotion chart), opens the editor in English in headless Chrome and writes `docs/screenshots/*.png`. Nothing calls a real assistant; the Music tab searches the public catalog, so run it online. Run `npm run build` first (it serves `dist/web`), then check the images before committing.

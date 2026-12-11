@@ -4,7 +4,7 @@
 
 The left column has three tabs: **Media** (the project's files), **Resources** and **Music**.
 
-![Resources tab](../recursos.png)
+![Resources tab](../screenshots/resources.png)
 
 **Resources** is a folder of yours, the same for every project: by default `Documents\ChrisCut\Recursos` (change it with `serve --recursos D:\my-folder` or the `CHRISCUT_RECURSOS` variable). It has four subfolders; put files in them from the file manager, with each category's "+ Add…", by dragging files onto the category, or with the ☆ of an item in the Media tab. **Use** puts each type in the right place (you can also drag to the timeline):
 
@@ -15,7 +15,7 @@ The left column has three tabs: **Media** (the project's files), **Resources** a
 | **Intros and outros** | **Start** pushes the edit (and the subtitles) later; **End** places it after the last clip |
 | **Music** | "Music" track, from the start, 30% volume and a 2 s fade out |
 
-![Music tab](../musicas.png)
+![Music tab](../screenshots/music.png)
 
 **Music** searches background tracks in public catalogs. Nothing is downloaded until you ask:
 
