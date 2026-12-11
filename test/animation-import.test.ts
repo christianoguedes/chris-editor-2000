@@ -7,10 +7,10 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { makeSample } from "../examples/make-sample.js";
-import { AnimationImportError, checkAnimationFolder, checkRemotionScript, htmlReferences, importAnimationFolder, importAnimationScript, safeName } from "../src/server/animation-import.js";
+import { AnimationImportError, checkAnimationFolder, checkRemotionScript, htmlReferences, importAnimationFile, importAnimationFolder, importAnimationScript, safeName } from "../src/server/animation-import.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ProjectSnapshot } from "../src/server/types.js";
 import { t } from "../src/i18n/index.js";
@@ -195,6 +195,68 @@ describe("importing an animation folder", () => {
     await expect(importAnimationFolder(hf, opts(dest))).rejects.toThrow(/\.\.\/musica\.mp3/);
     await expect(importAnimationFolder(path.join(dir, "fora"), opts(dest))).rejects.toThrow(/not an animation folder/);
     expect(existsSync(path.join(dest, "fora-da-pasta"))).toBe(false);
+  });
+});
+
+describe("importing an animation file from the disk, with everything it uses", () => {
+  let dir: string;
+  let dest: string;
+  beforeAll(async () => {
+    dir = await freshDir("anim-import-file");
+    dest = path.join(dir, "proj", "animacoes");
+  });
+
+  it("HyperFrames: the page becomes index.html with the images, CSS and the CSS's fonts it references; nothing else of its folder", async () => {
+    const src = path.join(dir, "Downloads");
+    await mkdir(path.join(src, "img"), { recursive: true });
+    await mkdir(path.join(src, "css", "fonts"), { recursive: true });
+    await writeFile(path.join(src, "img", "logo.png"), "png");
+    await writeFile(path.join(src, "css", "estilo.css"), `@font-face { font-family: X; src: url("fonts/x.woff2"); }`);
+    await writeFile(path.join(src, "css", "fonts", "x.woff2"), "font");
+    await writeFile(path.join(src, "outra coisa.pdf"), "nada a ver");
+    await writeFile(path.join(src, "Minha Tarja.html"), HF('<img src="img/logo.png"><link rel="stylesheet" href="css/estilo.css">'));
+    const a = await importAnimationFile(path.join(src, "Minha Tarja.html"), opts(dest));
+    expect(a).toMatchObject({ kind: "hyperframes", name: "Minha Tarja", entry: path.join(dest, "Minha Tarja", "index.html") });
+    const files = async (d: string): Promise<string[]> =>
+      (await readdir(d, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.relative(d, path.join(e.parentPath, e.name)).split(path.sep).join("/")).sort();
+    expect(await files(a.folder)).toEqual(["css/estilo.css", "css/fonts/x.woff2", "img/logo.png", "index.html"]);
+    expect(await checkAnimationFolder(a.folder)).toEqual([]);
+    // Outside its folder, or missing: refused, nothing written.
+    await writeFile(path.join(src, "fora.html"), HF('<img src="../segredo.png">'));
+    await expect(importAnimationFile(path.join(src, "fora.html"), opts(dest))).rejects.toThrow(/\.\.\/segredo\.png/);
+    await writeFile(path.join(src, "falta.html"), HF('<img src="img/nao-tem.png">'));
+    await expect(importAnimationFile(path.join(src, "falta.html"), opts(dest))).rejects.toThrow(t("animImport.missing", { list: "img/nao-tem.png" }));
+    expect((await readdir(dest)).sort()).toEqual(["Minha Tarja"]);
+  });
+
+  it("Remotion: the picked script with the modules it imports and its public/ files, from the project root (package.json)", async () => {
+    const proj = path.join(dir, "meu-projeto-remotion");
+    await cp(FIXTURE, proj, { recursive: true });
+    await rm(path.join(proj, "remotion.chris.json"));
+    await writeFile(path.join(proj, "package.json"), `{ "dependencies": { "remotion": "4" } }`);
+    await writeFile(path.join(proj, "public", "nao-usado.mp4"), "x");
+    await mkdir(path.join(proj, "node_modules", "remotion"), { recursive: true });
+    await writeFile(path.join(proj, "node_modules", "remotion", "index.js"), "");
+    // The entry that registers the root.
+    const a = await importAnimationFile(path.join(proj, "src", "index.ts"), opts(dest));
+    expect(a).toMatchObject({ kind: "remotion", name: "index" });
+    expect(JSON.parse(await readFile(a.entry, "utf8"))).toEqual({ entry: "src/index.ts", composition: "" });
+    expect((await readdir(path.join(a.folder, "src"))).sort()).toEqual(["Root.tsx", "Tarja.tsx", "index.ts"]);
+    expect(await readdir(path.join(a.folder, "public"))).toEqual(["bip.mp3"]);
+    expect(existsSync(path.join(a.folder, "node_modules"))).toBe(false);
+    expect(existsSync(path.join(a.folder, "package.json"))).toBe(false);
+    // A component: a generated entry next to it.
+    const b = await importAnimationFile(path.join(proj, "src", "Tarja.tsx"), opts(dest));
+    expect(JSON.parse(await readFile(b.entry, "utf8"))).toEqual({ entry: "src/index.tsx", composition: "" });
+    expect(await readFile(path.join(b.folder, "src", "index.tsx"), "utf8")).toContain('import { Tarja as Exported } from "./Tarja";');
+    expect(await readdir(path.join(b.folder, "public"))).toEqual(["bip.mp3"]);
+    expect(await checkAnimationFolder(b.folder)).toEqual([]);
+    // A folder's remotion.chris.json: the whole folder.
+    const c = await importAnimationFile(path.join(FIXTURE, "remotion.chris.json"), opts(dest));
+    expect(c).toMatchObject({ kind: "remotion", name: "remotion-tarja" });
+    // An import outside the project: refused.
+    await writeFile(path.join(proj, "src", "Fora.tsx"), `import { AbsoluteFill } from "remotion";\nimport { x } from "../../segredo";\nexport default () => <AbsoluteFill>{x}</AbsoluteFill>;\n`);
+    await expect(importAnimationFile(path.join(proj, "src", "Fora.tsx"), opts(dest))).rejects.toThrow(/\.\.\/\.\.\/segredo/);
   });
 });
 

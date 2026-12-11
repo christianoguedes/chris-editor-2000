@@ -84,7 +84,8 @@ describe("preview matches the render", () => {
   });
 
   it("switching to 16:9 updates the project and the preview", async () => {
-    await page.click('#aspect button[data-aspect="16:9"]');
+    await page.click("#aspect .fmt-btn");
+    await page.click('.fmt-pop [data-aspect="16:9"]');
     await page.waitForFunction(() => {
       const c = document.getElementById("preview") as HTMLCanvasElement;
       return c.width > c.height;
@@ -93,7 +94,8 @@ describe("preview matches the render", () => {
     await page.waitForFunction(() => window.chrisCut.state().saveState === "saved");
     const s = await (await fetch(srv.url + "/api/project")).json();
     expect(s.project.format.aspect).toBe("16:9");
-    await page.click('#aspect button[data-aspect="9:16"]');
+    await page.click("#aspect .fmt-btn");
+    await page.click('.fmt-pop [data-aspect="9:16"]');
   });
 
   it("timeline playhead and click-to-seek line up with the ruler", async () => {

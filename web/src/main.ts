@@ -1,5 +1,6 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
 import { applyIcons, icon, inlineIcon, setIcon } from "./ui/icons.js";
+import { FormatMenu } from "./ui/format-menu.js";
 import { h } from "./ui/dom.js";
 import { PROJECT_TOO_NEW, updateButton } from "./ui/update-required.js";
 import { installTooltips } from "./ui/tooltip.js";
@@ -312,7 +313,7 @@ function updateHeader(): void {
   const nameEl = $("projectName");
   if (!nameEl.querySelector("input")) nameEl.replaceChildren(inlineIcon("video", 13), h("span", { class: "project-name-text" }, p.name ?? store.snapshot.file));
   document.title = `${p.name ?? t("main.untitled")} — ChrisCut`;
-  for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.aspect === p.format.aspect && p.format.width === undefined && p.format.height === undefined);
+  formatMenu.update();
   if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
@@ -383,14 +384,8 @@ $<HTMLInputElement>("hq").onchange = (e) => {
   engine.hqWhenPaused = (e.target as HTMLInputElement).checked;
   store.setView({ originalWhenPaused: engine.hqWhenPaused ? undefined : false });
 };
-for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) {
-  b.onclick = () => {
-    const aspect = b.dataset.aspect as Aspect;
-    const f = store.project.format;
-    if (f.aspect === aspect && f.width === undefined && f.height === undefined) return;
-    store.apply(changeFormat(store.project, aspect));
-  };
-}
+// The format: one button, presets and a custom size in its menu.
+const formatMenu = new FormatMenu($("aspect"), { project: () => store.project, set: (aspect, size) => store.apply(changeFormat(store.project, aspect, size)) });
 
 // ---------- J / K / L shuttle ----------
 

@@ -215,7 +215,8 @@ describe("zoom bar", () => {
 describe("side panels", () => {
   it("collapse to a strip at the window edge and come back; the preview takes the space", async () => {
     // 16:9 so the canvas is limited by the width.
-    await page.click('#aspect button[data-aspect="16:9"]');
+    await page.click("#aspect .fmt-btn");
+    await page.click('.fmt-pop [data-aspect="16:9"]');
     // Wait until the preview has settled into 16:9 before measuring it.
     await expect.poll(async () => { const b = await box("#preview"); return b.width > b.height; }, { timeout: 25_000 }).toBe(true);
     await page.waitForTimeout(300);
@@ -245,7 +246,8 @@ describe("side panels", () => {
     await expect.poll(() => page.locator("#left").isVisible()).toBe(true);
     await expect.poll(() => page.locator("#inspector").isVisible()).toBe(true);
     await expect.poll(async () => Math.round((await box("#stage")).width)).toBe(Math.round(stage0.width));
-    await page.click('#aspect button[data-aspect="9:16"]');
+    await page.click("#aspect .fmt-btn");
+    await page.click('.fmt-pop [data-aspect="9:16"]');
   });
 });
 

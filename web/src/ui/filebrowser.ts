@@ -17,8 +17,12 @@ export async function pickFiles(o: PickOptions): Promise<string[]> {
     return desktop.pickFiles({
       title: o.title,
       filters: [
+        {
+          name: t("filebrowser.filterAllImport"),
+          extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mp3", "wav", "m4a", "aac", "ogg", "flac", "png", "jpg", "jpeg", "webp", "html", "htm", "tsx", "jsx", "ts", "js", "mjs", "json"],
+        },
         { name: t("filebrowser.filterMedia"), extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mp3", "wav", "m4a", "aac", "ogg", "flac", "png", "jpg", "jpeg", "webp"] },
-        { name: t("filebrowser.filterHf"), extensions: ["html", "htm"] },
+        { name: t("filebrowser.filterHf"), extensions: ["html", "htm", "tsx", "jsx", "ts", "js", "mjs", "json"] },
         { name: t("filebrowser.filterAll"), extensions: ["*"] },
       ],
     });

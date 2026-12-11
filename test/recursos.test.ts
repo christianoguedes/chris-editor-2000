@@ -245,7 +245,7 @@ describe("resources and music in the editor", () => {
 
   it("Credits lists the credit of the music in use", async () => {
     await page.click('#leftTabs button[data-tab="library"]');
-    await page.click(`text=${t("library.credits")}`);
+    await page.click('.lib-head [data-act="credits"]');
     expect(await page.locator("dialog.credits textarea").inputValue()).toContain("Licensed under Creative Commons: By Attribution 4.0 License");
     await page.click("dialog.credits header button");
   });

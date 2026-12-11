@@ -1215,7 +1215,8 @@ describe("a Remotion clip in the editor", () => {
       await page.keyboard.press("Control+z");
       await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toBe(original);
     } finally {
-      await writeFile(tsx, original);
+      // Only when it changed: a write starts a rebuild and a render of the clip.
+      if ((await readFile(tsx, "utf8")) !== original) await writeFile(tsx, original);
       await page.evaluate(() => window.chrisCut.sequence.close());
       await page.waitForFunction(() => !window.chrisCut.sequence.isOpen);
     }

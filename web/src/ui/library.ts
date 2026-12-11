@@ -7,16 +7,17 @@
  *    are referenced IN PLACE (a 4K original is never copied).
  *  - Dropping files from Windows Explorer onto the panel uploads a copy into
  *    <project>/media (the browser cannot reveal a dropped file's path).
- *  - Animations (HyperFrames and Remotion) are folders: a script (.html,
- *    .tsx, .jsx…), picked or dropped, is checked by the server and gets its
- *    own folder in <project>/animacoes/; a whole animation folder can be
- *    imported too. They are listed apart, each as its folder, with its files.
+ *  - One import for everything: media files are referenced in place; an
+ *    animation (HyperFrames .html, Remotion .tsx/.jsx…, or a folder's
+ *    remotion.chris.json) is checked by the server and copied, with every file
+ *    it uses, to a folder of its own in <project>/animacoes/. They are listed
+ *    apart, each as its folder, with its files.
  */
 import { iconButton, inlineIcon } from "./icons.js";
 import { addClip, addTrack } from "../../../src/core/edit.js";
 import { isAnimationAsset, type Asset, type Project } from "../../../src/schema/project.js";
 import { api } from "../api.js";
-import { pickFiles, pickFolder } from "./filebrowser.js";
+import { pickFiles } from "./filebrowser.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
@@ -29,8 +30,9 @@ export interface LibraryEnv {
 }
 
 const ICON = { video: "video", image: "image", audio: "audio" } as const;
-/** Scripts that become an animation folder when imported. */
+/** Scripts that become an animation folder when imported (with every file they use), and a Remotion folder's marker. */
 const ANIMATION_SCRIPT = /\.(html?|tsx|jsx|ts|js|mjs)$/i;
+const ANIMATION_FILE = /(\.(html?|tsx|jsx|ts|js|mjs)|(^|[\\/])remotion\.chris\.json)$/i;
 
 export class Library {
   private root = h("div", { class: "lib" });
@@ -51,18 +53,9 @@ export class Library {
       { class: "lib-head" },
       h("b", {}, t("library.media")),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn sm", onclick: () => this.showCredits(), title: t("library.creditsTip") }, t("library.credits")),
-      iconButton("folder", t("library.importAnimFolderTip"), () => void this.importAnimationFolder(), { cls: "sm", data: { act: "anim-folder" } }),
-      h(
-        "button",
-        {
-          class: "btn sm btn-ico",
-          onclick: () => void this.openBrowser(),
-          "data-tip": t("library.importTip"),
-        },
-        inlineIcon("plus", 13),
-        t("library.import"),
-      ),
+      // Icons only, each with its tooltip: one import for media and animations alike.
+      iconButton("credits", t("library.creditsTip"), () => this.showCredits(), { cls: "sm", data: { act: "credits" } }),
+      iconButton("plus", t("library.importTip"), () => void this.openBrowser(), { cls: "sm", data: { act: "import" } }),
     );
     this.root.append(
       head,
@@ -341,15 +334,10 @@ export class Library {
   private async openBrowser(): Promise<void> {
     const paths = await pickFiles({ title: t("library.importTitle"), ok: t("library.importOk") });
     // Scripts get an animation folder of their own; media files are referenced in place.
-    const scripts = paths.filter((f) => ANIMATION_SCRIPT.test(f));
-    const files = paths.filter((f) => !ANIMATION_SCRIPT.test(f));
+    const scripts = paths.filter((f) => ANIMATION_FILE.test(f));
+    const files = paths.filter((f) => !ANIMATION_FILE.test(f));
     if (files.length) await this.importPaths(files);
     for (const f of scripts) await this.importAnimation(f);
-  }
-
-  private async importAnimationFolder(): Promise<void> {
-    const dir = await pickFolder({ title: t("library.importAnimFolder"), ok: t("library.importAnimFolderOk") });
-    if (dir) await this.importAnimation(dir);
   }
 
   /** An animation script or folder on this computer: checked and copied to animacoes/<name>/ by the server. */

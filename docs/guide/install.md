@@ -35,6 +35,6 @@ To update, download the new `.dmg` and drag the app to Applications again (repla
 - **Claude Code** is downloaded by the first-run setup (or found, if already installed); signing in to a Claude account works the same. The commands it runs use your shell (usually `zsh`) and see what Homebrew installed even when the app is opened from Finder or the Dock.
 - **HyperFrames:** on the first animation or animated subtitle it downloads the Chrome it renders with (about 150 MB, once).
 - **Settings** live in `~/Library/Application Support/ChrisCut/` (`settings.json`, `memoria.md`); the API key, if you use one, is encrypted with the macOS **Keychain**. The first time, macOS may ask whether the app can use the Keychain: click **Always Allow**.
-- **USB drives and memory cards** appear under **Volumes** in the "Import…" dialog.
+- **USB drives and memory cards** appear under **Volumes** in the import dialog (the **＋** button in the Media tab).
 - **Closing the window quits the app** (as on Windows), because the project's server lives with it.
 - The preview uses the GPU (WebGL2), which Apple Silicon Macs handle well; the render encodes H.264 on the Mac's graphics hardware (VideoToolbox), unless you choose the processor in Settings → Performance.

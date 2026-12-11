@@ -336,7 +336,7 @@ describe("subtitles", () => {
 
 describe("media library", () => {
   it("imports a file in place through the file browser", async () => {
-    await page.click(`text=${t("library.import")}`);
+    await page.click('.lib-head [data-act="import"]');
     await page.locator(".fs-row.dir", { hasText: "media" }).click();
     await page.locator(".fs-row.file", { hasText: "broll.mp4" }).click();
     await page.locator(".fsdlg button", { hasText: t("library.importOk") }).last().click();

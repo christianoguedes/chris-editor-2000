@@ -91,7 +91,7 @@ import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
-import { AnimationImportError, checkAnimationFolder, importAnimationFolder, importAnimationScript, isAnimationScript, MAX_SCRIPT_BYTES } from "./animation-import.js";
+import { AnimationImportError, checkAnimationFolder, importAnimationFile, importAnimationFolder, importAnimationScript, isAnimationScript, MAX_SCRIPT_BYTES } from "./animation-import.js";
 import { registerAboutRoutes } from "./about.js";
 import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
@@ -855,9 +855,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!st) throw new HttpError(400, t("server.fileNotFound", { file: abs }));
       const anim = await importingAnimation(async () => {
         if (st.isDirectory()) return importAnimationFolder(abs, animationImport());
-        if (!isAnimationScript(abs)) throw new AnimationImportError(t("animImport.badType", { file: path.basename(abs) }));
-        if (st.size > MAX_SCRIPT_BYTES) throw new AnimationImportError(t("animImport.tooBig", { file: path.basename(abs) }));
-        return importAnimationScript(path.basename(abs), await readFile(abs), animationImport());
+        // A script with everything it uses (images, CSS, imported modules, public/ files).
+        return importAnimationFile(abs, animationImport());
       });
       const ids = await importFiles([anim.entry]);
       res.status(201).json({ id: ids[0], ids, folder: portablePath(lp.dir, anim.folder) });

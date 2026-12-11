@@ -410,3 +410,144 @@ export async function importAnimationFolder(src: string, o: ImportOptions): Prom
   });
   return { kind: isRemotion ? "remotion" : "hyperframes", folder, entry, name: path.basename(folder) };
 }
+
+// ------------------------------------------------------- a file from the disk
+
+/** Extensions tried for a relative import written without one (`./Title`). */
+const RESOLVE_EXT = ["", ".tsx", ".ts", ".jsx", ".js", ".mjs", "/index.tsx", "/index.ts", "/index.jsx", "/index.js"];
+/** Folders above a Remotion script looked at for its project root (package.json, public/). */
+const ROOT_LEVELS = 4;
+
+/** The nearest folder at or above `dir` that looks like a Remotion project's root (package.json or public/), else `dir`. */
+function remotionRoot(dir: string): string {
+  let d = dir;
+  for (let i = 0; i <= ROOT_LEVELS; i++) {
+    if (existsSync(path.join(d, "package.json")) || existsSync(path.join(d, "public"))) return d;
+    const up = path.dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  return dir;
+}
+
+/** Copies `files` (absolute, inside `root`) into `dir`, keeping their paths relative to `root`. Refuses very large sets. */
+async function copyInto(root: string, files: Iterable<string>, dir: string): Promise<void> {
+  let bytes = 0;
+  let n = 0;
+  for (const f of files) {
+    const st = await stat(f);
+    bytes += st.size;
+    if (++n > MAX_FOLDER_FILES || bytes > MAX_FOLDER_BYTES) fail(t("animImport.folderTooBig"));
+    const to = path.join(dir, path.relative(root, f));
+    await mkdir(path.dirname(to), { recursive: true });
+    await cp(f, to);
+  }
+}
+
+/**
+ * An animation file picked on this computer, brought in with everything it
+ * uses, so one import is enough:
+ *  - HyperFrames `.html`: the files it references (images, video, sound,
+ *    fonts, CSS and what the CSS references), which must be in its folder or
+ *    below; it becomes `index.html` of the new folder, the rest keeps its
+ *    relative paths;
+ *  - Remotion script: the files it imports (and what those import) and the
+ *    `staticFile()` files of the project's `public/` (the project root is the
+ *    nearest folder above with a `package.json` or `public/`); a script that
+ *    does not register a root gets a generated entry next to it;
+ *  - `remotion.chris.json`: its whole folder.
+ * Without local files it is the same as `importAnimationScript`.
+ */
+export async function importAnimationFile(file: string, o: ImportOptions): Promise<ImportedAnimation> {
+  const abs = path.resolve(file);
+  const base = path.basename(abs);
+  if (base === REMOTION_MARKER) return importAnimationFolder(path.dirname(abs), o);
+  if (!isAnimationScript(base)) fail(t("animImport.badType", { file: base }));
+  const st = await stat(abs);
+  if (st.size > MAX_SCRIPT_BYTES) fail(t("animImport.tooBig", { file: base }));
+  const bytes = await readFile(abs);
+  if (bytes.includes(0)) fail(t("animImport.binary", { file: base }));
+  const text = bytes.toString("utf8").replace(/^﻿/, "");
+  const stem = path.basename(base, path.extname(base));
+
+  if (/\.html?$/i.test(base)) {
+    const root = path.dirname(abs);
+    try {
+      parseComposition(text);
+    } catch (e) {
+      fail(t("animImport.notHf", { file: base, reason: (e as Error).message }));
+    }
+    // Every local file, following CSS files (url(), @import).
+    const files = new Set<string>();
+    const outside: string[] = [];
+    const missing: string[] = [];
+    const queue: { from: string; refs: string[] }[] = [{ from: abs, refs: htmlReferences(text) }];
+    while (queue.length) {
+      const { from, refs } = queue.shift()!;
+      for (const ref of refs) {
+        const f = resolveLocal(root, from, ref);
+        if (!f) outside.push(ref);
+        else if (f === abs || files.has(f)) continue;
+        else if (!existsSync(f) || !statSync(f).isFile()) missing.push(ref);
+        else {
+          files.add(f);
+          if (/\.css$/i.test(f) && statSync(f).size <= MAX_SCRIPT_BYTES) queue.push({ from: f, refs: htmlReferences(await readFile(f, "utf8")) });
+        }
+      }
+    }
+    if (outside.length) fail(t("animImport.outside", { list: outside.slice(0, 5).join(", ") }));
+    if (missing.length) fail(t("animImport.missing", { list: missing.slice(0, 5).join(", ") }));
+    if (!files.size) return importAnimationScript(base, bytes, o);
+    const { folder, entry } = await writeFolder(o.dest, safeName(stem), async (dir) => {
+      await copyInto(root, files, dir);
+      await writeFile(path.join(dir, "index.html"), text, "utf8");
+      return "index.html";
+    });
+    return { kind: "hyperframes", folder, entry, name: path.basename(folder) };
+  }
+
+  const check = await checkRemotionScript(text, base);
+  if (!check.relative.length && !check.staticFiles.length) return importAnimationScript(base, bytes, o);
+  const root = remotionRoot(path.dirname(abs));
+  const files = new Set<string>([abs]);
+  const queue: { file: string; check: RemotionScriptCheck }[] = [{ file: abs, check }];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    for (const r of cur.check.relative) {
+      const near = resolveLocal(root, cur.file, r);
+      if (!near) fail(t("animImport.outside", { list: r }));
+      const f = RESOLVE_EXT.map((x) => near + x).find((x) => existsSync(x) && statSync(x).isFile());
+      if (!f) fail(t("animImport.missing", { list: r }));
+      if (files.has(f!)) continue;
+      files.add(f!);
+      if (CODE_EXT.test(f!)) {
+        const code = await readFile(f!, "utf8");
+        if (Buffer.byteLength(code) > MAX_SCRIPT_BYTES) fail(t("animImport.tooBig", { file: path.basename(f!) }));
+        queue.push({ file: f!, check: await checkRemotionScript(code, path.basename(f!), { part: true }) });
+      }
+    }
+    for (const s of cur.check.staticFiles) {
+      const f = path.join(root, "public", ...s.split(/[\\/]/).filter(Boolean));
+      if (!existsSync(f) || !statSync(f).isFile()) fail(t("animImport.missing", { list: `public/${s}` }));
+      files.add(f);
+    }
+  }
+  const { folder, entry } = await writeFolder(o.dest, safeName(stem), async (dir) => {
+    await copyInto(root, files, dir);
+    await mkdir(path.join(dir, "public"), { recursive: true });
+    const rel = path.relative(root, abs);
+    let entryRel = rel;
+    if (check.mode !== "registerRoot") {
+      const here = path.dirname(rel);
+      const name = ["index.tsx", "chriscut-index.tsx"].find((n) => !files.has(path.join(root, here, n)))!;
+      entryRel = path.join(here, name);
+      const codeName = path.basename(rel, path.extname(rel));
+      await writeFile(path.join(dir, entryRel), remotionIndex(codeName, check, { width: o.width, height: o.height, fps: o.fps, seconds: 5, id: compositionId(stem) }), "utf8");
+    }
+    await writeFile(path.join(dir, REMOTION_MARKER), JSON.stringify({ entry: entryRel.split(path.sep).join("/"), composition: "" }, null, 2) + "\n", "utf8");
+    const problems = await checkAnimationFolder(dir);
+    if (problems.length) fail(t("animImport.folderProblems", { list: problems.slice(0, 5).join("; ") }));
+    return REMOTION_MARKER;
+  });
+  return { kind: "remotion", folder, entry, name: path.basename(folder) };
+}

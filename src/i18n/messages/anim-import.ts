@@ -3,7 +3,7 @@ import type { Msgs } from "./types.js";
 export default {
   "animImport.notHf": { en: "{file} is not a HyperFrames composition: {reason}", pt: "{file} não é uma composição HyperFrames: {reason}", es: "{file} no es una composición HyperFrames: {reason}", zh: "{file} 不是 HyperFrames 合成：{reason}" },
   "animImport.outside": { en: "the animation uses files outside its folder: {list}", pt: "a animação usa arquivos fora da pasta dela: {list}", es: "la animación usa archivos fuera de su carpeta: {list}", zh: "动画使用了其文件夹之外的文件：{list}" },
-  "animImport.missing": { en: "the animation uses files that are not in its folder: {list} (import the whole folder)", pt: "a animação usa arquivos que não estão na pasta dela: {list} (importe a pasta inteira)", es: "la animación usa archivos que no están en su carpeta: {list} (importa la carpeta entera)", zh: "动画使用的文件不在其文件夹中：{list}（请导入整个文件夹）" },
+  "animImport.missing": { en: "the animation uses files that were not found: {list}", pt: "a animação usa arquivos que não foram encontrados: {list}", es: "la animación usa archivos que no se encontraron: {list}", zh: "动画使用的文件未找到：{list}" },
   "animImport.binary": { en: "{file} is not a text file", pt: "{file} não é um arquivo de texto", es: "{file} no es un archivo de texto", zh: "{file} 不是文本文件" },
   "animImport.syntax": { en: "{file} has a syntax error: {error}", pt: "{file} tem um erro de sintaxe: {error}", es: "{file} tiene un error de sintaxis: {error}", zh: "{file} 有语法错误：{error}" },
   "animImport.require": { en: "{file} uses require(): animations use import only", pt: "{file} usa require(): animações só usam import", es: "{file} usa require(): las animaciones solo usan import", zh: "{file} 使用了 require()：动画只能使用 import" },

@@ -98,6 +98,8 @@ const PATHS: Record<string, string> = {
   image: `<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.7"/><path d="m4 17.5 5-4.5 3.5 3 3-2.5 4.5 4"/>`,
   audio: `<path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>`,
   transcript: `<path d="M6.5 3.5h7.5l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z"/><path d="M13.5 3.5V8h5M8.5 12h7M8.5 15.5h5"/>`,
+  customSize: `<rect x="4" y="6" width="16" height="12" rx="2" stroke-dasharray="3 2.2"/><path d="M8.5 12h7M13.5 10l2 2-2 2M10.5 10l-2 2 2 2"/>`,
+  credits: `<circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.4a3.6 3.6 0 1 0 0 5.2"/>`,
   folder: `<path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h3.6l2 2.2h7.4a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>`,
   folderUp: `<path d="M12 19V8M7.5 12.5 12 8l4.5 4.5"/><path d="M5 4.5h14"/>`,
   archive: `<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M12 3.5v2M12 7.5v2M12 11.5v2"/><rect x="10.3" y="14" width="3.4" height="3.5" rx=".8"/>`,

@@ -159,7 +159,8 @@ describe("4:5 with a blurred backdrop: preview matches the render", () => {
     await toggle.check();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips[0].backdrop?.blur)).toBe(0.5);
 
-    await page.click('#aspect button[data-aspect="1:1"]');
+    await page.click("#aspect .fmt-btn");
+    await page.click('.fmt-pop [data-aspect="1:1"]');
     await page.waitForFunction(() => {
       const c = document.getElementById("preview") as HTMLCanvasElement;
       return Math.abs(c.width - c.height) <= 1;
@@ -169,6 +170,32 @@ describe("4:5 with a blurred backdrop: preview matches the render", () => {
     expect(s.project.format.aspect).toBe("1:1");
     expect(s.project.version).toBe("0.0.2");
     expect(s.project.clips[0].backdrop).toEqual({ blur: 0.5 });
+  });
+
+  it("the format button: shows the current one; a custom size from its menu; Esc closes it", async () => {
+    const btn = page.locator("#aspect .fmt-btn");
+    await expect.poll(() => btn.getAttribute("data-format")).toBe("1:1");
+    await btn.click();
+    expect(await page.locator(".fmt-pop .fmt-item").count()).toBe(4);
+    expect(await page.locator('.fmt-pop .fmt-item.on').getAttribute("data-aspect")).toBe("1:1");
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".fmt-pop").count()).toBe(0);
+    await btn.click();
+    const dims = page.locator(".fmt-pop .fmt-dim");
+    await dims.nth(0).fill("1280");
+    await dims.nth(1).fill("720");
+    await page.click('.fmt-pop [data-act="apply-size"]');
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.format)).toMatchObject({ width: 1280, height: 720 });
+    await expect.poll(() => btn.getAttribute("data-format")).toBe("custom");
+    expect(await btn.textContent()).toContain("1280×720");
+    // Out of range: refused, the menu stays open.
+    await btn.click();
+    await dims.nth(0).fill("5");
+    await dims.nth(0).press("Enter");
+    expect(await page.locator(".fmt-pop .fmt-dim.bad").count()).toBe(1);
+    await page.click('.fmt-pop [data-aspect="1:1"]');
+    await expect.poll(() => btn.getAttribute("data-format")).toBe("1:1");
+    expect(await page.evaluate(() => window.chrisCut.store.project.format.width)).toBeUndefined();
   });
 
   it("no errors in the page", () => {
