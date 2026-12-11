@@ -407,7 +407,8 @@ async function probe(c: Resolved): Promise<void> {
       const abs = new URL(s.src, location.href).href;
       const same = tags.filter((a) => a.src === abs);
       const k = f - snd.from;
-      if (same.length === 1 && k >= 0 && k < snd.duration) (volumes.get(s.id) ?? volumes.set(s.id, []).get(s.id)!)[k] = same[0].volume;
+      // Muted in the code (the speaker of its layer): silent.
+      if (same.length === 1 && k >= 0 && k < snd.duration) (volumes.get(s.id) ?? volumes.set(s.id, []).get(s.id)!)[k] = same[0].muted ? 0 : same[0].volume;
     }
   }
   for (const [id, v] of volumes) {
@@ -424,7 +425,16 @@ async function probe(c: Resolved): Promise<void> {
     if (known) return known;
     const parent = s.parent && all.has(s.parent) ? key(all.get(s.parent)!) : null;
     const child = s.singleChildComponent?.displayName ?? s.singleChildComponent?.name ?? "";
-    const k = [s.type, s.displayName ?? "", absFrom(s), s.duration, s.src ?? "", child, parent ?? ""].join("|");
+    let stack: string | null = null;
+    try {
+      stack = s.getStack?.() ?? null;
+    } catch {
+      /* no stack */
+    }
+    const m = typeof stack === "string" ? stack.match(/\/b\/bundle\.js[^\s)]*?:(\d+):(\d+)/) : null;
+    const loc = m ? `${m[1]}:${m[2]}` : "";
+    // Where it is written tells two identical copies apart (a remount is at the same place).
+    const k = [s.type, s.displayName ?? "", absFrom(s), s.duration, s.src ?? "", child, parent ?? "", loc].join("|");
     keyOf.set(s.id, k);
     if (!sequences.has(k))
       sequences.set(k, {
@@ -437,16 +447,7 @@ async function probe(c: Resolved): Promise<void> {
         showInTimeline: s.showInTimeline !== false,
         ...(s.src ? { src: s.src, startMediaFrom: s.startMediaFrom ?? 0, playbackRate: (s.playbackRate ?? 1) * (s.sequencePlaybackRate ?? 1) } : {}),
         order: sequences.size,
-        ...(() => {
-          let stack: string | null = null;
-          try {
-            stack = s.getStack?.() ?? null;
-          } catch {
-            /* no stack */
-          }
-          const m = typeof stack === "string" ? stack.match(/\/b\/bundle\.js[^\s)]*?:(\d+):(\d+)/) : null;
-          return m ? { loc: `${m[1]}:${m[2]}` } : {};
-        })(),
+        ...(loc ? { loc } : {}),
       });
     return k;
   };

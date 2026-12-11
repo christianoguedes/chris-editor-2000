@@ -194,6 +194,13 @@ export class CodeEditor {
     if (this.current === path) this.view?.reveal(line, column);
   }
 
+  /** Opens the panel at a line of the composition's entry file (a HyperFrames element). */
+  async revealEntry(line: number, column = 0): Promise<void> {
+    await this.show();
+    await this.loadList();
+    await this.reveal(this.entryPath, line, column);
+  }
+
   hide(): void {
     if (!this.open) return;
     this.open = false;

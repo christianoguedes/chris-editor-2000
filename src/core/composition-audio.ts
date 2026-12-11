@@ -313,6 +313,8 @@ function childCtx(t: Tag, startOf: (t: Tag) => number): Ctx {
 function soundOf(t: Tag, base: string, startOf: (t: Tag) => number): CompositionSoundRef | null {
   const a = t.attrs;
   if (t.name === "video" && (a.has("muted") || a.get("data-has-audio") === "false")) return null;
+  // Muted in the sequence editor (the speaker of its layer): silent in the preview and the export.
+  if (t.name === "audio" && a.has("muted")) return null;
   let raw = a.get("src");
   if (!raw) {
     for (const c of t.children) {

@@ -627,6 +627,7 @@ ${fit.join("\n")}
 function skillsSection(remotion: boolean): string {
   return `## Skills (Agent Skills)
 You have skills in the open Agent Skills format (agentskills.io), the same for any assistant, in English as published: mcp__${EDITOR_SERVER}__list_skills lists them (name, description, source) and mcp__${EDITOR_SERVER}__read_skill reads a SKILL.md or a file it links to (the skill's relative links work as \`file\`). Read on demand, only what the request needs.
+- Before making a new animation, ask whether the user wants it editable in the editor (every piece a layer they can adjust by hand: slower to make, heavier) or adjusted by the AI (lighter and quicker, but each change is a request to you), unless they already said or a memory says; the ChrisCut skill of the engine explains both.
 - HyperFrames animation (create, change, fix): read \`chriscut-hyperframes\` first (how HyperFrames works inside ChrisCut: folder, CLI commands that apply, what the sequence editor can edit; it wins where it disagrees with the others), then the official \`hyperframes\` and the references it points to for the task (\`hyperframes-cli\` for commands, \`media-use\` for media). Do not run the official skills' preview, render, Studio, cloud, account, telemetry or skills-install commands: here the preview and the render belong to the editor.${
     remotion
       ? `

@@ -754,6 +754,58 @@ describe("a Remotion clip in the editor", () => {
     }
   });
 
+  it("structure in the code: hide and show a <Sequence>, mute its <Audio>, duplicate and delete; no split, no lane order", async () => {
+    const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
+    const original = await readFile(tsx, "utf8");
+    const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { hash: string; model: SequenceModel };
+    const op = async (hash: string, o: unknown) => {
+      const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+      return { status: r.status, body: (await r.json()) as { hash: string; error?: string; model: SequenceModel } };
+    };
+    try {
+      let cur = await get();
+      const som = cur.model.elements.find((e) => e.label === "Som")!;
+      let r = await op(cur.hash, { op: "hide", element: som.id, hidden: true });
+      expect(r.status).toBe(200);
+      expect(await readFile(tsx, "utf8")).toContain('<Sequence style={{ display: "none" }} from={10} name="Som">');
+      cur = await get();
+      expect(cur.model.elements.find((e) => e.label === "Som")!.hidden).toBe(true);
+      r = await op(cur.hash, { op: "hide", element: som.id, hidden: false });
+      expect(r.status).toBe(200);
+      expect(await readFile(tsx, "utf8")).toBe(original);
+      // The <Audio>: muted in the code, silent in the probe's sound.
+      cur = await get();
+      const audio = cur.model.elements.find((e) => e.kind === "audio")!;
+      r = await op(cur.hash, { op: "mute", element: audio.id, muted: true });
+      expect(r.status).toBe(200);
+      expect(await readFile(tsx, "utf8")).toContain('<Audio muted src={staticFile("bip.mp3")} volume={0.5} />');
+      cur = await get();
+      expect(cur.model.elements.find((e) => e.kind === "audio")!.muted).toBe(true);
+      r = await op(cur.hash, { op: "mute", element: audio.id, muted: false });
+      expect(await readFile(tsx, "utf8")).toBe(original);
+      // Duplicate: the same JSX twice; delete takes one away.
+      cur = await get();
+      r = await op(cur.hash, { op: "duplicate", element: cur.model.elements.find((e) => e.label === "Som")!.id });
+      expect(r.status).toBe(200);
+      expect((await readFile(tsx, "utf8")).split('name="Som"').length - 1).toBe(2);
+      cur = await get();
+      expect(cur.model.elements.filter((e) => e.label === "Som")).toHaveLength(2);
+      r = await op(cur.hash, { op: "delete", element: cur.model.elements.filter((e) => e.label === "Som")[1].id });
+      expect(r.status).toBe(200);
+      expect((await readFile(tsx, "utf8")).split('name="Som"').length - 1).toBe(1);
+      cur = await get();
+      r = await op(cur.hash, { op: "delete", element: cur.model.elements.find((e) => e.label === "Som")!.id });
+      expect(r.status).toBe(200);
+      expect(await readFile(tsx, "utf8")).not.toContain("<Sequence");
+      cur = await get();
+      expect(cur.model.elements.find((e) => e.label === "Som")).toBeUndefined();
+      expect((await op(cur.hash, { op: "split", element: cur.model.elements[0].id, time: 0.1 })).body.error).toBe(t("remotionEdit.noSplit"));
+      expect((await op(cur.hash, { op: "layer-order", order: [0] })).body.error).toBe(t("remotionEdit.notEditable"));
+    } finally {
+      await writeFile(tsx, original);
+    }
+  });
+
   it("style animations: a keyframe turns x into an interpolate() in the style, more keyframes, the dissolves; moving and trimming carry them", async () => {
     const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
     const original = await readFile(tsx, "utf8");

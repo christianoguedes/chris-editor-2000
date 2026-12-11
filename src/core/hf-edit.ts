@@ -134,6 +134,10 @@ export interface SequenceElement {
   codeStyle?: boolean;
   /** Remotion: CSS selector of its node on the live page (the class the live JSX runtime gives each <Sequence>). */
   pageNode?: string;
+  /** Hidden by the editor's eye (HyperFrames: `data-chriscut-hidden` + `display: none !important`; Remotion: `display: "none"` in its style). */
+  hidden?: boolean;
+  /** Its sound is off (`muted`). */
+  muted?: boolean;
 }
 
 export interface SequenceVariable {
@@ -206,6 +210,8 @@ interface Loaded {
   model: SequenceModel;
   byId: Map<string, Element>;
   info: Map<string, SequenceElement>;
+  /** Every opening tag of the file, in order. */
+  tags: HtmlOpeningTagSpan[];
 }
 
 /** Children as HyperFrames walks them (a template's content when it has no direct children). */
@@ -401,6 +407,8 @@ function load(html: string): Loaded {
     if (text !== undefined) e.text = text;
     const bound = attr(el, "data-var-text")?.trim();
     if (bound) e.variable = bound;
+    if (el.hasAttribute(HIDDEN_ATTR)) e.hidden = true;
+    if ((kind === "audio" || kind === "video") && el.hasAttribute("muted")) e.muted = true;
     if (!spans.has(el)) e.readOnly = t("hfEdit.notLocated");
     byId.set(id, el);
     info.set(id, e);
@@ -482,7 +490,7 @@ function load(html: string): Loaded {
     warnings,
   };
   if (parsed?.timelineVar) model.timelineVar = parsed.timelineVar;
-  return { html, doc, root, rootSpan: spans.get(root), declarer, spans, computed, script, parsed, model, byId, info };
+  return { html, doc, root, rootSpan: spans.get(root), declarer, spans, computed, script, parsed, model, byId, info, tags };
 }
 
 function safeQuery(doc: Document, sel: string): Element[] {
@@ -639,7 +647,23 @@ export type SequenceOp =
   /** Remotion: the value of one keyframe of an interpolate() (`tween` id, keyframe index). */
   | { op: "code-value"; tween: string; index: number; value: number }
   /** Remotion: a new keyframe of an interpolate() at `time` (with the value it has there). */
-  | { op: "code-keyframe"; tween: string; time: number };
+  | { op: "code-keyframe"; tween: string; time: number }
+  /** Removes the element (and its descendants) with every tween that animates them. */
+  | { op: "delete"; element: string }
+  /** A copy of the element right after it (new ids), with copies of its tweens. */
+  | { op: "duplicate"; element: string }
+  /** Cuts a timed element at `time`: it ends there and a copy (with the same tweens) starts there. HyperFrames only. */
+  | { op: "split"; element: string; time: number }
+  /** The eye: hidden in the preview and in the export. */
+  | { op: "hide"; element: string; hidden: boolean }
+  /** The sound of an audio or video element on or off. */
+  | { op: "mute"; element: string; muted: boolean }
+  /**
+   * Layer order, top first (the tracks the sequence editor shows). HyperFrames: the
+   * tracks are renumbered and each timed element's z-index follows, so the order
+   * is also what paints on top.
+   */
+  | { op: "layer-order"; order: number[] };
 
 /** Applies one operation; returns the new HTML (throws SequenceEditError when it cannot be done). */
 export function applySequenceOp(html: string, op: SequenceOp): string {
@@ -670,6 +694,18 @@ export function applySequenceOp(html: string, op: SequenceOp): string {
       return bindTextVariable(html, op.element, op.id, { label: op.label });
     case "unbind-variable":
       return unbindTextVariable(html, op.element);
+    case "delete":
+      return deleteElement(html, op.element);
+    case "duplicate":
+      return duplicateElement(html, op.element);
+    case "split":
+      return splitElement(html, op.element, op.time);
+    case "hide":
+      return setHidden(html, op.element, op.hidden);
+    case "mute":
+      return setMuted(html, op.element, op.muted);
+    case "layer-order":
+      return setLayerOrder(html, op.order);
     default:
       throw new SequenceEditError(t("hfEdit.unknownOp", { op: (op as { op: string }).op }));
   }
@@ -1587,4 +1623,250 @@ export function setDissolve(html: string, id: string, edge: "in" | "out", durati
   const vars: Record<string, number | string> = { opacity: 0, duration: r3(duration), ease: "none", data: edge === "in" ? DISSOLVE_IN : DISSOLVE_OUT };
   const next = insertStatement(script, parsed, (style) => tweenCode(parsed.timelineVar, e.selector, edge === "in" ? "from" : "to", vars, at, style), "tween");
   return finish(d, assertOthersUnchanged(d, withScript(d, next, [stampSplice(d, el, e, span)]), new Set([e.selector])));
+}
+
+// --- structure: delete, duplicate, split, hide, mute, layer order --------------
+
+/** Marks an element hidden by the editor's eye (the style it adds is removed with it). */
+const HIDDEN_ATTR = "data-chriscut-hidden";
+const HIDDEN_DECL = "display: none !important";
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+
+/** Where the element that opens at `span` ends (after its closing tag). */
+function outerEnd(d: Loaded, span: HtmlOpeningTagSpan): number {
+  const html = d.html;
+  const name = span.name.toLowerCase();
+  if (VOID_TAGS.has(name) || /\/\s*>$/.test(html.slice(span.start, span.end))) return span.end;
+  if (span.rawTextEnd !== null) return span.rawTextEnd + (/^<\/[^>]*>/.exec(html.slice(span.rawTextEnd))?.[0].length ?? 0);
+  const skip: [number, number][] = d.tags.filter((x) => x.rawTextEnd !== null).map((x) => [x.end, x.rawTextEnd!]);
+  for (const m of html.matchAll(/<!--[\s\S]*?-->/g)) skip.push([m.index!, m.index! + m[0].length]);
+  const skipped = (p: number) => skip.some(([a, b]) => p >= a && p < b);
+  const opens = d.tags.filter((x) => x.start >= span.end && x.name.toLowerCase() === name && !skipped(x.start) && !/\/\s*>$/.test(html.slice(x.start, x.end))).map((x) => x.start);
+  const close = new RegExp(`</${name}\\s*>`, "gi");
+  close.lastIndex = span.end;
+  let depth = 1;
+  let oi = 0;
+  for (let m = close.exec(html); m; m = close.exec(html)) {
+    if (skipped(m.index)) continue;
+    while (oi < opens.length && opens[oi] < m.index) (depth++, oi++);
+    if (--depth === 0) return m.index + m[0].length;
+  }
+  throw new SequenceEditError(t("hfEdit.noClose", { tag: name }));
+}
+
+/** The element's whole markup, widened to its line when it is alone on it. */
+function outerRange(d: Loaded, span: HtmlOpeningTagSpan): { start: number; end: number; line: { start: number; end: number } | null } {
+  const end = outerEnd(d, span);
+  const html = d.html;
+  const ls = html.lastIndexOf("\n", span.start - 1) + 1;
+  const nl = html.indexOf("\n", end);
+  const le = nl < 0 ? html.length : nl + 1;
+  const alone = /^[ \t]*$/.test(html.slice(ls, span.start)) && /^[ \t]*\r?\n?$/.test(html.slice(end, le));
+  return { start: span.start, end, line: alone ? { start: ls, end: le } : null };
+}
+
+/** The element and the listed elements inside it. */
+function withDescendants(d: Loaded, el: Element): { el: Element; e: SequenceElement }[] {
+  return [...d.info.values()].map((e) => ({ el: d.byId.get(e.id)!, e })).filter((x) => x.el === el || el.contains(x.el));
+}
+
+/** Statements of the timeline script that animate only these selectors (a statement mixing others is refused). */
+function statementsFor(d: Loaded, selectors: Set<string>): AnyNode[] {
+  if (!d.parsed) return [];
+  const out: AnyNode[] = [];
+  for (const l of d.parsed.located) {
+    if (!selectors.has(l.animation.targetSelector)) continue;
+    const ctx = statementAt(d.parsed.ast, l.call.node.start);
+    if (!ctx) continue;
+    const mixed = d.parsed.located.some((o) => !selectors.has(o.animation.targetSelector) && o.call.node.start >= ctx.stmt.start && o.call.node.end <= ctx.stmt.end);
+    if (mixed) throw new SequenceEditError(t("hfEdit.sharedStatement", { code: d.script!.text.slice(ctx.stmt.start, Math.min(ctx.stmt.end, ctx.stmt.start + 80)) }));
+    if (!out.includes(ctx.stmt)) out.push(ctx.stmt);
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/** A statement's text range, with its whole line when it is alone on it. */
+function statementRange(script: string, stmt: AnyNode): { start: number; end: number } {
+  const ls = script.lastIndexOf("\n", stmt.start - 1) + 1;
+  const nl = script.indexOf("\n", stmt.end);
+  const le = nl < 0 ? script.length : nl + 1;
+  if (/^[ \t]*$/.test(script.slice(ls, stmt.start)) && /^[ \t]*\r?\n?$/.test(script.slice(stmt.end, le))) return { start: ls, end: le };
+  return { start: stmt.start, end: stmt.end };
+}
+
+export function deleteElement(html: string, id: string): string {
+  const d = load(html);
+  const { el, span } = element(d, id);
+  if (el === d.root) throw new SequenceEditError(t("hfEdit.deleteRoot"));
+  const r = outerRange(d, span);
+  const selectors = new Set(withDescendants(d, el).map((x) => x.e.selector));
+  const stmts = statementsFor(d, selectors);
+  const markup: Splice = r.line ? { start: r.line.start, end: r.line.end, text: "" } : { start: r.start, end: r.end, text: "" };
+  if (!stmts.length || !d.script) return finish(d, applySplices(html, [markup]));
+  const script = applySplices(
+    d.script.text,
+    stmts.map((s) => ({ ...statementRange(d.script!.text, s), text: "" })),
+  );
+  return finish(d, withScript(d, script, [markup]));
+}
+
+/** A free id like `base-2`, `base-3`… (not used in the file nor in `taken`). */
+function freeId(d: Loaded, base: string, taken: Set<string>): string {
+  const stem = base.replace(/-\d+$/, "");
+  for (let i = 2; ; i++) {
+    const id = `${stem}-${i}`;
+    if (!taken.has(id) && !d.doc.querySelector(`[id="${id}"], [data-hf-id="${id}"]`)) return (taken.add(id), id);
+  }
+}
+
+/**
+ * Copies the element: its markup right after it with fresh ids (the element's and
+ * the ones inside it) and, after each statement that animates them, a copy of it
+ * aimed at the new ids. `timing` rewrites the copy's start and duration (split).
+ */
+function copyElement(d: Loaded, id: string, timing?: { start: number; duration: number; mediaStart?: number }): { html: string; copy: string } {
+  const { el, e, span } = element(d, id);
+  if (el === d.root) throw new SequenceEditError(t("hfEdit.deleteRoot"));
+  const end = outerEnd(d, span);
+  const inner = withDescendants(d, el);
+  const taken = new Set<string>();
+  const ids = new Map<string, string>(); // old selector → new id
+  for (const x of inner) ids.set(x.e.selector, freeId(d, x.e.id, taken));
+  // The copy's markup: every id and data-hf-id renamed; the copied root gets an id (its tweens aim at it).
+  let markup = d.html.slice(span.start, end);
+  const splices: Splice[] = [];
+  for (const tg of scanHtmlOpeningTags(markup)) {
+    const idAttr = tg.attributes.find((a) => a.name.toLowerCase() === "id");
+    const hfAttr = tg.attributes.find((a) => a.name.toLowerCase() === "data-hf-id");
+    const sel = idAttr?.kind === "value" ? selectorFor({ getAttribute: (n: string) => (n === "id" ? decodeAuthoredAttribute(idAttr.value) : null) } as unknown as Element) : hfAttr?.kind === "value" ? `[data-hf-id="${decodeAuthoredAttribute(hfAttr.value)}"]` : null;
+    const isRoot = tg.start === 0;
+    const next = sel && ids.has(sel) ? ids.get(sel)! : isRoot ? ids.get(e.selector)! : null;
+    if (!next) continue;
+    if (hfAttr) splices.push(attrSplice(markup, tg, "data-hf-id", null)!);
+    splices.push(attrSplice(markup, tg, "id", next)!);
+    if (isRoot && timing) {
+      splices.push(attrSplice(markup, tg, "data-start", fmt(timing.start))!);
+      splices.push(attrSplice(markup, tg, "data-duration", fmt(timing.duration))!);
+      const endAttr = attrSplice(markup, tg, "data-end", null);
+      if (endAttr) splices.push(endAttr);
+      if (timing.mediaStart !== undefined) splices.push(attrSplice(markup, tg, tg.attributes.some((a) => a.name.toLowerCase() === "data-playback-start") ? "data-playback-start" : "data-media-start", fmt(timing.mediaStart))!);
+    }
+  }
+  markup = applySplices(markup, splices.filter(Boolean));
+  const out: Splice[] = [];
+  // The original keeps its id when it was computed from its content.
+  const stamp = stampSplice(d, el, e, span);
+  if (stamp) out.push(stamp);
+  const ls = d.html.lastIndexOf("\n", span.start - 1) + 1;
+  const ownLine = /^[ \t]*$/.test(d.html.slice(ls, span.start));
+  out.push({ start: end, end: end, text: ownLine ? `\n${d.html.slice(ls, span.start)}${markup}` : markup });
+  const stmts = statementsFor(d, new Set(ids.keys()));
+  if (!stmts.length || !d.script || !d.parsed) return { html: applySplices(d.html, out), copy: ids.get(e.selector)! };
+  const script = d.script.text;
+  const adds: Splice[] = stmts.map((stmt) => {
+    const calls = d.parsed!.located.filter((l) => l.call.node.start >= stmt.start && l.call.node.end <= stmt.end);
+    const edits: Splice[] = [];
+    for (const l of calls) {
+      const arg = l.call.node.arguments?.[0];
+      if (!arg || arg.type !== "Literal" || typeof arg.value !== "string") throw new SequenceEditError(t("hfEdit.copyComputed"));
+      const q = script[arg.start];
+      edits.push({ start: arg.start - stmt.start, end: arg.end - stmt.start, text: `${q}#${ids.get(l.animation.targetSelector)}${q}` });
+    }
+    const text = applySplices(script.slice(stmt.start, stmt.end), edits);
+    return { start: stmt.end, end: stmt.end, text: `\n${lineIndent(script, stmt.start)}${text}` };
+  });
+  return { html: withScript(d, applySplices(script, adds), out), copy: ids.get(e.selector)! };
+}
+
+export function duplicateElement(html: string, id: string): string {
+  const d = load(html);
+  return finish(d, copyElement(d, id).html);
+}
+
+export function splitElement(html: string, id: string, time: number): string {
+  const d = load(html);
+  const { e } = element(d, id);
+  checkTime(time);
+  if (!e.timed || e.duration === null) throw new SequenceEditError(t("hfEdit.noDuration", { id }));
+  const end = e.start + e.duration;
+  if (time <= e.start + EPS || time >= end - EPS) throw new SequenceEditError(t("hfEdit.splitOutside"));
+  const media = e.kind === "audio" || e.kind === "video" || (e.kind === "composition" && e.mediaStart !== undefined);
+  const { html: withCopy } = copyElement(d, id, { start: time, duration: end - time, mediaStart: media ? (e.mediaStart ?? 0) + (time - e.start) : undefined });
+  // The original ends at the cut (its dissolve out follows the new end).
+  return finish(d, setElementTiming(withCopy, id, { duration: time - e.start }));
+}
+
+/** An inline style with one declaration set (or, with null, removed). */
+function styleWith(style: string, prop: string, value: string | null): string {
+  const decls = style
+    .split(";")
+    .map((x) => x.trim())
+    .filter((x) => x && x.split(":")[0].trim().toLowerCase() !== prop);
+  if (value !== null) decls.push(`${prop}: ${value}`);
+  return decls.join("; ") + (decls.length ? ";" : "");
+}
+
+export function setHidden(html: string, id: string, hidden: boolean): string {
+  const d = load(html);
+  const { el, e, span } = element(d, id);
+  if (el === d.root) throw new SequenceEditError(t("hfEdit.deleteRoot"));
+  const style = attr(el, "style") ?? "";
+  const base = style.replace(/(^|;)\s*display\s*:\s*none\s*!important\s*(?=;|$)/i, "$1").replace(/^;\s*/, "").trim();
+  const next = hidden ? styleWith(base, "display", "none !important") : base;
+  const splices = [
+    stampSplice(d, el, e, span),
+    attrSplice(html, span, HIDDEN_ATTR, hidden ? "" : null),
+    next === style ? null : attrSplice(html, span, "style", next || null),
+  ];
+  return finish(d, applySplices(html, splices.filter((s): s is Splice => !!s)));
+}
+
+export function setMuted(html: string, id: string, muted: boolean): string {
+  const d = load(html);
+  const { el, e, span } = element(d, id);
+  if (e.kind !== "audio" && e.kind !== "video") throw new SequenceEditError(t("hfEdit.notAv", { id }));
+  const splices: (Splice | null)[] = [stampSplice(d, el, e, span)];
+  const a = span.attributes.find((x) => x.name.toLowerCase() === "muted");
+  if (muted && !a) {
+    const at = span.attributes.length ? span.attributes[span.attributes.length - 1].end : span.start + 1 + span.name.length;
+    splices.push({ start: at, end: at, text: " muted" });
+  } else if (!muted && a) splices.push(attrSplice(html, span, "muted", null));
+  return finish(d, applySplices(html, splices.filter((s): s is Splice => !!s)));
+}
+
+export function setLayerOrder(html: string, order: number[]): string {
+  const d = load(html);
+  const timed = [...d.info.values()].filter((e) => e.timed && !e.parent && d.byId.get(e.id) !== d.root);
+  const present = [...new Set(timed.map((e) => e.track))];
+  if (order.length !== present.length || !present.every((x) => order.includes(x)) || new Set(order).size !== order.length)
+    throw new SequenceEditError(t("hfEdit.layerOrder"));
+  // Top first: the top layer gets the highest track and z-index.
+  const rank = new Map(order.map((track, i) => [track, order.length - 1 - i]));
+  const splices: (Splice | null)[] = [];
+  for (const e of timed) {
+    const { el, span } = element(d, e.id);
+    const n = rank.get(e.track)!;
+    splices.push(stampSplice(d, el, e, span));
+    splices.push(attrSplice(html, span, "data-track-index", String(n)));
+    splices.push(attrSplice(html, span, "data-layer", null));
+    if (e.kind === "audio") continue;
+    const style = attr(el, "style") ?? "";
+    const next = styleWith(style, "z-index", String(n + 1));
+    if (next !== style) splices.push(attrSplice(html, span, "style", next));
+  }
+  // Several edits on one tag: merge them by applying one tag at a time.
+  return finish(d, applyTagSplices(html, splices.filter((s): s is Splice => !!s)));
+}
+
+/** Applies splices where several may touch the same opening tag (each made against the original text): ones at the same place are merged in order. */
+function applyTagSplices(html: string, splices: Splice[]): string {
+  const sorted = [...splices].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Splice[] = [];
+  for (const s of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && s.start < last.end) throw new Error("internal: overlapping edits");
+    if (last && s.start === last.start && s.end === last.end && s.start === s.end) last.text += s.text;
+    else merged.push({ ...s });
+  }
+  return applySplices(html, merged);
 }

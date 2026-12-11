@@ -72,6 +72,8 @@ export interface JobSummary {
   finishedAt?: number;
   /** Asset the job works on (transcribe jobs), to match a running job to its video after a reload. */
   assetId?: string;
+  /** Background work shown elsewhere (an animation's render when idle shows on its clip): no notice unless it fails. */
+  quiet?: boolean;
 }
 
 // ---------------------------------------------------------------- recursos (reusable assets)

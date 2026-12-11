@@ -33,6 +33,8 @@ import {
   type StyleSlot,
   audioVolumeCode,
   jsxElementSpan,
+  readJsxStyle,
+  setJsxStyle,
   jsxTextCode,
   jsxTextNodes,
   type JsxTextNode,
@@ -47,6 +49,9 @@ import {
 } from "./remotion-codemod.js";
 
 /** One sequence the probe saw (the runtime's ProbeSequence). */
+/** Remotion tags that play sound (a `muted` prop silences them). */
+const MEDIA_TAG = /^(Audio|Video|OffthreadVideo|Html5Audio|Html5Video|AudioForPreview)$|\.(Audio|Video)$/;
+
 export interface RemotionProbeSequence {
   key: string;
   type: string;
@@ -333,6 +338,8 @@ function markEditable(m: SequenceModel, read: (file: string) => string | null, s
       const pos = offsetOf(src, e.code);
       if (pos === null) continue;
       const tag = jsxTagAt(src, pos);
+      if (readJsxStyle(src, tag)?.display === "none") e.hidden = true;
+      if (MEDIA_TAG.test(tag.name) && tag.attrs.some((a) => a.name === "muted" && (!a.value || src.slice(a.value.start, a.value.end).trim() === "true"))) e.muted = true;
       const ok =
         isSequenceTag(tag.name)
           ? readJsxNumber(src, tag, "from") !== "computed" && readJsxNumber(src, tag, "durationInFrames") !== "computed"
@@ -747,6 +754,73 @@ function editCode(m: SequenceModel, op: SequenceOp, read: (file: string) => stri
       out.set(s.e.code.file, writeStyle(s, change));
       return out;
     }
+    case "delete":
+    case "duplicate": {
+      const e = m.elements.find((x) => x.id === op.element);
+      if (!e?.code || e.id === REMOTION_ROOT_ID) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      const src = textOf(e.code.file);
+      const pos = offsetOf(src, e.code);
+      if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
+      const span = jsxElementSpan(src, pos);
+      const ls = src.lastIndexOf("\n", span.start - 1) + 1;
+      const nl = src.indexOf("\n", span.end);
+      const le = nl < 0 ? src.length : nl + 1;
+      const alone = /^[ \t]*$/.test(src.slice(ls, span.start)) && /^[ \t]*\r?\n?$/.test(src.slice(span.end, le));
+      if (op.op === "duplicate") {
+        const copy = src.slice(span.start, span.end);
+        out.set(e.code.file, alone ? src.slice(0, le) + src.slice(ls, span.start) + copy + "\n" + src.slice(le) : src.slice(0, span.end) + copy + src.slice(span.end));
+        return out;
+      }
+      // The only thing a `( … )` returns: it becomes null, so the code still compiles.
+      const before = src.slice(0, span.start).replace(/\s*$/, "");
+      const after = src.slice(span.end).replace(/^\s*/, "");
+      if (before.endsWith("(") && after.startsWith(")")) out.set(e.code.file, src.slice(0, span.start) + "null" + src.slice(span.end));
+      else if (before.endsWith("=>")) out.set(e.code.file, src.slice(0, span.start) + "null" + src.slice(span.end));
+      else out.set(e.code.file, alone ? src.slice(0, ls) + src.slice(le) : src.slice(0, span.start) + src.slice(span.end));
+      return out;
+    }
+    case "hide": {
+      const e = m.elements.find((x) => x.id === op.element);
+      if (!e?.code || e.id === REMOTION_ROOT_ID) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      const src = textOf(e.code.file);
+      const pos = offsetOf(src, e.code);
+      if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
+      if (!isSequenceTag(jsxTagAt(src, pos).name)) throw new RemotionEditError(t("remotionEdit.hideSequence"));
+      let next = setJsxStyle(src, e.code, { display: op.hidden ? '"none"' : null });
+      if (!op.hidden) {
+        // Showing again leaves no empty style={{ }} behind (the one hiding added).
+        const tag = jsxTagAt(next, pos);
+        const a = tag.attrs.find((x) => x.name === "style");
+        if (a?.value && /^\{\s*\}$/.test(next.slice(a.value.start, a.value.end).trim())) {
+          let st = a.span.start;
+          while (st > 0 && (next[st - 1] === " " || next[st - 1] === "\t")) st--;
+          next = next.slice(0, st) + next.slice(a.span.end);
+        }
+      }
+      out.set(e.code.file, next);
+      return out;
+    }
+    case "mute": {
+      const e = m.elements.find((x) => x.id === op.element);
+      if (!e?.code) throw new RemotionEditError(t("remotionEdit.notEditable"));
+      const src = textOf(e.code.file);
+      const pos = offsetOf(src, e.code);
+      if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
+      const tag = jsxTagAt(src, pos);
+      if (!MEDIA_TAG.test(tag.name)) throw new RemotionEditError(t("remotionEdit.muteMedia"));
+      const a = tag.attrs.find((x) => x.name === "muted");
+      if (op.muted && !a) out.set(e.code.file, `${src.slice(0, tag.nameEnd)} muted${src.slice(tag.nameEnd)}`);
+      else if (!op.muted && a) {
+        let s = a.span.start;
+        while (s > 0 && (src[s - 1] === " " || src[s - 1] === "\t")) s--;
+        out.set(e.code.file, src.slice(0, s) + src.slice(a.span.end));
+      } else out.set(e.code.file, src);
+      return out;
+    }
+    case "split":
+      throw new RemotionEditError(t("remotionEdit.noSplit"));
+    case "layer-order":
+      throw new RemotionEditError(t("remotionEdit.notEditable"));
     case "track": {
       const e = m.elements.find((x) => x.id === op.element);
       if (!e?.code || e.id === REMOTION_ROOT_ID) throw new RemotionEditError(t("remotionEdit.notEditable"));
@@ -888,6 +962,21 @@ export function remotionApplyToModel(m: SequenceModel, op: SequenceOp): Sequence
       if (!e) break;
       if (op.duration === null) delete e.dissolve[op.edge];
       else e.dissolve[op.edge] = { duration: op.duration, tween: e.dissolve[op.edge]?.tween ?? `st-${e.id}-${op.edge}` };
+      break;
+    }
+    case "hide": {
+      const e = byId.get(op.element);
+      if (e) e.hidden = op.hidden || undefined;
+      break;
+    }
+    case "mute": {
+      const e = byId.get(op.element);
+      if (e) e.muted = op.muted || undefined;
+      break;
+    }
+    case "delete": {
+      const gone = new Set([op.element, ...descendants(op.element).map((x) => x.id)]);
+      c.elements = c.elements.filter((x) => !gone.has(x.id));
       break;
     }
     case "track": {

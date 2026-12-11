@@ -611,6 +611,8 @@ $("render").onclick = () => void renderDialog.open();
 
 const jobEls = new Map<string, HTMLDivElement>();
 function showJob(job: JobSummary): void {
+  // Background work shown elsewhere (an animation's render when idle: on its clip) only says something when it fails.
+  if (job.quiet && job.status !== "error" && !jobEls.has(job.id)) return;
   let el = jobEls.get(job.id);
   if (!el) {
     el = document.createElement("div");
@@ -619,7 +621,7 @@ function showJob(job: JobSummary): void {
   }
   const pct = Math.round(job.progress * 100);
   const stage =
-    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" ? "proxy" : "render";
+    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" ? "" : "render";
   el.className = `job ${job.status}`;
   const title =
     job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
@@ -632,7 +634,7 @@ function showJob(job: JobSummary): void {
   } else if (job.status === "running" || job.status === "queued") {
     body = `<div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div>`;
   }
-  el.innerHTML = `<div class="row"><b>${title}</b><span>${job.status === "running" ? `${stage} ${pct}%` : statusLabel(job.status)}</span>
+  el.innerHTML = `<div class="row"><b class="t" title="${escapeHtml(title)}">${title}</b><span class="st">${job.status === "running" ? `${stage} ${pct}%`.trim() : statusLabel(job.status)}</span>
     <button class="x ib sm flat" data-tip="${job.status === "running" || job.status === "queued" ? t("common.cancel") : t("common.close")}" aria-label="${job.status === "running" || job.status === "queued" ? t("common.cancel") : t("common.close")}">${icon("close")}</button></div>${body}`;
   el.querySelector<HTMLButtonElement>(".x")!.onclick = () => {
     if (job.status === "running" || job.status === "queued") void api.cancel(job.id);

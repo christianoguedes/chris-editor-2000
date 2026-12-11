@@ -459,6 +459,68 @@ describe("sequence editor", () => {
     await poll(liveText).toBe("Reitora");
   });
 
+  it("layers: right-click menu (duplicate, hide, delete), Delete key, lane eye, lock and order; each one undo step", async () => {
+    await openByDoubleClick("hf1");
+    // Right click on the bar: duplicate.
+    let b = await box('.seq-el[data-el="barra"]');
+    await page.mouse.click(b.x + 20, b.y + b.height / 2, { button: "right" });
+    await page.locator(".ctx-item", { hasText: t("timeline.duplicate") }).click();
+    await poll(readHtml).toContain('id="barra-2"');
+    await settled();
+    await page.keyboard.press("Control+z");
+    await poll(readHtml).toBe(TARJA);
+    await settled();
+    // Hide from the menu: dimmed on the timeline, hidden on the live page.
+    b = await box('.seq-el[data-el="nome"]');
+    await page.mouse.click(b.x + 20, b.y + b.height / 2, { button: "right" });
+    await page.locator(".ctx-item", { hasText: t("sequence.hideEl") }).click();
+    await poll(readHtml).toContain("data-chriscut-hidden");
+    await page.waitForSelector('.seq-el.off[data-el="nome"]');
+    await settled();
+    await page.keyboard.press("Control+z");
+    await poll(readHtml).toBe(TARJA);
+    await settled();
+    // Select the sound and press Delete: it goes, with its markup.
+    b = await box('.seq-el[data-el="whoosh"]');
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await page.keyboard.press("Delete");
+    await poll(readHtml).not.toContain('id="whoosh"');
+    await settled();
+    await page.keyboard.press("Control+z");
+    await poll(readHtml).toBe(TARJA);
+    await settled();
+    // The lane's eye hides every element of the lane.
+    const head = (lane: string) => page.locator(`[data-lane-head="${lane}"]`);
+    await head("1").hover();
+    await head("1").locator(".hb-i").first().click();
+    await poll(readHtml).toMatch(/id="nome"[^>]*data-chriscut-hidden/);
+    await settled();
+    await head("1").hover();
+    await head("1").locator(".hb-i").first().click();
+    await poll(readHtml).toBe(TARJA);
+    await settled();
+    // Lock: no drag, no delete; the file stays.
+    await head("0").hover();
+    await head("0").locator(".hb-i").nth(1).click();
+    await page.waitForSelector('.seq-el.locked[data-el="barra"]');
+    b = await box('.seq-el[data-el="barra"]');
+    await drag({ x: b.x + b.width * 0.5, y: b.y + b.height / 2 }, { x: b.x + b.width * 0.5 + 80, y: b.y + b.height / 2 });
+    await page.keyboard.press("Delete");
+    await poll(() => page.locator("#message").textContent()).toContain(t("sequence.lockedEl"));
+    expect(await readHtml()).toBe(TARJA);
+    await head("0").hover();
+    await head("0").locator(".hb-i").nth(1).click();
+    await page.waitForSelector('.seq-el.locked[data-el="barra"]', { state: "detached" });
+    // Order: the bottom lane (the bar) goes up one; its lane is now 1 and paints over the name.
+    await head("0").hover();
+    await head("0").locator(".hb-i").nth(2).click();
+    await poll(readHtml).toMatch(/id="barra"[^>]*data-track-index="1"/);
+    expect(await readHtml()).toMatch(/id="nome"[^>]*data-track-index="0"/);
+    await settled();
+    await page.keyboard.press("Control+z");
+    await poll(readHtml).toBe(TARJA);
+  });
+
   it("no page errors", () => {
     expect(errors).toEqual([]);
   });

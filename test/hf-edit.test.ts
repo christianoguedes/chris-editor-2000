@@ -504,3 +504,67 @@ describe("animation variables per clip (pure)", () => {
     expect(out).toContain('window.__hfVariables={"nome":"João"}');
   });
 });
+
+describe("sequence: structure (delete, duplicate, split, hide, mute, layer order)", () => {
+  it("delete removes the element's markup and its tweens, nothing else", () => {
+    const out = apply(TARJA, { op: "delete", element: "barra" });
+    expect(out).not.toContain(`id="barra"`);
+    expect(out).not.toContain(`tl.from("#barra"`);
+    expect(out).toContain(`tl.from("#nome"`);
+    const m = readSequence(out);
+    expect(m.elements.find((e) => e.id === "barra")).toBeUndefined();
+    expect(el(m, "nome").tweens.length).toBe(el(readSequence(TARJA), "nome").tweens.length);
+    rejects(TARJA, { op: "delete", element: "root" }, new RegExp(t("hfEdit.deleteRoot").slice(0, 12).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  });
+
+  it("delete leaves code it cannot read (a loop over several targets) as it is", () => {
+    const out = apply(TARJA, { op: "delete", element: "nome" });
+    expect(out).not.toContain(`id="nome"`);
+    expect(out).not.toContain(`tl.from("#nome"`);
+    expect(out).toContain(`["#nome", "#cargo"].forEach`);
+  });
+
+  it("duplicate copies the element with a free id and its tweens retargeted", () => {
+    const out = apply(TARJA, { op: "duplicate", element: "barra" });
+    expect(out).toContain(`id="barra-2"`);
+    expect(out).toContain(`tl.from("#barra-2"`);
+    const m = readSequence(out);
+    expect(el(m, "barra-2")).toMatchObject({ timed: true, start: 0, duration: 5 });
+    expect(el(m, "barra-2").tweens).toHaveLength(1);
+    const again = readSequence(apply(out, { op: "duplicate", element: "barra" }));
+    expect(el(again, "barra-3")).toBeDefined();
+  });
+
+  it("split cuts at the time: the original ends there, the copy starts there", () => {
+    const m = readSequence(apply(TARJA, { op: "split", element: "barra", time: 2 }));
+    expect(el(m, "barra")).toMatchObject({ start: 0, duration: 2 });
+    expect(el(m, "barra-2")).toMatchObject({ start: 2, duration: 3 });
+    rejects(TARJA, { op: "split", element: "barra", time: 6 }, /./);
+  });
+
+  it("hide adds a marker and display none; showing again restores the exact HTML", () => {
+    const hidden = apply(TARJA, { op: "hide", element: "nome", hidden: true });
+    expect(hidden).toContain("data-chriscut-hidden");
+    expect(hidden).toMatch(/id="nome"[^>]*display: none !important/);
+    expect(el(readSequence(hidden), "nome").hidden).toBe(true);
+    expect(apply(hidden, { op: "hide", element: "nome", hidden: false })).toBe(TARJA);
+  });
+
+  it("mute adds the muted attribute (silent in the mix) and unmute takes it away", () => {
+    const muted = apply(TARJA, { op: "mute", element: "whoosh", muted: true });
+    expect(muted).toMatch(/<audio id="whoosh"[^>]*\smuted/);
+    expect(el(readSequence(muted), "whoosh").muted).toBe(true);
+    expect(apply(muted, { op: "mute", element: "whoosh", muted: false })).toBe(TARJA);
+  });
+
+  it("layer order renumbers the lanes and the paint order (z-index), audio left out of z", () => {
+    const out = apply(TARJA, { op: "layer-order", order: [0, 3, 2, 1] });
+    const m = readSequence(out);
+    expect(el(m, "barra").track).toBe(3);
+    expect(el(m, "nome").track).toBe(0);
+    expect(out).toMatch(/id="barra"[^>]*z-index: 4/);
+    expect(out).toMatch(/id="nome"[^>]*z-index: 1/);
+    expect(out).not.toMatch(/id="whoosh"[^>]*z-index/);
+    rejects(TARJA, { op: "layer-order", order: [0, 1] }, /./);
+  });
+});

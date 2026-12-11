@@ -45,7 +45,7 @@ export default {
   "shortcuts.keyDblClick": { en: "Double-click an animation", pt: "Duplo clique numa animação", es: "Doble clic en una animación", zh: "双击动画" },
   "shortcuts.openSeq": { en: "Open the animation as a sequence (captions keep editing the text)", pt: "Abrir a animação como sequência (legendas continuam editando o texto)", es: "Abrir la animación como secuencia (los subtítulos siguen editando el texto)", zh: "将动画作为序列打开（字幕仍然编辑文字）" },
   "shortcuts.seqEsc": { en: "Clear the selection; with no selection, back to the project", pt: "Limpar a seleção; sem seleção, voltar ao projeto", es: "Borrar la selección; sin selección, volver al proyecto", zh: "清除选择；未选择时返回项目" },
-  "shortcuts.seqDelete": { en: "Remove the selected keyframe", pt: "Remover o keyframe selecionado", es: "Quitar el fotograma clave seleccionado", zh: "删除所选关键帧" },
+  "shortcuts.seqDelete": { en: "Delete the selected keyframe, or the selected element", pt: "Apagar o keyframe selecionado, ou o elemento selecionado", es: "Eliminar el fotograma clave seleccionado, o el elemento seleccionado", zh: "删除所选关键帧，或所选元素" },
   "shortcuts.seqKfNav": { en: "Previous / next keyframe of the selected element", pt: "Keyframe anterior / próximo do elemento selecionado", es: "Fotograma clave anterior / siguiente del elemento seleccionado", zh: "所选元素的上一个 / 下一个关键帧" },
   "shortcuts.keySeqPlayback": { en: "Space, J / K / L, ← / →, Home / End", pt: "Espaço, J / K / L, ← / →, Home / End", es: "Espacio, J / K / L, ← / →, Home / End", zh: "空格、J / K / L、← / →、Home / End" },
   "shortcuts.seqPlayback": { en: "Sequence playback, as on the timeline", pt: "Reprodução da sequência, como na timeline", es: "Reproducción de la secuencia, como en la línea de tiempo", zh: "序列播放，与时间线相同" },

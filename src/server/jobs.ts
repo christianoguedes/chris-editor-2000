@@ -25,6 +25,8 @@ export interface Job {
   finishedAt?: number;
   /** Asset the job works on (transcribe jobs). */
   assetId?: string;
+  /** Background work the editor already shows elsewhere (an animation's render when idle: on its clip): no notice unless it fails. */
+  quiet?: boolean;
 }
 
 type Task = (ctx: { progress: (f: number, stage?: string) => void; signal: AbortSignal }) => Promise<unknown>;
@@ -47,7 +49,7 @@ export class JobQueue extends EventEmitter {
     return this.jobs.get(id);
   }
 
-  add(type: Job["type"], label: string, task: Task, extra: { assetId?: string } = {}): Job {
+  add(type: Job["type"], label: string, task: Task, extra: { assetId?: string; quiet?: boolean } = {}): Job {
     const job: Job = { id: randomUUID(), type, label, status: "queued", progress: 0, createdAt: Date.now(), ...extra };
     this.jobs.set(job.id, job);
     this.pending.push({ job, task });

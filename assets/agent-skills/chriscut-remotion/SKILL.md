@@ -7,6 +7,15 @@ description: How Remotion works inside the ChrisCut video editor. Read this firs
 
 ChrisCut is a video editor. A Remotion animation is a clip on its timeline (an overlay with transparency, like a lower third, a title or a chart), not a standalone Remotion project. The official Remotion skills (`remotion-best-practices` and the ones it links to) are the reference for writing good Remotion markup; this skill says what is different here.
 
+## First: ask how it will be adjusted
+
+Before writing a **new** animation, unless the user already said it (in this conversation or in the memories), ask one short question and wait for the answer; recommend one of the two for the job at hand:
+
+- **Editable in the editor**: every visible piece (text, shape, image, logo) is its own element, a layer of its own in the sequence editor, with its timing and motion written the way the editor can edit (see "Write it so the user can edit it without code": each piece in its own `<Sequence>` with literal `from`, `durationInFrames` and `style` values, or one `interpolate()` with literal arrays). The user moves, times, crops, hides and animates each piece by hand, without asking again. More code and more layers: it takes longer to make and is a little heavier to play.
+- **Adjusted by the AI**: a compact animation, few layers, effects computed in code (loops, functions, generated elements). Lighter and quicker to make, but changes other than texts and variables go through a new request to the AI.
+
+A lower third, title or card the user will reuse and tweak fits the first; a one-off complex effect (particles, generative motion, data-driven charts) fits the second. Do not ask for a small change to an existing animation: keep the way it is written. When the user picks one, save it as a project memory so later animations follow it without asking.
+
 ## Workflow
 
 1. Read the official guidance you need: `read_skill` with `remotion-best-practices`, then the files it links to for the task (usually `./remotion-markup/REFERENCE.md` plus the topic files it lists, e.g. `remotion-markup/timing.md`, `remotion-markup/sequencing.md`, and `./remotion-interactivity/REFERENCE.md`). Skip what this skill says does not apply.
@@ -59,6 +68,7 @@ The editor reads the code and shows each `<Sequence>` and `<Interactive.*>` elem
 - **Texts**: a literal text inside an element, or `{propName}` of a composition prop (then it is a variable).
 - **spring()**: `spring({ frame, fps, delay: 10, durationInFrames: 20, from: 0, to: 1 })` with literal numbers.
 - **Audio**: `volume` as above.
+- **Structure**: the user can delete and duplicate an element (its whole JSX, children included), hide a `<Sequence>` (`display: "none"` in its `style`), mute an `<Audio>`/`<Video>`/`<OffthreadVideo>` (the `muted` attribute) and change the order of sibling `<Sequence>`s (later siblings paint on top). Keep each `<Sequence>` written in the JSX (not produced by `.map()`) when the user may want to do this, and leave those `display: "none"` and `muted` as they are: they are the user's choices.
 - **Locked** (still works, but only in code): values computed from other variables, functions, loops, `.map()` over data, ternaries, values in shared constants, and `interpolate()` inside nested components whose frame is not the element's parent. Prefer literals where the user is likely to adjust things (positions, entrances, exits, timing); computed layout is fine for the rest.
 
 ## Changing existing code

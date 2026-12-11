@@ -49,6 +49,7 @@ import { t } from "../../../src/i18n/index.js";
 import { keyframeValueAt } from "../../../src/core/remotion-sequence.js";
 import { SeqHandles, type HandleProp } from "./seq-handles.js";
 import { SeqCrop, type CropEdges } from "./seq-crop.js";
+import { openMenu, type MenuItem } from "./menu.js";
 
 export interface SequenceEnv {
   message(text: string, kind?: "error" | "warn" | "info"): void;
@@ -83,6 +84,8 @@ const EDGE_PX = 7;
 const TAIL_S = 1;
 const POLL_MS = 2000;
 const LOCK_TIP = t("sequence.lockTip");
+
+type Lane = { key: string; label: string; elements: SequenceElement[] };
 const PROP_LABEL: Record<SequenceProp, string> = {
   x: "X",
   y: "Y",
@@ -278,6 +281,7 @@ export class SequenceEditor {
     this.content.addEventListener("pointermove", (e) => this.onPointerMove(e));
     this.content.addEventListener("pointerup", (e) => this.onPointerUp(e));
     this.content.addEventListener("pointercancel", () => this.cancelDrag());
+    this.content.addEventListener("contextmenu", (e) => this.onContextMenu(e));
     this.scroll.addEventListener("scroll", () => (this.heads.scrollTop = this.scroll.scrollTop));
     this.scroll.addEventListener(
       "wheel",
@@ -644,6 +648,7 @@ export class SequenceEditor {
 
   private deleteSelected(): void {
     const s = this.sel;
+    if (s && !s.kf) return this.deleteElement(s.element);
     if (!s?.kf) return;
     const tw = this.selectedElement()?.tweens.find((tt) => tt.id === s.kf!.tween);
     if (tw && !tw.editable) return this.env.message(`${tw.reason ?? t("sequence.readOnly")}. ${LOCK_TIP}.`, "info");
@@ -651,6 +656,189 @@ export class SequenceEditor {
     void this.run([{ op: "remove-keyframe", element: s.element, time: s.kf.time, props: props?.length ? props : undefined }], t("sequence.removeKf"), () => {
       this.sel = { element: s.element };
     });
+  }
+
+  // ------------------------------------------------------------ layers and the element menu
+
+  private lockKey(): string {
+    return `chriscut.seqLocks.${this.assetId ?? ""}`;
+  }
+  /** Locked elements of this animation (kept in the browser: a lock is a view setting, not part of the code). */
+  private locks(): Set<string> {
+    try {
+      const v = JSON.parse(localStorage.getItem(this.lockKey()) ?? "[]");
+      return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+      return new Set();
+    }
+  }
+  private isLocked(id: string): boolean {
+    return this.locks().has(id);
+  }
+  private setLocked(ids: string[], locked: boolean): void {
+    const s = this.locks();
+    for (const id of ids) locked ? s.add(id) : s.delete(id);
+    try {
+      if (s.size) localStorage.setItem(this.lockKey(), JSON.stringify([...s]));
+      else localStorage.removeItem(this.lockKey());
+    } catch {
+      /* storage full or off: the lock lasts until the page reloads */
+    }
+    this.renderTimeline();
+  }
+  /** Refuses an edit of a locked element (with a notice). */
+  private lockedNotice(id: string): boolean {
+    if (!this.isLocked(id)) return false;
+    this.env.message(t("sequence.lockedEl"), "info");
+    return true;
+  }
+
+  /** Timed lanes, top first, as track numbers. */
+  private laneTracks(): number[] {
+    return this.lanes().filter((l) => l.key !== "inner").map((l) => Number(l.key));
+  }
+
+  /** Can this lane move one place up (dir 1) or down (dir -1)? HyperFrames reorders lanes; Remotion swaps one <Sequence> with its neighbour. */
+  private canMoveLane(lane: Lane, dir: 1 | -1): boolean {
+    if (lane.key === "inner") return false;
+    if (this.cur?.engine === "remotion") {
+      const e = lane.elements[0];
+      if (lane.elements.length !== 1 || !e.code) return false;
+      return this.model!.elements.some((x) => x.parent === e.parent && x.id !== e.id && x.code && (dir > 0 ? x.track > e.track : x.track < e.track));
+    }
+    const tracks = this.laneTracks();
+    const i = tracks.indexOf(Number(lane.key));
+    return i >= 0 && (dir > 0 ? i > 0 : i < tracks.length - 1);
+  }
+  private moveLane(lane: Lane, dir: 1 | -1): void {
+    if (!this.canMoveLane(lane, dir)) return;
+    if (lane.elements.some((e) => this.lockedNotice(e.id))) return;
+    const label = dir > 0 ? t("sequence.bringForward") : t("sequence.sendBackward");
+    if (this.cur?.engine === "remotion") {
+      const e = lane.elements[0];
+      void this.run([{ op: "track", element: e.id, track: e.track + dir }], label);
+      return;
+    }
+    const order = this.laneTracks();
+    const i = order.indexOf(Number(lane.key));
+    const j = i - dir;
+    [order[i], order[j]] = [order[j], order[i]];
+    void this.run([{ op: "layer-order", order }], label);
+  }
+  private laneOf(e: SequenceElement): Lane | undefined {
+    return this.lanes().find((l) => l.elements.some((x) => x.id === e.id));
+  }
+
+  private canHide(e: SequenceElement): boolean {
+    return this.cur?.engine !== "remotion" || (!!e.code && e.kind !== "audio");
+  }
+  private canMute(e: SequenceElement): boolean {
+    return e.kind === "audio" || e.kind === "video";
+  }
+
+  /** Eye, speaker, lock and up/down on a lane's head (like the project timeline's tracks). */
+  private laneButtons(lane: Lane): HTMLElement[] {
+    const ids = lane.elements.map((e) => e.id);
+    const hideable = lane.elements.filter((e) => this.canHide(e));
+    const media = lane.elements.filter((e) => this.canMute(e));
+    const hidden = hideable.length > 0 && hideable.every((e) => e.hidden);
+    const muted = media.length > 0 && media.every((e) => e.muted);
+    const locked = ids.length > 0 && ids.every((id) => this.isLocked(id));
+    const out: HTMLElement[] = [];
+    if (hideable.length)
+      out.push(
+        laneBtn(hidden ? "eyeOff" : "eye", hidden ? t("timeline.showTrack") : t("timeline.hideTrack"), () => {
+          if (hideable.some((e) => this.lockedNotice(e.id))) return;
+          void this.run(hideable.map((e) => ({ op: "hide", element: e.id, hidden: !hidden })), hidden ? t("sequence.showEl") : t("sequence.hideEl"));
+        }, hidden),
+      );
+    if (media.length)
+      out.push(
+        laneBtn(muted ? "mute" : "volume", muted ? t("timeline.unmuteTrack") : t("timeline.muteTrack"), () => {
+          if (media.some((e) => this.lockedNotice(e.id))) return;
+          void this.run(media.map((e) => ({ op: "mute", element: e.id, muted: !muted })), muted ? t("timeline.unmute") : t("timeline.mute"));
+        }, muted),
+      );
+    out.push(laneBtn(locked ? "lock" : "unlock", locked ? t("timeline.unlock") : t("sequence.lockLane"), () => this.setLocked(ids, !locked), locked));
+    if (lane.key !== "inner") {
+      out.push(
+        laneBtn("up", t("timeline.up"), () => this.moveLane(lane, 1), false, !this.canMoveLane(lane, 1)),
+        laneBtn("down", t("timeline.down"), () => this.moveLane(lane, -1), false, !this.canMoveLane(lane, -1)),
+      );
+    }
+    return out;
+  }
+
+  /** Where an element is written: Remotion knows its JSX; for HyperFrames, its opening tag in the HTML. */
+  private codeOf(e: SequenceElement): { file?: string; line: number; column: number } | null {
+    if (e.code) return e.code;
+    const text = this.cur?.text;
+    if (!text) return null;
+    const esc = e.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`\\s(?:id|data-hf-id)=["']${esc}["']`).exec(text);
+    if (!m) return null;
+    const tagStart = text.lastIndexOf("<", m.index);
+    const before = text.slice(0, tagStart);
+    const line = before.split("\n").length;
+    return { line, column: tagStart - (before.lastIndexOf("\n") + 1) };
+  }
+  private showCode(e: SequenceElement): void {
+    const c = this.codeOf(e);
+    if (!c) return;
+    if (c.file) void this.code.reveal(c.file, c.line, c.column);
+    else void this.code.revealEntry(c.line, c.column);
+  }
+
+  private deleteElement(id: string): void {
+    const e = this.model?.elements.find((x) => x.id === id);
+    if (!e || this.lockedNotice(id)) return;
+    void this.run([{ op: "delete", element: id }], t("sequence.deleteEl"), () => {
+      this.sel = null;
+    });
+  }
+  private duplicateElement(id: string): void {
+    if (this.lockedNotice(id)) return;
+    void this.run([{ op: "duplicate", element: id }], t("timeline.duplicate"));
+  }
+  private canSplit(e: SequenceElement): boolean {
+    if (this.cur?.engine === "remotion" || !e.timed || e.readOnly) return false;
+    const { start, end } = this.span(e);
+    return this.time > start + 1e-3 && this.time < end - 1e-3;
+  }
+  private splitElement(id: string): void {
+    const e = this.model?.elements.find((x) => x.id === id);
+    if (!e || !this.canSplit(e) || this.lockedNotice(id)) return;
+    void this.run([{ op: "split", element: id, time: this.snap(this.time) }], t("timeline.split"));
+  }
+
+  private onContextMenu(ev: MouseEvent): void {
+    const elEl = (ev.target as HTMLElement).closest<HTMLElement>(".seq-el[data-el]");
+    const e = elEl && this.model?.elements.find((x) => x.id === elEl.dataset.el);
+    if (!e) return;
+    ev.preventDefault();
+    if (this.sel?.element !== e.id || this.sel.kf) this.select({ element: e.id });
+    const locked = this.isLocked(e.id);
+    const lane = this.laneOf(e);
+    const remotion = this.cur?.engine === "remotion";
+    const items: MenuItem[] = [
+      this.canHide(e)
+        ? { label: e.hidden ? t("sequence.showEl") : t("sequence.hideEl"), icon: e.hidden ? "eye" : "eyeOff", disabled: locked, run: () => void this.run([{ op: "hide", element: e.id, hidden: !e.hidden }], e.hidden ? t("sequence.showEl") : t("sequence.hideEl")) }
+        : "-",
+      this.canMute(e)
+        ? { label: e.muted ? t("timeline.unmute") : t("timeline.mute"), icon: e.muted ? "volume" : "mute", disabled: locked, run: () => void this.run([{ op: "mute", element: e.id, muted: !e.muted }], e.muted ? t("timeline.unmute") : t("timeline.mute")) }
+        : "-",
+      { label: locked ? t("timeline.unlock") : t("sequence.lockEl"), icon: locked ? "unlock" : "lock", run: () => this.setLocked([e.id], !locked) },
+      "-",
+      !remotion ? { label: t("timeline.split"), icon: "split", disabled: locked || !this.canSplit(e), run: () => this.splitElement(e.id) } : "-",
+      { label: t("timeline.duplicate"), icon: "duplicate", disabled: locked, run: () => this.duplicateElement(e.id) },
+      lane ? { label: t("sequence.bringForward"), icon: "up", disabled: locked || !this.canMoveLane(lane, 1), run: () => this.moveLane(lane, 1) } : "-",
+      lane ? { label: t("sequence.sendBackward"), icon: "down", disabled: locked || !this.canMoveLane(lane, -1), run: () => this.moveLane(lane, -1) } : "-",
+      "-",
+      this.codeOf(e) ? { label: t("remotionSeq.showCode"), icon: "code", run: () => this.showCode(e) } : "-",
+      "-",
+      { label: t("timeline.delete"), icon: "trash", key: "Delete", danger: true, disabled: locked, run: () => this.deleteElement(e.id) },
+    ];
+    openMenu(ev.clientX, ev.clientY, items);
   }
 
   // ------------------------------------------------------------ edits
@@ -1119,7 +1307,7 @@ export class SequenceEditor {
   }
 
   /** Lanes, top to bottom: the highest data-track-index first; elements without timing of their own last. */
-  private lanes(): { key: string; label: string; elements: SequenceElement[] }[] {
+  private lanes(): Lane[] {
     const m = this.model!;
     const byTrack = new Map<number, SequenceElement[]>();
     const inner: SequenceElement[] = [];
@@ -1167,9 +1355,10 @@ export class SequenceEditor {
       laneEl.style.height = `${height}px`;
       rows.push(laneEl);
       const head = div("tl-head seq-head");
+      head.dataset.laneHead = lane.key;
       head.style.height = `${height}px`;
       const name = h("span", { class: "name" }, lane.label);
-      head.append(name);
+      head.append(name, ...this.laneButtons(lane));
       headRows.push(head);
     }
     rows.push(...this.trimShade(dur), this.playhead);
@@ -1226,7 +1415,7 @@ export class SequenceEditor {
     const wrap = div("seq-item");
     const sel = this.sel?.element === e.id;
     const ro = e.readOnly;
-    const b = div(`tl-clip seq-el seq-${e.kind}${sel ? " sel" : ""}${ro ? " ro" : ""}${e.timed ? "" : " untimed"}`);
+    const b = div(`tl-clip seq-el seq-${e.kind}${sel ? " sel" : ""}${ro ? " ro" : ""}${e.timed ? "" : " untimed"}${e.hidden ? " off" : ""}${e.muted ? " muted" : ""}${this.isLocked(e.id) ? " locked" : ""}`);
     b.dataset.el = e.id;
     b.style.left = `${start * this.pps}px`;
     b.style.width = `${Math.max(2, (end - start) * this.pps)}px`;
@@ -1255,10 +1444,12 @@ export class SequenceEditor {
     const icon = { visual: "motion", audio: "audio", video: "video", composition: "motion" }[e.kind];
     label.append(inlineIcon(icon, 11));
     if (ro) label.append(inlineIcon("lock", 11, LOCK_TIP));
+    if (e.hidden) label.append(inlineIcon("eyeOff", 11, t("sequence.hiddenEl")));
+    if (e.muted) label.append(inlineIcon("mute", 11, t("sequence.mutedEl")));
     if (e.variable) label.append(h("span", { class: "var-badge", "data-tip": t("sequence.varTip") }, `$${e.variable}`));
     label.append(` ${e.label ?? (e.text ? `“${e.text}”` : e.id)}`);
     b.append(label);
-    if (e.timed && !ro) b.append(div("tl-edge l"), div("tl-edge r"));
+    if (e.timed && !ro && !this.isLocked(e.id)) b.append(div("tl-edge l"), div("tl-edge r"));
     const nodes: HTMLElement[] = [b];
     e.tweens.forEach((tw, i) => nodes.push(this.tweenBar(e, tw, top + EL_H + i * TW_H)));
     wrap.append(...nodes);
@@ -1412,7 +1603,7 @@ export class SequenceEditor {
       this.renderInspector();
       this.content.querySelectorAll(".seq-kf.sel").forEach((x) => x.classList.remove("sel"));
       kfEl.classList.add("sel");
-      if (tw?.editable) {
+      if (tw?.editable && !this.isLocked(element)) {
         const props = tw.props.filter((p): p is SequenceProp => SEQ_PROPS.has(p));
         this.drag = { kind: "kf", element, tween: tw.id, from: time, props: props.length ? props : undefined, x0: e.clientX, moved: false, el: kfEl };
         this.content.setPointerCapture(e.pointerId);
@@ -1431,7 +1622,7 @@ export class SequenceEditor {
         elEl.classList.add("sel");
         this.renderInspector();
       }
-      if (el.timed && !el.readOnly) {
+      if (el.timed && !el.readOnly && !this.isLocked(id)) {
         const { start, end } = this.span(el);
         this.drag = { kind: "el", id, mode, x0: e.clientX, y0: e.clientY, start0: start, dur0: end - start, track0: el.track, moved: false, el: elEl };
         this.content.setPointerCapture(e.pointerId);
@@ -1950,4 +2141,16 @@ export class SequenceEditor {
     );
     return row;
   }
+}
+
+function laneBtn(name: string, tip: string, fn: () => void, active = false, disabled = false): HTMLButtonElement {
+  return iconButton(
+    name,
+    tip,
+    (e) => {
+      e.stopPropagation();
+      fn();
+    },
+    { cls: `hb-i${active ? " on" : ""}`, disabled },
+  );
 }

@@ -379,6 +379,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (idleJob?.key === key) idleJob = null;
           broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
         }),
+      // Its progress shows on the clip; the preview plays the animation live meanwhile.
+      { quiet: true },
     );
     idleJob = { key, job };
     broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
