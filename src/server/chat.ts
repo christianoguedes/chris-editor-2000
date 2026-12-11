@@ -1575,12 +1575,11 @@ export function describeCall(name: string, input: unknown): string {
   }
 }
 
-const LOGIN_HELP =
-  t("chatSrv.notConnected");
+const loginHelp = (): string => t("chatSrv.notConnected");
 
 export function friendlyError(e: unknown, stderr = ""): string {
   const m = `${(e as Error)?.message ?? String(e)}\n${stderr}`;
-  if (/auth|login|logged in|401|invalid api key|oauth/i.test(m)) return LOGIN_HELP;
+  if (/auth|login|logged in|401|invalid api key|oauth/i.test(m)) return loginHelp();
   if (/rate.?limit|usage limit|429/i.test(m)) return t("chatSrv.rateLimit");
   if (/ENOENT|not found.*claude|spawn/i.test(m)) return t("chatSrv.startError", { message: (e as Error)?.message ?? m });
   return ((e as Error)?.message ?? String(e)).slice(0, 1000);

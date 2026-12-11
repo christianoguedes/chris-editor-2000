@@ -135,6 +135,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   "chromaKey": { ... },      // optional
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
+  "cutout": {},              // optional: remove the background around the person (AI mask; video clips only)
   "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity and volume
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // optional
@@ -159,6 +160,12 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 | `volume` | `1` | volume of the whole clip (0 to 4; `1` = 100%). With `volume` keyframes, the keyframes apply |
 | `muted` | `false` | no sound |
 | `fadeIn`, `fadeOut` | — | seconds of sound fade at the start and at the end (0 to 60). Independent of the dissolve: the two multiply, each with its own duration. Together they never exceed the clip's duration |
+| `voice` | — | "Improve voice": `{ "engine": "local" }` or `{ "engine": "elevenlabs" }`, plus `"strength"`: `"light"`, `"medium"` (default) or `"strong"` for the local engine. Absent: the clip's original sound. See below |
+| `duck` | — | automatic ducking (background music): `{}` for the defaults, or any of `"amount"` (dB lower, 1–40, default 12), `"lead"` (s before the speech, default 0.3), `"release"` (s to come back up, default 0.8), `"gap"` (pauses shorter than this keep it down, default 1). `"locked": true` after "Lock as keyframes". Absent: off. See below |
+
+**Automatic ducking** (`audio.duck`). The clip (usually music; music placed from the Music tab or the resources gets `"duck": {}`) goes down while someone speaks in the **other** audible video and audio clips, and comes back up in the pauses. It is a rule, not keyframes: the curve is worked out again from where the speech is whenever the edit changes (move, trim or add clips and it follows), and it multiplies the clip's volume, keyframes and fades. Speech comes from the file's transcript (word timings) when it was transcribed; otherwise from a voice detector (WebRTC VAD) run once per file in the background and kept in `.chris-cache/speech/`. A ducked clip never counts as speech. "Lock as keyframes" writes the curve as the clip's `volume` keyframes and sets `"locked": true` (the rule waits); "Restore automatic" removes `locked` and those keyframes. The preview, the timeline's gain line and the export use the same curve.
+
+**Improve voice** (`audio.voice`, video and audio clips, not animations). The clip plays a cleaned copy of its sound, without background noise or room echo; the source file is never changed, and removing `voice` ("Restore original audio") brings the original sound back. The copy is made in `.chris-cache/voice/` for the part of the file the clip plays (whole seconds, with one to spare on each side, so a small trim reuses it) and both the preview and the export play it. `"local"` runs DeepFilterNet on the computer (offline, free; it ships with the app); `"elevenlabs"` sends that part of the sound to the ElevenLabs Voice Isolator (online, uses the credits of the keys in Settings → Transcription, by the minute). While the copy is being made, or if it failed, the editor plays the original sound and the clip's inspector says why; the export waits for it. The command line (`chriscut render`) uses a copy already made, or makes one with the local engine.
 
 ### `transform`: position and size
 
@@ -236,6 +243,14 @@ Cuts the clip's edges, like Premiere's Crop effect. Each side is the **fraction 
 ```
 
 Fills the whole frame behind the clip with the same picture, scaled to cover the frame, centered and blurred: the usual "blurred background" for a horizontal video in a vertical edit (or the other way round). It is drawn right under the clip, with the clip's opacity, fades and dissolves, and ignores the clip's position, zoom, rotation and chroma key. `blur` goes from 0 (sharp) to 1 (strongest; 0.5 is a good default). Video and image clips only (not audio, not animations).
+
+### `cutout`
+
+```json
+"cutout": {}
+```
+
+Removes the background around the people in a video clip, without a green screen: a small AI model (MODNet, Apache-2.0, shipped with the app) runs on the computer, offline, and finds the person in every frame; everything else becomes transparent, so the tracks below (or the clip's own `backdrop`, which still shows the whole picture, blurred: a portrait look) show through. Works best with one or a few people in front of the camera. The mask is made once per clip range, in the background, and cached in `.chris-cache/cutout/` (`<file>_<startMs>_<endMs>.mkv`, the mask at the model's size, and `.webm`, the picture with transparency the preview plays); until it is ready the preview plays the clip as it is, and an export waits for it. Trimming inside the range reuses it. The original file is not changed. Video clips only (not images, audio or animations). Works with position, zoom, rotation, crop, keyframes and dissolves.
 
 ### `chromaKey`
 
@@ -364,7 +379,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking) and `cutout` (remove background) on clips. |
 
 ## Full example
 

@@ -10,7 +10,7 @@
 import { folderName } from "../../../src/core/folder-names.js";
 import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
-  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade,
+  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipCutout, setClipDuck, lockDuck, unlockDuck,
 
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
@@ -21,7 +21,14 @@ import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
 import { fontInput } from "../system-fonts.js";
-import { fmtNumber, t } from "../../../src/i18n/index.js";
+import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
+import { duckKeyframes, duckPlan, duckSettings, type ClipDuck } from "../../../src/core/ducking.js";
+import type { ResolvedTimeline } from "../../../src/core/timeline.js";
+
+/** Ducking off: also drops the volume keyframes a "Lock as keyframes" made. */
+function unlockAndOff(p: Project, id: string): Project {
+  return setClipDuck(unlockDuck(p, id), id, undefined);
+}
 
 export interface InspectorEnv {
   time(): number;
@@ -36,6 +43,8 @@ export interface InspectorEnv {
   cropOnPreview?(clipId: string): void;
   /** The caption font chosen in the settings (the default style uses it). */
   defaultFont?(): string | undefined;
+  /** The preview's resolved timeline (automatic ducking reads it). */
+  timelineNow?(): ResolvedTimeline | null;
 }
 
 export interface ScrubOptions {
@@ -436,6 +445,8 @@ export class Inspector {
     const kind = media?.kind ?? (asset?.type === "image" ? "image" : asset?.type === "audio" ? "audio" : "video");
     const backdropSec = canHaveBackdrop(kind, media?.alpha ?? (asset ? isAnimationAsset(asset) : false)) ? this.backdropSection(c, up) : null;
 
+    const cutoutSec = kind === "video" && !media?.alpha && !(asset && isAnimationAsset(asset)) ? this.cutoutSection(c) : null;
+
     const audioSec =
       isImage || (media && !media.hasAudio)
         ? null
@@ -458,12 +469,140 @@ export class Inspector {
               this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
               this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
             ),
+            asset && isAnimationAsset(asset) ? null : this.duckRows(c),
+            asset && isAnimationAsset(asset) ? null : this.voiceRows(c),
           );
 
     const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
-    return [header, timeSec, varsSec!, transformSec!, cropSec!, transitionSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+    return [header, timeSec, varsSec!, transformSec!, cropSec!, transitionSec!, cutoutSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+  }
+
+  /**
+   * Automatic ducking: on/off, how much it goes down, what it found, and
+   * "Lock as keyframes" / "Restore automatic".
+   */
+  private duckRows(c: Clip): HTMLElement {
+    const d = c.audio.duck;
+    const wrap = h("div", { class: "duck", "data-duck": d ? (d.locked ? "locked" : "on") : "off" });
+    const toggle = h("input", { type: "checkbox", checked: !!d, "data-act": "duck-toggle" });
+    toggle.addEventListener("change", () => this.apply(toggle.checked ? setClipDuck(this.store.project, c.id, {}) : unlockAndOff(this.store.project, c.id)));
+    wrap.append(h("label", { class: "f prow check", "data-tip": t("ducking.tip") }, h("span", {}, t("ducking.title")), h("div", { class: "vals" }, toggle)));
+    if (!d) return wrap;
+    if (d.locked) {
+      wrap.append(
+        h("p", { class: "hint" }, t("ducking.lockedHint")),
+        h("div", { class: "row end" }, h("button", { class: "btn sm", "data-act": "duck-restore", onclick: () => this.apply(unlockDuck(this.store.project, c.id)) }, t("ducking.restore"))),
+      );
+      return wrap;
+    }
+    const s = duckSettings(d);
+    wrap.append(
+      this.prow(
+        t("ducking.amount"),
+        this.scrub(-s.amount, (v) => setClipDuck(this.store.project, c.id, { ...d, amount: Math.round(Math.max(1, Math.min(40, -v)) * 10) / 10 }), { step: 0.5, min: -40, max: -1, digits: 1, suffix: " dB", tip: t("ducking.amountTip") }),
+      ),
+    );
+    const tl = this.env.timelineNow?.();
+    const plan = tl ? duckPlan(tl.clips, this.store.snapshot.speech) : new Map<string, ClipDuck>();
+    const spans = plan.get(c.id)?.spans ?? [];
+    const rc = tl?.clips.find((x) => x.clip.id === c.id);
+    const inside = rc ? spans.filter(([a, b]) => b + s.release > rc.start && a - s.lead < rc.end).length : 0;
+    const pending = (this.store.snapshot.speechPending ?? []).length > 0;
+    const state = pending ? t("ducking.finding") : inside ? tn("ducking.found", inside) : t("ducking.none");
+    wrap.append(h("p", { class: "hint duck-state", "data-state": pending ? "pending" : String(inside) }, state));
+    if (rc && inside) {
+      wrap.append(
+        h(
+          "div",
+          { class: "row end" },
+          h(
+            "button",
+            {
+              class: "btn sm",
+              "data-act": "duck-lock",
+              "data-tip": t("ducking.lockTip"),
+              onclick: () => this.apply(lockDuck(this.store.project, c.id, duckKeyframes(c, c.start, lengthOf(c, this.store.media, this.store.project.assets), spans, s))),
+            },
+            t("ducking.lock"),
+          ),
+        ),
+      );
+    }
+    return wrap;
+  }
+
+  /** Clip whose "Improve voice" choice (local or online) is open. */
+  private voiceChoosing: string | null = null;
+
+  /**
+   * "Improve voice": off, a button that opens the choice between the local
+   * engine (offline, free) and the online one (ElevenLabs, uses credits); on,
+   * the engine, the strength (local), the state of the cleaned sound and
+   * "Restore original audio".
+   */
+  private voiceRows(c: Clip): HTMLElement {
+    const v = c.audio.voice;
+    const set = (voice: Clip["audio"]["voice"]) => {
+      this.voiceChoosing = null;
+      this.apply(setClipVoice(this.store.project, c.id, voice));
+    };
+    const wrap = h("div", { class: "voice", "data-voice": v?.engine ?? "off" });
+    if (!v) {
+      if (this.voiceChoosing !== c.id) {
+        wrap.append(
+          h(
+            "div",
+            { class: "f prow" },
+            h("span", {}, t("inspector.voice")),
+            h("div", { class: "vals" }, h("button", { class: "btn sm", "data-act": "voice-open", "data-tip": t("inspector.voiceTip"), onclick: () => ((this.voiceChoosing = c.id), this.render(true)) }, `✨ ${t("inspector.voiceImprove")}`)),
+          ),
+        );
+        return wrap;
+      }
+      const card = (engine: "local" | "elevenlabs", title: string, hint: string) =>
+        h("button", { class: "voice-card", "data-engine": engine, onclick: () => set({ engine }) }, h("b", {}, title), h("small", {}, hint));
+      wrap.append(
+        h("div", { class: "voice-head" }, h("span", {}, t("inspector.voiceChoose")), iconButton("close", t("common.cancel"), () => ((this.voiceChoosing = null), this.render(true)), { cls: "sm flat" })),
+        h("div", { class: "voice-cards" }, card("local", t("inspector.voiceLocal"), t("inspector.voiceLocalHint")), card("elevenlabs", t("inspector.voiceOnline"), t("inspector.voiceOnlineHint"))),
+      );
+      return wrap;
+    }
+    const segBtn = (on: boolean, label: string, tip: string, fn: () => void, attr: Record<string, string>) => h("button", { class: on ? "on" : "", "data-tip": tip, onclick: fn, ...attr }, label);
+    const engineSeg = h(
+      "div",
+      { class: "seg" },
+      segBtn(v.engine === "local", t("inspector.voiceLocalShort"), t("inspector.voiceLocalHint"), () => v.engine !== "local" && set({ engine: "local" }), { "data-engine": "local" }),
+      segBtn(v.engine === "elevenlabs", t("inspector.voiceOnlineShort"), t("inspector.voiceOnlineHint"), () => v.engine !== "elevenlabs" && set({ engine: "elevenlabs" }), { "data-engine": "elevenlabs" }),
+    );
+    wrap.append(h("div", { class: "f prow" }, h("span", {}, t("inspector.voice")), h("div", { class: "vals" }, engineSeg)));
+    if (v.engine === "local") {
+      const st = v.strength ?? "medium";
+      const sb = (s: "light" | "medium" | "strong", label: string) =>
+        segBtn(st === s, label, t("inspector.voiceStrengthTip"), () => st !== s && set({ engine: "local", strength: s === "medium" ? undefined : s }), { "data-strength": s });
+      wrap.append(
+        h("div", { class: "f prow" }, h("span", {}, t("inspector.voiceStrength")), h("div", { class: "vals" }, h("div", { class: "seg" }, sb("light", t("inspector.voiceLight")), sb("medium", t("inspector.voiceMedium")), sb("strong", t("inspector.voiceStrong"))))),
+      );
+    } else {
+      wrap.append(h("p", { class: "hint" }, t("inspector.voiceCost")));
+    }
+    const status = this.store.snapshot.voice?.[c.id];
+    const state = h("p", { class: `hint voice-state ${status?.state ?? "working"}`, "data-state": status?.state ?? "working" });
+    if (!status || status.state === "working") state.textContent = t("inspector.voiceWorking");
+    else if (status.state === "ready") state.textContent = t("inspector.voiceReady");
+    else {
+      state.textContent = t("inspector.voiceError", { error: status.error });
+      state.append(
+        " ",
+        h("button", { class: "btn sm flat", "data-act": "voice-retry", onclick: () => void fetch(`/api/voice/${encodeURIComponent(c.id)}/retry`, { method: "POST" }) }, t("inspector.voiceRetry")),
+      );
+    }
+    wrap.append(
+      state,
+      h("div", { class: "row end" }, h("button", { class: "btn sm", "data-act": "voice-restore", "data-tip": t("inspector.voiceRestoreTip"), onclick: () => set(undefined) }, t("inspector.voiceRestore"))),
+    );
+    return wrap;
   }
 
   private varTimer: ReturnType<typeof setTimeout> | undefined;
@@ -701,6 +840,32 @@ export class Inspector {
       reset,
     );
     sec.classList.add("crop-sec");
+    return sec;
+  }
+
+  /** "Remove background": a toggle, then the state of the mask being made (or ready, or failed). */
+  private cutoutSection(c: Clip): HTMLElement {
+    const on = !!c.cutout;
+    const toggle = h("input", { type: "checkbox", checked: on, "data-act": "cutout-toggle" });
+    toggle.addEventListener("change", () => this.apply(setClipCutout(this.store.project, c.id, toggle.checked)));
+    let rows: (HTMLElement | null)[] = [];
+    if (on) {
+      const status = this.store.snapshot.cutout?.[c.id];
+      const st = status?.state ?? "working";
+      const state = h("p", { class: `hint cutout-state ${st}`, "data-state": st });
+      if (!status || status.state === "working") state.textContent = t("cutout.working", { pct: Math.round((status?.state === "working" ? status.progress : 0) * 100) });
+      else if (status.state === "ready") state.textContent = t("cutout.ready");
+      else state.textContent = t("cutout.failed", { message: status.error });
+      rows = [
+        state,
+        status?.state === "error"
+          ? h("div", { class: "row end" }, h("button", { class: "btn sm flat", "data-act": "cutout-retry", onclick: () => void fetch(`/api/cutout/${encodeURIComponent(c.id)}/retry`, { method: "POST" }) }, t("cutout.retry")))
+          : null,
+        c.backdrop ? null : h("p", { class: "hint" }, t("cutout.hint")),
+      ];
+    }
+    const sec = this.section([t("cutout.title"), t("cutout.tip")], h("label", { class: "f check" }, toggle, h("span", {}, t("cutout.on"))), ...rows);
+    sec.classList.add("cutout-sec");
     return sec;
   }
 

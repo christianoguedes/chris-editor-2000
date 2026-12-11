@@ -289,6 +289,57 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 60
+              },
+              "voice": {
+                "type": "object",
+                "properties": {
+                  "engine": {
+                    "type": "string",
+                    "enum": [
+                      "local",
+                      "elevenlabs"
+                    ]
+                  },
+                  "strength": {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "medium",
+                      "strong"
+                    ]
+                  }
+                },
+                "required": [
+                  "engine"
+                ]
+              },
+              "duck": {
+                "type": "object",
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 40
+                  },
+                  "lead": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "release": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "gap": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  }
+                }
               }
             }
           },
@@ -702,6 +753,11 @@
                 "maximum": 1
               }
             }
+          },
+          "cutout": {
+            "description": "Remove the background around the person (AI mask, video clips only)",
+            "type": "object",
+            "properties": {}
           },
           "role": {
             "type": "string",

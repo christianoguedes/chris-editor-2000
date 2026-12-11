@@ -27,6 +27,7 @@ import {
 } from "../../../src/core/edit.js";
 import { openMenu } from "./menu.js";
 import { volumeAt } from "../../../src/core/animation.js";
+import { duckGainAt, ducking, duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import { isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
@@ -650,13 +651,24 @@ export class TimelineView {
    * Over the sound wave: the gain line (volume keyframes × the clip's audio
    * fades) and the two fade handles on its top corners (drag to resize).
    */
+  private duckMemo: { tl: unknown; speech: unknown; plan: Map<string, ClipDuck> } | null = null;
+  /** Automatic ducking curves (the same ones the preview and the export use). */
+  private duckPlan(): Map<string, ClipDuck> {
+    const tl = this.env.timeline();
+    const speech = this.store.snapshot?.speech;
+    if (!tl) return new Map();
+    if (this.duckMemo?.tl !== tl || this.duckMemo.speech !== speech) this.duckMemo = { tl, speech, plan: duckPlan(tl.clips, speech) };
+    return this.duckMemo.plan;
+  }
+
   private soundOverlay(c: Clip, len: number, waveH: number): HTMLElement[] {
     const w = Math.max(1, len * this.pps);
     const fin = Math.min(c.audio.fadeIn ?? 0, len);
     const fout = Math.min(c.audio.fadeOut ?? 0, len);
+    const duck = ducking(c) ? this.duckPlan().get(c.id) : undefined;
     // Gain at local time t, drawn so that 100% sits at 30% from the top of the wave and 200% at the top.
     const level = (tt: number) => {
-      const v = volumeAt(c, tt);
+      const v = volumeAt(c, tt) * (duck ? duckGainAt(duck.spans, c.start + tt, duck.settings) : 1);
       const fade = Math.min(1, fin > 0 ? tt / fin : 1, fout > 0 ? (len - tt) / fout : 1);
       return Math.max(0, v * Math.max(0, fade));
     };
@@ -669,7 +681,7 @@ export class TimelineView {
     }
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("class", "tl-gain");
+    svg.setAttribute("class", duck ? "tl-gain duck" : "tl-gain");
     svg.setAttribute("width", String(w));
     svg.setAttribute("height", String(waveH));
     svg.setAttribute("viewBox", `0 0 ${w} ${waveH}`);
@@ -678,6 +690,19 @@ export class TimelineView {
     svg.appendChild(line);
     const wrap = div("tl-gain-box");
     wrap.style.height = `${waveH}px`;
+    // Where the music goes down: a shaded band per speech stretch, so a
+    // quiet track whose line only moves a few pixels still shows it.
+    if (duck) {
+      for (const [a, b] of duck.spans) {
+        const from = Math.max(0, a - duck.settings.lead - c.start);
+        const to = Math.min(len, b + duck.settings.release - c.start);
+        if (to <= from) continue;
+        const z = div("tl-duck-zone");
+        z.style.left = `${from * this.pps}px`;
+        z.style.width = `${(to - from) * this.pps}px`;
+        wrap.appendChild(z);
+      }
+    }
     wrap.appendChild(svg);
     const handle = (side: Side) => {
       const d = side === "in" ? fin : fout;

@@ -26,6 +26,8 @@ import unzipMsgs from "./unzip.js";
 import exportSrvMsgs from "./exportSrv.js";
 import analysisMsgs from "./analysis.js";
 import elevenMsgs from "./eleven.js";
+import voiceMsgs from "./voice.js";
+import cutoutMsgs from "./cutout.js";
 import transcribeSrvMsgs from "./transcribeSrv.js";
 import claudeCodeMsgs from "./claudeCode.js";
 import acpMsgs from "./acp.js";
@@ -88,6 +90,8 @@ export const MESSAGES = {
   ...exportSrvMsgs,
   ...analysisMsgs,
   ...elevenMsgs,
+  ...voiceMsgs,
+  ...cutoutMsgs,
   ...transcribeSrvMsgs,
   ...claudeCodeMsgs,
   ...acpMsgs,

@@ -119,4 +119,28 @@ describe("i18n: calls in the code", () => {
     }
     expect(problems).toEqual([]);
   });
+
+  it("the server and core read their texts at call time, never into a module constant (they would miss a language change)", async () => {
+    const ts = (await import("typescript")).default;
+    const walk = (d: string): string[] =>
+      readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : /\.(ts|cts)$/.test(e.name) && !e.name.endsWith(".d.ts") ? [path.join(d, e.name)] : []));
+    const problems: string[] = [];
+    for (const f of walk(path.join(ROOT, "src"))) {
+      if (f.includes(`${path.sep}i18n${path.sep}`)) continue;
+      const src = ts.createSourceFile(f, readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true);
+      const eager = (n: import("typescript").Node): import("typescript").Node | undefined => {
+        if (ts.isFunctionLike(n)) return undefined;
+        if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && ["t", "tn"].includes(n.expression.text)) return n;
+        return ts.forEachChild(n, eager);
+      };
+      for (const st of src.statements) {
+        if (!ts.isVariableStatement(st)) continue;
+        for (const d of st.declarationList.declarations) {
+          const hit = d.initializer && eager(d.initializer);
+          if (hit) problems.push(`${path.relative(ROOT, f)}:${src.getLineAndCharacterOfPosition(hit.getStart()).line + 1}`);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
 });

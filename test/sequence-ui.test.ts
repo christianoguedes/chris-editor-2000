@@ -550,6 +550,47 @@ describe("sequence editor", () => {
     }
   });
 
+  it("Make editable: a repeat becomes one tween per cycle after both versions match frame by frame; undo restores; when they would differ, nothing changes", async () => {
+    const fixed = TARJA.replace(
+      `["#nome", "#cargo"].forEach((sel, i) => tl.to(sel, { opacity: 0, duration: 0.3 }, 4.4 + i * 0.1));`,
+      `tl.to("#nome", { opacity: 0, duration: 0.3 }, 4.4);\n      tl.to("#cargo", { opacity: 0, duration: 0.3 }, 4.5);`,
+    );
+    const looped = fixed.replace(
+      `tl.from("#nome", { y: 40, duration: 0.5, ease: "power2.out" }, 0.3);`,
+      `tl.to("#nome", { y: -100, duration: 0.6, repeat: 2, yoyo: true, ease: "power2.out" }, 0.3);`,
+    );
+    await writeFile(html, looped);
+    await openByDoubleClick("hf1");
+    const pick = async () => {
+      const b = await box('.seq-el[data-el="nome"]');
+      await page.mouse.click(b.x + 10, b.y + b.height / 2);
+      await page.waitForSelector(".seq-unroll button");
+    };
+    await pick();
+    expect(await page.locator(".seq-unroll").textContent()).toContain(t("sequence.unrollRepeat", { n: "2", yoyo: " (yoyo)" }));
+    await page.locator(".seq-unroll button").click();
+    await poll(readHtml).not.toContain("repeat: 2");
+    const out = await readHtml();
+    expect(out).toContain(`tl.fromTo("#nome", { y: -100 }, { y: 0, duration: 0.6, ease: "power2.in", immediateRender: false }, 0.9);`);
+    await poll(() => page.locator("#message").textContent()).toContain(t("sequence.unrolled"));
+    await settled();
+    // Each cycle is its own editable bar now.
+    expect(await page.locator('.seq-el[data-el="nome"] ~ .seq-tween, .seq-tween').count()).toBeGreaterThan(3);
+    await page.keyboard.press("Control+z");
+    await poll(readHtml).toBe(looped);
+    await settled();
+    // The stylesheet moves the name down: GSAP starts from there, which the code does not say. The rewrite
+    // would start the later cycles from 0, so the check finds a difference and nothing is written.
+    const styled = looped.replace("#nome { position: absolute;", "#nome { transform: translateY(30px); position: absolute;");
+    await page.evaluate(() => window.chrisCut.sequence.close());
+    await writeFile(html, styled);
+    await openByDoubleClick("hf1");
+    await pick();
+    await page.locator(".seq-unroll button").click();
+    await poll(() => page.locator("#message").textContent()).toContain(t("sequence.unrollDiffers", { time: 0.9 }).split("(")[0].trim());
+    expect(await readHtml()).toBe(styled);
+  });
+
   it("no page errors", () => {
     expect(errors).toEqual([]);
   });

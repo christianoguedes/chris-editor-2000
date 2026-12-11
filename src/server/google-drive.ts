@@ -616,9 +616,7 @@ async function listLocal(dir: string, rel = ""): Promise<string[]> {
 const depthOf = (rel: string) => rel.split("/").length;
 
 /** The app cannot see inside a folder picked with the Picker (drive.file): suggest the .zip. */
-export const FOLDER_NOT_VISIBLE =
-  t("drive.noFiles1") +
-  t("drive.noFiles2");
+export const folderNotVisible = (): string => t("drive.noFiles1") + t("drive.noFiles2");
 
 export async function inspectFolder(drive: DriveClient, folderId: string, importDir = defaultImportDir()): Promise<DriveInspect> {
   const meta = await drive.getFile(folderId);
@@ -629,7 +627,7 @@ export async function inspectFolder(drive: DriveClient, folderId: string, import
     .sort((a, b) => depthOf(a.rel) - depthOf(b.rel) || Number(/\.chris$/i.test(b.rel)) - Number(/\.chris$/i.test(a.rel)) || a.rel.localeCompare(b.rel))
     .map((f) => ({ id: f.id, rel: f.rel }));
   const zips = files.filter((f) => /\.zip$/i.test(f.rel) && depthOf(f.rel) <= 2).map((f) => ({ id: f.id, rel: f.rel, size: f.size }));
-  if (!projects.length && !zips.length) throw new DriveError(files.length ? t("drive.noProject") : FOLDER_NOT_VISIBLE, 400);
+  if (!projects.length && !zips.length) throw new DriveError(files.length ? t("drive.noProject") : folderNotVisible(), 400);
   return {
     id: meta.id,
     name: meta.name,
@@ -697,7 +695,7 @@ export async function importFromDrive(
       return { dir: dest, project, files: r.files, bytes: r.bytes, warnings };
     }
     const { files, skipped } = await drive.tree(id, ctx.signal);
-    if (!files.length && !skipped.length) throw new DriveError(FOLDER_NOT_VISIBLE, 400);
+    if (!files.length && !skipped.length) throw new DriveError(folderNotVisible(), 400);
     const candidates = files.filter((f) => isProjectFileName(path.basename(f.rel)));
     const chosen = req.project ? candidates.find((f) => f.rel === req.project) : candidates.sort((a, b) => depthOf(a.rel) - depthOf(b.rel))[0];
     if (!chosen) throw new DriveError(req.project ? t("drive.projectMissing", { project: req.project }) : t("drive.noProject"), 400);

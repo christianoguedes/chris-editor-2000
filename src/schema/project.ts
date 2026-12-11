@@ -193,6 +193,38 @@ export const ClipAudioSchema = z.object({
    */
   fadeIn: z.number().min(0).max(60).optional(),
   fadeOut: z.number().min(0).max(60).optional(),
+  /**
+   * "Improve voice": the clip plays a cleaned copy of its sound (noise and
+   * room removed), made in `.chris-cache/voice/`; the source file is never
+   * changed. Absent: the original sound. `engine` "local" runs DeepFilterNet
+   * on this computer (offline, free); "elevenlabs" sends the sound to the
+   * ElevenLabs Voice Isolator (online, uses the account's credits).
+   * `strength` (local only): how much noise is taken away (default "medium").
+   */
+  voice: z
+    .object({
+      engine: z.enum(["local", "elevenlabs"]),
+      strength: z.enum(["light", "medium", "strong"]).optional(),
+    })
+    .optional(),
+  /**
+   * Automatic ducking (background music): while someone speaks in the other
+   * clips the clip goes down by `amount` dB, starting `lead` s before the
+   * speech and coming back up over `release` s; pauses shorter than `gap` s
+   * keep it down. A rule, worked out again whenever the edit changes.
+   * Absent: off. Defaults: 12 dB, 0.3 s, 0.8 s, 1 s. A ducked clip never
+   * counts as speech for the others.
+   */
+  duck: z
+    .object({
+      amount: z.number().min(1).max(40).optional(),
+      lead: z.number().min(0).max(3).optional(),
+      release: z.number().min(0).max(5).optional(),
+      gap: z.number().min(0).max(10).optional(),
+      /** "Lock as keyframes": the curve became `volume` keyframes; the rule waits for "Restore automatic". */
+      locked: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export const ClipSchema = z
@@ -251,6 +283,14 @@ export const ClipSchema = z
       })
       .optional()
       .describe("Blurred copy of the clip filling the frame behind it (video and image clips)"),
+    /**
+     * "Remove background": a person-shaped transparency mask made by a small
+     * AI model (MODNet, on this computer) for every frame the clip plays, kept
+     * in `.chris-cache/cutout/`; what is around the person becomes transparent
+     * (the tracks below, or the backdrop, show through). Video clips only. The
+     * source file is never changed.
+     */
+    cutout: z.object({}).optional().describe("Remove the background around the person (AI mask, video clips only)"),
     /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */
     role: z.enum(["tarja"]).optional(),
     /**
@@ -464,6 +504,9 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
     }
     if (asset?.type === "audio" && c.chromaKey) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "chromaKey"], message: "audio clips cannot have a chroma key" });
+    }
+    if (asset && asset.type !== "video" && c.cutout) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "cutout"], message: "only video clips can remove their background" });
     }
     if (c.variables && asset && !isAnimationAsset(asset)) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "variables"], message: "only animation clips have variables" });

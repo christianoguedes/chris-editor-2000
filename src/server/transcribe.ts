@@ -28,7 +28,7 @@ import { CACHE_DIR } from "../core/proxy.js";
 import type { Transcript, TranscriptBundle } from "../core/transcript.js";
 import type { Project } from "../schema/project.js";
 import type { AgentQuery } from "./chat.js";
-import { NO_KEYS_MESSAGE, scribe, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
+import { noKeysMessage, scribe, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
 import type { Job, JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
 import { analyzeTranscript } from "./transcript-analysis.js";
@@ -158,7 +158,7 @@ export class Transcripts {
     const running = this.job(assetId);
     if (running) return running;
     const cached = o.force ? null : await this.read(assetId);
-    if (!cached && !this.host.settings.elevenLabsKeys.length) throw new TranscriptError(400, NO_KEYS_MESSAGE);
+    if (!cached && !this.host.settings.elevenLabsKeys.length) throw new TranscriptError(400, noKeysMessage());
     const job = this.host.jobs.add("transcribe", this.label(assetId), async ({ progress, signal }) => {
       let bundle = cached;
       if (!bundle) {

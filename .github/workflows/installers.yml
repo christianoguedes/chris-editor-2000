@@ -47,6 +47,13 @@ jobs:
         run: npm run ffmpeg:win
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: DeepFilterNet for Windows ("Improve voice", offline)
+        run: npm run deepfilter -- win32-x64
+      - name: Check DeepFilterNet
+        shell: pwsh
+        run: |
+          & vendor\deep-filter\deep-filter.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "deep-filter does not run" }
       - name: Check ffmpeg (HDR, subtitles, H.264)
         shell: pwsh
         run: |
@@ -124,6 +131,11 @@ jobs:
           GOOGLE_CLOUD_PROJECT_NUMBER: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
       - name: ffmpeg for Mac
         run: npm run ffmpeg:mac
+      - name: DeepFilterNet for Mac ("Improve voice", offline)
+        run: |
+          npm run deepfilter -- darwin-arm64
+          vendor/deep-filter/deep-filter --version
+          lipo -archs vendor/deep-filter/deep-filter | grep -q arm64 || { echo "::error::deep-filter is not arm64"; exit 1; }
       - name: Check ffmpeg (HDR, subtitles, H.264, VP9, static)
         run: |
           ff=vendor/ffmpeg/ffmpeg
@@ -177,6 +189,8 @@ jobs:
           codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|Format"
           [ -x "$res/ffmpeg/ffmpeg" ] && [ -x "$res/ffmpeg/ffprobe" ] || fail "ffmpeg is not in the app"
           "$res/ffmpeg/ffmpeg" -hide_banner -version | head -n 1
+          [ -x "$res/deep-filter/deep-filter" ] || fail "deep-filter is not in the app"
+          "$res/deep-filter/deep-filter" --version
           # No assistant CLI goes in the installer (detected or downloaded on first use: agents.ts).
           if compgen -G "$res/app/node_modules/@anthropic-ai/claude-agent-sdk-*" >/dev/null; then fail "Claude Code should not be in the app"; fi
           # Remotion never ships in the app (license: the user installs it, remotion-kit.ts); esbuild compiles it there.

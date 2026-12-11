@@ -15,6 +15,7 @@
  * to its timeline start with setpts. Geometry comes from core/layout so the
  * preview places things identically.
  */
+import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span as TimeSpan } from "../core/ducking.js";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
@@ -50,6 +51,16 @@ export interface PlanOptions {
   captionsVideo?: string;
   /** Absolute path of sound `index` of an animation asset (its `sounds`); undefined leaves it out with a warning. */
   soundInput?: (assetId: string, index: number) => string | undefined;
+  /** "Improve voice": a clip's cleaned sound (`file` starts at `start` seconds of the source), played instead of its own. */
+  voiceInput?: (clipId: string) => { file: string; start: number } | undefined;
+  /**
+   * "Remove background": a video clip's mask (`file`, grey video starting at
+   * `start` seconds of the source) and the size of the picture it goes on (the
+   * clip's input: the original, or the proxy in drafts). Used as its alpha.
+   */
+  cutoutInput?: (clipId: string) => { file: string; start: number; width: number; height: number } | undefined;
+  /** Automatic ducking: where people speak in each asset (source seconds); clips with `audio.duck` go down under it. */
+  speech?: (assetId: string) => TimeSpan[] | undefined;
   /** H.264 encoder (default libx264; a graphics card's, see core/gpu.ts). ProRes ignores it. */
   encoder?: H264Encoder;
   /** Limit ffmpeg's threads (render performance "Equilibrado"). Default: ffmpeg decides (all cores). */
@@ -117,6 +128,9 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     return inputs.filter((a) => a === "-i").length - 1;
   };
 
+  // Automatic ducking: speech on the timeline, once.
+  const speechTl = opts.speech && tl.clips.some((c) => ducking(c.clip)) ? speechOnTimeline(tl.clips, opts.speech) : [];
+
   let vi = 0;
   for (const c of tl.clips) {
     if (!c.visible && !c.audible) continue;
@@ -134,7 +148,14 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       last = `bv${vi}`;
     }
     if (c.visible) {
-      const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files, !opts.proxyInputs);
+      const cut = c.source.kind === "video" ? opts.cutoutInput?.(c.clip.id) : undefined;
+      let matte: Matte | undefined;
+      if (cut) {
+        // The mask is intra-only (FFV1): an exact seek to the same source time as the picture.
+        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip - cut.start)), "-t", f(sp.take), "-i", cut.file);
+        matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height) };
+      }
+      const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files, !opts.proxyInputs, matte);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -184,12 +205,21 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       }
     } else if (c.audible && !opts.still) {
       const label = `a${audioLabels.length}`;
+      // "Improve voice": the cleaned file (it starts at `start` seconds of the source) instead of the clip's own sound.
+      const voice = opts.voiceInput?.(c.clip.id);
+      let an = n;
+      if (voice) {
+        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip - voice.start)), "-t", f(sp.take), "-i", voice.file);
+        an = inputs.filter((x) => x === "-i").length - 1;
+      }
       const delayMs = Math.round(sp.at * 1000);
       // Fades/dissolves: volume follows the ramps (t = seconds since this clip's first rendered sample).
       const tt = `(t+${f(c.start + sp.skip)})`;
-      const vol = clipVolumeFilter(c, tt);
+      const ds = ducking(c.clip) ? duckSettings(c.clip.audio.duck) : undefined;
+      const duck = ds ? duckExpr(duckSpans(speechTl, ds), tt, ds, c.start + sp.skip, c.start + sp.skip + sp.take) : "";
+      const vol = clipVolumeFilter(c, tt, undefined, duck ? [duck] : []);
       graph.push(
-        `[${n}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+        `[${an}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
           vol +
           (delayMs > 0 ? `,adelay=delays=${delayMs}:all=1` : "") +
           `[${label}]`,
@@ -310,6 +340,13 @@ interface VideoChain {
   y: number;
 }
 
+/** A clip's background-removal mask: its ffmpeg input and the picture's size. */
+interface Matte {
+  n: number;
+  width: number;
+  height: number;
+}
+
 function buildVideoChain(
   c: ResolvedClip,
   n: number,
@@ -320,11 +357,20 @@ function buildVideoChain(
   vi: number,
   files: Record<string, string>,
   toneMap: boolean,
+  matte?: Matte,
 ): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
   const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=PTS-STARTPTS`];
   if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
+  if (matte) {
+    // "Remove background": the mask, at the picture's size and frame rate, becomes its alpha.
+    const head = parts.splice(0).join(",");
+    parts.push(
+      `${head}[cm${vi}];[${matte.n}:v]setpts=PTS-STARTPTS,fps=${f(fps)},scale=${matte.width}:${matte.height}:flags=bilinear,format=gray[mm${vi}];` +
+        `[cm${vi}]scale=${matte.width}:${matte.height}[cs${vi}];[cs${vi}][mm${vi}]alphamerge`,
+    );
+  }
 
   // Crop (clip.crop): cut the source's edges first; the placement below is moved so the rest stays put.
   // An animated crop is a per-frame alpha mask on the whole picture instead (the picture stays put either way).

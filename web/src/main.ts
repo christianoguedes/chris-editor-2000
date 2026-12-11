@@ -78,6 +78,7 @@ const inspector = new Inspector($("inspector"), store, {
   },
   dragDissolve: (e) => timeline.beginDissolveDrag(e),
   cropOnPreview: (clipId) => handles.startCrop(clipId),
+  timelineNow: () => engine.timeline,
 });
 // Sequence editor: an animation clip opened in the timeline area (double click).
 const sequence = new SequenceEditor(store, { timeline: $("timeline"), stage: $("stage"), inspector: $("inspector") }, {
@@ -261,6 +262,8 @@ store.on((reason) => {
       engine.setSnapshot({ ...store.snapshot, project: store.project });
       library.render();
       timeline.render();
+      // "Improve voice" shows its state there.
+      inspector.render();
       break;
     case "save":
       updateSaveState();
@@ -621,10 +624,10 @@ function showJob(job: JobSummary): void {
   }
   const pct = Math.round(job.progress * 100);
   const stage =
-    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" ? "" : "render";
+    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" ? "" : "render";
   el.className = `job ${job.status}`;
   const title =
-    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
+    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
   let body = "";
   if (job.status === "done" && job.type === "render") {
     const out = (job.result as { output?: string })?.output ?? "";
@@ -656,7 +659,7 @@ function scheduleDismiss(job: JobSummary, el: HTMLDivElement): void {
   clearTimeout(dismissTimers.get(job.id));
   dismissTimers.delete(job.id);
   if (job.status === "running" || job.status === "queued") return;
-  const background = job.type === "proxy" || job.type === "transcribe";
+  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout";
   // A background job canceled because a newer one replaced it is not news.
   const ms = job.status === "done" ? (background ? 1500 : 15000) : job.status === "canceled" ? (background ? 800 : 4000) : 12000;
   const remove = () => {

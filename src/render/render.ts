@@ -5,10 +5,10 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { filterScriptArgs, runFfmpeg, ffmpegPath, shellQuote } from "../core/ffmpeg.js";
 import { assetPath, resolveLoaded, type LoadedProject } from "../core/project-io.js";
-import type { ProbeCache } from "../core/probe.js";
+import { probe, type ProbeCache } from "../core/probe.js";
 import { CACHE_DIR, ensureProxy } from "../core/proxy.js";
 import type { H264Encoder } from "../core/encoders.js";
-import { chooseEncoder, withH264Encoder, type Acceleration } from "../core/gpu.js";
+import { chooseEncoder, getAcceleration, withH264Encoder, type Acceleration } from "../core/gpu.js";
 import { ffmpegThreads, type PerformanceMode } from "../core/performance.js";
 
 /** Short side of draft renders (px). */
@@ -18,6 +18,12 @@ import { animatedCaptions, tarjaSpans } from "../core/captions.js";
 import { ensureCaptionsVideo } from "./captions.js";
 import { customValues } from "../core/hf-variables.js";
 import { t } from "../i18n/index.js";
+import type { MediaInfo } from "../core/probe.js";
+import { ducking, speaks, type Span } from "../core/ducking.js";
+import { speechOf } from "../core/speech.js";
+import type { ResolvedClip } from "../core/timeline.js";
+import { findVoiceFile, makeVoiceFile, voiceRange, voiceTagFor, type VoiceFile } from "../core/voice.js";
+import { cutoutRange, cutoutTagFor, findCutoutFile, makeCutoutFile, type CutoutFile } from "../core/cutout.js";
 
 
 export interface RenderOptions {
@@ -47,6 +53,17 @@ export interface RenderOptions {
   acceleration?: Acceleration;
   /** Forces an H.264 encoder (tests); a hardware one still falls back to libx264. */
   encoder?: H264Encoder;
+  /**
+   * "Improve voice": the cleaned sound of a clip with `audio.voice` (the
+   * server's, which shares its jobs and the online engine). Default: the
+   * cached file, or one made here with the local engine.
+   */
+  voiceFile?: (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal) => Promise<VoiceFile>;
+  /**
+   * "Remove background": the mask of a video clip with `cutout` (the
+   * server's, which shares its jobs). Default: the cached one, or one made here.
+   */
+  cutoutFile?: (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal) => Promise<CutoutFile>;
 }
 
 export interface RenderResult {
@@ -108,6 +125,53 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     if (file) clipInputs.set(c.clip.id, file);
   }
 
+  // "Improve voice": the cleaned sound of the clips that play in the rendered part.
+  const voiceInputs = new Map<string, VoiceFile>();
+  if (!opts.still) {
+    const R0 = Math.max(0, opts.range?.start ?? 0);
+    const R1 = Math.min(timeline.duration, opts.range?.end ?? timeline.duration);
+    for (const c of timeline.clips) {
+      const info = media.get(c.asset.id);
+      if (!c.clip.audio.voice || !c.audible || !info?.hasAudio || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
+      opts.onProgress?.(0, t("renderSrv.stageVoice"));
+      voiceInputs.set(c.clip.id, await (opts.voiceFile ?? defaultVoiceFile(lp.dir))(c, info, opts.signal));
+    }
+  }
+
+  // "Remove background": the mask of the visible video clips in the rendered part, and the size of
+  // the picture it goes on (the original, or the proxy in drafts).
+  const cutoutInputs = new Map<string, { file: string; start: number; width: number; height: number }>();
+  {
+    const R0 = Math.max(0, opts.range?.start ?? 0);
+    const R1 = Math.min(timeline.duration, opts.range?.end ?? timeline.duration);
+    const sizes = new Map<string, { width: number; height: number }>();
+    for (const c of timeline.clips) {
+      const info = media.get(c.asset.id);
+      if (!c.clip.cutout || !c.visible || info?.kind !== "video" || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
+      opts.onProgress?.(0, t("renderSrv.stageCutout"));
+      const m = await (opts.cutoutFile ?? defaultCutoutFile(lp.dir))(c, info, opts.signal);
+      const file = inputs.get(c.asset.id) ?? info.path;
+      let size = sizes.get(file);
+      if (!size) {
+        const p = file === info.path ? info : await probe(file);
+        size = { width: p.width, height: p.height };
+        sizes.set(file, size);
+      }
+      cutoutInputs.set(c.clip.id, { file: m.matte, start: m.start, ...size });
+    }
+  }
+
+  // Automatic ducking: the speech of the files that speak (transcript, or the voice detector, kept in the cache).
+  const speech = new Map<string, Span[]>();
+  if (!opts.still && timeline.clips.some((c) => ducking(c.clip))) {
+    for (const c of timeline.clips) {
+      const info = media.get(c.asset.id);
+      if (!info || speech.has(c.asset.id) || !speaks(c)) continue;
+      opts.onProgress?.(0, t("renderSrv.stageSpeech"));
+      speech.set(c.asset.id, (await speechOf(lp.dir, c.asset.id, info, { detect: true, signal: opts.signal })) ?? []);
+    }
+  }
+
   // Animated subtitles: rendered by HyperFrames for exactly the rendered part.
   let captionsVideo: string | undefined;
   if (animatedCaptions(lp.project)) {
@@ -149,6 +213,9 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
       range: opts.range,
       still: opts.still,
       captionsVideo,
+      voiceInput: (clipId) => voiceInputs.get(clipId),
+      cutoutInput: (clipId) => cutoutInputs.get(clipId),
+      speech: (id) => speech.get(id),
       soundInput: (id, i) => {
         const s = media.get(id)?.sounds?.[i];
         return s && existsSync(s.file) ? s.file : undefined;
@@ -204,4 +271,22 @@ export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promi
 
 export function commandLine(plan: RenderPlan): string {
   return [ffmpegPath(), "-y", ...plan.args].map(shellQuote).join(" ");
+}
+
+/** Outside the editor (the command line): the cached cleaned sound, or one made with the local engine. */
+function defaultCutoutFile(dir: string) {
+  return async (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal): Promise<CutoutFile> => {
+    const tag = cutoutTagFor(info);
+    const range = cutoutRange(c.srcIn, c.duration, info.duration);
+    return (await findCutoutFile(dir, tag, range)) ?? (await makeCutoutFile(dir, info, tag, range, { signal, gpu: getAcceleration() === "gpu" }));
+  };
+}
+
+function defaultVoiceFile(dir: string) {
+  return async (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal): Promise<VoiceFile> => {
+    const voice = c.clip.audio.voice!;
+    const tag = voiceTagFor(info, voice);
+    const range = voiceRange(c.srcIn, c.duration, info.duration);
+    return (await findVoiceFile(dir, tag, range)) ?? (await makeVoiceFile(dir, info.path, tag, voice, range, { signal }));
+  };
 }

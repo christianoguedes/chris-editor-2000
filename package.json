@@ -28,7 +28,8 @@
     "ffmpeg:win": "powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg-win.ps1",
     "ffmpeg:mac": "bash scripts/get-ffmpeg-mac.sh",
     "libs:build": "node scripts/animation-libs.mjs",
-    "libs:check": "node scripts/animation-libs.mjs --check"
+    "libs:check": "node scripts/animation-libs.mjs --check",
+    "deepfilter": "node scripts/get-deepfilter.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.13.2",
@@ -46,6 +47,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@echogarden/fvad-wasm": "0.2.0",
     "@hyperframes/parsers": "0.10.23",
     "@lezer/highlight": "^1.2.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -54,6 +56,7 @@
     "express": "^5.3.0",
     "gsap": "^3.15.1",
     "hyperframes": "0.10.23",
+    "onnxruntime-node": "^1.31.1",
     "puppeteer-core": "25.19.0",
     "tar": "^7.5.24",
     "undici": "^7.30.5",
@@ -127,6 +130,14 @@
           ]
         },
         {
+          "from": "vendor/deep-filter",
+          "to": "deep-filter",
+          "filter": [
+            "deep-filter.exe",
+            "LICENSE*"
+          ]
+        },
+        {
           "from": "build/file-icon.ico",
           "to": "file-icon.ico"
         }
@@ -140,7 +151,12 @@
         }
       ],
       "icon": "build/icon.png",
-      "artifactName": "ChrisCut-${version}-setup.${ext}"
+      "artifactName": "ChrisCut-${version}-setup.${ext}",
+      "files": [
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -179,6 +195,14 @@
             "ffprobe",
             "LICENSE*"
           ]
+        },
+        {
+          "from": "vendor/deep-filter",
+          "to": "deep-filter",
+          "filter": [
+            "deep-filter",
+            "LICENSE*"
+          ]
         }
       ],
       "fileAssociations": [
@@ -212,7 +236,12 @@
             }
           }
         ]
-      }
+      },
+      "files": [
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/**"
+      ]
     },
     "linux": {
       "target": [

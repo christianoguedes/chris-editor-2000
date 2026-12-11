@@ -29,10 +29,11 @@ export interface PlaceOptions {
   start?: number;
 }
 
-const TRACK_NAMES: Partial<Record<RecursoCategory, string>> = { transicoes: t("cat.transitions"), logos: t("cat.logos"), musicas: t("cat.music") };
+// A function, so the name follows the interface language.
+const trackNames = (): Partial<Record<RecursoCategory, string>> => ({ transicoes: t("cat.transitions"), logos: t("cat.logos"), musicas: t("cat.music") });
 
 function trackFor(p: Project, category: RecursoCategory): { project: Project; trackId: string } {
-  const name = TRACK_NAMES[category]!;
+  const name = trackNames()[category]!;
   const existing = p.tracks.find((tt) => tt.name === name);
   if (existing) return { project: p, trackId: existing.id };
   const next = structuredClone(p);
@@ -113,7 +114,8 @@ export function placeRecurso(p0: Project, sources: Sources, o: PlaceOptions): { 
       c.transform = { ...c.transform, fit: "cover" };
       break;
     case "musicas":
-      c.audio = { ...c.audio, volume: 0.3 };
+      // Background music goes down by itself while someone speaks (core/ducking.ts).
+      c.audio = { ...c.audio, volume: 0.3, duck: {} };
       c.transitionOut = { type: "dissolve", duration: 2 };
       break;
   }

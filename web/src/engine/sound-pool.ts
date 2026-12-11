@@ -8,12 +8,18 @@
  * at 1, as for any other clip in the preview; the export goes up to the real
  * gain.
  *
+ * It also plays the cleaned sound of clips with "Improve voice" (their
+ * video element is muted then: web/src/engine/video-pool.ts).
+ *
  * The same pool plays the sounds of an open sequence (web/src/ui/sequence.ts),
  * on the composition's clock: `syncSounds` takes the sounds already placed on
  * whatever clock the caller uses.
  */
 import { clipSoundGainAt, clipSounds, compositionTimeAt, soundSourceTime, type CompositionSound } from "../../../src/core/composition-audio.js";
-import type { ResolvedClip } from "../../../src/core/timeline.js";
+import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
+import { volumeAt } from "../../../src/core/animation.js";
+import type { VoiceStatus } from "../../../src/server/types.js";
+import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 
 const LOOKAHEAD = 2.0;
 const HARD_DRIFT = 0.15;
@@ -49,9 +55,26 @@ export class SoundPool {
   constructor(private readonly container: HTMLElement) {}
 
   /** Keeps the elements of the animation clips' sounds in step with the timeline clock. Call once per animation frame. */
-  sync(clips: ResolvedClip[], t: number, playing: boolean): void {
+  sync(clips: ResolvedClip[], t: number, playing: boolean, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>): void {
     const list: PoolSound[] = [];
     for (const c of clips) {
+      const v = voice?.[c.clip.id];
+      if (c.audible && v?.state === "ready" && !c.source.sounds) {
+        // "Improve voice": the clip's cleaned sound (the file starts at v.start seconds of the source).
+        list.push({
+          key: `${c.clip.id}#voice`,
+          url: v.url,
+          sound: { src: v.url, kind: "audio", start: 0, duration: c.duration, mediaStart: 0, rate: 1, loop: false, volume: 1, fadeIn: 0, fadeOut: 0 },
+          start: c.start,
+          end: c.end,
+          gainAt: (x) => {
+            const d = duck?.get(c.clip.id);
+            return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
+          },
+          sourceTimeAt: (x) => Math.max(0, sourceTimeAt(c, x) - v.start),
+        });
+        continue;
+      }
       if (!c.audible || !c.source.sounds?.length) continue;
       for (const cs of clipSounds(c)) {
         const url = cs.sound.url;

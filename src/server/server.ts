@@ -88,6 +88,9 @@ import { IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core
 import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
+import { registerVoiceRoutes, Voices } from "./voice.js";
+import { Cutouts, registerCutoutRoutes } from "./cutout.js";
+import { SpeechIndex } from "./speech.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { JobQueue, type Job } from "./jobs.js";
@@ -255,6 +258,35 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
    * last version that worked (the preview and the export go on), the clip shows the warning.
    */
   let codeErrors = new Map<string, string>();
+  // "Improve voice": cleaned sound of the clips that ask for it (voice.ts).
+  const voices = new Voices({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    settings,
+    jobs,
+    fetch: opts.elevenLabsFetch ?? netFetch,
+    changed: () => broadcast({ type: "project", reason: "voice", snapshot: snapshot() }),
+  });
+  registerVoiceRoutes(app, voices, () => lp.dir);
+  // "Remove background": masks of the video clips that ask for it (cutout.ts).
+  const cutouts = new Cutouts({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    changed: () => broadcast({ type: "project", reason: "cutout", snapshot: snapshot() }),
+  });
+  registerCutoutRoutes(app, cutouts, () => lp.dir);
+  // Automatic ducking: speech of the files that speak (speech.ts).
+  const speechIndex = new SpeechIndex({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    changed: () => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }),
+  });
+
   async function refreshMedia(): Promise<void> {
     const next = new Map<string, MediaInfo>();
     const errors = new Map<string, string>();
@@ -276,6 +308,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     mediaErrors = errors;
     codeErrors = code;
     for (const info of media.values()) queueProxy(info);
+    await voices.sync().catch(() => {});
+    await cutouts.sync().catch(() => {});
+    await speechIndex.sync().catch(() => {});
   }
 
   function queueProxy(info: MediaInfo): void {
@@ -489,7 +524,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
     }
     const errs = Object.fromEntries([...mediaErrors].filter(([id]) => missing.includes(id)));
-    return { file: lp.file, project: lp.project, media: mediaOut, missing, ...(Object.keys(errs).length ? { mediaErrors: errs } : {}), timeline, error, fonts: fontUrls() };
+    const voice = voices.snapshot();
+    const cutout = cutouts.snapshot();
+    return {
+      file: lp.file,
+      project: lp.project,
+      media: mediaOut,
+      missing,
+      ...(Object.keys(errs).length ? { mediaErrors: errs } : {}),
+      timeline,
+      error,
+      ...(Object.keys(voice).length ? { voice } : {}),
+      ...(Object.keys(cutout).length ? { cutout } : {}),
+      ...speechIndex.snapshot(),
+      fonts: fontUrls(),
+    };
   }
 
   /** The project file on disk failed to load (the UI keeps the last valid version). */
@@ -1051,6 +1100,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const snap = lp;
     return jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
+        voiceFile: (c, info, signal) => voices.ensure(c, info, signal),
+        cutoutFile: (c, info, signal) => cutouts.ensure(c, info, signal),
         output: o.output,
         draft: o.draft,
         range: o.range,
@@ -1247,7 +1298,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     jobs,
     fetch: elevenFetch,
     agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
-    emit: (ev) => broadcast(ev),
+    emit: (ev) => {
+      broadcast(ev);
+      // A new transcript is better speech for the ducking.
+      if (ev.type === "transcript") void speechIndex.sync().then(() => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }));
+    },
   });
   registerTranscriptRoutes(app, transcripts);
 
