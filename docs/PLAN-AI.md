@@ -1,6 +1,6 @@
 # Plano: a IA do ChrisCut com vários fornecedores
 
-Estado (dez/2026): **fases 0, 2, 3, 4, parte da 5 e o OpenCode da 6 feitos.** O chat usa Codex, Gemini e OpenCode pelos CLIs oficiais via ACP (`src/server/acp.ts`, `chat-acp.ts`), com as ferramentas do editor por MCP/HTTP; o Claude segue no Agent SDK. Nenhum CLI vai no instalador: detectados ou baixados com sha512 (`src/server/agents.ts`). Troca de assistente com passagem das últimas mensagens; configuração inicial guiada (`web/onboarding.html`). Falta: lista de sessões (fase 1), a interface `AgentBackend` (o Claude ainda é um caminho próprio em `chat.ts`) e a bateria de avaliação (fase 7). Detalhes em `docs/ARQUITETURA.md` › Outros assistentes.
+Estado (dez/2026): **fases 0, 2, 3, 4, parte da 5 e o OpenCode da 6 feitos.** O chat usa Codex, Gemini e OpenCode pelos CLIs oficiais via ACP (`src/server/acp.ts`, `chat-acp.ts`), com as ferramentas do editor por MCP/HTTP; o Claude segue no Agent SDK. Nenhum CLI vai no instalador: detectados ou baixados com sha512 (`src/server/agents.ts`). Troca de assistente com passagem das últimas mensagens; configuração inicial guiada (`web/onboarding.html`). Falta: lista de sessões (fase 1), a interface `AgentBackend` (o Claude ainda é um caminho próprio em `chat.ts`) e a bateria de avaliação (fase 7). Detalhes em `docs/ARCHITECTURE.md` › Outros assistentes.
 
 ## 1. Onde estamos
 

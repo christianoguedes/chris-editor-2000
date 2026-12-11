@@ -135,7 +135,7 @@ animacoes/tarja-remotion/
 - A trilha vem de `timelineTrack`/`timelineOrder`. Na falta deles, uma trilha por irmão, na ordem do JSX (o último desenha por cima).
 - `<Audio>` e `<Video>` viram clipes de áudio com forma de onda (`src`, `startMediaFrom`, `playbackRate`).
 - Abaixo de cada elemento `Interactive`, as propriedades com keyframes aparecem como barras com losangos. Os keyframes vêm de `read-visual-control-values`, a partir do `interpolate()` gravado no código.
-- Elementos gerados por `.map()` e componentes sem `Interactive` aparecem **com cadeado**: dá para ver e navegar, mas a edição é pelo código ou pelo Claude. É a mesma regra do HyperFrames (seção 5.3 de `PLANO-SEQUENCIAS.md`).
+- Elementos gerados por `.map()` e componentes sem `Interactive` aparecem **com cadeado**: dá para ver e navegar, mas a edição é pelo código ou pelo Claude. É a mesma regra do HyperFrames (seção 5.3 de `PLAN-SEQUENCES.md`).
 
 **O que dá para editar visualmente:**
 
@@ -198,7 +198,7 @@ O Claude é orientado (seção 8) a escrever no padrão editável: `Interactive.
 
 ### 5.6 Preview geral performático, sem exigir render (pedido 6)
 
-Reaproveita a fase 1 do HyperFrames (seção 13 de `PLANO-SEQUENCIAS.md`).
+Reaproveita a fase 1 do HyperFrames (seção 13 de `PLAN-SEQUENCES.md`).
 
 **A página ao vivo `/rm/<asset>/?clip=…`:**
 - Monta só a composição com o `<Player>`, sem controles e com fundo transparente.
@@ -252,7 +252,7 @@ interface AnimationEngine {
 
 ## 7. Segurança
 
-- O código da animação roda na **mesma origem** do editor, condição para o HTML-in-Canvas capturar. Vale o que já está pendente para o HyperFrames (seção 7.3 de `PLANO-SEQUENCIAS.md`): um token secreto nas mutações da API e uma CSP restritiva nas páginas `/rm/`.
+- O código da animação roda na **mesma origem** do editor, condição para o HTML-in-Canvas capturar. Vale o que já está pendente para o HyperFrames (seção 7.3 de `PLAN-SEQUENCES.md`): um token secreto nas mutações da API e uma CSP restritiva nas páginas `/rm/`.
 - A compilação só resolve importações do conjunto curado e de `node_modules` da própria pasta. Nada de `require` do Node, e o código nunca roda no processo do servidor.
 - Os metadados e o esquema são lidos **na página**, não no servidor. Isso evita executar código de terceiros no Node.
 
@@ -359,7 +359,7 @@ Esforço: **P** ≈ 1 a 3 dias, **M** ≈ 1 semana, **G** ≈ 2 semanas ou mais.
   - HTML-in-Canvas no render no navegador: <https://www.remotion.dev/docs/client-side-rendering/html-in-canvas>
   - Limitações do render no navegador: <https://www.remotion.dev/docs/client-side-rendering/limitations>
   - Player: <https://www.remotion.dev/docs/player>
-- Plano e implementação do HyperFrames, que este plano reaproveita: `docs/PLANO-SEQUENCIAS.md`.
+- Plano e implementação do HyperFrames, que este plano reaproveita: `docs/PLAN-SEQUENCES.md`.
 
 ## 14. Fase 0: provas de conceito (dez/2026)
 
@@ -470,7 +470,7 @@ Pedido: ensinar a IA a usar o Remotion, de um jeito que valha para qualquer forn
 - **Saídas em texto CSS:** um `interpolate()` com `["-600px 0px", "0px 20px"]` no `translate` vira x e y (o mesmo `interpolate`, cada um na sua posição do texto), e `["0deg", "20deg"]` no `rotate` vira a rotação. Mudar um valor troca só aquele número dentro do texto. Um keyframe novo põe o outro eixo no valor que ele tem naquele quadro. Quando um eixo vira valor fixo, o outro ganha o seu próprio `interpolate()` com o mesmo quadro, a mesma faixa e as mesmas opções (easing incluído). Apagar um keyframe de x apaga o de y no mesmo quadro (é o mesmo item da lista).
 - As opções (`Easing.spring`, `extrapolate*`) ficam como escritas.
 
-**Também:** o manual do formato (`docs/FORMATO-DO-PROJETO.md`), que vai no prompt, não estava no app instalado. Agora vai, e o CI confere o manual e a skill do ChrisCut nos instaladores.
+**Também:** o manual do formato (`docs/PROJECT-FORMAT.md`), que vai no prompt, não estava no app instalado. Agora vai, e o CI confere o manual e a skill do ChrisCut nos instaladores.
 
 **Testes:** `test/agent-skills.test.ts` cobre o lock, a skill do ChrisCut, o download com servidor falso (sha256, caminho fora da pasta), a lista e a leitura, o kit com e sem GitHub e a troca de commit. `test/agents.test.ts` cobre um agente ACP lendo as skills pelo MCP; `test/chat.test.ts` cobre o Claude, o prompt e a recusa fora da pasta. `test/remotion.test.ts` cobre as convenções no codemod e a tarja do jeito da skill de ponta a ponta: trilhas editáveis, edições que mantêm a forma, classe na página ao vivo.
 

@@ -1,6 +1,6 @@
 /**
  * Sequence editor: a HyperFrames animation opened like a nested sequence in
- * Premiere (docs/PLANO-SEQUENCIAS.md, sections 4, 5, 6 and 12).
+ * Premiere (docs/PLAN-SEQUENCES.md, sections 4, 5, 6 and 12).
  *
  * Double click on an animation clip (or "Abrir sequência" in its menu) puts
  * the animation in the timeline area, with a breadcrumb "Projeto › <nome>"
@@ -35,6 +35,7 @@
 import type { SequenceElement, SequenceModel, SequenceOp, SequenceProp, SequenceTween, SequenceVariable } from "../../../src/core/hf-edit.js";
 import { lengthOf } from "../../../src/core/edit.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
+import type { ChatSequenceContext } from "../../../src/server/types.js";
 import { compositionAudio, resolveSounds, soundGainAt, soundSourceTime, type CompositionSoundRef } from "../../../src/core/composition-audio.js";
 import { LiveComposition } from "../engine/live-composition.js";
 import { SoundPool, type PoolSound } from "../engine/sound-pool.js";
@@ -262,6 +263,35 @@ export class SequenceEditor {
   /** Asset and clip being edited (tests and the chat context). */
   get state(): { assetId: string | null; clipId: string | null; time: number; selection: Sel; hash: string } {
     return { assetId: this.assetId, clipId: this.clipId, time: this.time, selection: this.sel, hash: this.cur?.hash ?? "" };
+  }
+
+  /** What the chat needs about the open sequence ("this element", "here"). */
+  get chatContext(): ChatSequenceContext | undefined {
+    if (!this.assetId || !this.cur) return undefined;
+    const e = this.selectedElement();
+    const r3 = (n: number) => Math.round(n * 1000) / 1000;
+    return {
+      clipId: this.clipId,
+      assetId: this.assetId,
+      engine: this.cur.engine ?? "hyperframes",
+      file: this.cur.file,
+      time: r3(this.time),
+      frame: Math.round(this.time * this.fps),
+      fps: this.fps,
+      element: e
+        ? {
+            id: e.id,
+            label: e.label,
+            tag: e.tag,
+            start: r3(e.start),
+            duration: e.duration === null ? null : r3(e.duration),
+            ...(e.text ? { text: e.text.slice(0, 120) } : {}),
+            ...(e.code ? { code: e.code } : {}),
+            ...(this.sel?.kf ? { keyframe: r3(this.sel.kf.time) } : {}),
+            ...(e.readOnly ? { readOnly: e.readOnly } : {}),
+          }
+        : undefined,
+    };
   }
 
   private get model(): SequenceModel | null {

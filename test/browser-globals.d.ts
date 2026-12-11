@@ -30,6 +30,7 @@ interface Window {
       seek(t: number): void;
       play(): void;
       stopPlayback(): void;
+      chatContext: import("../src/server/types.js").ChatSequenceContext | undefined;
       run(ops: import("../src/core/hf-edit.js").SequenceOp[], label: string): Promise<boolean>;
       code: { state: { visible: boolean; file: string | null; dirty: boolean; text: string }; show(file?: string): Promise<void>; hide(): void };
     };

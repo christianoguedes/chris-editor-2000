@@ -1,7 +1,7 @@
 /**
  * When animations are rendered to WebM, and which source the preview uses.
  *
- * Rule decided by the user (docs/PLANO-SEQUENCIAS.md, 7.4):
+ * Rule decided by the user (docs/PLAN-SEQUENCES.md, 7.4):
  * - render only while the editor is idle (no playback, no edits, no clicks
  *   for a few seconds), one render at a time, cancelled at the first
  *   interaction and started again when idle;

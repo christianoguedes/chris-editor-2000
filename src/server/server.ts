@@ -80,7 +80,7 @@ import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from 
 import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
-import { AgentSkills } from "./agent-skills.js";
+import { AgentSkills, hyperframesSkillsDir } from "./agent-skills.js";
 import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
 import { IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core/render-policy.js";
 import { netFetch } from "./net.js";
@@ -208,7 +208,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // A kit installed before its skills came along gets them in the background (they also come on demand).
   if (remotionKit.root() && !remotionKit.skillsDir()) void remotionKit.ensureSkills().catch(() => {});
   const devSkills = () => opts.remotionSkillsDir ?? (process.env.CHRISCUT_REMOTION_SKILLS || null);
-  const agentSkills = new AgentSkills({ official: () => remotionKit.skillsDir() ?? devSkills() });
+  /** Remotion is an option the user installs: the assistants only hear of it (prompt, skills) when it is there. */
+  const remotionOn = () => !!remotionKit.root() || !!devSkills();
+  const hfSkills = hyperframesSkillsDir();
+  const agentSkills = new AgentSkills({
+    official: () => {
+      const rm = remotionOn() ? remotionKit.skillsDir() ?? devSkills() : null;
+      return [...(hfSkills ? [{ dir: hfSkills, source: "hyperframes" as const }] : []), ...(rm ? [{ dir: rm, source: "remotion" as const }] : [])];
+    },
+    engines: () => ({ hyperframes: true, remotion: remotionOn() }),
+  });
   setRemotionBrowser(browserPath ?? null);
   /** HyperFrames renders that failed (entry → message), shown on the clip. */
   const hfErrors = new Map<string, string>();
@@ -1266,7 +1275,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       skills: () => ({
         list: () => agentSkills.list(),
         read: (name, file) => agentSkills.read(name, file),
-        remotion: () => ({ installed: !!remotionKit.root() || !!devSkills(), skills: !!(remotionKit.skillsDir() ?? devSkills()) }),
+        remotion: () => ({ installed: remotionOn(), skills: !!(remotionKit.skillsDir() ?? devSkills()) }),
         ensure: () => remotionKit.ensureSkills(),
       }),
       addHyperframes: async (o) => {

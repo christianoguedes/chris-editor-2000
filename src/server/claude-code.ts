@@ -93,6 +93,8 @@ export function agentEnv(o: AgentEnvOptions): Record<string, string> {
   const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   env[pathKey] = [o.binDir, ffDir !== "." ? ffDir : "", env[pathKey] ?? ""].filter(Boolean).join(sep);
   env.HYPERFRAMES_NO_TELEMETRY = "1";
+  // The editor serves the HyperFrames skills itself (list_skills/read_skill): `init` must not install copies globally.
+  env.HYPERFRAMES_SKIP_SKILLS = "1";
   env.CLAUDE_AGENT_SDK_CLIENT_APP = "ChrisCut";
   if (o.browserPath) env.HYPERFRAMES_BROWSER_PATH = o.browserPath;
   return env;

@@ -1,5 +1,5 @@
 /**
- * Remotion animations (docs/PLANO-REMOTION.md, phase 1): installing Remotion
+ * Remotion animations (docs/PLAN-REMOTION.md, phase 1): installing Remotion
  * (pinned packages checked against their sha512, from a fake registry), the
  * folder format, the compile + headless probe (size, fps, duration, sounds),
  * the render with transparency, the live page at /rm/<asset>/ and the clip in

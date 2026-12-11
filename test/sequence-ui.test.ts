@@ -1,5 +1,5 @@
 /**
- * Sequence editor (docs/PLANO-SEQUENCIAS.md): a HyperFrames animation opened
+ * Sequence editor (docs/PLAN-SEQUENCES.md): a HyperFrames animation opened
  * from the timeline like a nested sequence in Premiere, driven like a person
  * would in headless Chrome. Every edit must end up in the animation's HTML,
  * be one step of the project's undo history and show in the live preview.
@@ -257,6 +257,10 @@ describe("sequence editor", () => {
     await page.locator('.seq-el[data-el="nome"]').click({ position: { x: 30, y: 8 } });
     const x = page.locator('.seq-insp [data-prop="xy"] .sc-in').first();
     await x.waitFor();
+    // The chat hears of the open sequence: engine, file, playhead and the selected element.
+    const ctx = await page.evaluate(() => window.chrisCut.sequence.chatContext);
+    expect(ctx).toMatchObject({ clipId: "hf1", assetId: "tarja", engine: "hyperframes", frame: Math.round(ctx!.time * ctx!.fps), element: { id: "nome" } });
+    expect(ctx!.file).toMatch(/index\.html$/);
     // Live drag: the preview follows, the file is not written until the release.
     const xb = (await x.boundingBox())!;
     await page.mouse.move(xb.x + 5, xb.y + xb.height / 2);

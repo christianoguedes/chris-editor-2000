@@ -1,6 +1,6 @@
 /**
  * Live HyperFrames animations in the preview, without a render
- * (docs/PLANO-SEQUENCIAS.md, 7.2).
+ * (docs/PLAN-SEQUENCES.md, 7.2).
  *
  * Each animation clip on screen (or starting soon) gets an <iframe> of its
  * composition, served by our own server at /hf/<assetId>/… (same origin: the

@@ -133,7 +133,7 @@ function showTab(tab: string): void {
 }
 for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.onclick = () => showTab(b.dataset.tab!);
 const chat = new ChatPanel($("chat"), {
-  context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack }),
+  context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext }),
   message: showMessage,
   openSettings: (section) => void openSettings(showMessage, () => void chat.load(), { section }),
 });

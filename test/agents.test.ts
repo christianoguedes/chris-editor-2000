@@ -233,11 +233,19 @@ describe("chat with an ACP agent", () => {
     expect(r.status).toBe(401);
   });
 
-  it("any vendor reads the same Agent Skills through the editor's tools: ChrisCut's and the official Remotion ones", async () => {
+  it("any vendor reads the same Agent Skills through the editor's tools: ChrisCut's and the official HyperFrames and Remotion ones", async () => {
     expect((await post("/api/chat", { text: "leia as skills" })).status).toBe(202);
     const st = await idle();
     const [names, heading, ref] = (st.items.at(-1) as { text: string }).text.split(" | ");
-    expect(names.split(",")).toEqual(["chriscut:chriscut-remotion", "remotion:remotion-best-practices", "remotion:remotion-markup"]);
+    expect(names.split(",")).toEqual([
+      "chriscut:chriscut-hyperframes",
+      "chriscut:chriscut-remotion",
+      "hyperframes:hyperframes",
+      "hyperframes:hyperframes-cli",
+      "hyperframes:media-use",
+      "remotion:remotion-best-practices",
+      "remotion:remotion-markup",
+    ]);
     expect(heading).toBe("# Remotion inside ChrisCut");
     expect(ref).toBe("# Remotion Markup (test copy)");
   });

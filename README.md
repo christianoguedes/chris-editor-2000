@@ -421,7 +421,7 @@ O workflow `.github/workflows/installers.yml` faz o mesmo no GitHub Actions para
 
 ## Documentação
 
-- [Formato do projeto](docs/FORMATO-DO-PROJETO.md): manual do arquivo do projeto (`.chris`, JSON), para pessoas e agentes.
+- [Formato do projeto](docs/PROJECT-FORMAT.md): manual do arquivo do projeto (`.chris`, JSON), para pessoas e agentes.
 - [Arquitetura](docs/ARQUITETURA.md): módulos, decisões e roteiro das fases.
 - [JSON Schema](schema/project.schema.json): para validar em editores e agentes. No VS Code, associe os `.chris` a JSON e ao schema (`"files.associations": {"*.chris": "json"}` e `"json.schemas": [{"fileMatch": ["*.chris"], "url": "./schema/project.schema.json"}]`); o campo `$schema` dos projetos novos já aponta para ele.
 

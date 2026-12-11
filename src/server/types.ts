@@ -209,6 +209,36 @@ export interface ChatContext {
   marks?: { in?: number; out?: number };
   /** Track the user is working on in the timeline (highlighted), if any. */
   activeTrack?: string | null;
+  /** The animation open in the sequence editor (double click on its clip), if any. */
+  sequence?: ChatSequenceContext;
+}
+
+/** The open sequence, for "this element" / "here" requests inside an animation (HyperFrames or Remotion alike). */
+export interface ChatSequenceContext {
+  clipId: string | null;
+  assetId: string;
+  engine: "hyperframes" | "remotion";
+  /** The composition's main file (HTML, or the Remotion entry). */
+  file: string;
+  /** Sequence playhead: composition seconds, and the frame at the composition's fps. */
+  time: number;
+  frame: number;
+  fps: number;
+  /** The element selected in the sequence. */
+  element?: {
+    id: string;
+    label?: string;
+    tag: string;
+    start: number;
+    duration: number | null;
+    text?: string;
+    /** Remotion: where its JSX is. */
+    code?: { file: string; line: number; column: number };
+    /** A keyframe selected on it (composition seconds). */
+    keyframe?: number;
+    /** Why it cannot be edited in the sequence, when locked. */
+    readOnly?: string;
+  };
 }
 
 export type ChatEvent =

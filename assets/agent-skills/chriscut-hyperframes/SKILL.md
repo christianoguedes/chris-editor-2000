@@ -1,0 +1,72 @@
+---
+name: chriscut-hyperframes
+description: How HyperFrames works inside the ChrisCut video editor. Read this first, before the official HyperFrames skills (hyperframes, hyperframes-cli, media-use), whenever you create, change or fix a HyperFrames animation in ChrisCut; where they disagree, this skill wins.
+---
+
+# HyperFrames inside ChrisCut
+
+ChrisCut is a video editor. A HyperFrames animation is a clip on its timeline (an overlay with transparency, like a lower third, a title, a chart, a transition or a full-screen card), not a standalone HyperFrames project or film. The official HyperFrames skills (`hyperframes`, `hyperframes-cli`, `media-use`, shipped with the same CLI version the editor runs) are the reference for writing good compositions and motion; this skill says what is different here.
+
+## Workflow
+
+1. Read the official guidance you need: `read_skill` with `hyperframes` (the contract and "Keep it editable"), then only the reference files the task needs, e.g. `references/motion.md`, `references/format.md`, `references/overlays.md`, `references/types/data.md`. Links like `../hyperframes/references/motion.md` from the other official skills work as `file` of the skill they point to.
+2. Write the animation in its own folder: `animacoes/<name>/index.html` inside the project folder (the current directory). Start from a registry block when one fits (`hyperframes catalog`, `hyperframes add <block>` inside the folder).
+3. Check it: `hyperframes check --json` (or `hyperframes lint`) in the folder, and fix every error. To look at frames: `hyperframes snapshot`.
+4. Put it on the timeline with the editor tool `add_hyperframes` (`path`: the folder or its `index.html`; `role: "tarja"` for a lower third). Call it again after you change files to refresh at once.
+5. Check it in the edit: `hyperframes_status` (render state, errors, variables) and `screenshot` (a frame of the whole edit, by time, frame or spoken phrase). Fix and repeat.
+6. Tell the user what you made, where it is on the timeline, and what they can adjust in the sequence editor (double click the clip).
+
+## Running the CLI
+
+- The command is `hyperframes <command>`: it is on the PATH of your shell, pinned to the version the editor uses. Where the official skills say `npx hyperframes …` or `node <SKILLS>/hyperframes/scripts/plugin-cli.mjs …`, run `hyperframes …` instead. Do not pass `--cli-version`, do not install another CLI and do not run `npx skills`.
+- **No usage note and no telemetry**: skip the "Usage note" step of the official skills (`hyperframes events …`) and `hyperframes usage`.
+- Not here: `preview`, `play`, `open`, the HyperFrames desktop app and Framey, `render` (the editor renders), `share`, `publish`, `present`, `auth`, `billing`, `cloud`, `lambda`, `cloudrun`, `templates`, `upgrade`, `update`, `skills`, `telemetry`, `feedback`, `memory` (ChrisCut has its own memories), `history` and `catch-up`. The editor's preview is the Studio: the user sees the animation live in the timeline, and the editor renders it in the background (WebM with alpha) for the export. Render the whole edit only when asked (`render_video`).
+- Useful here: `init <dir> --skip-skills` (then fix the size), `check`, `lint`, `snapshot`, `timeline --json`, `keyframes`, `catalog`, `add`, `docs`, `capture <url>` (a website as the subject), `transcribe` (word timings), `tts` (a local voice), `remove-background`, `beats`, `audio` and `media-treatment`.
+
+## The folder
+
+```
+animacoes/<name>/
+  index.html            the composition (root element with data-composition-id)
+  compositions/         optional sub-compositions (scenes)
+  assets/               images, fonts, sounds, videos used by it
+```
+
+- Every file the animation uses stays inside its folder, with relative paths (`assets/logo.png`). Files outside it are flagged as a problem in the Media tab.
+- The root element has `data-composition-id`, `data-width` and `data-height` **equal to the video's size** (read it with `get_project`; a vertical video is usually 1080×1920, not the official default 1920×1080) and `data-duration` (seconds on screen; the user can trim the clip). The timeline is paused and registered in `window.__timelines["<id>"]`.
+- **Transparent background**: do not paint `body` or the root unless the animation is meant to cover the video. It plays over the clips below it on the timeline.
+
+## What the editor already does (do not rebuild it in HTML)
+
+- **The user's footage** stays on the ChrisCut timeline: put the animation above it. A `<video>` inside the composition is for a small piece of the design (a loop in a card), not for the edit itself.
+- **Captions**: the project's subtitles are animated by the editor (word-by-word styles, from the Transcription screen). Do not make a captions composition unless the user asks for one.
+- **Music and sound effects for the whole edit**: the editor's music catalog (`search_music`, `use_music`) and resources (`list_recursos`, `use_recurso`). Sound tied to the animation (a whoosh on an entrance) goes inside it, see below.
+- **Cuts, dissolves between clips, zoom and position of a video, color**: editor tools on the project (`patch_project`), not HTML.
+- **Media with HeyGen (`media-use`)**: generated voice, avatars and video need the user's HeyGen account; ask before using it. Free local tools are fine.
+
+## Sound inside the animation
+
+`<audio id="whoosh" src="assets/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>`: `data-start` in composition seconds; `data-duration` optional (without it, to the end of the file); `data-playback-start` skips the start of the file; `data-volume` is gain (1 = original); fades in seconds; `loop` repeats. A `<video>` with `data-has-audio="true"` counts too. The editor plays these in the preview, mixes them into the export with the clip's own volume, fades and mute, and draws the waveform on the clip. Volume animated by GSAP and generated sound do not play.
+
+## Per-clip texts (variables)
+
+When a text changes from one use to another (name and role on a lower third, a title, a number), declare a variable on the root and bind it:
+
+```html
+<div id="root" data-composition-id="lower-third" data-width="1080" data-height="1920" data-duration="5"
+     data-composition-variables='[{"id":"name","type":"string","label":"Name","default":"Ana Souza"}]'>
+  <h1 data-var-text="name">Ana Souza</h1>
+</div>
+```
+
+Types: `string`, `number` (`min`, `max`, `step`), `color`, `boolean`, `enum` (`options: [{value, label}]`); `var(--id)` in CSS and `data-var-src` on images also work. Each clip of the same animation gives its own values in `clips[].variables` of the project (`patch_project`); the user edits them in the inspector (Texts / Variables). To change one clip's text, set its variables instead of editing the HTML (the HTML is shared by every clip of the animation).
+
+## Write it so the user can edit it without code
+
+Double clicking the clip opens its sequence editor: every timed element is a track, every GSAP tween a bar with keyframes, with handles on the preview, a dissolve and a volume. Edits there rewrite only the literals in the HTML. What it can edit:
+
+- **Elements**: written in the HTML (not created by script), each with a stable `id`, `class="clip"`, `data-start` and `data-duration` as numbers. Moving, trimming and reordering them changes those attributes.
+- **Tweens**: `tl.to(…)`, `tl.from(…)`, `tl.fromTo(…)` and `tl.set(…)` on one `#id` selector, with literal numbers for `x`, `y`, `scale`, `rotation`, `opacity`, `width`, `height`, `duration` and the position (`tl.to("#title", { x: 0, opacity: 1, duration: 0.6, ease: "power3.out" }, 0.4)`). Keyframes, values, timing and ease become editable.
+- **Texts and variables**: literal text inside an element, or `data-var-text`.
+
+What stays locked (the user edits the code or asks you): tweens made in loops or functions, computed values (`Math.random()`, JS variables, `stagger` functions), CSS `@keyframes`, canvas, WebGL, Lottie and other runtimes. Use them when the design needs them, but keep the parts the user is likely to adjust (entrance timing, position, size, texts, colors) literal and per element.

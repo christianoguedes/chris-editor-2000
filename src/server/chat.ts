@@ -279,7 +279,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     add_hyperframes: {
       description:
-        "Coloca uma animação HyperFrames (composição HTML: a pasta dela ou o caminho do index.html/composição .html) na timeline como um bloco, igual a um vídeo com fundo transparente. O editor renderiza a animação sozinho (em segundo plano) e refaz o render quando os arquivos mudam; chame de novo com o mesmo path depois de editar para atualizar já. start (s, padrão: cursor), track (id da trilha; padrão: uma trilha nova no topo), duration (padrão: a da composição), role=\"tarja\" para uma tarja de nome (as legendas animadas sobem enquanto ela aparece). Também aceita uma animação Remotion (React): a pasta com o remotion.chris.json ({\"entry\": arquivo que chama registerRoot, \"composition\": id}); precisa do Remotion instalado em Configurações › Animações Remotion.",
+        "Coloca uma animação HyperFrames (composição HTML: a pasta dela ou o caminho do index.html/composição .html) na timeline como um bloco, igual a um vídeo com fundo transparente. O editor renderiza a animação sozinho (em segundo plano) e refaz o render quando os arquivos mudam; chame de novo com o mesmo path depois de editar para atualizar já. start (s, padrão: cursor), track (id da trilha; padrão: uma trilha nova no topo), duration (padrão: a da composição), role=\"tarja\" para uma tarja de nome (as legendas animadas sobem enquanto ela aparece). Também aceita a pasta de uma animação de outro motor habilitado no editor (veja «Animation engines» nas instruções).",
       shape: {
         path: z.string().min(1),
         start: z.number().min(0).optional(),
@@ -292,26 +292,24 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     list_skills: {
       description:
-        "Lista as Agent Skills disponíveis (agentskills.io; em inglês, como publicadas): as do ChrisCut (como o Remotion funciona dentro do editor) e, com o Remotion instalado, as oficiais do Remotion (remotion-dev/skills). Cada uma tem nome, descrição e origem. Leia com read_skill antes de escrever código Remotion.",
+        "Lists the available Agent Skills (agentskills.io; in English, as published): ChrisCut's (how each animation engine works inside the editor) and the official skills of the engines enabled here. Each has a name, a description and a source. Read the right ones with read_skill before writing an animation.",
       shape: {},
       run: async () => {
         const sk = h.skills?.();
         if (!sk) return text({ skills: [] });
-        let st = sk.remotion();
+        const st = sk.remotion();
         let note: string | undefined;
         if (st.installed && !st.skills) {
           await sk.ensure().catch((e: Error) => {
-            note = `As skills oficiais do Remotion não puderam ser baixadas agora (${e.message}); siga a chriscut-remotion e a documentação em remotion.dev.`;
+            note = `The official Remotion skills could not be downloaded now (${e.message}); follow chriscut-remotion and the documentation at remotion.dev.`;
           });
-          st = sk.remotion();
         }
-        if (!st.installed) note = "O Remotion não está instalado (Configurações › Animações Remotion): as skills oficiais chegam com ele.";
         return text({ skills: await sk.list(), ...(note ? { note } : {}) });
       },
     },
     read_skill: {
       description:
-        "Lê uma Agent Skill: sem file, o SKILL.md; file é um caminho dentro da pasta da skill, como os links dela escrevem (ex.: \"./remotion-markup/REFERENCE.md\", \"remotion-markup/timing.md\"); uma pasta devolve a lista dos arquivos. Siga os links que a skill indicar para o assunto, lendo-os também por aqui.",
+        "Reads an Agent Skill: without file, its SKILL.md; file is a path inside the skill's folder as its links write it (e.g. \"references/motion.md\", \"./references/format.md\", or a sibling skill's file such as \"../hyperframes/references/motion.md\"); a folder gives the list of its files. Follow the links the skill gives for the task, reading them here too.",
       shape: { name: z.string().min(1), file: z.string().optional() },
       run: async (i) => {
         const sk = h.skills?.();
@@ -324,7 +322,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       },
     },
     hyperframes_status: {
-      description: "Estado do render das animações HyperFrames e Remotion do projeto (pronta, renderizando, erro com a mensagem) e as variáveis que cada uma declara (textos editáveis por clipe: valores em clips[].variables; no Remotion são as props da composição, lidas do schema zod ou dos defaultProps).",
+      description: "Render state of the project's animations (ready, rendering, error with its message) and the variables each one declares (texts editable per clip: values in clips[].variables).",
       shape: {},
       run: async () => text(await h.hyperframesStatus()),
     },
@@ -516,7 +514,7 @@ export function transcriptForModel(b: TranscriptBundle, pauseMin = 5): string {
 
 // ------------------------------------------------------------------ prompt
 
-const DOCS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "docs", "FORMATO-DO-PROJETO.md");
+const DOCS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "docs", "PROJECT-FORMAT.md");
 
 /** How the prompt describes the open project file. */
 function projectFileNote(file: string): string {
@@ -526,7 +524,9 @@ function projectFileNote(file: string): string {
 }
 
 function systemPrompt(h: ChatHost, memory: { global: string; project: string }): string {
-  const manual = existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "";
+  // Remotion is installed by the user: until then the assistant does not hear of it (prompt, manual, skills).
+  const remotion = h.skills?.().remotion().installed ?? false;
+  const manual = engineBlocks(existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "", { remotion });
   const mf = h.memoryFiles();
   // The app's language: the user reads it in the interface, so the answers follow it.
   const lang = `\n## Idioma\n\nO aplicativo está em ${localeEnglishName()} (${getLocale()}). Responda ao usuário em ${localeEnglishName()}, a menos que ele escreva em outra língua; textos que você criar no vídeo (legendas, tarjas) seguem a língua do vídeo.\n`;
@@ -543,22 +543,19 @@ Você é o Claude Code rodando dentro do ChrisCut, um editor de vídeo no comput
 - Cada mensagem do usuário começa com um bloco <editor>: o tempo EXATO do cursor na timeline e o que está na tela nesse instante (clipes de cima para baixo, legenda, áudio), mais a seleção (clipe, legenda ou transição selecionada na timeline, com trilha e tempos), a trilha ativa (a camada em que o usuário está trabalhando) e o trecho marcado (I/O). "Aqui", "agora", "esse clipe", "nessa camada" e "este trecho" se referem a ele: o que você criar sem outra indicação vai para a trilha ativa, e "esse clipe" é o selecionado.
 - Para validar algo visualmente, chame mcp__${EDITOR_SERVER}__screenshot quando achar necessário: por tempo (segundos), por número do quadro, por frase falada (legenda) ou na posição atual do cursor.
 - Renders finais demoram: só chame render_video com draft=false quando o usuário pedir.
-
+${enginesSection(h, remotion)}
 ## Animações HyperFrames
 O comando \`hyperframes\` está disponível no terminal (CLI do HyperFrames: composições HTML + GSAP renderizadas em vídeo). Para criar ou baixar uma animação:
 - crie em ${path.join(h.dir(), "animacoes", "<nome>")} (\`hyperframes init\`, ou escreva o index.html: elemento raiz com data-composition-id, data-width/data-height iguais ao tamanho do vídeo, data-duration; timeline GSAP pausada registrada em window.__timelines); para baixar blocos prontos: \`hyperframes catalog\` / \`hyperframes add <bloco>\`; \`hyperframes docs\` explica o formato;
 - confira com \`hyperframes lint\` e, se quiser ver quadros, \`hyperframes snapshot\`;
 - depois chame mcp__${EDITOR_SERVER}__add_hyperframes: a animação vira um bloco na timeline (vídeo com fundo transparente) e o editor cuida do render. Fundo transparente: não pinte o body.
 - Som na animação: pode pôr efeitos sonoros e música dentro da composição com \`<audio src="sons/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>\` (data-start em segundos da composição; data-duration opcional, sem ele toca até o fim do arquivo; data-playback-start pula o começo do arquivo; data-volume é ganho, 1 = original, até ~4; fades em segundos; \`loop\` repete). \`<video>\` com som também conta (\`muted\` silencia). O arquivo precisa estar dentro da pasta da animação (caminho relativo). O editor toca esses sons no preview e mistura na exportação junto com o volume, os fades e o mudo do clipe da animação, e a forma de onda aparece no bloco. Volume animado por GSAP e som gerado por script não entram.
-- Textos editáveis por clipe (variáveis): quando um texto da animação deve mudar de um uso para outro (nome e cargo de uma tarja, título, número), declare a variável no elemento raiz e ligue o texto a ela: \`data-composition-variables='[{"id":"nome","type":"string","label":"Nome","default":"Ana Souza"}]'\` no elemento com data-composition-id e \`<h1 data-var-text="nome">Ana Souza</h1>\` (deixe o texto padrão dentro do elemento). Tipos: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` no CSS e \`data-var-src\` em img/vídeo também funcionam. Ids: letras, números, _ e -, começando com letra. Uma animação, vários clipes: cada clipe dá os seus valores em clips[].variables (ex.: patch_project com {"op":"add","path":"/clips/3/variables","value":{"nome":"João Lima","cargo":"Reitor"}}); id ausente usa o padrão. O usuário vê esses campos no inspetor (Textos / Variáveis) e cria variáveis digitando $nome num texto da sequência. O preview e o render usam os valores de cada clipe. Para trocar o texto de um clipe só, prefira variables a editar o HTML (o HTML vale para todos os clipes da animação). Animação Remotion: as variáveis são as props de primeiro nível da composição (declare um \`schema\` zod na <Composition> para dar rótulos, limites, enum e cor com zColor() de @remotion/zod-types; sem schema, valem os tipos dos defaultProps); clips[].variables vira inputProps. Fontes do Google numa animação Remotion: \`import { loadFont } from "@remotion/google-fonts/<Família>"\` (baixadas na hora; não precisam ficar na pasta). Para o usuário poder ajustar a animação Remotion pela sequência (sem abrir o código), escreva tempos e valores como números literais: \`<Sequence from={10} durationInFrames={30}>\`, \`interpolate(frame, [0, 15], [-360, 0])\` (listas de números), \`<Audio volume={0.5} />\`; o que vem de variáveis ou contas fica com cadeado na sequência. Antes de escrever código Remotion, leia as skills (seção abaixo).
+- Textos editáveis por clipe (variáveis): quando um texto da animação deve mudar de um uso para outro (nome e cargo de uma tarja, título, número), declare a variável no elemento raiz e ligue o texto a ela: \`data-composition-variables='[{"id":"nome","type":"string","label":"Nome","default":"Ana Souza"}]'\` no elemento com data-composition-id e \`<h1 data-var-text="nome">Ana Souza</h1>\` (deixe o texto padrão dentro do elemento). Tipos: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` no CSS e \`data-var-src\` em img/vídeo também funcionam. Ids: letras, números, _ e -, começando com letra. Uma animação, vários clipes: cada clipe dá os seus valores em clips[].variables (ex.: patch_project com {"op":"add","path":"/clips/3/variables","value":{"nome":"João Lima","cargo":"Reitor"}}); id ausente usa o padrão. O usuário vê esses campos no inspetor (Textos / Variáveis) e cria variáveis digitando $nome num texto da sequência. O preview e o render usam os valores de cada clipe. Para trocar o texto de um clipe só, prefira variables a editar o HTML (o HTML vale para todos os clipes da animação).
 - Legendas animadas: subtitles.style.animation
  escolhe a animação de todas as legendas que têm o tempo de cada palavra (subtitles.items[].words, vindas da transcrição): "palavra" (Destaque, o padrão: a palavra falada ganha a cor highlightColor), "subir" (Surgir), "maquina" (Máquina de escrever), "negrito" (Negrito na fala; dimOpacity apaga as outras), "karaoke" (Karaokê), "caixa" (Caixa na palavra; boxColor), "foco" (Palavra em foco; emphasisScale) ou "none". Legendas sem words ficam paradas. O preview, os rascunhos e o render mostram a mesma animação. Estilo padrão: Work Sans, destaque #FC831E, contorno #0D2428. Legendas com "clip" estão vinculadas a esse clipe (movem, cortam e somem junto); tirar o "clip" desvincula. Para tempos por palavra sem a ElevenLabs: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
 - Dissolve: transitionIn/transitionOut { type: "dissolve", duration, cross }. cross: true faz a fusão com o clipe encostado naquela ponta; cross: false aparece/some do transparente mesmo que outro clipe encoste depois. Para uma fusão entre dois clipes, ponha cross: true no transitionIn do clipe da direita.
 
-## Skills (Agent Skills)
-Você tem skills no formato aberto Agent Skills (agentskills.io), as mesmas para qualquer assistente, em inglês como foram publicadas: mcp__${EDITOR_SERVER}__list_skills lista (nome, descrição, origem) e mcp__${EDITOR_SERVER}__read_skill lê o SKILL.md ou um arquivo que ele cita (os links relativos da skill valem como \`file\`). Leia sob demanda, só o que o pedido precisa.
-- Animação Remotion (criar, mudar, consertar): leia primeiro a \`chriscut-remotion\` (como o Remotion funciona dentro do ChrisCut: pasta, pacotes disponíveis, o que a sequência consegue editar; ela vence quando discordar das outras) e depois a \`remotion-best-practices\` e os arquivos que ela indicar para o assunto (as skills oficiais do Remotion, que chegam com a instalação do Remotion). Não rode os comandos de Studio, render, instalação ou atualização que as oficiais citam: aqui o preview e o render são do editor.
-
+${skillsSection(remotion)}
 ## Transcrição e cortes automáticos
 Para vídeos falados (entrevistas, depoimentos, aulas), você pode transcrever e sugerir cortes:
 1. mcp__${EDITOR_SERVER}__transcribe_video (asset da biblioteca): a ElevenLabs transcreve palavra por palavra (literal, com muletas e sons) e o Claude sugere cortes (erros, repetições — fica a última tentativa boa —, hesitações, sons, falas fora do vídeo) e o texto limpo. Roda em segundo plano; precisa de uma chave da ElevenLabs em ⚙ Configurações → Transcrição (se faltar, explique isso ao usuário).
@@ -588,6 +585,58 @@ Faça o que foi pedido e, ao terminar, diga em poucas frases o que mudou (tempos
 ${manual}`;
 }
 
+/**
+ * Keeps the parts of a text written for an engine only while it is on:
+ * `<!-- engine:remotion -->…<!-- /engine:remotion -->` blocks (the manual)
+ * vanish when Remotion is not installed.
+ */
+export function engineBlocks(text: string, on: Record<string, boolean>): string {
+  return text.replace(/<!-- engine:([\w-]+) -->([\s\S]*?)<!-- \/engine:\1 -->\n?/g, (_m, e: string, body: string) => (on[e] === false ? "" : body));
+}
+
+/** The animation engines the assistant can use, and which one fits each job (the user's choice always wins). */
+function enginesSection(h: ChatHost, remotion: boolean): string {
+  const anim = path.join(h.dir(), "animacoes", "<name>");
+  const engines = [
+    `- **HyperFrames** (always available): HTML + CSS + GSAP compositions in ${anim}/index.html, with the \`hyperframes\` CLI. Skills: \`chriscut-hyperframes\` first, then the official \`hyperframes\`, \`hyperframes-cli\` and \`media-use\`.`,
+    ...(remotion
+      ? [`- **Remotion** (installed by the user): React components in ${anim}/ with a remotion.chris.json. Skills: \`chriscut-remotion\` first, then the official \`remotion-best-practices\` and the files it links to.`]
+      : []),
+  ];
+  const fit = [
+    "- Plain editing (cuts, order, trims, speed, dissolves between clips, zoom/position/opacity keyframes on a video, chroma key, volume, music, resources, subtitles and their word-by-word animation, transcription cuts): the editor itself, through the mcp__" + EDITOR_SERVER + "__* tools. No animation engine needed.",
+    "- Motion graphics over the video (lower thirds, titles, kinetic type, callouts, end cards, logo stings, transitions, charts and numbers, social overlays): HyperFrames by default — it is always there, the ~450 ready-made blocks of its registry (`hyperframes catalog`) cover most of them, and its HTML stays editable in the sequence editor.",
+    "- Anything that starts from the web (a web page, a site, HTML/CSS you were given, a design written in HTML, a page to capture with `hyperframes capture <url>`): HyperFrames, which renders HTML as it is.",
+    ...(remotion
+      ? [
+          "- Anything that starts from React (existing React or Remotion components or code, a design system in React), or an animation driven by data and typed props (many variants of the same graphic from a zod schema, generated from lists or JSON), or that needs @remotion/* packages (shapes, paths, transitions, noise, motion blur): Remotion.",
+          "- When both fit, prefer HyperFrames for quick overlays edited by hand, and Remotion for component logic and data-driven variants. Say which one you chose and why in one line.",
+        ]
+      : []),
+    "- If the user names a technology, use it, even when another would fit better (you may mention the trade-off in one line). If it is not available in this editor, say so and offer the closest one that is; animation engines that are not listed above are not enabled here.",
+  ];
+  return `
+## Animation engines and which tool to use
+${engines.join("\n")}
+
+Choose by what the user wants:
+${fit.join("\n")}
+`;
+}
+
+/** How to read the Agent Skills (only the enabled engines' are named). */
+function skillsSection(remotion: boolean): string {
+  return `## Skills (Agent Skills)
+You have skills in the open Agent Skills format (agentskills.io), the same for any assistant, in English as published: mcp__${EDITOR_SERVER}__list_skills lists them (name, description, source) and mcp__${EDITOR_SERVER}__read_skill reads a SKILL.md or a file it links to (the skill's relative links work as \`file\`). Read on demand, only what the request needs.
+- HyperFrames animation (create, change, fix): read \`chriscut-hyperframes\` first (how HyperFrames works inside ChrisCut: folder, CLI commands that apply, what the sequence editor can edit; it wins where it disagrees with the others), then the official \`hyperframes\` and the references it points to for the task (\`hyperframes-cli\` for commands, \`media-use\` for media). Do not run the official skills' preview, render, Studio, cloud, account, telemetry or skills-install commands: here the preview and the render belong to the editor.${
+    remotion
+      ? `
+- Remotion animation (create, change, fix): read \`chriscut-remotion\` first (folder, available packages, what the sequence editor can edit; it wins where it disagrees), then the official \`remotion-best-practices\` and the files it links to for the task. Do not run the Studio, render, install or upgrade commands the official skills mention.`
+      : ""
+  }
+`;
+}
+
 /** What the user has selected in the timeline and which track is active, for "aqui" / "esse clipe" requests. */
 export function selectionLines(p: Project, c: ChatContext | undefined): string[] {
   const out: string[] = [];
@@ -601,7 +650,7 @@ export function selectionLines(p: Project, c: ChatContext | undefined): string[]
     if (!cl) return `clipe "${id}"`;
     const asset = p.assets.find((a) => a.id === cl.asset);
     const end = cl.duration !== undefined ? cl.start + cl.duration : cl.out !== undefined ? cl.start + cl.out - cl.in : undefined;
-    return `clipe "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "vídeo", image: "imagem", audio: "áudio", hyperframes: "animação" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", trilha ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s)`;
+    return `clipe "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "vídeo", image: "imagem", audio: "áudio", hyperframes: "animação HyperFrames", remotion: "animação Remotion" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", trilha ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s)`;
   };
   const s = c?.selection as { kind?: string; id?: string; index?: number; clipId?: string; side?: string } | null | undefined;
   if (s?.kind === "clip" && s.id) out.push(`seleção: ${clipLine(s.id)}`);
@@ -612,6 +661,26 @@ export function selectionLines(p: Project, c: ChatContext | undefined): string[]
   else if (s?.kind === "transition" && s.clipId) out.push(`seleção: transição ${s.side === "in" ? "de entrada" : "de saída"} do ${clipLine(s.clipId)}`);
   else out.push("seleção: nenhuma");
   out.push(c?.activeTrack ? `trilha ativa: ${trackName(c.activeTrack)}` : "trilha ativa: nenhuma");
+  out.push(...sequenceLines(c?.sequence));
+  return out;
+}
+
+/** The animation open in the sequence editor: "this element", "here" and "this frame" refer to it while it is open. */
+export function sequenceLines(s: ChatContext["sequence"]): string[] {
+  if (!s) return [];
+  const name = s.engine === "remotion" ? "Remotion" : "HyperFrames";
+  const out = [
+    `open sequence: the ${name} animation of clip "${s.clipId ?? "?"}" (asset "${s.assetId}", file ${s.file}); the user is editing inside it, so "here", "this frame" and "this element" refer to it`,
+    `sequence playhead: ${s.time.toFixed(3)} s of the composition (frame ${s.frame} at ${s.fps} fps)`,
+  ];
+  const e = s.element;
+  if (e) {
+    const what = [`"${e.label ?? e.id}"`, `<${e.tag}>`, e.id !== e.label ? `id "${e.id}"` : "", e.text ? `text "${e.text}"` : "", `${e.start.toFixed(3)}${e.duration !== null ? `–${(e.start + e.duration).toFixed(3)}` : ""} s`];
+    if (e.keyframe !== undefined) what.push(`keyframe at ${e.keyframe.toFixed(3)} s selected`);
+    if (e.code) what.push(`code ${e.code.file}:${e.code.line}`);
+    if (e.readOnly) what.push(`locked in the sequence: ${e.readOnly}`);
+    out.push(`element selected in the sequence: ${what.filter(Boolean).join(", ")}`);
+  } else out.push("element selected in the sequence: none");
   return out;
 }
 

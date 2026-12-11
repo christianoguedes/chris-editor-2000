@@ -9,7 +9,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
-import { applyPatch, needsApproval } from "../src/server/chat.js";
+import { applyPatch, needsApproval, sequenceLines } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ChatItem, ChatSessionInfo, ChatState, MemoryView } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
@@ -73,6 +73,17 @@ describe("applyPatch", () => {
 
 describe("needsApproval", () => {
   const allowed = [path.resolve("/proj"), path.resolve("/recursos")];
+  it("the open sequence reaches the assistant: engine, file, frame and the selected element (with its code line)", () => {
+    expect(sequenceLines(undefined)).toEqual([]);
+    const lines = sequenceLines({
+      clipId: "c7", assetId: "card", engine: "remotion", file: "animacoes/card/src/index.ts", time: 1.5, frame: 45, fps: 30,
+      element: { id: "seq-0", label: "Title", tag: "Sequence", start: 0.5, duration: 2, keyframe: 1, code: { file: "src/Card.tsx", line: 12, column: 4 } },
+    });
+    expect(lines[0]).toContain('the Remotion animation of clip "c7"');
+    expect(lines[1]).toBe("sequence playhead: 1.500 s of the composition (frame 45 at 30 fps)");
+    expect(lines[2]).toBe('element selected in the sequence: "Title", <Sequence>, id "seq-0", 0.500–2.500 s, keyframe at 1.000 s selected, code src/Card.tsx:12');
+  });
+
   it("asks before deleting or touching files outside the project", () => {
     expect(needsApproval("mcp__editor__patch_project", {}, allowed)).toBeNull();
     expect(needsApproval("Read", { file_path: "/etc/passwd" }, allowed)).toBeNull();
@@ -222,25 +233,34 @@ describe("chat in the editor", () => {
     expect(JSON.parse(await readFile(path.join(dir, "Exemplo.chris"), "utf8")).clips[0].out).toBe(JSON.parse(before).clips[0].out);
   });
 
-  it("skills: the prompt points at them; Claude lists and reads them with the editor's tools (without Remotion: ChrisCut's only, and why)", async () => {
-    agent.script.push([{ tools: [{ name: "list_skills", input: {} }, { name: "read_skill", input: { name: "chriscut-remotion" } }, { name: "read_skill", input: { name: "chriscut-remotion", file: "../../x" } }] }, { text: "Li." }]);
-    await post("/api/chat", { text: "anime um título com remotion" });
+  it("skills: the prompt points at them and says which engine fits; without Remotion, nothing of it reaches the assistant", async () => {
+    agent.script.push([{ tools: [{ name: "list_skills", input: {} }, { name: "read_skill", input: { name: "chriscut-hyperframes" } }, { name: "read_skill", input: { name: "chriscut-hyperframes", file: "../../x" } }, { name: "read_skill", input: { name: "chriscut-remotion" } }] }, { text: "Li." }]);
+    await post("/api/chat", { text: "anime um título" });
     await idle();
     const sys = (agent.calls.at(-1)!.options.systemPrompt as { append: string }).append;
     expect(sys).toContain("## Skills (Agent Skills)");
-    expect(sys).toContain("leia primeiro a `chriscut-remotion`");
-    const [list, read, outside] = agent.results.at(-1)!.map((r) => r.result as { isError?: boolean; content: { text: string }[] });
+    expect(sys).toContain("read `chriscut-hyperframes` first");
+    expect(sys).toContain("## Animation engines and which tool to use");
+    expect(sys).toContain("If the user names a technology, use it");
+    expect(sys).toContain("starts from the web");
+    // Remotion is not installed here: the prompt, the manual and the skills never mention it.
+    expect(sys).not.toMatch(/remotion/i);
+    const [list, read, outside, rm] = agent.results.at(-1)!.map((r) => r.result as { isError?: boolean; content: { text: string }[] });
     const listed = JSON.parse(list.content[0].text) as { skills: { name: string; source: string }[]; note?: string };
-    expect(listed.skills).toEqual([{ name: "chriscut-remotion", description: expect.any(String), source: "chriscut" }]);
-    expect(listed.note).toContain("Remotion não está instalado");
-    expect(read.content[0].text).toMatch(/^<skill name="chriscut-remotion" file="SKILL.md">\n---\nname: chriscut-remotion/);
+    expect(listed.skills[0]).toEqual({ name: "chriscut-hyperframes", description: expect.any(String), source: "chriscut" });
+    expect(listed.skills.map((s) => s.source)).toEqual(["chriscut", "hyperframes", "hyperframes", "hyperframes"]);
+    expect(JSON.stringify(listed)).not.toMatch(/remotion/i);
+    expect(read.content[0].text).toMatch(/^<skill name="chriscut-hyperframes" file="SKILL.md">\n---\nname: chriscut-hyperframes/);
     expect(outside.isError).toBe(true);
     expect(outside.content[0].text).toBe(t("skills.outside"));
+    expect(rm.isError).toBe(true);
+    expect(rm.content[0].text).toBe(t("skills.notFound", { name: "chriscut-remotion" }));
     const st = await chatState();
-    expect(st.items.filter((i) => i.kind === "tool").slice(-3).map((i) => (i as { summary: string }).summary)).toEqual([
+    expect(st.items.filter((i) => i.kind === "tool").slice(-4).map((i) => (i as { summary: string }).summary)).toEqual([
       t("chatSrv.toolSkills"),
+      t("chatSrv.toolReadSkill", { name: "chriscut-hyperframes" }),
+      t("chatSrv.toolReadSkill", { name: "chriscut-hyperframes › ../../x" }),
       t("chatSrv.toolReadSkill", { name: "chriscut-remotion" }),
-      t("chatSrv.toolReadSkill", { name: "chriscut-remotion › ../../x" }),
     ]);
   });
 

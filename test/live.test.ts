@@ -1,5 +1,5 @@
 /**
- * Live HyperFrames animations (docs/PLANO-SEQUENCIAS.md, phase 1): the
+ * Live HyperFrames animations (docs/PLAN-SEQUENCES.md, phase 1): the
  * composition served at /hf/<asset>/… (path safety, runtime injected), the
  * render policy (render only when idle, cancelled by activity, current video
  * preferred, any change in the folder invalidates it at once) and the

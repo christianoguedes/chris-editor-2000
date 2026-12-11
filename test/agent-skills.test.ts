@@ -10,8 +10,9 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { REMOTION_SKILLS, type SkillsLock } from "../src/core/remotion-skills-lock.js";
 import { REMOTION_VERSION } from "../src/core/remotion-kit-lock.js";
-import { AgentSkills, BUILTIN_SKILLS, frontMatter, installSkills, RAW_GITHUB, SkillError } from "../src/server/agent-skills.js";
+import { AgentSkills, BUILTIN_SKILLS, frontMatter, hyperframesSkillsDir, installSkills, RAW_GITHUB, SkillError } from "../src/server/agent-skills.js";
 import { RemotionKit } from "../src/server/remotion-kit.js";
+import { engineBlocks } from "../src/server/chat.js";
 import { t } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
 
@@ -71,6 +72,26 @@ describe("Agent Skills", () => {
     for (const s of ["remotion.chris.json", "animacoes/", "add_hyperframes", "hyperframes_status", "screenshot", "@remotion/media", "npx remotion studio", "Interactive.Div", "zColor", "staticFile"]) expect(md).toContain(s);
   });
 
+  it("HyperFrames: the official skills come inside the CLI package (its version), ChrisCut's adapts them, and links between them work", async () => {
+    const dir = hyperframesSkillsDir()!;
+    expect(dir).toBeTruthy();
+    const md = await readFile(path.join(BUILTIN_SKILLS, "chriscut-hyperframes", "SKILL.md"), "utf8");
+    const fm = frontMatter(md);
+    expect(fm.name).toBe("chriscut-hyperframes");
+    expect(fm.description.length).toBeLessThanOrEqual(1024);
+    for (const s of ["animacoes/", "add_hyperframes", "hyperframes_status", "screenshot", "data-composition-id", "data-var-text", "window.__timelines", "No usage note", "plugin-cli.mjs", "search_music"]) expect(md).toContain(s);
+
+    const sk = new AgentSkills({ official: () => [{ dir, source: "hyperframes" }], engines: () => ({ hyperframes: true, remotion: false }) });
+    const list = await sk.list();
+    expect(list[0]).toMatchObject({ name: "chriscut-hyperframes", source: "chriscut" });
+    for (const n of ["hyperframes", "hyperframes-cli", "media-use"]) expect(list).toContainEqual(expect.objectContaining({ name: n, source: "hyperframes" }));
+    expect(list.some((s) => s.name.includes("remotion"))).toBe(false);
+    expect((await sk.read("hyperframes")).text).toContain("window.__timelines");
+    // hyperframes-cli links to "../hyperframes/references/motion.md".
+    expect((await sk.read("hyperframes-cli", "../hyperframes/references/motion.md")).text!.length).toBeGreaterThan(100);
+    await expect(sk.read("hyperframes-cli", "../../package.json")).rejects.toThrow(t("skills.outside"));
+  });
+
   it("downloads each file at the pinned commit, checks it, and lists and reads the skills", async () => {
     const dir = await freshDir("agent-skills");
     const { lock, fetchFn, urls } = await fakeSkills();
@@ -82,8 +103,9 @@ describe("Agent Skills", () => {
     expect(bytes).toBe(lock.files.reduce((a, f) => a + f[2], 0));
     expect(JSON.parse(await readFile(path.join(dest, ".installed.json"), "utf8"))).toMatchObject({ commit: "c0ffee" });
 
-    const sk = new AgentSkills({ official: () => dest });
+    const sk = new AgentSkills({ official: () => [{ dir: dest, source: "remotion" }], engines: () => ({ hyperframes: true, remotion: true }) });
     expect(await sk.list()).toEqual([
+      { name: "chriscut-hyperframes", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-remotion", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "remotion-best-practices", description: "Router for all Remotion skills (test copy)", source: "remotion" },
       { name: "remotion-markup", description: "Content, animation and effects best practices (test copy)", source: "remotion" },
@@ -93,13 +115,17 @@ describe("Agent Skills", () => {
     expect((await sk.read("remotion-best-practices", "./remotion-markup/REFERENCE.md")).text).toBe("# Remotion Markup (test copy)\nAnimate with interpolate() and useCurrentFrame().\n");
     expect(await sk.read("remotion-best-practices", "remotion-markup")).toEqual({ path: "remotion-markup", files: ["REFERENCE.md"] });
     expect((await sk.read("remotion-markup", "timing.md")).text).toBe("Linear timing (test copy).\n");
-    // Nothing outside the skill's folder; unknown names and files are refused with a reason.
-    await expect(sk.read("remotion-markup", "../remotion-best-practices/SKILL.md")).rejects.toThrow(t("skills.outside"));
+    // A link to a sibling skill of the same source works; nothing else outside the skill's folder; unknown names and files are refused with a reason.
+    expect((await sk.read("remotion-markup", "../remotion-best-practices/SKILL.md")).text).toContain("Router");
+    await expect(sk.read("remotion-markup", "../chriscut-remotion/SKILL.md")).rejects.toThrow(t("skills.outside"));
+    await expect(sk.read("remotion-markup", "../../.installed.json")).rejects.toThrow(t("skills.outside"));
     await expect(sk.read("remotion-markup", "/etc/passwd")).rejects.toThrow(SkillError);
     await expect(sk.read("../remotion-markup")).rejects.toThrow(t("skills.notFound", { name: "../remotion-markup" }));
     await expect(sk.read("remotion-markup", "nope.md")).rejects.toThrow(t("skills.noFile", { name: "remotion-markup", file: "nope.md" }));
-    // Without Remotion: only ChrisCut's.
-    expect((await new AgentSkills({ official: () => null }).list()).map((s) => s.name)).toEqual(["chriscut-remotion"]);
+    // Without Remotion: nothing of it, not even ChrisCut's Remotion skill (an assistant never hears of an engine that is off).
+    const off = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: true, remotion: false }) });
+    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut-hyperframes"]);
+    await expect(off.read("chriscut-remotion")).rejects.toThrow(t("skills.notFound", { name: "chriscut-remotion" }));
   });
 
   it("a file that does not match its checksum, or a path that leaves the folder, installs nothing", async () => {
@@ -139,6 +165,19 @@ describe("Agent Skills", () => {
     // A newer pinned commit replaces them.
     const kit3 = new RemotionKit({ dir: path.join(dir, "kit2"), packages: [], version: "1.0", skills: { ...lock, commit: "beef" }, fetch: async () => new Response("x", { status: 404 }), skillsBase: "http://fake-raw" });
     expect(kit3.skillsDir()).toBeNull();
+  });
+
+  it("the manual in the prompt: Remotion's parts only when it is installed", async () => {
+    const manual = await readFile(path.resolve(import.meta.dirname, "..", "docs", "PROJECT-FORMAT.md"), "utf8");
+    const off = engineBlocks(manual, { remotion: false });
+    expect(off).not.toMatch(/remotion/i);
+    expect(off).not.toContain("<!--");
+    expect(off).toContain("`\"hyperframes\"`.");
+    expect(off).toContain("**Animation folders.** Each animation lives in its own folder");
+    const on = engineBlocks(manual, { remotion: true });
+    expect(on).toContain("**Remotion animations**");
+    expect(on).toContain('`"hyperframes"` or `"remotion"`.');
+    expect(on).not.toContain("<!--");
   });
 
   it("front matter: quoted values, CRLF, no fences", () => {
