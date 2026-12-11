@@ -1,6 +1,6 @@
 /**
- * Recursos panel: reusable media shared by all projects (transições, logos,
- * vinhetas, músicas), kept in a folder on this computer. "Use" adds the file
+ * Recursos panel: reusable media shared by all projects (transitions, logos,
+ * intros/outros, music), kept in a folder on this computer. "Use" adds the file
  * to the project and places it with the category's defaults (place-recurso.ts).
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";

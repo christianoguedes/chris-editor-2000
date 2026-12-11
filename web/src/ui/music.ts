@@ -1,7 +1,7 @@
 /**
  * Music panel: search public catalogs of background music, listen before
  * downloading (streamed through the local server), then download one track
- * into Recursos/Músicas, and optionally put it in the edit.
+ * into the resources music folder (Recursos/Músicas), and optionally put it in the edit.
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { CatalogProvider, CatalogQuery, CatalogResult, CatalogTrack } from "../../../src/server/types.js";

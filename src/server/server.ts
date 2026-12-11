@@ -25,14 +25,14 @@
  *   POST /api/render         {output?, draft?, range?: {start, end}, performance?: "max"|"balanced"}
  *   GET  /api/render/defaults             default output files {final, draft, sep}
  *   POST /api/export/plan {options} | POST /api/export {dest, folderName?, options}   export the project (see export-project.ts)
- *   GET  /api/recursos                    reusable media folder (transições, logos, vinhetas, músicas)
+ *   GET  /api/recursos                    reusable media folder (transitions, logos, intros/outros, music)
  *   GET  /api/recursos/file?path=         a file from it (range support)
  *   POST /api/recursos/add {category, paths} | /api/recursos/upload?category=&name= | /api/recursos/from-asset {assetId, category}
  *   POST /api/recursos/import {path}      add a recurso to the project → {assetId}
  *   DELETE /api/recursos?path=
  *   GET  /api/catalog/search?provider=incompetech|openverse&q=&genre=&mood=&length=&commercial=&sort=&page=
  *   GET  /api/catalog/preview?id=         stream a track before downloading (range support)
- *   POST /api/catalog/download {id}       save a track into Recursos/Músicas
+ *   POST /api/catalog/download {id}       save a track into the resources music folder
  *   GET  /api/chat                        chat state (items, model, effort, options)
  *   POST /api/chat           {text, context?}   send a message to Claude (answer arrives over WS)
  *   POST /api/chat/stop | /api/chat/config {model?, effort?, agent?} | /api/chat/prepare | DELETE /api/chat (new conversation)

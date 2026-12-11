@@ -542,9 +542,9 @@ body.chat-open .panel.chatcol { display: block; }
 .chat-file.up { color: var(--muted); padding-right: 7px; }
 .msg-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .chat.drop .chat-composer { border-color: var(--accent-line); background: var(--accent-bg); }
-.chat.busy .chat-list::after { content: "Claude está trabalhando…"; color: var(--muted); font-size: 12px; font-style: italic; }
+.chat.busy .chat-list::after { content: attr(data-working); color: var(--muted); font-size: 12px; font-style: italic; }
 
-/* ---------- left tabs, recursos, músicas ---------- */
+/* ---------- left tabs, resources, music ---------- */
 .panel.left { display: flex; flex-direction: column; overflow: hidden; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); flex: none; }
 .panel.left .tabs { padding-right: 30px; }
@@ -1253,7 +1253,7 @@ dialog.renderizar .hint { margin: 0; }
 .rd-result.error { color: #ff8a80; white-space: pre-wrap; }
 .rd-result[hidden], .rd-progress[hidden] { display: none; }
 
-/* ---------- AI assistants (agents-panel.ts: Configurações and the first-run setup) ---------- */
+/* ---------- AI assistants (agents-panel.ts: Settings and the first-run setup) ---------- */
 .ag-list { display: flex; flex-direction: column; gap: 10px; }
 dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .ag-loading { color: var(--muted); font-size: 12.5px; margin: 0; }
@@ -1337,7 +1337,7 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .msg.summary p { margin: 4px 0; }
 .msg.summary .sum-note { font-style: italic; }
 
-/* Configurações › Animações Remotion */
+/* Settings › Remotion animations */
 .rm-state { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #e0b060; flex-wrap: wrap; }
 .rm-state.ok { color: #7fd38a; }
 .rm-state .ii { margin: 0; }

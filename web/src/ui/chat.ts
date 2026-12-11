@@ -444,6 +444,7 @@ export class ChatPanel {
   private updateBusy(): void {
     const busy = !!this.state?.busy;
     this.root.classList.toggle("busy", busy);
+    if (busy) this.list.dataset.working = t("chat.working", { agentName: this.agentName() });
     setIcon(this.send, busy ? "stop" : "send");
     this.send.dataset.tip = busy ? t("chat.stopAgent", { agentName: this.agentName() }) : t("chat.send");
     this.send.setAttribute("aria-label", busy ? t("chat.stop") : t("chat.send"));

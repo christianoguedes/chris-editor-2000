@@ -177,7 +177,7 @@ export class Recursos {
     return out;
   }
 
-  /** Downloads a catalog track into Músicas (once). Returns its recursos path. */
+  /** Downloads a catalog track into the music folder (once). Returns its recursos path. */
   async download(catalog: MusicCatalog, id: string, signal?: AbortSignal): Promise<string> {
     const already = (await this.downloaded()).get(id);
     if (already) return already;

@@ -1,436 +1,519 @@
-# ChrisCut
+<p align="center">
+  <img src="docs/hero.svg" alt="ChrisCut — the AI video editor. Assistants: Claude, Codex, Gemini, OpenCode. Animation engines: HyperFrames, Remotion, more to come." width="100%">
+</p>
 
-Motor de edição de vídeo não linear pensado para dois tipos de usuário: **você**, editando numa timeline com preview leve, e **agentes de IA**, que montam a edição inteira escrevendo o arquivo do projeto, `<nome>.chris` (um JSON).
+<h1 align="center">ChrisCut</h1>
 
-- **Preview rápido:** usa *proxies* de 720p (ajustável) com keyframe a cada 10 quadros e taxa de quadros constante, gerados automaticamente. Vídeo HDR de celular (HLG ou PQ) é detectado e vira SDR com cores corretas, sem ficar pálido: o tone mapping preserva os meios-tons e as cores e só comprime os realces.
-- **Render em qualidade máxima:** usa os arquivos originais (4K etc.) via ffmpeg.
-- **Uma fonte da verdade:** o arquivo do projeto, `<nome>.chris` (JSON em UTF-8). A UI, o render e os agentes leem e escrevem o mesmo arquivo. Projetos antigos, com um `project.json`, continuam abrindo normalmente (o arquivo não é renomeado).
+<p align="center">
+  <b>The most complete AI video editor: the best AI tools for video, in one place.</b><br>
+  A real timeline for you, a real editing engine for your AI assistant, and the animation engine that fits each job.
+</p>
 
-> **Status: app para Windows (instalador `.exe`) e Mac Apple Silicon (`.dmg`, [veja abaixo](#instalação-no-mac-apple-silicon-o-app)).** Render, preview, edição pela timeline, keyframes, cross dissolve, atalhos no estilo do Premiere, chat com um assistente de IA à sua escolha — Claude, ChatGPT (Codex), Gemini ou OpenCode — que age no seu computador, com memórias; configuração inicial guiada, animações HyperFrames na timeline, legendas animadas palavra por palavra, recursos e músicas, e instaladores (`.exe` e `.dmg`) publicados em Releases a cada versão. Veja o [roteiro](docs/ARQUITETURA.md#fases).
+<p align="center">
+  <a href="#install">Download</a> ·
+  <a href="#why-chriscut">Why ChrisCut</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#using-the-editor">Guide</a> ·
+  <a href="docs/PROJECT-FORMAT.md">Project format</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a>
+</p>
 
-![Editor com keyframes, cross dissolve e o chat com o Claude](docs/fase4.png)
+<p align="center">
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-.exe-0078D6?logo=windows&logoColor=white">
+  <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white">
+  <img alt="Assistants" src="https://img.shields.io/badge/assistants-Claude%20·%20Codex%20·%20Gemini%20·%20OpenCode-d97757">
+  <img alt="Engines" src="https://img.shields.io/badge/engines-HyperFrames%20·%20Remotion%20·%20more%20soon-7c3aed">
+  <img alt="Languages" src="https://img.shields.io/badge/UI-EN%20·%20PT%20·%20ES%20·%20中文-555">
+</p>
 
-## O que já funciona
+---
 
-| Recurso | Status |
+## Why ChrisCut
+
+Most AI video tools are a single trick behind a single prompt box. ChrisCut is a **full non-linear editor** where AI is a first-class editor too:
+
+- **🧠 Bring the assistant you like.** Claude Code, ChatGPT (Codex), Gemini or OpenCode, the official programs, running on your computer. Switch mid-conversation; the new one picks up where the other left off. They don't just answer: they **edit your timeline**, create animations, download assets, take screenshots to check their work and start renders. Every change shows up live and undoes with Ctrl+Z.
+- **🎬 The best animation engine for each job.** **HyperFrames** (HTML + GSAP: titles, lower thirds, web pages turned into video, animated subtitles) and **Remotion** (React: data-driven graphics, charts, parameterized templates). The assistants know which one fits each request, and **your explicit choice always wins**. More engines will join the same pattern, so you always get the best tool available.
+- **✂️ AI that does the boring part.** Transcribe with ElevenLabs and let the AI suggest the cuts (mistakes, repeated takes, hesitations, long pauses). Review them in a diff, approve, and the clean edit lands on the timeline with **word-by-word animated subtitles**.
+- **🖐 And a real editor for you.** Premiere-style shortcuts, keyframes, dissolves, chroma key, multi-track audio with waveforms, a sequence editor that opens an animation from the inside, a code editor with live preview, and a GPU render in full quality.
+- **📄 One source of truth.** The whole edit is a plain JSON file, `<name>.chris`. You, the interface, the render and any AI agent read and write the same file. No lock-in, no hidden state.
+
+![The editor: timeline with keyframes and dissolves, live preview and the AI chat](docs/fase4.png)
+
+## Features
+
+**AI**
+- Chat with **Claude Code, Codex, Gemini or OpenCode** inside the editor, with model and effort choice. The editor's tools are served to all of them over MCP, with the same guard rails: they ask before deleting files or touching anything outside the project.
+- Every message carries the context: the exact cursor time and frame, what is on screen at that instant, the selection, the marked range and the open sequence. "Here", "now" and "this clip" just work.
+- **Agent Skills** for every vendor: the official HyperFrames and Remotion skills plus a ChrisCut skill per engine with this editor's particulars. An engine that isn't installed is invisible to the assistants.
+- **Memories**: a permanent one (your style, colors, way of editing) and one per project, editable in Settings.
+- Conversation history per project or across all projects, and **Continue with…** another assistant, with a summary of what was done.
+- **Transcription and automatic cuts** (ElevenLabs + the AI), with an approval screen.
+
+**Animation**
+- **HyperFrames** animations as blocks on the timeline, live in the preview without waiting for a render, with their own sound.
+- **Remotion** animations (installed separately, under its own license) with parameters from the zod schema as fields in the inspector, live preview and render.
+- **Sequences**: double-click an animation to edit it from the inside, like nesting in Premiere: layers, keyframes, inspector, preview handles, all written back to the code.
+- **Variables**: type `$name` in a text and each clip of that animation gets its own value (two identical lower thirds, two names).
+- **Code editor** next to the preview, with syntax colors, search, type checking and completions for Remotion, hot reload on save.
+- Import animation scripts (`.html`, `.tsx`, `.jsx`), validated before anything runs.
+
+**Editing**
+- Multi-track video, images, audio and subtitles; position, scale, rotation, opacity, fit modes; 9:16 and 16:9.
+- Keyframes with easing, Premiere-style cross dissolves, fades, audio keyframes and waveforms.
+- Chroma key (green, blue, magenta or any color, with eyedropper, tolerance and softness).
+- Animated subtitles, word by word, in 7 styles; subtitles linked to the clip they came from.
+- **Resources** (transitions, logos, intros and outros, music) shared between projects, with one-click placement.
+- **Background music** from public catalogs (Kevin MacLeod, Openverse): search, listen, download only what you pick, credits handled.
+- Undo/redo and autosave.
+
+**Speed and output**
+- Fast preview from automatic 720p proxies (480p/1080p optional); the original 4K frame when paused.
+- Phone HDR (HLG/PQ) converted to SDR with correct colors, in the preview and in the render.
+- Render in H.264 or ProRes, full quality from the originals, encoded on the **graphics card** (NVIDIA, Intel, AMD or Apple) or the CPU; draft renders in seconds; render a marked range.
+- **Export project** (whole or only the parts used, as a folder or `.zip`) and **Google Drive** export and open.
+- Windows installer and Apple Silicon Mac app, with guided first-run setup, in **English, Portuguese (Brazil), Spanish and Simplified Chinese**.
+
+<details>
+<summary><b>Full feature list</b></summary>
+
+| Feature | Status |
 |---|---|
-| Interface em inglês (EUA), português (Brasil), espanhol e chinês simplificado | ✅ |
-| Vários vídeos e PNGs em camadas (trilhas) | ✅ |
-| Posição no tempo, trecho do arquivo (`in`/`out`) | ✅ |
-| Posição, zoom, rotação, opacidade, modos `contain`/`cover`/`fill`/`none` | ✅ |
-| Chroma key por clipe: presets verde, azul e magenta, ou qualquer `#RRGGBB` | ✅ |
-| Legendas SRT (importar, posição, estilo, texto editável no JSON) | ✅ estáticas |
-| 9:16 e 16:9 | ✅ |
-| Proxies automáticos (em cache): 720p por padrão (480p ou 1080p nas Configurações), taxa de quadros constante | ✅ |
-| HDR (iPhone/Samsung) convertido para SDR no preview e no render | ✅ |
-| Forma de onda do áudio nos clipes da timeline | ✅ |
-| Configurações (⚙) organizadas em seções (Geral, Desempenho, Claude, Memórias, Transcrição, Google Drive): chave da API, modelo e esforço padrão, pasta de recursos, qualidade do preview | ✅ |
-| Desempenho: codificar vídeo pela **placa de vídeo (GPU)** — NVIDIA, Intel, AMD ou Apple, detectada com um teste real — ou pelo **processador (CPU)**; vale para render, rascunho, proxies, exportação e animações. Se a placa falhar, o processador termina o trabalho, com um aviso | ✅ |
-| Janela **Renderizar** (Ctrl+M): alta qualidade (HQ) ou rascunho, o vídeo todo ou o trecho entre as marcas, pasta e nome do arquivo, desempenho **Máximo** (padrão) ou **Equilibrado** (metade dos núcleos e prioridade baixa: o computador continua usável), progresso, abrir o vídeo e mostrar na pasta | ✅ |
-| App para Windows (instalador `.exe`) e Mac Apple Silicon (`.dmg`) com tela inicial e projetos recentes | ✅ |
-| Render final (H.264 ou ProRes) e render de rascunho (`--draft`, a partir dos proxies) | ✅ |
-| Servidor local: API HTTP + WebSocket + mídia com suporte a *range* | ✅ |
-| Preview no navegador (WebGL): camadas, chroma key, zoom, legendas, play/pausa quadro a quadro | ✅ |
-| "Original ao pausar": mostra o quadro do arquivo original (4K) quando o vídeo está parado | ✅ |
-| Troca 9:16/16:9, botão Renderizar | ✅ |
-| Atualização automática quando um agente edita o arquivo do projeto (`.chris`) | ✅ |
-| Timeline editável: arrastar no tempo e entre trilhas, aparar bordas, cortar, duplicar, excluir, ímã, zoom | ✅ |
-| Trilhas: criar, excluir, reordenar, ocultar, silenciar, travar | ✅ |
-| Alças no preview: mover, redimensionar (zoom) e girar o clipe, com guias de centro | ✅ |
-| Inspetor: posição, zoom, rotação, opacidade, encaixe, volume, chroma key (presets, RGB, conta-gotas, tolerância, suavidade) | ✅ |
-| Legendas: editar o texto com duplo clique no preview, arrastar a posição, estilo, adicionar/excluir, importar e exportar SRT | ✅ |
-| Biblioteca de mídia: importar arquivos do computador (sem copiar) ou arrastar do Explorer (copia para `media/`) | ✅ |
-| Desfazer/refazer e salvamento automático no arquivo do projeto (`.chris`) | ✅ |
-| Keyframes de posição, zoom, rotação e opacidade, com suavização (linear, suave, acelerando, desacelerando, parado) | ✅ |
-| Cross dissolve no estilo do Premiere (no corte, usando as alças), aparecer/sumir, com duração ajustável arrastando | ✅ |
-| Atalhos de teclado no estilo do Premiere (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, lâmina, ripple delete…) | ✅ |
-| Chat com o Claude Code dentro do editor (age no seu computador, pede permissão para apagar), com escolha de modelo e esforço | ✅ |
-| Outros assistentes no chat: ChatGPT (Codex), Gemini e OpenCode, pelos programas oficiais via ACP, baixados sob demanda e detectados se já instalados | ✅ |
-| Configuração inicial guiada (assistentes, chaves, transcrição, desempenho, pastas), com detecção do que já existe no computador | ✅ |
-| Memória permanente e memória do projeto do Claude, editáveis nas Configurações | ✅ |
-| Animações HyperFrames (criadas ou baixadas pelo Claude) como blocos na timeline, com o som delas, ao vivo no preview sem esperar render | ✅ |
-| Abrir uma animação como sequência (duplo clique, como o aninhamento do Premiere): camadas, keyframes, inspector e preview ao vivo, gravando no HTML | ✅ (primeira versão) |
-| Editor de código das animações ao lado do preview (HTML, CSS, JS e JSON com cores, busca, desfazer), salvando com Ctrl+S e o preview acompanhando | ✅ |
-| Variáveis nas animações: digite `$nome` num texto da sequência e cada clipe da animação no projeto ganha o seu campo (Textos / Variáveis no inspetor), com preview ao vivo e render por clipe | ✅ |
-| Recursos: pasta de transições, logos, vinhetas e músicas compartilhada entre projetos, com "Usar" que já posiciona cada tipo | ✅ |
-| Músicas de fundo de catálogos públicos (Kevin MacLeod, Openverse): buscar, ouvir antes, baixar só a escolhida, crédito automático | ✅ |
-| `snapshot` (imagem de um quadro) e render de um trecho (`--from/--to`, ou marcas I/O) | ✅ |
-| Legendas animadas palavra por palavra (padrão UFCAT e outros estilos), feitas com HyperFrames; o preview mostra a composição de verdade | ✅ |
-| Transcrição com a ElevenLabs (lista de chaves com troca automática) e cortes automáticos sugeridos pelo Claude, com aprovação numa tela de diff | ✅ |
-| App para Mac Apple Silicon (`.dmg`) | ✅ |
-| Exportar projeto: escolher o que levar (com selecionar tudo), copiar inteiro ou só o trecho usado, exportar como `.zip` | ✅ |
-| Google Drive: exportar o projeto para uma pasta do Drive e abrir um projeto (pasta ou `.zip`) de lá, com login OAuth | ✅ |
+| Interface in English (US), Portuguese (Brazil), Spanish and Simplified Chinese | ✅ |
+| Several videos and PNGs in layers (tracks) | ✅ |
+| Position in time, range of the file (`in`/`out`) | ✅ |
+| Position, scale, rotation, opacity, `contain`/`cover`/`fill`/`none` modes | ✅ |
+| Chroma key per clip: green, blue and magenta presets, or any `#RRGGBB` | ✅ |
+| SRT subtitles (import, position, style, text editable in the JSON) | ✅ |
+| 9:16 and 16:9 | ✅ |
+| Automatic proxies (cached): 720p by default (480p or 1080p in Settings), constant frame rate | ✅ |
+| HDR (iPhone/Samsung) converted to SDR in the preview and the render | ✅ |
+| Audio waveform on the timeline clips | ✅ |
+| Settings (⚙) in sections (General, Performance, AI assistants, Memories, Transcription, Google Drive, Remotion) | ✅ |
+| Performance: encode on the **graphics card (GPU)** (NVIDIA, Intel, AMD or Apple, detected with a real test) or the **processor (CPU)**, for render, draft, proxies, export and animations. If the card fails, the processor finishes the job, with a warning | ✅ |
+| **Render** window (Ctrl+M): high quality or draft, the whole video or the marked range, folder and file name, **Maximum** (default) or **Balanced** performance (half the cores at low priority: the computer stays usable), progress, open the video, show in folder | ✅ |
+| Windows app (`.exe` installer) and Apple Silicon Mac app (`.dmg`) with a start screen and recent projects | ✅ |
+| Final render (H.264 or ProRes) and draft render (`--draft`, from the proxies) | ✅ |
+| Local server: HTTP API + WebSocket + media with *range* support | ✅ |
+| WebGL preview: layers, chroma key, scale, subtitles, frame-by-frame play/pause | ✅ |
+| "Original when paused": shows the frame of the original (4K) file when the video is stopped | ✅ |
+| Automatic refresh when an agent edits the project file (`.chris`) | ✅ |
+| Editable timeline: drag in time and across tracks, trim, cut, duplicate, delete, snapping, zoom | ✅ |
+| Tracks: create, delete, reorder, hide, mute, lock, rename | ✅ |
+| Preview handles: move, resize and rotate the clip, with center guides | ✅ |
+| Inspector: position, scale, rotation, opacity, fit, volume, chroma key (presets, RGB, eyedropper, tolerance, softness) | ✅ |
+| Subtitles: edit the text by double-clicking the preview, drag the position, style, add/delete, import and export SRT | ✅ |
+| Media library: import files from the computer (without copying) or drag from the file manager (copied into `media/`) | ✅ |
+| Undo/redo and autosave to the project file (`.chris`) | ✅ |
+| Keyframes for position, scale, rotation and opacity, with easing (linear, smooth, ease in, ease out, hold) | ✅ |
+| Premiere-style cross dissolve (at the cut, using the handles), fade in/out, duration adjustable by dragging | ✅ |
+| Premiere-style keyboard shortcuts (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, razor, ripple delete…) | ✅ |
+| Chat with Claude Code inside the editor (acts on your computer, asks before deleting), with model and effort choice | ✅ |
+| Other assistants in the chat: ChatGPT (Codex), Gemini and OpenCode, the official programs over ACP, downloaded on demand or detected if installed | ✅ |
+| Guided first-run setup (assistants, keys, transcription, performance, folders), detecting what the computer already has | ✅ |
+| Permanent memory and project memory, editable in Settings | ✅ |
+| HyperFrames animations (created or downloaded by the assistant) as blocks on the timeline, with their sound, live in the preview without waiting for a render | ✅ |
+| Remotion animations (installed separately): live preview, parameters as inspector fields, render, sound | ✅ |
+| Agent Skills for every assistant: official HyperFrames and Remotion skills plus the ChrisCut skill of each engine; engines not installed are hidden | ✅ |
+| Open an animation as a sequence (double-click, like nesting in Premiere): layers, keyframes, inspector and live preview, written back to the code | ✅ |
+| Code editor for animations next to the preview (HTML, CSS, JS, TSX and JSON with colors, search, undo; type checking and completions for Remotion), saving with Ctrl+S and the preview following | ✅ |
+| Variables in animations: type `$name` in a text of the sequence and each clip of that animation gets its own field (Texts / Variables in the inspector), live preview and per-clip render | ✅ |
+| Resources: a folder of transitions, logos, intros/outros and music shared between projects, with "Use" placing each type | ✅ |
+| Background music from public catalogs (Kevin MacLeod, Openverse): search, listen first, download only the chosen one, automatic credit | ✅ |
+| `snapshot` (image of a frame) and range render (`--from/--to`, or the I/O marks) | ✅ |
+| Animated word-by-word subtitles in 7 styles, made with HyperFrames; the preview shows the real composition | ✅ |
+| Transcription with ElevenLabs (a list of keys with automatic rotation) and automatic cuts suggested by the AI, approved in a diff screen | ✅ |
+| Export project: choose what to take, the whole files or only the parts used, as a folder or `.zip` | ✅ |
+| Google Drive: export the project to a Drive folder and open a project (folder or `.zip`) from there, with OAuth sign-in | ✅ |
 
-## Instalação (Windows): o app
+</details>
 
-1. No GitHub, abra a aba **Releases** do repositório e baixe o `ChrisCut-<versão>-setup.exe` mais recente (como o repositório é privado, precisa estar logado no GitHub).
-2. Execute. O Windows pode mostrar "O Windows protegeu o computador" (o instalador ainda não é assinado): clique em **Mais informações** e depois em **Executar assim mesmo**.
-3. O instalador tem uma tela de opções com a caixa **Associar arquivos .chris ao ChrisCut** (marcada por padrão): com ela, os projetos abrem no editor com um clique duplo e ganham o ícone de projeto. O app instala só para o seu usuário (sem pedir administrador), cria atalho na área de trabalho e no menu Iniciar, e já vem com o ffmpeg. Não precisa de Node nem de nada mais. Desinstalar remove a associação.
-4. Na tela inicial: **Novo projeto** (escolha uma pasta e o formato 9:16 ou 16:9; o projeto é criado como `<nome da pasta>.chris`) ou **Abrir projeto…** (um arquivo `.chris`, ou um `project.json` de projetos antigos). Os projetos recentes ficam listados.
-5. Na primeira vez, o app abre a **configuração inicial**: escolha e baixe o assistente de IA do chat (Claude, ChatGPT, Gemini ou OpenCode), entre com a sua conta (ou use uma chave da API), e configure a transcrição, a placa de vídeo e a pasta de recursos. Ela volta pelo menu **Ajuda → Configuração inicial…**, e tudo também fica em **⚙ Configurações**.
+## Animation engines: the right tool for each job
 
-Cada versão nova (veja [Versões](#versões)) aparece em Releases com a lista do que mudou. Para atualizar, baixe e execute o instalador novo: os projetos e as configurações continuam.
+| You want… | Best engine | Why |
+|---|---|---|
+| A video of an **HTML page**, a site, a landing page | **HyperFrames** | It *is* HTML: the page becomes the animation |
+| Titles, lower thirds, logo reveals, kinetic type | **HyperFrames** | HTML + CSS + GSAP, fast to write and to tweak |
+| Animated, word-by-word subtitles | **HyperFrames** | Built in: 7 styles, synced to the transcript |
+| Charts, data-driven graphics, counters | **Remotion** | React components and props; the data is code |
+| A reusable template filled with different values | **Remotion** | A zod schema turns into fields in the inspector |
+| You already have a React/Remotion project | **Remotion** | Import it as it is |
 
-## Instalação para desenvolvimento (Windows)
+The assistants follow this table, and they only offer engines you have installed. If you name an engine ("do it in Remotion"), they use it. HyperFrames ships with ChrisCut; **Remotion is never bundled**: you install it in **Settings › Remotion animations**, and declare its license (free for individuals, companies of up to 3 people and non-profits; other companies need a Company License). More engines will plug into the same pattern: each one comes with its official skills and a ChrisCut skill, so every assistant learns it at once.
 
-1. **Node.js 20 ou mais novo:** https://nodejs.org (versão LTS).
-2. **ffmpeg** (no PowerShell):
-   ```powershell
-   winget install --id Gyan.FFmpeg -e
-   ```
-   Feche e abra o terminal, depois confirme com `ffmpeg -version`.
-   Se preferir não mexer no PATH, coloque `ffmpeg.exe` e `ffprobe.exe` na pasta `bin\` do repositório, ou defina as variáveis `CHRIS_FFMPEG` e `CHRIS_FFPROBE` com o caminho completo de cada um.
-3. **O projeto:**
-   ```powershell
-   git clone https://github.com/christianoguedes/chriscut
-   cd ChrisCut
-   npm install
-   npm link   # opcional: deixa o comando `chriscut` disponível em qualquer pasta
-   ```
+## Install
 
-Sem o `npm link`, use `npx chriscut ...` dentro da pasta do repositório.
+### Windows: the app
 
-## Instalação no Mac (Apple Silicon): o app
+1. Open the repository's **Releases** tab on GitHub and download the latest `ChrisCut-<version>-setup.exe` (while the repository is private, you need to be signed in to GitHub).
+2. Run it. Windows may show "Windows protected your PC" (the installer isn't signed yet): click **More info** and then **Run anyway**.
+3. The installer has an options page with **Associate .chris files with ChrisCut** (checked by default): projects then open in the editor with a double-click and get the project icon. The app installs for your user only (no administrator needed), creates desktop and Start menu shortcuts, and brings ffmpeg. No Node or anything else needed. Uninstalling removes the association.
+4. On the start screen: **New project** (choose a folder and 9:16 or 16:9; the project is created as `<folder name>.chris`) or **Open project…** (a `.chris` file, or a `project.json` from older projects). Recent projects are listed.
+5. The first time, the app opens the **first-run setup**: choose and download the chat's AI assistant (Claude, ChatGPT, Gemini or OpenCode), sign in with your account (or use an API key), and set up transcription, the graphics card and the resources folder. It comes back from **Help → First-run setup…**, and everything is also in **⚙ Settings**.
 
-Para Macs com chip Apple (M1 ou mais novo). Macs com processador Intel não são suportados.
+Each new version (see [Versions](#versions)) appears in Releases with the list of changes. To update, download and run the new installer: projects and settings stay.
 
-1. No GitHub, abra a aba **Releases** do repositório e baixe o `ChrisCut-<versão>-mac-arm64.dmg` mais recente (precisa estar logado no GitHub).
-2. Abra o `.dmg` e arraste o **ChrisCut** para a pasta **Aplicativos**.
-3. **Primeira vez:** o app não é assinado pela Apple, então o macOS não o abre com duplo clique. Clique com o botão direito no app (em Aplicativos) → **Abrir** → **Abrir**. No macOS 15 (Sequoia) ou mais novo, se não aparecer o botão **Abrir**: tente abrir uma vez, depois vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**. Se o macOS disser que o app "está danificado", rode no Terminal:
+### Mac (Apple Silicon): the app
+
+For Macs with an Apple chip (M1 or newer). Intel Macs are not supported.
+
+1. Open the repository's **Releases** tab on GitHub and download the latest `ChrisCut-<version>-mac-arm64.dmg`.
+2. Open the `.dmg` and drag **ChrisCut** to **Applications**.
+3. **First time:** the app isn't notarized by Apple, so macOS won't open it with a double-click. Right-click the app (in Applications) → **Open** → **Open**. On macOS 15 (Sequoia) or newer, if there is no **Open** button: try opening it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. If macOS says the app "is damaged", run in Terminal:
    ```sh
    xattr -dr com.apple.quarantine /Applications/ChrisCut.app
    ```
-   Depois disso ele abre normalmente.
-4. O app já vem com o ffmpeg (com legendas, HDR→SDR e VP9 para as animações). Os assistentes de IA não vêm embutidos: a configuração inicial baixa o que você escolher (ou usa o que já estiver instalado). Não precisa de Homebrew, Node nem de nada mais.
-5. Na primeira vez, o app abre a **configuração inicial** (assistente de IA, transcrição, desempenho, pastas); ela volta por **Ajuda → Configuração inicial…**. Os arquivos `.chris` abrem no app com um clique duplo (o app se registra para eles ao ser copiado para Aplicativos). Um `project.json` antigo: botão direito no arquivo → **Abrir com** → ChrisCut.
+   After that it opens normally.
+4. The app brings ffmpeg (with subtitles, HDR→SDR and VP9 for animations). The AI assistants are not bundled: the first-run setup downloads the one you choose (or uses one already installed). No Homebrew, Node or anything else needed.
+5. The first time, the app opens the **first-run setup** (AI assistant, transcription, performance, folders); it comes back from **Help → First-run setup…**. `.chris` files open in the app with a double-click (the app registers for them when copied to Applications). An old `project.json`: right-click the file → **Open With** → ChrisCut.
 
-Para atualizar, baixe o `.dmg` novo e arraste o app de novo para Aplicativos (substituir): os projetos e as configurações continuam. Veja também [o que muda em relação ao Windows](#o-que-muda-no-mac).
+To update, download the new `.dmg` and drag the app to Applications again (replace): projects and settings stay.
 
-## Instalação no Mac (Apple Silicon), manual (desenvolvimento)
+<a id="what-changes-on-the-mac"></a>
+**What changes on the Mac** (for the app and for the manual install):
 
-Para rodar a partir do código (desenvolvimento, ou para testar algo antes de uma versão). Quem só quer usar o editor deve instalar o `.dmg` acima.
+- **Shortcuts:** where this README says Ctrl, use **⌘ Cmd** (Cmd+K cuts, Cmd+Z undoes, Cmd+. opens the chat…). Settings are in **ChrisCut → Settings…** (Cmd+,).
+- **Claude Code** is downloaded by the first-run setup (or found, if already installed); signing in to a Claude account works the same. The commands it runs use your shell (usually `zsh`) and see what Homebrew installed even when the app is opened from Finder or the Dock.
+- **HyperFrames:** on the first animation or animated subtitle it downloads the Chrome it renders with (about 150 MB, once).
+- **Settings** live in `~/Library/Application Support/ChrisCut/` (`settings.json`, `memoria.md`); the API key, if you use one, is encrypted with the macOS **Keychain**. The first time, macOS may ask whether the app can use the Keychain: click **Always Allow**.
+- **USB drives and memory cards** appear under **Volumes** in the "Import…" dialog.
+- **Closing the window quits the app** (as on Windows), because the project's server lives with it.
+- The preview uses the GPU (WebGL2), which Apple Silicon Macs handle well; the render encodes H.264 on the Mac's graphics hardware (VideoToolbox), unless you choose the processor in Settings → Performance.
 
-1. **Ferramentas de linha de comando da Apple** (traz o `git`, que o Claude Code usa). No Terminal:
+### Development setup (Windows)
+
+1. **Node.js 20 or newer:** https://nodejs.org (LTS).
+2. **ffmpeg** (in PowerShell):
+   ```powershell
+   winget install --id Gyan.FFmpeg -e
+   ```
+   Close and reopen the terminal, then check with `ffmpeg -version`.
+   If you'd rather not touch the PATH, put `ffmpeg.exe` and `ffprobe.exe` in the repository's `bin\` folder, or set `CHRIS_FFMPEG` and `CHRIS_FFPROBE` to the full path of each.
+3. **The project:**
+   ```powershell
+   git clone https://github.com/christianoguedes/chris-editor-2000 ChrisCut
+   cd ChrisCut
+   npm install
+   npm link   # optional: makes the `chriscut` command available in any folder
+   ```
+
+Without `npm link`, use `npx chriscut ...` inside the repository folder.
+
+### Development setup (Mac, Apple Silicon)
+
+To run from source (development, or to try something before a version). If you only want to use the editor, install the `.dmg` above.
+
+1. **Apple command line tools** (brings `git`, which Claude Code uses). In Terminal:
    ```sh
    xcode-select --install
    ```
-2. **Homebrew**, se ainda não tiver: siga https://brew.sh (o comando de uma linha da página).
-3. **Dependências:**
+2. **Homebrew**, if you don't have it: follow https://brew.sh.
+3. **Dependencies:**
    ```sh
    brew install node ffmpeg-full
    ```
-   (Em vez do `ffmpeg-full` do Homebrew dá para usar o mesmo ffmpeg que vai no app: `npm run ffmpeg:mac` baixa para `vendor/ffmpeg/`; aí defina `CHRIS_FFMPEG` e `CHRIS_FFPROBE` com o caminho completo de cada um.)
-   - `node`: Node.js 20 ou mais novo (o `brew install node` traz o atual). Só serve para instalar e compilar; o app em si roda no Node que vem com o Electron.
-   - `ffmpeg-full`: **não use o `ffmpeg` simples do Homebrew**: ele vem sem `libass` (legendas no render) e sem `zimg` (o filtro `zscale`, que converte vídeo HDR de iPhone para SDR). O `ffmpeg-full` tem tudo, mas o Homebrew não o coloca no PATH; o editor o encontra sozinho em `/opt/homebrew/opt/ffmpeg-full/bin`.
-   - Para conferir: `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg -hide_banner -filters | grep -E " (zscale|ass|chromakey|perspective) "` deve listar os quatro filtros.
-4. **O projeto:**
+   (Instead of Homebrew's `ffmpeg-full` you can use the same ffmpeg the app ships: `npm run ffmpeg:mac` downloads it to `vendor/ffmpeg/`; then set `CHRIS_FFMPEG` and `CHRIS_FFPROBE` to the full path of each.)
+   - `node`: Node.js 20 or newer. It is only used to install and build; the app itself runs on Electron's Node.
+   - `ffmpeg-full`: **don't use Homebrew's plain `ffmpeg`**: it lacks `libass` (subtitles in the render) and `zimg` (the `zscale` filter, which converts iPhone HDR video to SDR). `ffmpeg-full` has everything, but Homebrew doesn't put it on the PATH; the editor finds it by itself in `/opt/homebrew/opt/ffmpeg-full/bin`.
+   - To check: `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg -hide_banner -filters | grep -E " (zscale|ass|chromakey|perspective) "` should list the four filters.
+4. **The project:**
    ```sh
-   git clone https://github.com/christianoguedes/chriscut
+   git clone https://github.com/christianoguedes/chris-editor-2000 ChrisCut
    cd ChrisCut
    npm ci
-   npm run app        # compila e abre o app
+   npm run app        # builds and opens the app
    ```
-   Para atualizar depois: `git pull && npm ci && npm run app`.
-5. **Opcional: gerar o app na própria máquina.**
+   To update later: `git pull && npm ci && npm run app`.
+5. **Optional: build the app on your machine.**
    ```sh
-   npm run ffmpeg:mac   # baixa o ffmpeg que vai dentro do app (vendor/ffmpeg)
-   npm run dist:mac     # gera release/ChrisCut-<versão>-mac-arm64.dmg e release/mac-arm64/ChrisCut.app
+   npm run ffmpeg:mac   # downloads the ffmpeg that goes inside the app (vendor/ffmpeg)
+   npm run dist:mac     # builds release/ChrisCut-<version>-mac-arm64.dmg and release/mac-arm64/ChrisCut.app
    cp -R release/mac-arm64/ChrisCut.app /Applications/
    ```
-   O app recebe uma assinatura ad-hoc (sem conta de desenvolvedor da Apple). Gerado na própria máquina, abre normalmente.
+   The app gets an ad-hoc signature (no Apple developer account). Built on your own machine, it opens normally.
 
-<a id="o-que-muda-no-mac"></a>
-O que muda em relação ao Windows (vale para o app e para a instalação manual):
-
-- **Atalhos:** onde o README diz Ctrl, use **⌘ Cmd** (Cmd+K corta, Cmd+Z desfaz, Cmd+. abre o chat…). Configurações ficam em **ChrisCut → Configurações…** (Cmd+,).
-- **Claude Code** é baixado pela configuração inicial (ou encontrado, se já estiver instalado; na instalação manual, o do `npm ci` também serve); o login da conta Claude é igual. Os comandos que ele roda usam o seu shell (normalmente o `zsh`) e enxergam o que está no Homebrew mesmo quando o app é aberto pelo Finder ou pelo Dock.
-- **HyperFrames:** na primeira animação ou legenda animada ele baixa o Chrome que usa para renderizar (uns 150 MB, uma vez só).
-- **Configurações** em `~/Library/Application Support/ChrisCut/` (`settings.json`, `memoria.md`); a chave da API, se usar, fica criptografada com o **Chaves (Keychain)** do macOS. Na primeira vez o macOS pode perguntar se o app pode usar o Chaves: clique em **Sempre Permitir**.
-- **Pendrives e cartões de memória** aparecem em **Volumes** no diálogo "Importar…".
-- **Fechar a janela encerra o app** (como no Windows), porque o servidor do projeto vive junto com ela.
-- O preview usa a GPU (WebGL2) e os Macs com Apple Silicon dão conta; o render usa a placa de vídeo do Mac (VideoToolbox) para codificar o H.264, a menos que você escolha o processador em Configurações → Desempenho.
-
-## Teste rápido
+## Quick test
 
 ```powershell
-npm run example                                        # gera vídeos sintéticos + examples\sample\Exemplo.chris
-npx chriscut serve examples\sample\Exemplo.chris --open   # abre o editor no navegador
+npm run example                                          # synthetic videos + examples\sample\Exemplo.chris
+npx chriscut serve examples\sample\Exemplo.chris --open   # opens the editor in the browser
 npx chriscut validate examples\sample\Exemplo.chris
-npx chriscut render examples\sample\Exemplo.chris --draft   # rascunho ~480p (a partir dos proxies), segundos
-npx chriscut render examples\sample\Exemplo.chris           # final 1080x1920
+npx chriscut render examples\sample\Exemplo.chris --draft # ~480p draft (from the proxies), seconds
+npx chriscut render examples\sample\Exemplo.chris         # final 1080x1920
 ```
 
-O resultado fica em `examples\sample\out\`.
+The result goes to `examples\sample\out\`.
 
-## Fluxo com seus arquivos
+## Working with your files
 
 ```powershell
-mkdir C:\edicoes\video1; cd C:\edicoes\video1
+mkdir C:\edits\video1; cd C:\edits\video1
 chriscut init video1.chris --aspect 9:16
-chriscut import video1.chris D:\brutos\entrevista.mp4 D:\brutos\broll.mp4 .\logo.png .\transicao.mp4
-chriscut srt video1.chris .\legenda.srt
-# edite video1.chris (é um JSON; ou deixe um agente editar) adicionando os clipes
-chriscut serve video1.chris --open   # editor no navegador (os proxies são gerados em segundo plano)
+chriscut import video1.chris D:\raw\interview.mp4 D:\raw\broll.mp4 .\logo.png .\transition.mp4
+chriscut srt video1.chris .\subtitles.srt
+# edit video1.chris (it's JSON; or let an agent edit it) adding the clips
+chriscut serve video1.chris --open   # editor in the browser (proxies are made in the background)
 chriscut render video1.chris --draft
 chriscut render video1.chris
 ```
 
-Nos comandos, `<projeto.chris>` também pode ser a pasta do projeto ou um `project.json` antigo. `init` com uma pasta (ou um nome sem extensão) cria `<nome>.chris` dentro dela.
+In the commands, `<project.chris>` can also be the project folder or an old `project.json`. `init` with a folder (or a name without extension) creates `<name>.chris` inside it.
 
 ```powershell
-chriscut init C:\edicoes\video2   # cria C:\edicoes\video2\video2.chris
+chriscut init C:\edits\video2   # creates C:\edits\video2\video2.chris
 ```
 
-## Comandos
+## Commands
 
-| Comando | O que faz |
+| Command | What it does |
 |---|---|
-| `init <projeto.chris \| pasta> [--aspect 9:16\|16:9] [--fps 30]` | Cria um projeto vazio com 3 trilhas |
-| `import <projeto.chris> <arquivos...>` | Adiciona assets (o id vem do nome do arquivo) |
-| `srt <projeto.chris> <arquivo.srt>` | Importa legendas |
-| `validate <projeto.chris> [--json]` | Valida e mostra duração e avisos |
-| `probe <arquivo>` | Informações de mídia (JSON) |
-| `proxy <projeto.chris>` | Gera os proxies (720p por padrão) |
-| `render <projeto.chris> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp] [--equilibrado] [--cpu]` | Renderiza (o projeto inteiro ou um trecho); `--equilibrado` usa metade dos núcleos com prioridade baixa, `--cpu` não usa a placa de vídeo |
-| `snapshot <projeto.chris> <segundos> [-o quadro.png] [--draft]` | Imagem de um quadro do vídeo final |
-| `plan <projeto.chris> [--draft]` | Mostra o comando ffmpeg e o grafo de filtros, sem renderizar |
-| `serve <projeto.chris> [--port 4800] [--open] [--recursos pasta]` | Abre o editor: servidor local + interface em http://127.0.0.1:4800 |
-| `setup [--port 4801] [--open]` | Configuração inicial no navegador: assistentes de IA, chaves, transcrição, desempenho e pastas |
-| `schema [--out arquivo]` | JSON Schema do arquivo do projeto (`.chris`) |
+| `init <project.chris \| folder> [--aspect 9:16\|16:9] [--fps 30]` | Creates an empty project with 3 tracks |
+| `import <project.chris> <files...>` | Adds assets (the id comes from the file name) |
+| `srt <project.chris> <file.srt>` | Imports subtitles |
+| `validate <project.chris> [--json]` | Validates and shows the duration and warnings |
+| `probe <file>` | Media information (JSON) |
+| `proxy <project.chris>` | Makes the proxies (720p by default) |
+| `render <project.chris> [-o out.mp4] [--draft] [--from s] [--to s] [--keep-temp] [--balanced] [--cpu]` | Renders (the whole project or a range); `--balanced` uses half the cores at low priority, `--cpu` doesn't use the graphics card |
+| `snapshot <project.chris> <seconds> [-o frame.png] [--draft]` | Image of a frame of the final video |
+| `plan <project.chris> [--draft]` | Shows the ffmpeg command and the filter graph, without rendering |
+| `serve <project.chris> [--port 4800] [--open] [--recursos folder]` | Opens the editor: local server + interface at http://127.0.0.1:4800 |
+| `setup [--port 4801] [--open]` | First-run setup in the browser: AI assistants, keys, transcription, performance and folders |
+| `schema [--out file]` | JSON Schema of the project file (`.chris`) |
 
-## Usando o editor
+## Using the editor
 
-Os atalhos seguem os do **Premiere Pro**. Aperte **?** (ou o botão ⌨ embaixo do preview) para abrir ou fechar a lista completa: uma categoria por vez, com busca (é só começar a digitar); no Mac ela mostra ⌘ ⌥ ⇧. No teclado ABNT2 sem a tecla **?**, AltGr+W também funciona. Os principais:
+Shortcuts follow **Premiere Pro**. Press **?** (or the ⌨ button below the preview) to open or close the full list: one category at a time, with search (just start typing); on the Mac it shows ⌘ ⌥ ⇧. On keyboards without a **?** key (Brazilian ABNT2), AltGr+W also works. The main ones:
 
-| Atalho | Ação |
+| Shortcut | Action |
 |---|---|
-| Espaço · J / K / L | Play/pausa · para trás / parar / para frente (aperte de novo para 2× e 4×) |
-| ← / → (Shift: 5 quadros) · ↑ / ↓ | Quadro anterior/seguinte · ponto de edição anterior/seguinte |
-| I / O · Ctrl + Shift + X | Marcar entrada/saída (o render pode usar só o trecho marcado) · limpar |
-| V · C | Ferramenta de seleção · lâmina (clique no clipe para cortar ali) |
-| Ctrl + K (Ctrl + Shift + K) | Cortar no cursor o clipe selecionado (todas as trilhas) |
-| Ctrl + D | Dissolve de 1 s na entrada e na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor |
-| Delete · Shift + Delete | Excluir · excluir fechando o buraco (ripple delete) |
-| Q / W | Aparar o início / o fim do clipe até o cursor, fechando o buraco |
-| Alt + ← / → | Mover o clipe 1 quadro (Alt + Shift: 5) |
-| Alt + arrastar clipe | Duplicar arrastando a cópia |
-| Ctrl + C / X / V · Ctrl + Shift + D | Copiar / recortar / colar no cursor · duplicar |
-| Alt + K · [ / ] | Keyframe em todas as propriedades animadas · keyframe anterior/seguinte |
-| S | Liga/desliga o ímã (segure Alt ao arrastar para soltar só naquele arraste) |
-| = / − · \\ · Ctrl + roda · Shift + roda | Zoom da timeline · ajustar ao projeto · zoom com o mouse · rolar para os lados |
-| Ctrl + Z / Ctrl + Shift + Z (Ctrl + Y) | Desfazer / refazer |
-| Ctrl + S · Ctrl + M (Ctrl + Shift + M) | Salvar agora · janela Renderizar (rascunho rápido, direto) |
-| Ctrl + . | Ir para o chat com o Claude |
-| Esc | Volta para a seleção / tira a seleção / cancela |
+| Space · J / K / L | Play/pause · backwards / stop / forwards (press again for 2× and 4×) |
+| ← / → (Shift: 5 frames) · ↑ / ↓ | Previous/next frame · previous/next edit point |
+| I / O · Ctrl + Shift + X | Mark in/out (the render can use only the marked range) · clear |
+| V · C | Selection tool · razor (click the clip to cut there) |
+| Ctrl + K (Ctrl + Shift + K) | Cut the selected clip at the cursor (all tracks) |
+| Ctrl + D | 1 s dissolve at the in and out of the selected clip; with no selection, at the edit point nearest the cursor |
+| Delete · Shift + Delete | Delete · delete closing the gap (ripple delete) |
+| Q / W | Trim the start / end of the clip to the cursor, closing the gap |
+| Alt + ← / → | Move the clip 1 frame (Alt + Shift: 5) |
+| Alt + drag clip | Duplicate by dragging the copy |
+| Ctrl + C / X / V · Ctrl + Shift + D | Copy / cut / paste at the cursor · duplicate |
+| Alt + K · [ / ] | Keyframe on every animated property · previous/next keyframe |
+| S | Snapping on/off (hold Alt while dragging to release it for that drag) |
+| = / − · \\ · Ctrl + wheel · Shift + wheel | Timeline zoom · fit to project · zoom with the mouse · scroll sideways |
+| Ctrl + Z / Ctrl + Shift + Z (Ctrl + Y) | Undo / redo |
+| Ctrl + S · Ctrl + M (Ctrl + Shift + M) | Save now · Render window (quick draft, directly) |
+| Ctrl + . | Go to the AI chat |
+| Esc | Back to selection / deselect / cancel |
 
-**Editando:**
-- **Adicionar mídia:** "+ Importar…" na biblioteca (à esquerda) abre um navegador de arquivos do seu computador; o projeto passa a apontar para o arquivo onde ele está, sem copiar. Arrastar arquivos do Explorer para a biblioteca envia uma cópia para a pasta `media/` do projeto. Depois arraste o item da biblioteca para a timeline (ou use o **＋**, que insere no cursor numa trilha nova).
-- **Timeline:** a trilha de cima fica por cima no vídeo. Arraste o meio do clipe para mover (inclusive para outra trilha) e as bordas para aparar. Passe o mouse no nome da trilha para ver os botões (ocultar, silenciar, travar, subir/descer, excluir).
-- **Trilha ativa:** a trilha do clipe selecionado (ou a última em que você clicou no nome) fica destacada, com uma faixa azul à esquerda e o fundo um pouco mais claro: é a camada em que você está trabalhando.
-- **Renomear trilha:** duplo clique no nome da trilha abre a edição ali mesmo; Enter (ou clicar fora) salva, Esc cancela. O nome fica no `project.json` e Ctrl+Z desfaz.
-- **Barra de zoom (como no Premiere):** embaixo da timeline, a barra mostra o trecho visível. Arraste o meio para rolar; arraste as bolinhas das pontas para dar zoom (a outra ponta fica parada); duplo clique na barra ajusta ao projeto. =, −, \\ e Ctrl+roda mexem na mesma barra.
-- **Painéis laterais:** o **«** no canto do painel da esquerda (Mídia/Recursos/Músicas) e o **»** no do inspetor recolhem o painel numa faixa fina na borda da janela; clique na faixa para abrir de novo. O preview e a timeline ocupam o espaço livre, e a escolha fica guardada neste computador.
-- **Preview:** clique num clipe para selecionar; arraste para mover, use os cantos para zoom e a alça redonda de cima para girar (Shift gira de 15 em 15°). Perto do centro, o clipe encaixa nas guias. A moldura e as alças aparecem mesmo quando o clipe passa da borda do quadro (por cima da área cinza em volta), e continuam funcionando ali; a imagem em si continua cortada no quadro.
-- **Chroma key:** selecione o clipe e, no inspetor, clique numa das amostras (verde, azul, magenta), na amostra colorida para escolher qualquer cor (o código `#RRGGBB` aparece ao lado e pode ser digitado), ou use o **conta-gotas** ao lado das amostras e clique no fundo no preview.
-- **Legendas:** duplo clique na legenda do preview para editar o texto (Enter confirma, Shift+Enter quebra linha). Arrastar a legenda muda a posição de todas; no inspetor dá para dar a uma legenda uma posição própria. Clique em "Legendas" na timeline para o estilo (fonte, tamanho, cores, contorno, fundo).
-- **Inspetor:** como no Premiere, os números (azuis) mudam **arrastando para os lados** (Shift: 10×); clique para digitar, ↑/↓ para passo a passo. Tempo do clipe numa linha só (Início, Entrada, Duração); em **Movimento**, Posição (X e Y juntos), Zoom, Rotação e Opacidade; as explicações ficam no ⓘ de cada seção.
-- **Keyframes:** no inspetor, o ⏱ ao lado de Posição, Zoom, Rotação, Opacidade ou Volume liga a animação daquela propriedade (a posição tem um keyframe só para X e Y). A partir daí, mudar o valor (no inspetor ou arrastando no preview) grava um keyframe no cursor. ◆ adiciona/remove o keyframe no cursor, ◀ ▶ pulam entre eles, e "Até o próximo ◆" escolhe a suavização. Os keyframes do clipe selecionado aparecem como losangos amarelos na timeline (clique para ir até ele).
-- **Transições:** arraste o **⧖ Dissolve** (na barra da timeline ou na seção Transições do inspetor) até um clipe: a metade esquerda acende para o **início**, a direita para o **fim**, com a prévia do dissolve de 1 s na borda; solte para aplicar (Esc cancela, Ctrl+Z desfaz). Solto **no corte entre dois clipes encostados**, vira fusão (cross dissolve); numa ponta livre, o clipe aparece/some do transparente, e continua assim mesmo que depois você encoste outro clipe ali (para virar fusão, aplique o dissolve de novo no corte). Ctrl+D (ou clicar no ⧖ Dissolve) põe o dissolve na entrada **e** na saída do clipe selecionado; sem seleção, no ponto de edição mais perto do cursor. Também dá para usar "+ Dissolve" na seção Transições do inspetor. A transição aparece como uma caixa sobre o corte; arraste as bordas dela para mudar a duração, clique para selecionar e Delete para remover.
-- **Som:** a forma de onda cresce com a altura das trilhas (botão na barra da timeline ou **Alt + roda**: três alturas). A linha sobre a onda mostra o volume; as **bolinhas nos cantos de cima** do clipe arrastam o **fade in** e o **fade out** do som, independentes do dissolve (os dois convivem, cada um com a sua duração). O **alto-falante** à direita do clipe liga/desliga o som. No inspetor, **Áudio** tem o volume do clipe inteiro (com ⏱ para keyframes de volume), os fades e "Sem som".
-- **Botão direito** num clipe ou legenda: Editar transcrição, Desvincular legenda, Silenciar, Dividir, Duplicar, Excluir.
-- Tudo é salvo sozinho no arquivo do projeto (`.chris`) (o indicador ao lado de desfazer/refazer mostra "Salvo").
+**Editing:**
+- **Add media:** "+ Import…" in the library (on the left) opens a browser of your computer's files; the project points at the file where it is, without copying. Dragging files from the file manager to the library copies them into the project's `media/` folder. Then drag the library item to the timeline (or use **＋**, which inserts at the cursor on a new track).
+- **Timeline:** the top track is on top in the video. Drag the middle of a clip to move it (including to another track) and the edges to trim. Hover the track name to see its buttons (hide, mute, lock, up/down, delete).
+- **Active track:** the track of the selected clip (or the last one whose name you clicked) is highlighted, with a blue strip on the left and a slightly lighter background: it's the layer you are working on.
+- **Rename a track:** double-click its name; Enter (or clicking outside) saves, Esc cancels. Ctrl+Z undoes.
+- **Zoom bar (as in Premiere):** below the timeline, the bar shows the visible range. Drag the middle to scroll; drag the end dots to zoom (the other end stays put); double-click the bar to fit the project. =, −, \\ and Ctrl+wheel move the same bar.
+- **Side panels:** the **«** in the corner of the left panel (Media/Resources/Music) and the **»** on the inspector collapse the panel into a thin strip at the window edge; click the strip to open it again. The choice is remembered on this computer.
+- **Preview:** click a clip to select it; drag to move, use the corners to scale and the round handle on top to rotate (Shift rotates in 15° steps). Near the center, the clip snaps to the guides. The frame and handles show even when the clip goes past the edge of the frame, and keep working there.
+- **Chroma key:** select the clip and, in the inspector, click one of the swatches (green, blue, magenta), the colored swatch to pick any color (the `#RRGGBB` code can be typed), or use the **eyedropper** and click the background in the preview.
+- **Subtitles:** double-click the subtitle in the preview to edit the text (Enter confirms, Shift+Enter breaks the line). Dragging a subtitle moves them all; in the inspector a subtitle can get its own position. Click "Subtitles" on the timeline for the style (font, size, colors, outline, background).
+- **Inspector:** as in Premiere, the (blue) numbers change by **dragging sideways** (Shift: 10×); click to type, ↑/↓ to step. The clip's time on one line (Start, In, Duration); under **Motion**, Position (X and Y together), Scale, Rotation and Opacity; explanations are in each section's ⓘ.
+- **Keyframes:** in the inspector, the ⏱ next to Position, Scale, Rotation, Opacity or Volume turns on animation for that property. From then on, changing the value (in the inspector or by dragging in the preview) records a keyframe at the cursor. ◆ adds/removes the keyframe at the cursor, ◀ ▶ jump between them, and "Until the next ◆" chooses the easing. Keyframes of the selected clip appear as yellow diamonds on the timeline.
+- **Transitions:** drag **⧖ Dissolve** (on the timeline bar or in the inspector's Transitions section) onto a clip: the left half lights up for the **start**, the right half for the **end**; drop to apply (Esc cancels, Ctrl+Z undoes). Dropped **on the cut between two touching clips**, it becomes a cross dissolve; on a free end, the clip fades from/to transparent. Ctrl+D (or clicking ⧖ Dissolve) puts the dissolve at the in **and** out of the selected clip. The transition shows as a box over the cut; drag its edges to change the duration, click to select and Delete to remove.
+- **Sound:** the waveform grows with the track height (button on the timeline bar or **Alt + wheel**: three heights). The line over the wave shows the volume; the **dots on the top corners** of the clip drag the sound's **fade in** and **fade out**, independent of the dissolve. The **speaker** on the right of the clip mutes it. In the inspector, **Audio** has the clip's volume (with ⏱ for volume keyframes), the fades and "No sound".
+- **Right-click** a clip or subtitle: Edit transcript, Unlink subtitle, Mute, Split, Duplicate, Delete.
+- Everything is saved to the project file (`.chris`) automatically (the indicator next to undo/redo shows "Saved").
 
-### Recursos e músicas
+### Resources and music
 
-A coluna da esquerda tem três abas: **Mídia** (os arquivos do projeto), **Recursos** e **Músicas**.
+The left column has three tabs: **Media** (the project's files), **Resources** and **Music**.
 
-![Aba Recursos](docs/recursos.png)
+![Resources tab](docs/recursos.png)
 
-**Recursos** é uma pasta sua, a mesma para todos os projetos: por padrão `Documentos\ChrisCut\Recursos` (mude com `serve --recursos D:\minha-pasta` ou com a variável `CHRISCUT_RECURSOS`). Ela tem quatro subpastas, e você pode pôr arquivos nelas pelo Explorer, pelo "+ Adicionar…" de cada categoria, arrastando arquivos para a categoria, ou pela ☆ de um item da aba Mídia. O botão **Usar** já coloca cada tipo no lugar certo (também dá para arrastar para a timeline):
+**Resources** is a folder of yours, the same for every project: by default `Documents\ChrisCut\Recursos` (change it with `serve --recursos D:\my-folder` or the `CHRISCUT_RECURSOS` variable). It has four subfolders; put files in them from the file manager, with each category's "+ Add…", by dragging files onto the category, or with the ☆ of an item in the Media tab. **Use** puts each type in the right place (you can also drag to the timeline):
 
-| Categoria | O que o "Usar" faz |
+| Category | What "Use" does |
 |---|---|
-| **Transições** (vídeos com fundo verde, azul ou magenta) | Trilha "Transições", centralizada no corte mais perto do cursor, com chroma key (azul/magenta se o nome do arquivo disser) |
-| **Logos** (PNG com transparência) | Trilha "Logos" no topo, canto superior direito, ~22% da largura, o vídeo todo |
-| **Vinhetas** (abertura e encerramento) | **Início** empurra a edição (e as legendas) para depois; **Fim** coloca depois do último clipe |
-| **Músicas** | Trilha "Música", do começo, volume 30% e fade out de 2 s |
+| **Transitions** (videos with a green, blue or magenta background) | "Transitions" track, centered on the cut nearest the cursor, with chroma key (blue/magenta if the file name says so) |
+| **Logos** (PNG with transparency) | "Logos" track on top, top-right corner, ~22% of the width, for the whole video |
+| **Intros and outros** | **Start** pushes the edit (and the subtitles) later; **End** places it after the last clip |
+| **Music** | "Music" track, from the start, 30% volume and a 2 s fade out |
 
-![Aba Músicas](docs/musicas.png)
+![Music tab](docs/musicas.png)
 
-**Músicas** busca trilhas de fundo em catálogos públicos. Nada é baixado até você pedir:
+**Music** searches background tracks in public catalogs. Nothing is downloaded until you ask:
 
-- **Kevin MacLeod** (incompetech.com): ~1.400 músicas feitas para vídeo, com filtros de gênero, clima, duração e ordem. Licença **CC BY 4.0**: pode usar, inclusive em vídeo monetizado, **dando o crédito**.
-- **Openverse**: milhares de músicas Creative Commons (Jamendo e outros). Cada faixa tem sua licença; as marcadas **NC** (laranja) não podem ser usadas comercialmente; marque "Uso comercial" para escondê-las. Sem cadastro, o Openverse limita o número de buscas por minuto; se aparecer o aviso, espere os segundos indicados.
-- **▶ ouve antes de baixar**: o áudio vem direto do catálogo, sem salvar nada. **Baixar e usar** salva em `Recursos\Músicas` e põe no vídeo; **⬇** só baixa. Música já baixada mostra "✓ baixada" e não é baixada de novo.
-- O crédito pedido pela licença fica guardado junto com o arquivo e no projeto. O botão **Créditos** (aba Mídia) junta os créditos de tudo que está na edição, pronto para copiar para a descrição do vídeo.
-- Se a sua rede usa proxy, defina `HTTPS_PROXY` antes de abrir o editor.
+- **Kevin MacLeod** (incompetech.com): ~1,400 tracks made for video, with genre, mood, duration and sort filters. **CC BY 4.0** license: you can use them, including in monetized videos, **with credit**.
+- **Openverse**: thousands of Creative Commons tracks (Jamendo and others). Each track has its own license; those marked **NC** (orange) can't be used commercially; check "Commercial use" to hide them. Without an account, Openverse limits searches per minute; if the warning appears, wait the seconds shown.
+- **▶ listens before downloading**: the audio streams from the catalog, nothing is saved. **Download and use** saves it in `Recursos\Músicas` and puts it in the video; **⬇** only downloads. A track already downloaded shows "✓ downloaded" and isn't downloaded again.
+- The credit the license asks for is kept with the file and in the project. The **Credits** button (Media tab) gathers the credits of everything in the edit, ready to copy into the video description.
+- If your network uses a proxy, set `HTTPS_PROXY` before opening the editor.
 
-### Sequências: editar uma animação por dentro
+### Sequences: editing an animation from the inside
 
-Dê um **duplo clique** num bloco de animação HyperFrames na timeline (ou botão direito › **Abrir sequência**). A animação abre no lugar da timeline, como uma sequência aninhada do Premiere, com a trilha `Projeto › <nome>` no topo; **Esc** ou um clique em **Projeto** volta. As **legendas animadas** não abrem como sequência: o duplo clique nelas continua editando o texto.
+**Double-click** an animation block on the timeline (or right-click › **Open sequence**). The animation opens in place of the timeline, like a nested sequence in Premiere, with the `Project › <name>` trail on top; **Esc** or a click on **Project** goes back. **Animated subtitles** don't open as a sequence: double-clicking them still edits the text.
 
-- **Camadas:** uma por `data-track-index`, com cada elemento da animação como um bloco (texto, imagem, **áudio com a forma de onda**, vídeo, composição). Embaixo de cada elemento, as animações GSAP dele em barras, com losangos nos keyframes. O trecho que o clipe do projeto não mostra (antes da entrada e depois do fim) fica escurecido.
-- **Editar:** arraste um bloco para mudar o início (ou para outra camada), as bordas para aparar, os losangos para mover keyframes (Delete remove o keyframe selecionado). No inspector, o elemento selecionado tem posição, zoom, rotação, opacidade e tamanho no instante do cursor (se a propriedade já é animada, vira keyframe; se não, muda o valor fixo), o relógio e o losango para keyframes, dissolve de entrada e saída, volume, fades e início da mídia do som, texto, e (sem nada selecionado) as variáveis da animação.
-- **Preview ao vivo:** o preview mostra a própria animação rodando, sem render; play, J/K/L, setas, Home/End e o scrub na régua funcionam como na timeline. Enquanto você arrasta um número no inspector, o preview já mostra o resultado; o arquivo é gravado ao soltar.
-- **Som:** o play da sequência toca os sons da animação (`<audio>` e `<video>` com som) no tempo da animação, com o volume e os fades do HTML. Mover, aparar, trocar o volume, os fades ou o início da mídia, ou pôr e tirar um som, vale na hora. O volume e o mudo do bloco no projeto não entram aqui (a sequência é a animação por dentro); enquanto ela está aberta, o som do projeto fica parado.
-- **Tudo vai para o HTML** da animação, mexendo só no trecho necessário do código. Cada mudança entra no mesmo **Ctrl+Z** do projeto. Se o arquivo foi alterado por outro programa (o Claude, um editor de código), o editor recarrega a sequência e avisa, em vez de sobrescrever.
-- **Somente leitura:** o que o editor não sabe editar com segurança (animações geradas em laço ou calculadas pelo código, CSS) aparece com um **cadeado**: peça ao Claude ou edite o código.
-- **Variáveis (textos por clipe):** no texto de um elemento, digite `$nome` (ou clique em **Tornar variável**): o texto vira a variável `nome`, com o texto que estava lá como padrão, e ganha o selo `$nome` nas camadas. **Remover variável** volta ao texto fixo. De volta ao projeto, selecione um clipe da animação: o inspetor mostra **Textos / Variáveis**, um campo por variável (o padrão aparece apagado; ↻ volta ao padrão). O preview mostra o texto enquanto você digita, cada clipe com o seu (duas tarjas iguais com nomes diferentes), e a exportação renderiza cada um com os seus valores. O Claude também cria variáveis e preenche os valores dos clipes.
-- **Mesma animação em vários lugares:** a mudança vale para todos os clipes que usam aquela pasta; a barra amarela mostra quantos são e o botão **Separar este clipe** copia a pasta (`tarja` → `tarja-2`) só para o clipe aberto (também se desfaz com Ctrl+Z).
-- **Código:** o botão **Código** da barra da sequência (ou a tecla **E**) abre um editor de código ao lado do preview, com os arquivos de texto da pasta da animação em abas (o `index.html` primeiro; também `.css`, `.js`, `.json`, `.svg`, `.md`). Tem cores por linguagem (inclusive o CSS e o JS dentro do HTML), números de linha, destaque do par de parênteses/tags, **Ctrl+F** para procurar e substituir, Ctrl+Z/Ctrl+Shift+Z da digitação e recuo automático. A bolinha amarela marca o que não foi salvo; **Ctrl+S** (ou **Salvar**) grava. Salvar o HTML principal entra no Ctrl+Z do projeto e o preview mostra na hora; salvar outro arquivo (um `.css`, por exemplo) recarrega o preview. Se o Claude ou o inspector mudarem o arquivo, o editor acompanha (mantendo o cursor) quando você não tem alterações pendentes; se tiver, ele avisa e deixa você escolher entre recarregar ou manter as suas (e, ao salvar por cima de uma versão nova, pergunta antes de sobrescrever). A borda esquerda do painel muda a largura.
-- Ainda não: "Ver no contexto" (o quadro do projeto por baixo), entrar numa composição aninhada e o som de composições aninhadas na sequência.
+- **Layers:** one per `data-track-index` (HyperFrames) or per `<Sequence>` (Remotion), with each element of the animation as a block (text, image, **audio with its waveform**, video, composition). Under each element, its animations as bars, with diamonds on the keyframes. The range the project clip doesn't show is dimmed.
+- **Editing:** drag a block to change its start (or to another layer), the edges to trim, the diamonds to move keyframes (Delete removes the selected keyframe). In the inspector, the selected element has position, scale, rotation, opacity and size at the cursor (if the property is already animated, it becomes a keyframe; if not, the fixed value changes), the stopwatch and diamond for keyframes, dissolve in and out, volume, fades and media start of the sound, text, and (with nothing selected) the animation's variables. For Remotion: `interpolate` and `spring()` values, literal styles and texts are editable; preview handles move and scale the selected element.
+- **Live preview:** the preview shows the animation itself running, without a render; play, J/K/L, arrows, Home/End and scrubbing work as on the timeline. While you drag a number in the inspector, the preview already shows the result; the file is written when you release.
+- **Sound:** playing the sequence plays the animation's sounds at the animation's time, with the volume and fades from the code.
+- **Everything goes into the code** of the animation, changing only the part that needs it. Each change joins the project's **Ctrl+Z**. If the file was changed by another program (the assistant, a code editor), the editor reloads the sequence and tells you, instead of overwriting.
+- **Read-only:** what the editor can't edit safely (animations generated in loops or computed by the code, CSS) shows a **lock**: ask the assistant or edit the code.
+- **Variables (texts per clip):** in an element's text, type `$name` (or click **Make variable**): the text becomes the `name` variable, with the previous text as default. Back in the project, select a clip of the animation: the inspector shows **Texts / Variables**, one field per variable. The preview shows the text as you type, each clip with its own (two identical lower thirds with different names), and the export renders each with its values. Remotion parameters (from the zod schema) show the same way. The assistant also creates variables and fills in the clips' values.
+- **Same animation in several places:** a change applies to every clip using that folder; the yellow bar shows how many and **Separate this clip** copies the folder (`tarja` → `tarja-2`) for the open clip only.
+- **Code:** the **Code** button on the sequence bar (or the **E** key) opens a code editor next to the preview, with the animation folder's text files in tabs. Syntax colors (including the CSS and JS inside HTML), line numbers, bracket/tag matching, **Ctrl+F** search and replace, typing undo, auto indent; for Remotion, type errors and completions from the installed Remotion. A yellow dot marks unsaved changes; **Ctrl+S** (or **Save**) writes. The preview follows on save, without reloading. If the assistant or the inspector changes the file, the editor follows when you have no pending changes; if you do, it asks.
 
-### Chat com o assistente de IA
+### The AI assistant
 
-O botão **💬** (ou Ctrl + .) abre o chat à direita. Por trás dele roda um assistente no seu computador — o **Claude Code** ou, se preferir, o **ChatGPT (Codex)**, o **Gemini** ou o **OpenCode** — e ele não só responde, ele age. Peça em português: "põe um dissolve de meio segundo em todos os cortes", "cria uma tarja com meu nome aparecendo aqui por 4 segundos", "baixa uma animação de contagem regressiva e coloca no começo", "deixa as legendas animadas". Ele altera o arquivo do projeto, cria e renderiza animações HyperFrames, baixa arquivos, roda comandos, tira screenshots para conferir o resultado e começa renders. Cada mudança no projeto aparece na hora na timeline e se desfaz com Ctrl+Z.
+The **💬** button (or Ctrl + .) opens the chat on the right. Behind it runs an assistant on your computer, **Claude Code** or, if you prefer, **ChatGPT (Codex)**, **Gemini** or **OpenCode**, and it doesn't just answer, it acts. Ask in your own words: "put a half-second dissolve on every cut", "make a lower third with my name showing here for 4 seconds", "turn this landing page into a 10-second vertical video", "make a bar chart of these numbers", "animate the subtitles". It changes the project file, creates and renders animations, downloads files, runs commands, takes screenshots to check the result and starts renders. Every change in the project shows up on the timeline at once and undoes with Ctrl+Z.
 
-- **Contexto em toda mensagem:** o tempo exato do cursor (ex.: `00:12.400`, quadro 372) e tudo o que está na tela nesse instante (clipes de cima para baixo, com posição, zoom, opacidade e chroma; a legenda; o áudio), mais a seleção e o trecho marcado (I/O). "Aqui", "agora" e "esse clipe" funcionam.
-- **Screenshot quando ele achar preciso:** por tempo ("em 12 s"), por número do quadro ("quadro 372"), por frase falada ("onde ela diz *nossa região*") ou na posição atual do cursor; no app, também da janela do editor.
-- **Autonomia com freio:** ele trabalha sozinho dentro da pasta do projeto, da pasta de recursos e das memórias. Antes de **apagar arquivos** ou **mexer fora dessas pastas**, aparece um pedido no chat com **Permitir** e **Negar**.
-- **Animações HyperFrames:** ele cria (ou baixa do catálogo do HyperFrames) a animação em `animacoes/<nome>/` dentro do projeto e coloca na timeline como um bloco roxo (✦), igual a um vídeo com fundo transparente. A animação aparece **ao vivo** no preview na hora, sem esperar render, e qualquer mudança nos arquivos dela aparece em menos de um segundo. O vídeo usado na exportação é renderizado só quando o editor fica parado por alguns segundos (um por vez; qualquer clique, tecla, edição ou a reprodução interrompe, e ele recomeça quando você para); quando ele fica pronto, o preview passa a tocar o vídeo, que é mais leve. Se ainda faltar algum vídeo na hora de exportar, a exportação renderiza antes de começar. Você também pode importar uma animação pela biblioteca (escolha o `index.html`). Na primeira vez, o HyperFrames baixa o Chrome que usa para renderizar.
-- **Som nas animações:** a animação pode ter som (efeitos, música): os `<audio>` e os `<video>` com som dentro da composição tocam no preview e entram na exportação, no tempo certo, mesmo depois de mover ou aparar o bloco. O volume, os keyframes de volume, os fades e o mudo do bloco valem por cima do volume e dos fades definidos no HTML, e a forma de onda aparece no bloco. Peça ao Claude ("põe um whoosh quando o título entra"): ele coloca o arquivo na pasta da animação.
-- **Memórias:** o Claude tem uma memória **permanente** (vale para todos os projetos: preferências de estilo, cores, jeito de editar) e uma **do projeto** (`memoria.md` ao lado do arquivo do projeto). Ele anota sozinho o que aprende; você lê, edita ou limpa as duas em **⚙ Configurações → Memórias do Claude**.
-- **Qual assistente:** o seletor embaixo da caixa de texto troca de assistente (só aparecem os prontos; "Configurar assistentes…" abre as Configurações). Cada um é o programa oficial do fornecedor, baixado pelo ChrisCut na versão testada ou encontrado no computador: o Claude Code pelo Agent SDK, os outros pelo protocolo [ACP](https://agentclientprotocol.com) (Codex pelo `codex-acp`, `gemini --acp`, `opencode acp`). Todos usam as mesmas ferramentas do editor (servidas por MCP) e os mesmos freios. Ao trocar no meio da conversa, o novo assistente recebe as últimas mensagens; cada um guarda a sua sessão.
-- **Contas dos outros:** ChatGPT (conta do ChatGPT ou chave `OPENAI_API_KEY`), Gemini (conta Google ou chave `GEMINI_API_KEY`), OpenCode (funciona sem conta, com os modelos gratuitos, e usa as chaves salvas dos outros). O login abre o navegador; as chaves ficam só no seu computador. Chaves em variáveis de ambiente e logins já feitos nos programas são encontrados sozinhos.
-- **Conta do Claude:** o normal é entrar com a sua **conta Claude** (assinatura Pro ou Max): **⚙ Configurações → Assistentes de IA → Claude → Entrar com a conta Claude** abre o navegador; se a página mostrar um código, cole-o no campo que aparece. Também dá para usar uma **chave da API** (cobrada por uso no Claude Console): clique em **Usar uma chave da API** e cole a chave (se ela já estiver na variável `ANTHROPIC_API_KEY`, o botão **Usar essa chave** a guarda no app). A chave fica só no seu computador (no app, criptografada pelo Windows ou pelo Chaves do macOS); nunca a cole no chat.
-- **Créditos:** cada mensagem consome créditos da conta do fornecedor do assistente (da API ou do limite do seu plano); os modelos gratuitos do OpenCode não custam nada.
-- **Anexos:** o clipe 📎 (ou arrastar/colar no chat) anexa arquivos à mensagem; eles são copiados para `anexos/` na pasta do projeto e o Claude os lê de lá.
-- **Modelo** e **esforço** ficam discretos embaixo da caixa de texto (os modelos são os que o assistente escolhido oferece; o esforço é só do Claude). No Claude, modelo: Sonnet 5.5 (padrão), Opus 5.5, Haiku 5.5 (o mais rápido) ou Fable 5.2 (o mais capaz). **Esforço:** de Baixo a Máximo: quanto ele pensa antes de agir. O padrão é Sonnet com esforço Médio, e muda nas Configurações; o seletor do chat muda só a conversa atual.
-- Os seus ajustes e skills do Claude Code (pasta `~/.claude`) também valem aqui.
-- A conversa fica salva na pasta do projeto (`.chris-cache/chats/`) e continua a mesma sessão do assistente; "Nova conversa" começa outra e guarda a atual no **histórico** (botão do relógio no topo do chat). No histórico: as conversas deste projeto ou de **todos os projetos**; clicar abre a conversa (uma de outro projeto é trazida para o projeto aberto); **Continuar com…** começa uma conversa nova com outro assistente (ou o mesmo), que recebe um resumo da anterior: o pedido inicial, o que já foi feito no editor e as últimas falas.
+- **Context in every message:** the exact cursor time (e.g. `00:12.400`, frame 372) and everything on screen at that instant (clips from top to bottom, with position, scale, opacity and chroma; the subtitle; the audio), plus the selection, the marked range (I/O) and the open sequence.
+- **Screenshots when it needs them:** by time ("at 12 s"), by frame number ("frame 372"), by a spoken phrase ("where she says *our region*") or at the cursor; in the app, also of the editor window.
+- **Autonomy with brakes:** it works on its own inside the project folder, the resources folder and the memories. Before **deleting files** or **touching anything outside those folders**, a request appears in the chat with **Allow** and **Deny**.
+- **Picks the right engine:** it creates HyperFrames animations (or downloads them from the HyperFrames catalog) and Remotion animations in `animacoes/<name>/` inside the project, and places them on the timeline as blocks (✦), like a video with a transparent background. They show **live** in the preview right away, and any change to their files shows in under a second. The export video is rendered only when the editor is idle for a few seconds; if one is still missing at export time, the export renders it first.
+- **Sound in animations:** an animation can have sound (effects, music): the sounds inside the composition play in the preview and go into the export, in time, even after moving or trimming the block. The block's volume, volume keyframes, fades and mute apply on top. Ask the assistant ("add a whoosh when the title comes in").
+- **Memories:** a **permanent** memory (for every project: style preferences, colors, way of editing) and a **project** one (`memoria.md` next to the project file). It writes down what it learns; read, edit or clear both in **⚙ Settings → Memories**.
+- **Which assistant:** the selector below the text box switches assistant (only ready ones show; "Set up assistants…" opens Settings). Each is the vendor's official program, downloaded by ChrisCut at the tested version or found on the computer: Claude Code through the Agent SDK, the others through [ACP](https://agentclientprotocol.com) (Codex through `codex-acp`, `gemini --acp`, `opencode acp`). All use the same editor tools (served over MCP) and the same brakes. Switching mid-conversation hands the new assistant the latest messages; each keeps its own session.
+- **Accounts:** ChatGPT (ChatGPT account or `OPENAI_API_KEY`), Gemini (Google account or `GEMINI_API_KEY`), OpenCode (works without an account, with free models, and uses the others' saved keys). Signing in opens the browser; keys stay on your computer. Keys in environment variables and existing sign-ins are found automatically.
+- **Claude account:** usually you sign in with your **Claude account** (Pro or Max plan): **⚙ Settings → AI assistants → Claude → Sign in with Claude** opens the browser; if the page shows a code, paste it in the field that appears. You can also use an **API key** (billed by usage in the Claude Console): click **Use an API key** and paste it (if it is already in `ANTHROPIC_API_KEY`, **Use this key** stores it in the app). The key stays on your computer (in the app, encrypted by Windows or the macOS Keychain); never paste it in the chat.
+- **Credits:** each message uses credits from the assistant vendor's account (API or your plan's limit); OpenCode's free models cost nothing.
+- **Attachments:** 📎 (or drag/paste into the chat) attaches files; they are copied to `anexos/` in the project folder and the assistant reads them from there.
+- **Model** and **effort** sit quietly below the text box (the models are those the chosen assistant offers; effort is Claude only). For Claude: Sonnet 5.5 (default), Opus 5.5, Haiku 5.5 (fastest) or Fable 5.2 (most capable). **Effort** goes from Low to Max: how much it thinks before acting. The default changes in Settings; the chat selector changes only the current conversation.
+- Your Claude Code settings and skills (`~/.claude`) also apply here.
+- The conversation is saved in the project folder (`.chris-cache/chats/`) and keeps the same assistant session; "New conversation" starts another and keeps the current one in the **history** (clock button at the top of the chat): this project's conversations or **all projects**; **Continue with…** starts a new conversation with another assistant (or the same), which gets a summary of the previous one.
 
-### Legendas animadas
+### Animated subtitles
 
-As legendas que vêm da **transcrição** (com o tempo de cada palavra) são animadas. A animação se escolhe na tela da transcrição, na aba **Legenda**, com uma prévia de cada uma:
+Subtitles from the **transcription** (with each word's timing) are animated. Pick the animation on the transcription screen, in the **Subtitles** tab, with a preview of each:
 
-| Animação | O que faz |
+| Animation | What it does |
 |---|---|
-| **Destaque** (padrão, o antigo "UFCAT") | as palavras entram uma a uma quando são ditas; a falada fica na cor de destaque |
-| **Surgir** | cada palavra sobe e aparece quando é dita |
-| **Máquina de escrever** | as letras aparecem no ritmo da fala |
-| **Negrito na fala** | a frase aparece apagada e a palavra falada fica em negrito, colorida |
-| **Karaokê** | a frase vai acendendo conforme é dita |
-| **Caixa na palavra** | uma caixa colorida acompanha a palavra falada |
-| **Palavra em foco** | a palavra falada cresce e muda de cor |
+| **Highlight** (default) | words come in one by one as they are spoken; the spoken one takes the highlight color |
+| **Rise** | each word rises and appears when spoken |
+| **Typewriter** | letters appear at the pace of speech |
+| **Bold on speech** | the sentence shows dimmed and the spoken word turns bold and colored |
+| **Karaoke** | the sentence lights up as it is spoken |
+| **Word box** | a colored box follows the spoken word |
+| **Word in focus** | the spoken word grows and changes color |
 
-Cada uma tem os seus parâmetros (cor de destaque, cor da caixa, quanto as outras palavras apagam, tamanho da palavra em foco), além de fonte, tamanho, cor e palavras por frase. O preview (inclusive a prévia da tela de transcrição), o Rascunho e o Render mostram a mesma animação: o preview roda a própria composição da exportação. Legendas digitadas à mão (sem tempo por palavra) ficam paradas. O estilo padrão é Work Sans branco com contorno cinza noite e destaque laranja `#FC831E`, acima da interface do Instagram; as frases sobem quando uma tarja de nome está na tela. No inspetor de legendas ficam o estilo (animação e **Estilo padrão**), **Texto** (fonte, tamanho, cores, contorno, alinhamento), **Posicionamento** (X e Y numa linha, arrastáveis como no Premiere, e a largura máxima: valem para todas as legendas) e **Caixa atrás do texto**. A fonte pode ser qualquer fonte instalada no computador (a lista vem do sistema; Work Sans vem com o app); a fonte das legendas de projetos novos fica em **Configurações › Geral**.
+Each has its own parameters (highlight color, box color, how much the other words dim, size of the word in focus), plus font, size, color and words per line. The preview, the draft and the render show the same animation: the preview runs the export's composition itself. Hand-typed subtitles (without word timing) stay still. The default style is white Work Sans with a dark outline and an orange `#FC831E` highlight, above Instagram's interface; lines move up when a name lower third is on screen. The subtitles inspector has the style, **Text** (font, size, colors, outline, alignment), **Placement** (X and Y, and the maximum width, for all subtitles) and **Box behind the text**. The font can be any font installed on the computer (Work Sans ships with the app); the font for new projects is in **Settings › General**.
 
-Arraste a legenda no preview para mudar a posição (de todas, ou só desta se ela tiver posição própria) e dê **duplo clique** para trocar o texto (Enter salva, Esc cancela).
+Drag the subtitle in the preview to change the position and **double-click** to change the text (Enter saves, Esc cancels).
 
-**Legenda vinculada ao vídeo:** as legendas da transcrição ficam presas ao pedaço de vídeo de onde veio a fala (ícone 🔗 no clipe). Mover, cortar ou apagar o clipe faz o mesmo com as legendas, e arrastar a legenda move o clipe. **Botão direito → Desvincular** solta os dois (a animação pode sair do tempo da fala; decisão sua).
+**Subtitles linked to the video:** subtitles from the transcription stay attached to the piece of video the speech came from (🔗 icon on the clip). Moving, cutting or deleting the clip does the same to the subtitles, and dragging the subtitle moves the clip. **Right-click → Unlink** separates them.
 
-### Transcrição e cortes automáticos
+### Transcription and automatic cuts
 
-Na biblioteca, o botão **📝** de um vídeo (ou áudio) transcreve com a **ElevenLabs** e manda o Claude ler a fala. Abre a tela **Transcrição**, como um diff:
+In the library, the **📝** button of a video (or audio) transcribes it with **ElevenLabs** and has the AI read the speech. The **Transcript** screen opens, like a diff:
 
-- **À esquerda, "O que foi dito"**: tudo, exatamente como foi falado, com hesitações ("é…", "né"), frases repetidas, sons ("(risos)", tosse) e pausas ("⏸ 3,2 s"). O que o Claude sugere cortar aparece **tachado**, com o motivo (erro, repetição, hesitação, som, pausa, fora de contexto). Clique num corte para ligar ou desligar; sugestões em dúvida vêm desligadas (sublinhado tracejado). Arraste sobre as palavras (ou Shift + clique) e aperte **X** para cortar um trecho você mesmo.
-- **À direita, "Texto final"**: o texto "bonito", com pontuação, só com o que fica. Muda na hora conforme os cortes.
-- **Prévia** no formato do projeto, com a legenda animada por cima, para conferir o tempo antes de inserir. As abas ao lado separam **Cortes** (pausas e seleção), **Legenda** (animação, fonte e parâmetros) e **Claude** (resumo e pedido de ajuste).
-- **Cortar pausas maiores que _N_ s**: corta silêncios longos entre uma frase e outra (padrão 5 s; 1, 2, 3, 10 s ou o valor que quiser; desmarque para desativar).
-- Clique numa palavra para ouvir dali; **▶ Ouvir resultado** toca só o que fica.
-- **Reanalisar com o Claude** (com instruções, ex.: "seja mais agressivo nas hesitações") e **Transcrever de novo**.
-- **Aprovar e inserir na timeline**: o vídeo entra no cursor já cortado, um clipe por trecho. Com **Gerar legenda com o texto final** marcado (o padrão), a legenda vai junto, na faixa de legendas do topo, com o tempo de cada palavra (a legenda animada acompanha a fala). Ctrl+Z desfaz tudo de uma vez.
-- **Editar transcrição** (botão direito no clipe na timeline): volta para esta tela com as escolhas de antes; **Atualizar na timeline** troca o vídeo e as legendas vinculadas no mesmo lugar, empurrando o que vem depois se ficar mais longo.
+- **On the left, "What was said"**: everything exactly as spoken, with hesitations, repeated sentences, sounds ("(laughs)", coughs) and pauses ("⏸ 3.2 s"). What the AI suggests cutting shows **struck through**, with the reason (mistake, repetition, hesitation, sound, pause, off-topic). Click a cut to toggle it; uncertain suggestions come off (dashed underline). Drag over words (or Shift + click) and press **X** to cut a range yourself.
+- **On the right, "Final text"**: the clean text, with punctuation, only what stays. It updates as the cuts change.
+- **Preview** in the project's format, with the animated subtitle on top, to check the timing before inserting. The tabs next to it hold **Cuts** (pauses and selection), **Subtitles** (animation, font and parameters) and **AI** (summary and adjustment request).
+- **Cut pauses longer than _N_ s**: cuts long silences between sentences (default 5 s).
+- Click a word to listen from there; **▶ Play result** plays only what stays.
+- **Reanalyze** (with instructions, e.g. "be more aggressive with hesitations") and **Transcribe again**.
+- **Approve and insert on the timeline**: the video goes in at the cursor already cut, one clip per range. With **Make subtitles from the final text** checked (the default), the subtitles go along, with each word's timing. Ctrl+Z undoes it all at once.
+- **Edit transcript** (right-click the clip on the timeline): back to this screen with the previous choices; **Update on the timeline** replaces the video and its linked subtitles in place.
 
-O Claude do chat também sabe usar isso ("transcreve o bruto e me sugere os cortes"), mas sempre pede a sua aprovação antes de inserir. As transcrições ficam em `.chris-cache/transcricoes/` na pasta do projeto; transcrever o mesmo arquivo de novo não gasta créditos, a menos que você peça.
+The chat assistant can do this too ("transcribe the raw footage and suggest cuts"), but it always asks for your approval before inserting. Transcripts are kept in `.chris-cache/transcricoes/` in the project folder; transcribing the same file again costs no credits unless you ask.
 
-**Chaves da ElevenLabs:** em **⚙ Configurações → Transcrição (ElevenLabs)**, adicione uma ou mais chaves (crie em elevenlabs.io → API Keys). Elas são tentadas em ordem: se uma ficar sem crédito, for recusada ou atingir o limite, o app passa para a próxima e marca o erro na lista. **Testar** mostra os créditos restantes. As chaves ficam só no seu computador (criptografadas no app) e nunca voltam para a tela.
+**ElevenLabs keys:** in **⚙ Settings → Transcription (ElevenLabs)**, add one or more keys (create them at elevenlabs.io → API Keys). They are tried in order: if one runs out of credit, is refused or hits its limit, the app moves to the next and marks the error in the list. **Test** shows the remaining credits. Keys stay on your computer (encrypted in the app) and never come back to the screen.
 
-### Exportar projeto
+### Export project
 
-O botão **📦 Exportar projeto** no topo (ou **Arquivo → Exportar projeto…** no app) cria uma pasta (ou um `.zip`, veja abaixo), por padrão `<nome do projeto> - exportado` ao lado da pasta do projeto, com um arquivo de projeto novo, `<nome do projeto>.chris` (caminhos relativos, abre no Windows e no Mac) e tudo o que a edição usa. O projeto aberto não é alterado.
+**📦 Export project** at the top (or **File → Export project…** in the app) creates a folder (or a `.zip`), by default `<project name> - exported` next to the project folder, with a new project file (relative paths, opens on Windows and Mac) and everything the edit uses. The open project isn't changed.
 
-- **O que levar**: cada grupo mostra quantos arquivos e o tamanho; a caixa **O que levar** marca ou desmarca todos de uma vez. Grupos: vídeos, áudios/músicas, imagens, animações HyperFrames (a pasta inteira de cada uma), legendas (um `.srt` gerado das legendas do projeto, em `legendas/`), fontes do projeto, vídeos exportados (de `out/` para `renders/`; com mais de um, dá para escolher cada arquivo, e o mais recente vem marcado), transcrições e a memória do projeto (`memoria.md`). Os grupos vazios aparecem numa linha só. Um grupo usado na timeline que fica de fora continua apontando para o arquivo original neste computador (a tela avisa).
-- **Exportar como .zip** (embaixo, ao lado do botão Exportar; desmarcado por padrão): em vez da pasta, sai um único `<nome>.zip` no destino, com a pasta dentro. O campo vira **Nome do arquivo** e o total avisa que tudo vai em um .zip. Os arquivos são montados numa pasta temporária oculta ao lado (no mesmo disco), que é apagada no fim, também se der erro ou a exportação for cancelada: no destino fica só o `.zip`. Se já existir um com o mesmo nome, o novo vira `<nome> (2).zip`, como acontece com as pastas.
-- No fim, **Mostrar na pasta** (no app) mostra a pasta exportada ou o `.zip`; no navegador, aparece o caminho para copiar.
-- **Mais opções**: por padrão os vídeos e áudios vão **inteiros**. Dá para levar **só o trecho usado** de cada um (somando as sobras dos dissolves e uma margem, 1 s por padrão), recodificado em alta qualidade (H.264 CRF 16, AAC 256k, mesma resolução, quadros e cores); os clipes passam a apontar para os trechos, com a edição idêntica. E dá para incluir as mídias da biblioteca que não estão na timeline.
+- **What to take:** each group shows how many files and their size. Groups: videos, audio/music, images, animations (each one's whole folder), subtitles (an `.srt` made from the project's subtitles), project fonts, exported videos, transcripts and the project memory. A group used on the timeline that's left out keeps pointing at the original file on this computer (the screen warns you).
+- **Export as .zip**: instead of the folder, a single `<name>.zip` at the destination.
+- **More options:** by default videos and audio go **whole**. You can take **only the part used** of each (plus the dissolve handles and a margin), re-encoded in high quality; the clips then point at the parts, with an identical edit. You can also include library media that isn't on the timeline.
 
 ### Google Drive
 
-O app conversa direto com o Google Drive (sua conta Google, sem precisar do app do Drive instalado):
+The app talks directly to Google Drive (your Google account, no Drive app needed):
 
-- **Conectar**: em **⚙ Configurações → Google Drive**, clique em **Conectar com o Google**. A página de login do Google abre no navegador; depois de autorizar, volte ao app: aparece "Conectado como <seu e-mail>". **Desconectar** revoga o acesso no Google e apaga o token deste computador. O token fica só no seu computador (criptografado no app) e nunca volta para a tela.
-- **Exportar para o Drive**: na tela **📦 Exportar projeto**, troque o **Destino** de "Este computador" para **Google Drive**. Por padrão vai para a pasta **ChrisCut** que o app cria no seu Meu Drive; **Escolher…** navega pelas subpastas dela (com **Nova pasta**) ou abre **Outra pasta do Google Drive…** (a janela de escolha do próprio Google, o *Google Picker*). O projeto é exportado numa pasta temporária e enviado (a pasta inteira, ou só o `.zip` se a caixa do .zip estiver marcada) para uma pasta nova dentro da escolhida; a cópia local é apagada no fim. O envio é retomável: se a conexão cair, continua de onde parou.
-- **Abrir do Drive**: botão **☁** no topo, **Arquivo → Importar projeto do Google Drive…** ou **Abrir do Google Drive…** na tela inicial do app. A lista mostra os projetos que o app enviou (pastas com `.chris` ou `project.json`, e `.zip`). Para outro projeto, **Escolher no Google Drive…** abre o Picker: escolha o **.zip** do projeto (o jeito mais fácil) ou a pasta. O projeto é baixado inteiro (mídias, animações, legendas, renders…) para `Documentos/ChrisCut/Google Drive/<nome>` (dá para mudar; se já existir, vira "<nome> (2)") e abre. Arquivos do Google Docs/Planilhas/Apresentações dentro da pasta são pulados com um aviso.
+- **Connect:** in **⚙ Settings → Google Drive**, click **Connect with Google**. Google's sign-in page opens in the browser; after authorizing, go back to the app. **Disconnect** revokes the access at Google and deletes the token from this computer. The token stays on your computer (encrypted in the app).
+- **Export to Drive:** on the **📦 Export project** screen, switch the **Destination** to **Google Drive**. By default it goes to the **ChrisCut** folder the app creates in your My Drive; **Choose…** browses its subfolders or opens **Another Google Drive folder…** (Google's own picker). The upload is resumable.
+- **Open from Drive:** the **☁** button at the top, **File → Import project from Google Drive…** or **Open from Google Drive…** on the start screen. The list shows the projects the app uploaded. For another project, **Choose in Google Drive…** opens the picker: pick the project's **.zip** (easiest) or folder. The project is downloaded in full to `Documents/ChrisCut/Google Drive/<name>` and opens.
 
-**Por que o app só vê alguns arquivos:** ele usa a permissão mais restrita do Drive (`drive.file`): enxerga apenas o que ele mesmo criou e o que você escolher no Picker. Isso dispensa a auditoria de segurança do Google e qualquer conta pode conectar. Uma pasta enviada à mão pelo site do Drive pode aparecer vazia para o app mesmo escolhida no Picker: nesse caso envie o projeto como `.zip` e escolha o `.zip`.
+**Why the app only sees some files:** it uses Drive's narrowest permission (`drive.file`): it sees only what it created and what you pick in the picker. A folder uploaded by hand on the Drive website may look empty to the app even when picked: upload the project as a `.zip` and pick the `.zip`.
 
-#### Criar o cliente OAuth no Google Cloud (uma vez)
+#### Creating the OAuth client in Google Cloud (once)
 
-1. Em [console.cloud.google.com](https://console.cloud.google.com/), crie um projeto (ex.: "ChrisCut").
-2. **APIs e serviços → Biblioteca**: ative a **Google Drive API** e a **Google Picker API**.
-3. **Tela de permissão OAuth** (Google Auth Platform → Branding/Público): tipo **Externo**, nome do app, e-mail de suporte; em **Acesso a dados**, adicione os escopos `.../auth/drive.file`, `openid` e `.../auth/userinfo.email` (todos não sensíveis). Em **Público**, clique em **Publicar app** (status **Em produção**). Sem publicar, o app fica em modo "Teste": só os usuários de teste cadastrados (até 100) conseguem entrar e o login expira a cada 7 dias (o app avisa e pede para conectar de novo).
-4. **Credenciais → Criar credenciais → ID do cliente OAuth → App para computador**: guarde o **ID do cliente** e o **segredo do cliente**. (Para apps de computador o Google não considera o segredo confidencial, mas não o coloque no código.)
-5. **Credenciais → Criar credenciais → Chave de API**: restrinja a chave à **Google Picker API** (sem restrição de site: o Picker roda numa página local `http://127.0.0.1`).
-6. O **número do projeto** está em **Configurações do projeto** (ou no painel inicial): só dígitos.
+1. At [console.cloud.google.com](https://console.cloud.google.com/), create a project (e.g. "ChrisCut").
+2. **APIs & Services → Library**: enable the **Google Drive API** and the **Google Picker API**.
+3. **OAuth consent screen** (Google Auth Platform → Branding/Audience): type **External**, app name, support email; under **Data access**, add the scopes `.../auth/drive.file`, `openid` and `.../auth/userinfo.email` (all non-sensitive). Under **Audience**, click **Publish app** (status **In production**). Unpublished, the app stays in "Testing": only registered test users (up to 100) can sign in and the sign-in expires every 7 days.
+4. **Credentials → Create credentials → OAuth client ID → Desktop app**: keep the **client ID** and **client secret**. (Google doesn't treat desktop client secrets as confidential, but don't put it in the code.)
+5. **Credentials → Create credentials → API key**: restrict the key to the **Google Picker API** (no website restriction: the picker runs on a local `http://127.0.0.1` page).
+6. The **project number** is in **Project settings** (or on the dashboard): digits only.
 
-Onde colocar:
+Where to put them:
 
-- **No app**: ⚙ Configurações → Google Drive → **ID do cliente OAuth**, **Segredo do cliente**, **Chave do Google Picker** e **Número do projeto** → Salvar.
-- **Nos instaladores** (para todo mundo já receber configurado): no GitHub, **Settings → Secrets and variables → Actions**, crie os segredos `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_PICKER_API_KEY` e `GOOGLE_CLOUD_PROJECT_NUMBER`. O build grava `dist/google-oauth.json` com eles (`scripts/google-oauth-config.mjs`); sem os segredos o build funciona igual e o usuário preenche nas Configurações. As mesmas variáveis de ambiente também valem ao rodar o servidor (`npm run dev -- serve`). O que for preenchido nas Configurações tem prioridade.
+- **In the app:** ⚙ Settings → Google Drive → **OAuth client ID**, **Client secret**, **Google Picker key** and **Project number** → Save.
+- **In the installers** (so everyone gets it configured): on GitHub, **Settings → Secrets and variables → Actions**, create the secrets `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_PICKER_API_KEY` and `GOOGLE_CLOUD_PROJECT_NUMBER`. The build writes `dist/google-oauth.json` with them (`scripts/google-oauth-config.mjs`); without the secrets the build works the same and the user fills them in Settings. The same environment variables also apply when running the server. What is filled in Settings takes priority.
 
-### Configurações (⚙)
+### Settings (⚙)
 
-O botão ⚙ no topo (ou **Arquivo → Configurações** no app) guarda preferências que valem para todos os projetos:
+The ⚙ button at the top (or **File → Settings** in the app) keeps preferences for every project:
 
-- **Idioma** (em Geral): inglês (EUA), português (Brasil), espanhol ou chinês simplificado; **Automático** segue o idioma do sistema (sem um deles, inglês). Também dá para escolher na primeira tela da configuração inicial. O assistente responde no idioma da interface, a menos que você escreva em outro.
-- **Assistentes de IA**: para cada um (Claude, ChatGPT, Gemini, OpenCode), se está instalado (e onde), baixar ou remover, entrar com a conta ou usar uma chave da API (as chaves nunca voltam para a tela), e qual é o padrão do chat. No Claude, também se ele entra com a conta ou com a chave.
-- **Transcrição (ElevenLabs)**: a lista de chaves, em ordem (adicionar, remover, reordenar, testar).
-- **Google Drive**: o cliente OAuth, a chave do Google Picker, conectar e desconectar (veja [Google Drive](#google-drive)).
-- **Memórias do Claude**: a permanente e a do projeto, para ler, editar ou limpar.
-- **Modelo padrão** e **esforço padrão** do chat.
-- **Pasta de recursos** (transições, logos, vinhetas, músicas).
-- **Qualidade do preview**: 480p, 720p ou 1080p. Os proxies são refeitos no novo tamanho.
+- **Language** (General): English (US), Portuguese (Brazil), Spanish or Simplified Chinese; **Automatic** follows the system language (English if it's none of them). It can also be chosen on the first-run setup's first screen. The assistant answers in the interface language, unless you write in another one.
+- **AI assistants:** for each (Claude, ChatGPT, Gemini, OpenCode), whether it's installed (and where), download or remove, sign in or use an API key (keys never come back to the screen), and which one is the chat's default.
+- **Remotion animations:** install or remove Remotion, after declaring the license.
+- **Transcription (ElevenLabs):** the key list, in order (add, remove, reorder, test).
+- **Google Drive:** the OAuth client, the picker key, connect and disconnect (see [Google Drive](#google-drive)).
+- **Memories:** the permanent one and the project's, to read, edit or clear.
+- **Default model** and **default effort** of the chat.
+- **Resources folder** (transitions, logos, intros/outros, music).
+- **Preview quality:** 480p, 720p or 1080p. Proxies are remade at the new size.
+- **Performance:** graphics card or processor.
 
-Ficam em `%APPDATA%\ChrisCut\settings.json` (no Mac, `~/Library/Application Support/ChrisCut/`); a chave fica num arquivo separado ao lado (no app, criptografada pelo Windows ou pelo Chaves do macOS), e a memória permanente em `memoria.md`, na mesma pasta.
+They live in `%APPDATA%\ChrisCut\settings.json` (on the Mac, `~/Library/Application Support/ChrisCut/`); the key is in a separate file next to it (in the app, encrypted by Windows or the macOS Keychain), and the permanent memory in `memoria.md`, in the same folder.
 
-### Sobre o ChrisCut
+### About ChrisCut
 
-O botão ⓘ no topo (ou **Ajuda → Sobre o ChrisCut** no Windows, **ChrisCut → Sobre o ChrisCut** no Mac, ou o link no rodapé das Configurações) mostra a versão, o autor (Christiano Guedes), o [repositório](https://github.com/christianoguedes/chris-editor-2000) e as **licenças de código aberto** de tudo que vem com o app: Electron/Chromium, ffmpeg (builds GPL), HyperFrames, GSAP, a fonte Work Sans e cada pacote npm de produção, com busca. Os textos completos das licenças podem ser abertos ou baixados (`THIRD-PARTY-NOTICES.txt`).
+The ⓘ button at the top (or **Help → About ChrisCut** on Windows, **ChrisCut → About ChrisCut** on the Mac, or the link at the bottom of Settings) shows the version, the author (Christiano Guedes), the [repository](https://github.com/christianoguedes/chris-editor-2000) and the **open source licenses** of everything that ships with the app: Electron/Chromium, ffmpeg (GPL builds), HyperFrames, GSAP, the Work Sans font and every production npm package, with search. The full license texts can be opened or downloaded (`THIRD-PARTY-NOTICES.txt`).
 
-A lista não é escrita à mão: `scripts/licenses.mjs` (rodado pelo `npm run build`, ou sozinho com `npm run licenses`) lê o `package-lock.json` e o `node_modules` e grava `dist/licenses.json` e `dist/THIRD-PARTY-NOTICES.txt`, que vão no instalador. Rode depois do `npm run ffmpeg:win`/`ffmpeg:mac` para incluir a versão e a licença do ffmpeg baixado.
+The list isn't written by hand: `scripts/licenses.mjs` (run by `npm run build`, or alone with `npm run licenses`) reads `package-lock.json` and `node_modules` and writes `dist/licenses.json` and `dist/THIRD-PARTY-NOTICES.txt`, which go into the installer. Run it after `npm run ffmpeg:win`/`ffmpeg:mac` to include the downloaded ffmpeg's version and license.
 
-### App para desenvolvimento
+### Building the app
 
 ```powershell
-npm run app          # compila e abre o app Electron a partir do código
-npm run ffmpeg:win   # baixa o ffmpeg para vendor\ffmpeg (usado pelo instalador)
-npm run dist:win     # gera release\ChrisCut-<versão>-setup.exe
-npm run ffmpeg:mac   # (no Mac) baixa o ffmpeg estático arm64 para vendor/ffmpeg (usado pelo app)
-npm run dist:mac     # (no Mac) gera release/ChrisCut-<versão>-mac-arm64.dmg (assinatura ad-hoc, sem notarização)
+npm run app          # builds and opens the Electron app from source
+npm run ffmpeg:win   # downloads ffmpeg to vendor\ffmpeg (used by the installer)
+npm run dist:win     # builds release\ChrisCut-<version>-setup.exe
+npm run ffmpeg:mac   # (on a Mac) downloads the static arm64 ffmpeg to vendor/ffmpeg (used by the app)
+npm run dist:mac     # (on a Mac) builds release/ChrisCut-<version>-mac-arm64.dmg (ad-hoc signature, no notarization)
 ```
 
-Ícones: `build/icon.png` é o do app e `build/file-icon.png` é o **ícone de documento** dos arquivos `.chris` (quadrado, 512 ou 1024 px). Os formatos que o Windows e o Mac pedem (`build/file-icon.ico` e `build/file-icon.icns`) são gerados dele a cada build, por `scripts/file-icons.cjs` (hook `beforePack`); para trocar o ícone de documento, troque só o PNG. A associação da extensão no Windows fica em `build/installer.nsh`; no Mac, em `mac.fileAssociations` e `mac.extendInfo` do `package.json`.
+Icons: `build/icon.png` is the app's and `build/file-icon.png` is the **document icon** of `.chris` files (square, 512 or 1024 px). The formats Windows and the Mac need (`build/file-icon.ico` and `build/file-icon.icns`) are generated from it on every build by `scripts/file-icons.cjs` (`beforePack` hook); to change the document icon, change only the PNG. The extension association on Windows is in `build/installer.nsh`; on the Mac, in `mac.fileAssociations` and `mac.extendInfo` in `package.json`.
 
-O workflow `.github/workflows/installers.yml` faz o mesmo no GitHub Actions para cada versão. Para testar o build sem criar versão, rode-o à mão (aba **Actions → Instaladores → Run workflow**): ele gera o `.exe` e o `.dmg` como artefatos do run, sem publicar Release.
+The `.github/workflows/installers.yml` workflow does the same on GitHub Actions for each version. To test the build without a version, run it by hand (**Actions → Installers → Run workflow**): it builds the `.exe` and the `.dmg` as run artifacts, without publishing a Release.
 
-### Versões
+### Versions
 
-- Cada commit na `main` (e cada pull request) só roda os testes.
-- Uma versão sai de uma **branch `release_…` criada a partir da `main`** ([versionamento semântico](https://semver.org/lang/pt-BR/): X muda o que é incompatível, Y traz novidades, Z só corrige):
+- Each commit on `main` (and each pull request) only runs the tests.
+- A version comes from a **`release_…` branch created from `main`** ([semantic versioning](https://semver.org/): X changes what's incompatible, Y brings features, Z only fixes):
 
   ```bash
-  git fetch origin && git push origin origin/main:refs/heads/release_0.5.0   # ou release_patch / release_minor / release_major
+  git fetch origin && git push origin origin/main:refs/heads/release_0.5.0   # or release_patch / release_minor / release_major
   ```
 
-- A pipeline (`.github/workflows/release.yml`) faz o resto, sem ninguém criar tag à mão:
-  1. confere que todo commit da branch já está na `main` (nada de outro lugar) e que a versão é maior que a do `package.json` e ainda não tem tag;
-  2. roda os testes e gera o `.exe` (Windows) e o `.dmg` (Mac Apple Silicon) já com a versão nova;
-  3. só se tudo passar: faz o commit "Versão X.Y.Z" (`npm version`: `package.json` e `package-lock.json`), leva-o para a `main`, cria a tag `vX.Y.Z`, publica a Release com os dois instaladores e os títulos dos commits desde a versão anterior, e apaga a branch.
-- Se algo falhar, nada é publicado: corrija na `main` e envie a branch de novo.
+- The pipeline (`.github/workflows/release.yml`) does the rest, with no one creating tags by hand:
+  1. checks that every commit on the branch is already on `main` and that the version is higher than `package.json`'s and has no tag yet;
+  2. runs the tests and builds the `.exe` (Windows) and the `.dmg` (Apple Silicon Mac) with the new version;
+  3. only if everything passes: makes the "Version X.Y.Z" commit (`package.json` and `package-lock.json`), brings it to `main`, creates the `vX.Y.Z` tag, publishes the Release with both installers and the commit titles since the previous version, and deletes the branch.
+- If something fails, nothing is published: fix it on `main` and push the branch again.
 
-## Documentação
+## Documentation
 
-- [Formato do projeto](docs/PROJECT-FORMAT.md): manual do arquivo do projeto (`.chris`, JSON), para pessoas e agentes.
-- [Arquitetura](docs/ARQUITETURA.md): módulos, decisões e roteiro das fases.
-- [JSON Schema](schema/project.schema.json): para validar em editores e agentes. No VS Code, associe os `.chris` a JSON e ao schema (`"files.associations": {"*.chris": "json"}` e `"json.schemas": [{"fileMatch": ["*.chris"], "url": "./schema/project.schema.json"}]`); o campo `$schema` dos projetos novos já aponta para ele.
+- [Project format](docs/PROJECT-FORMAT.md): the project file manual (`.chris`, JSON), for people and agents.
+- [Architecture](docs/ARCHITECTURE.md): modules, decisions and the phase roadmap.
+- Plans: [AI assistants](docs/PLAN-AI.md), [Sequences](docs/PLAN-SEQUENCES.md), [Remotion](docs/PLAN-REMOTION.md).
+- [JSON Schema](schema/project.schema.json): to validate in editors and agents. In VS Code, associate `.chris` files with JSON and the schema (`"files.associations": {"*.chris": "json"}` and `"json.schemas": [{"fileMatch": ["*.chris"], "url": "./schema/project.schema.json"}]`); the `$schema` field of new projects already points at it.
 
-## Desenvolvimento
+## Development
 
 ```bash
-npx playwright install chromium   # uma vez, para os testes do preview
-npm test          # testes: renders reais, preview no Chrome headless comparado com o render e edição pela interface
+npx playwright install chromium   # once, for the preview tests
+npm test          # tests: real renders, preview in headless Chrome compared with the render, editing through the interface
 npm run typecheck
-npm run build     # compila a CLI/servidor e a interface (dist/web)
-npm run web:dev   # interface com recarga automática (junto com: npm run dev -- serve <projeto.chris>)
+npm run build     # builds the CLI/server and the interface (dist/web)
+npm run web:dev   # interface with hot reload (together with: npm run dev -- serve <project.chris>)
 ```

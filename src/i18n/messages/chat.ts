@@ -34,6 +34,7 @@ export default {
   "chat.send": { en: "Send", pt: "Enviar", es: "Enviar", zh: "发送" },
   "chat.stop": { en: "Stop", pt: "Parar", es: "Detener", zh: "停止" },
   "chat.seeAttached": { en: "See the attached files.", pt: "Veja os arquivos anexados.", es: "Mira los archivos adjuntos.", zh: "请查看附件。" },
+  "chat.working": { en: "{agentName} is working…", pt: "{agentName} está trabalhando…", es: "{agentName} está trabajando…", zh: "{agentName} 正在工作…" },
   "chat.thinking": { en: "Reasoning", pt: "Raciocínio", es: "Razonamiento", zh: "推理过程" },
   "chat.permWants": { en: "The assistant wants to:", pt: "O assistente quer:", es: "El asistente quiere:", zh: "助手想要：" },
   "chat.permAllowed": { en: "Allowed:", pt: "Permitido:", es: "Permitido:", zh: "已允许：" },
