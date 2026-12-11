@@ -216,7 +216,7 @@ describe("resources and music in the editor", () => {
     await page.waitForSelector(".rec-cat");
     expect(await page.locator(".rec-cat-head .rec-toggle").allTextContents()).toEqual([t("cat.transitions"), t("cat.logos"), t("cat.vinhetas"), t("cat.music")]);
     expect(await page.locator('.rec-cat-head .rec-toggle[aria-expanded="true"]').count()).toBe(4);
-    for (const f of ["Transições", "Logos", "Vinhetas", "Músicas"]) expect(existsSync(path.join(rec, f))).toBe(true);
+    for (const f of ["Transitions", "Logos", "Bumpers", "Music"]) expect(existsSync(path.join(rec, f))).toBe(true);
   });
 
   it("searches music, previews it streaming (no download), then downloads and uses it", async () => {
@@ -228,12 +228,12 @@ describe("resources and music in the editor", () => {
     // Preview: plays through /api/catalog/preview, nothing saved.
     await page.locator(".mus-row .mus-play").first().click();
     await page.waitForFunction(() => !document.querySelector<HTMLElement>(".mus-player")!.hidden && /0:0[1-9]/.test(document.querySelector(".mus-player .time")!.textContent ?? ""), null, { timeout: 15000 });
-    expect(existsSync(path.join(rec, "Músicas", "Corporate Rise - Kevin MacLeod.mp3"))).toBe(false);
+    expect(existsSync(path.join(rec, "Music", "Corporate Rise - Kevin MacLeod.mp3"))).toBe(false);
     await page.click(".mus-player .mus-stop");
 
     await page.locator(".mus-row", { hasText: "Corporate Rise" }).locator(`text=${t("music.downloadUse")}`).click();
     await page.waitForFunction((name) => window.chrisCut.store.project.tracks.some((tt5) => tt5.name === name), t("cat.music"), { timeout: 20000 });
-    expect(existsSync(path.join(rec, "Músicas", "Corporate Rise - Kevin MacLeod.mp3"))).toBe(true);
+    expect(existsSync(path.join(rec, "Music", "Corporate Rise - Kevin MacLeod.mp3"))).toBe(true);
     const p = await project();
     const asset = p.assets.find((a) => a.name?.startsWith("Corporate Rise"))!;
     expect(asset).toMatchObject({ license: "CC BY 4.0", source: "https://example.org/corporate-rise" });
@@ -285,7 +285,7 @@ describe("resources and music in the editor", () => {
     expect(searchResult.tracks.map((tt9: { title: string }) => tt9.title)).toEqual(["Sunny Walk"]);
     const s = await snap();
     expect(s.project.assets.some((a) => a.name === "Sunny Walk - Kevin MacLeod.mp3" && a.credit?.includes("Sunny Walk"))).toBe(true);
-    expect(existsSync(path.join(rec, "Músicas", "Sunny Walk - Kevin MacLeod.mp3"))).toBe(true);
+    expect(existsSync(path.join(rec, "Music", "Sunny Walk - Kevin MacLeod.mp3"))).toBe(true);
   });
 
   it("no errors in the page", () => {

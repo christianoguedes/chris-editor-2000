@@ -125,7 +125,7 @@ ffmpeg comes inside the app; nothing else to install. On the first run, a guided
 
 - **The project file is the edit.** `<name>.chris` is plain JSON ([format manual](docs/PROJECT-FORMAT.md), [JSON Schema](schema/project.schema.json)). The interface, the render and the assistants all read and write it; a change from any of them shows up at once and undoes with Ctrl+Z.
 - **Preview fast, render in full quality.** The preview plays 720p proxies (HDR turned into SDR with correct colors); the render uses the original files, encoded on the graphics card.
-- **Animations are code you own.** Each one lives in `animacoes/<name>/` inside the project, as HTML (HyperFrames) or React (Remotion), editable by hand, by the sequence editor or by the assistant.
+- **Animations are code you own.** Each one lives in its own folder inside the project (`animations/<name>/`, named in the app's language), as HTML (HyperFrames) or React (Remotion), editable by hand, by the sequence editor or by the assistant.
 - **Format versions.** Each `.chris` says which format version it uses. A file made by a newer ChrisCut is not opened by an older one: the app asks you to update instead of losing what it doesn't know.
 
 ## Guide

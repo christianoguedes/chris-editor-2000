@@ -48,7 +48,8 @@ import { CACHE_DIR, proxyPath } from "../core/proxy.js";
 import { toSrt } from "../core/srt.js";
 import { assertDriveReady, driveStagingDir, exportToDrive, sendDriveError, type DriveService } from "./google-drive.js";
 import type { JobQueue } from "./jobs.js";
-import { PROJECT_MEMORY_FILE } from "./memory.js";
+import { folderName } from "../core/folder-names.js";
+import { localizedPath } from "./localized-paths.js";
 import type { JobSummary } from "./types.js";
 import { zipDirectory } from "./zip.js";
 import { t, tn } from "../i18n/index.js";
@@ -57,7 +58,6 @@ const RENDER_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mxf)$/i;
 const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
 /** Folders of a HyperFrames project that are not part of the composition (same list as core/hyperframes.ts). */
 const HF_SKIP = new Set(["node_modules", ".git", "renders", ".chris-cache", ".hyperframes", "snapshots"]);
-const TRANSCRIPTS_DIR = path.join(CACHE_DIR, "transcricoes");
 
 /** One thing the export writes. */
 type WorkItem =
@@ -133,7 +133,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
   const options = normalizeExportOptions(rawOptions);
   const project = lp.project;
   const warnings: string[] = [];
-  const names = new Names([projectFileName(project.name ?? path.basename(lp.dir)), PROJECT_MEMORY_FILE]);
+  const names = new Names([projectFileName(project.name ?? path.basename(lp.dir)), folderName("memory")]);
   const candidates: WorkItem[] = [];
   const used = usedAssetIds(project);
   const usedByGroup = new Map<ExportGroupKey, number>();
@@ -178,11 +178,11 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
       const folder = path.dirname(entry);
       if (isInside(lp.dir, folder) && a.type !== "remotion") {
         // The composition sits in (or above) the project folder: take only its file (a Remotion animation always needs its folder).
-        const dest = names.take("animacoes", path.basename(entry, path.extname(entry)), path.extname(entry));
+        const dest = names.take(folderName("animations"), path.basename(entry, path.extname(entry)), path.extname(entry));
         items.push({ type: "copy", group, src: entry, dest, bytes: (await stat(entry)).size });
         decision = { kind: "copy", path: dest };
       } else {
-        const dir = names.take("animacoes", path.basename(folder), "");
+        const dir = names.take(folderName("animations"), path.basename(folder), "");
         items.push({ type: "tree", group, src: folder, dest: dir, bytes: await treeSize(folder), entry, info });
         decision = { kind: "copy", path: `${dir}/${path.basename(entry)}` };
       }
@@ -234,7 +234,7 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
   // Subtitles: an .srt made from the project's subtitles.
   let subtitlesSource: string | undefined;
   if (project.subtitles.items.length) {
-    const dest = names.take("legendas", project.name ?? path.basename(lp.dir), ".srt");
+    const dest = names.take(folderName("subtitles"), project.name ?? path.basename(lp.dir), ".srt");
     const text = toSrt(project.subtitles.items);
     candidates.push({ type: "text", group: "subtitles", dest, bytes: Buffer.byteLength(text), text });
     if (options.groups.subtitles) subtitlesSource = dest;
@@ -261,20 +261,21 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
     candidates.push({ type: "copy", group: "renders", src: r.abs, dest, bytes: r.bytes });
   }
 
-  // Transcripts (.chris-cache/transcricoes): same place in the exported folder, where the editor reads them.
-  for (const it of await readdir(path.join(lp.dir, TRANSCRIPTS_DIR), { withFileTypes: true }).catch(() => [])) {
+  // Transcripts (.chris-cache/<transcripts>): same place in the exported folder, where the editor reads them.
+  const transcripts = localizedPath(path.join(lp.dir, CACHE_DIR), "transcripts");
+  for (const it of await readdir(transcripts, { withFileTypes: true }).catch(() => [])) {
     if (!it.isFile() || !it.name.endsWith(".json")) continue;
-    const src = path.join(lp.dir, TRANSCRIPTS_DIR, it.name);
-    candidates.push({ type: "copy", group: "transcripts", src, dest: `${CACHE_DIR}/transcricoes/${it.name}`, bytes: (await stat(src)).size });
+    const src = path.join(transcripts, it.name);
+    candidates.push({ type: "copy", group: "transcripts", src, dest: `${CACHE_DIR}/${folderName("transcripts")}/${it.name}`, bytes: (await stat(src)).size });
   }
   if (options.mode === "trim" && options.groups.transcripts && candidates.some((c) => c.group === "transcripts")) {
     warnings.push(t("exportSrv.transcripts"));
   }
 
   // The project memory.
-  const memory = path.join(lp.dir, PROJECT_MEMORY_FILE);
+  const memory = localizedPath(lp.dir, "memory");
   const memSt = await stat(memory).catch(() => null);
-  if (memSt?.isFile()) candidates.push({ type: "copy", group: "memory", src: memory, dest: PROJECT_MEMORY_FILE, bytes: memSt.size });
+  if (memSt?.isFile()) candidates.push({ type: "copy", group: "memory", src: memory, dest: folderName("memory"), bytes: memSt.size });
 
   const items = candidates.filter((c) => options.groups[c.group]);
   const groups = EXPORT_GROUPS.map((g) => {

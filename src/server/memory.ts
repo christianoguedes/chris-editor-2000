@@ -2,16 +2,16 @@
  * The agent's two memories, plain Markdown files the user can read, edit or
  * clear in the settings (⚙):
  * - global: preferences that hold for every project, next to settings.json;
- * - project: decisions about this edit, `memoria.md` next to the project file
+ * - project: decisions about this edit, `memory.md` next to the project file
+ *   (named in the app's language: `memoria.md`, `记忆.md`…; found in any)
  *   (it travels with the project folder).
  * Their text goes into the agent's system prompt on every request, and the
  * agent updates them itself by editing the files.
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { localizedPath } from "./localized-paths.js";
 
-export const PROJECT_MEMORY_FILE = "memoria.md";
-export const GLOBAL_MEMORY_FILE = "memoria.md";
 /** Past this size the prompt gets only the start, and the agent is told to tidy up. */
 export const MEMORY_PROMPT_LIMIT = 20_000;
 
@@ -21,7 +21,7 @@ export interface MemoryFiles {
 }
 
 export function memoryFiles(settingsDir: string, projectDir: string): MemoryFiles {
-  return { global: path.join(settingsDir, GLOBAL_MEMORY_FILE), project: path.join(projectDir, PROJECT_MEMORY_FILE) };
+  return { global: localizedPath(settingsDir, "memory"), project: localizedPath(projectDir, "memory") };
 }
 
 export async function readMemory(file: string): Promise<string> {

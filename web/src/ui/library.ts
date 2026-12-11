@@ -13,6 +13,7 @@
  *    it uses, to a folder of its own in <project>/animacoes/. They are listed
  *    apart, each as its folder, with its files.
  */
+import { folderName } from "../../../src/core/folder-names.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { addClip, addTrack } from "../../../src/core/edit.js";
 import { isAnimationAsset, type Asset, type Project } from "../../../src/schema/project.js";
@@ -323,7 +324,7 @@ export class Library {
           f,
           (p) => (bar.style.width = `${Math.round(p * 100)}%`),
         );
-        if (ANIMATION_SCRIPT.test(f.name)) this.env.message(t("library.animImported", { folder: `animacoes/${f.name.replace(/\.[^.]+$/, "")}` }), "info");
+        if (ANIMATION_SCRIPT.test(f.name)) this.env.message(t("library.animImported", { folder: `${folderName("animations")}/${f.name.replace(/\.[^.]+$/, "")}` }), "info");
       } catch (e) {
         this.env.message(`${f.name}: ${(e as Error).message}`, "error");
       }

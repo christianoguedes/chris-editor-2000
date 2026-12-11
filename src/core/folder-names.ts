@@ -1,0 +1,39 @@
+/**
+ * Names of the folders and files ChrisCut creates on disk, in the language of
+ * the app. A new one is named in the current language; an existing one is
+ * found in any language (a project made in Portuguese opens the same in
+ * English), see src/server/localized-paths.ts. Pure: the interface uses it too.
+ */
+import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
+
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles";
+
+/** Every name per language. The first is today's; older spellings follow (still found when opening). */
+const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
+  animations: { "en-US": ["animations"], "pt-BR": ["animacoes", "animações"], es: ["animaciones"], "zh-CN": ["动画"] },
+  attachments: { "en-US": ["attachments"], "pt-BR": ["anexos"], es: ["adjuntos"], "zh-CN": ["附件"] },
+  resources: { "en-US": ["Resources"], "pt-BR": ["Recursos"], es: ["Recursos"], "zh-CN": ["素材"] },
+  transitions: { "en-US": ["Transitions"], "pt-BR": ["Transições"], es: ["Transiciones"], "zh-CN": ["转场"] },
+  logos: { "en-US": ["Logos"], "pt-BR": ["Logos"], es: ["Logos"], "zh-CN": ["标志"] },
+  bumpers: { "en-US": ["Bumpers"], "pt-BR": ["Vinhetas"], es: ["Cortinillas"], "zh-CN": ["片头片尾"] },
+  music: { "en-US": ["Music"], "pt-BR": ["Músicas"], es: ["Música"], "zh-CN": ["音乐"] },
+  memory: { "en-US": ["memory.md"], "pt-BR": ["memoria.md"], es: ["memoria.md"], "zh-CN": ["记忆.md"] },
+  subtitles: { "en-US": ["subtitles"], "pt-BR": ["legendas"], es: ["subtitulos"], "zh-CN": ["字幕"] },
+  transcripts: { "en-US": ["transcripts"], "pt-BR": ["transcricoes"], es: ["transcripciones"], "zh-CN": ["转录"] },
+};
+
+/** The name a new folder (or file) of this kind gets, in the app's language (or the one given). */
+export function folderName(kind: FolderKind, locale: Locale = getLocale()): string {
+  return NAMES[kind][locale][0];
+}
+
+/** Every name of this kind: the app's language first, then the others (no repeats). */
+export function folderNames(kind: FolderKind, locale: Locale = getLocale()): string[] {
+  const order = [locale, ...LOCALES.map((l) => l.id).filter((l) => l !== locale)];
+  return [...new Set(order.flatMap((l) => NAMES[kind][l]))];
+}
+
+/** Is this a name of that kind, in any language? (Case and accents as written on disk.) */
+export function isFolderName(kind: FolderKind, name: string): boolean {
+  return folderNames(kind).some((n) => n.normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase());
+}

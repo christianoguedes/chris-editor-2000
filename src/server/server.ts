@@ -11,10 +11,10 @@
  *   POST /api/project/open   {file}       open another project (.chris, legacy project.json, or its folder)
  *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
  *   POST /api/upload?name=   raw bytes    copy an uploaded file to <project>/media and import it
- *                                         (an animation script goes to <project>/animacoes/<name>/, checked first)
- *   POST /api/animations/import {path}    an animation script or folder on this computer → animacoes/<name>/
+ *                                         (an animation script goes to <project>/<animations>/<name>/, checked first)
+ *   POST /api/animations/import {path}    an animation script or folder on this computer → <animations>/<name>/
  *   GET  /api/assets/:id/files            the files of an animation's folder, and what is wrong with it
- *   POST /api/chat/attach?name=  raw bytes copy a file attached to a chat message to <project>/anexos
+ *   POST /api/chat/attach?name=  raw bytes copy a file attached to a chat message to <project>/<attachments> (app's language)
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
  *   GET  /media/:assetId?variant=proxy|original
  *   GET  /media/:assetId/sound/:index        a sound inside a HyperFrames animation
@@ -49,6 +49,7 @@
  *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
+import { localizedPath } from "./localized-paths.js";
 import { randomUUID } from "node:crypto";
 import { bundledAssetsDir, gsapFile } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -824,7 +825,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   );
 
   /** Where imported animations go, and the frame a bare component gets. */
-  const animationImport = () => ({ dest: path.join(lp.dir, "animacoes"), ...frameSize(lp.project), fps: lp.project.format.fps });
+  const animationImport = () => ({ dest: localizedPath(lp.dir, "animations"), ...frameSize(lp.project), fps: lp.project.format.fps });
   /** An animation import, its errors as 400s. */
   const importingAnimation = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {
@@ -1457,14 +1458,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.status(202).json({ ok: true });
     }),
   );
-  /** A file the person attaches to a chat message: copied to <project>/anexos/ for the agent to read. */
+  /** A file the person attaches to a chat message: copied to <project>/<attachments>/ (named in the app's language) for the agent to read. */
   app.post(
     "/api/chat/attach",
     wrap(async (req, res) => {
       const raw = String(req.query.name ?? "");
       const name = path.basename(raw).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120);
       if (!name || name.startsWith(".")) throw new HttpError(400, t("server.badName", { raw: raw }));
-      const dir = path.join(lp.dir, "anexos");
+      const dir = localizedPath(lp.dir, "attachments");
       await mkdir(dir, { recursive: true });
       let file = path.join(dir, name);
       for (let i = 2; existsSync(file); i++) file = path.join(dir, `${path.parse(name).name}_${i}${path.extname(name)}`);

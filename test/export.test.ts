@@ -212,7 +212,7 @@ describe("export (files)", () => {
     const all = (await (await api("/api/export/plan", { options: { includeUnused: true } })).json()) as ExportPlanSummary;
     expect(all.groups.find((x) => x.key === "image")!.count).toBe(2);
     expect(all.groups.find((x) => x.key === "hyperframes")!.count).toBe(1);
-    expect(all.files.find((f) => f.group === "hyperframes")!.dest).toBe("animacoes/animacao-titulo");
+    expect(all.files.find((f) => f.group === "hyperframes")!.dest).toBe("animations/animacao-titulo");
   });
 
   it("exports whole files into a self-contained folder that opens and renders", async () => {
@@ -240,18 +240,18 @@ describe("export (files)", () => {
       }
       expect(existsSync(path.resolve(lp.dir, a.path)), a.path).toBe(true);
     }
-    expect(p.assets.find((a) => a.id === "titulo")!.path).toBe("animacoes/animacao-titulo/index.html");
-    expect(existsSync(path.join(res.dir, "animacoes", "animacao-titulo", "assets", "estilo.css"))).toBe(true);
+    expect(p.assets.find((a) => a.id === "titulo")!.path).toBe("animations/animacao-titulo/index.html");
+    expect(existsSync(path.join(res.dir, "animations", "animacao-titulo", "assets", "estilo.css"))).toBe(true);
     // Same fingerprint in the copy: the cached render comes along, no new HyperFrames render needed.
-    expect(existsSync(proxyPath(res.dir, await probe(path.join(res.dir, "animacoes", "animacao-titulo"))))).toBe(true);
+    expect(existsSync(proxyPath(res.dir, await probe(path.join(res.dir, "animations", "animacao-titulo"))))).toBe(true);
     expect(p.assets.find((a) => a.id === "musica")).toMatchObject({ path: "media/musica.mp3", credit: "Música de teste" });
     expect(p.assets.find((a) => a.id === "sobra")!.path).toBe("media/sobra.png");
     expect(p.clips).toEqual((await loadProject(file)).project.clips);
-    expect(p.subtitles.source).toBe("legendas/Exemplo.srt");
-    expect(await readFile(path.join(res.dir, "legendas", "Exemplo.srt"), "utf8")).toMatch(/Olá! Este é o ChrisCut/);
-    expect(await readFile(path.join(res.dir, "memoria.md"), "utf8")).toMatch(/cortes secos/);
+    expect(p.subtitles.source).toBe("subtitles/Exemplo.srt");
+    expect(await readFile(path.join(res.dir, "subtitles", "Exemplo.srt"), "utf8")).toMatch(/Olá! Este é o ChrisCut/);
+    expect(await readFile(path.join(res.dir, "memory.md"), "utf8")).toMatch(/cortes secos/);
     expect((await readdir(path.join(res.dir, "renders"))).sort()).toEqual(["antigo.mp4", "render.mp4"]);
-    expect(existsSync(path.join(res.dir, ".chris-cache", "transcricoes", "bruto.json"))).toBe(true);
+    expect(existsSync(path.join(res.dir, ".chris-cache", "transcripts", "bruto.json"))).toBe(true);
 
     // A second export never overwrites the first one.
     const again = await waitJob((await (await api("/api/export", { dest, options: { groups: { renders: false } } })).json()).id);

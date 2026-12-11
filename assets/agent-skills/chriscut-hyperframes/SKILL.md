@@ -19,7 +19,7 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 ## Workflow
 
 1. Read the official guidance you need: `read_skill` with `hyperframes` (the contract and "Keep it editable"), then only the reference files the task needs, e.g. `references/motion.md`, `references/format.md`, `references/overlays.md`, `references/types/data.md`. Links like `../hyperframes/references/motion.md` from the other official skills work as `file` of the skill they point to.
-2. Write the animation in its own folder: `animacoes/<name>/index.html` inside the project folder (the current directory). Start from a registry block when one fits (`hyperframes catalog`, `hyperframes add <block>` inside the folder).
+2. Write the animation in its own folder inside the project's animations folder (the system prompt gives its path; it is named in the app's language, e.g. `animations/<name>/`, `animacoes/<name>/`): `<animations>/<name>/index.html` inside the project folder (the current directory). Start from a registry block when one fits (`hyperframes catalog`, `hyperframes add <block>` inside the folder).
 3. Check it: `hyperframes check --json` (or `hyperframes lint`) in the folder, and fix every error. To look at frames: `hyperframes snapshot`.
 4. Put it on the timeline with the editor tool `add_hyperframes` (`path`: the folder or its `index.html`; `role: "tarja"` for a lower third). Call it again after you change files to refresh at once.
 5. Check it in the edit: `hyperframes_status` (render state, errors, variables) and `screenshot` (a frame of the whole edit, by time, frame or spoken phrase). Fix and repeat.
@@ -35,7 +35,7 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 ## The folder
 
 ```
-animacoes/<name>/
+<animations>/<name>/
   index.html            the composition (root element with data-composition-id)
   compositions/         optional sub-compositions (scenes)
   assets/               images, fonts, sounds, videos used by it

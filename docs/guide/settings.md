@@ -17,7 +17,7 @@ The ⚙ button at the top (or **File → Settings** in the app) keeps preference
 - **Preview quality:** 480p, 720p or 1080p. Proxies are remade at the new size.
 - **Performance:** graphics card or processor.
 
-They live in `%APPDATA%\ChrisCut\settings.json` (on the Mac, `~/Library/Application Support/ChrisCut/`); the key is in a separate file next to it (in the app, encrypted by Windows or the macOS Keychain), and the permanent memory in `memoria.md`, in the same folder.
+They live in `%APPDATA%\ChrisCut\settings.json` (on the Mac, `~/Library/Application Support/ChrisCut/`); the key is in a separate file next to it (in the app, encrypted by Windows or the macOS Keychain), and the permanent memory in `memory.md` (named in the app's language: `memoria.md`…), in the same folder.
 
 ## About ChrisCut
 

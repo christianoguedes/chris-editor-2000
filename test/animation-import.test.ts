@@ -275,27 +275,27 @@ describe("importing animations in the editor", () => {
     await srv?.close();
   });
 
-  it("a dropped Remotion script becomes an animation asset in animacoes/<name>/ (compiled and probed)", async () => {
+  it("a dropped Remotion script becomes an animation asset in animations/<name>/ (the app's language) (compiled and probed)", async () => {
     const r = await upload("Caixa.tsx", COMPONENT);
     expect(r.status).toBe(201);
     const { ids, folder } = (await r.json()) as { ids: string[]; folder: string };
-    expect(folder).toBe("animacoes/Caixa");
+    expect(folder).toBe("animations/Caixa");
     const s = await snap();
-    expect(s.project.assets.find((a) => a.id === ids[0])).toMatchObject({ type: "remotion", path: path.join("animacoes", "Caixa", "remotion.chris.json"), name: "Caixa" });
+    expect(s.project.assets.find((a) => a.id === ids[0])).toMatchObject({ type: "remotion", path: path.join("animations", "Caixa", "remotion.chris.json"), name: "Caixa" });
     expect(s.media[ids[0]]).toMatchObject({ width: 1080, height: 1920, duration: 5 });
     const files = (await (await fetch(`${srv.url}/api/assets/${ids[0]}/files`)).json()) as { folder: string; own: boolean; files: { path: string }[]; problems: string[] };
-    expect(files).toMatchObject({ folder: "animacoes/Caixa", own: true, problems: [] });
+    expect(files).toMatchObject({ folder: "animations/Caixa", own: true, problems: [] });
     expect(files.files.map((f) => f.path)).toEqual(["remotion.chris.json", "src/Caixa.tsx", "src/index.tsx"]);
   }, 60_000);
 
   it("a dropped HyperFrames page too; a malicious script is refused and leaves nothing behind", async () => {
     const r = await upload("Tarja.html", HF());
     expect(r.status).toBe(201);
-    expect((await snap()).project.assets.find((a) => a.type === "hyperframes")).toMatchObject({ path: path.join("animacoes", "Tarja", "index.html") });
+    expect((await snap()).project.assets.find((a) => a.type === "hyperframes")).toMatchObject({ path: path.join("animations", "Tarja", "index.html") });
     const evil = await upload("../../evil.tsx", `import { execSync } from "child_process"; import "remotion"; execSync("rm -rf /"); export default () => null;`);
     expect(evil.status).toBe(400);
     expect(((await evil.json()) as { error: string }).error).toBe(t("animImport.nodeModule", { name: "child_process" }));
-    expect((await readdir(path.join(dir, "animacoes"))).sort()).toEqual(["Caixa", "Tarja"]);
+    expect((await readdir(path.join(dir, "animations"))).sort()).toEqual(["Caixa", "Tarja"]);
     expect(existsSync(path.join(dir, "..", "evil"))).toBe(false);
   });
 
@@ -304,7 +304,7 @@ describe("importing animations in the editor", () => {
     await cp(FIXTURE, src, { recursive: true });
     const r = await fetch(srv.url + "/api/animations/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: src }) });
     expect(r.status).toBe(201);
-    expect(((await r.json()) as { folder: string }).folder).toBe("animacoes/tarja-rm");
+    expect(((await r.json()) as { folder: string }).folder).toBe("animations/tarja-rm");
     expect((await snap()).project.assets.find((a) => a.name === "tarja-rm")).toMatchObject({ type: "remotion" });
     const bad = await fetch(srv.url + "/api/animations/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: path.join(dir, "Exemplo.chris") }) });
     expect(bad.status).toBe(400);

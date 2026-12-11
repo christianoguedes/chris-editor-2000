@@ -231,10 +231,10 @@ describe("transcription", () => {
       { id: "c2", reason: "som", from: 3, to: 3, start: 1.6, end: 2.0, note: "risada", enabled: false },
     ]);
     expect(b.analysis?.summary).toContain("primeiro olá");
-    expect(existsSync(path.join(dir, "proj", ".chris-cache", "transcricoes", "bruto.json"))).toBe(true);
+    expect(existsSync(path.join(dir, "proj", ".chris-cache", "transcripts", "bruto.json"))).toBe(true);
     // No temporary audio left behind.
     const { readdir } = await import("node:fs/promises");
-    expect((await readdir(path.join(dir, "proj", ".chris-cache", "transcricoes"))).filter((f) => !f.endsWith(".json"))).toEqual([]);
+    expect((await readdir(path.join(dir, "proj", ".chris-cache", "transcripts"))).filter((f) => !f.endsWith(".json"))).toEqual([]);
 
     // Claude: one-shot, no tools, structured output, the user's model; numbered words in the prompt.
     const call = agent.calls.at(-1)!;

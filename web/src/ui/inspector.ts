@@ -7,6 +7,7 @@
  *
  * Sliders update live (transient) and become one undo step on release.
  */
+import { folderName } from "../../../src/core/folder-names.js";
 import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
   deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade,
@@ -906,7 +907,7 @@ export class Inspector {
     });
     const exportSrt = () => {
       const blob = new Blob([toSrt(p.subtitles.items)], { type: "text/plain" });
-      const a = h("a", { href: URL.createObjectURL(blob), download: `${p.name ?? "legendas"}.srt` });
+      const a = h("a", { href: URL.createObjectURL(blob), download: `${p.name ?? folderName("subtitles")}.srt` });
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     };

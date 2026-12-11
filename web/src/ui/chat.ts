@@ -32,7 +32,7 @@ export class ChatPanel {
   private effort = h("select", { class: "chat-effort", "data-tip": t("chat.effortTip") });
   private files = h("input", { type: "file", multiple: true, hidden: true });
   private chips = h("div", { class: "chat-files", hidden: true });
-  /** Files attached to the next message (uploaded to <project>/anexos). */
+  /** Files attached to the next message (uploaded to the project's attachments folder). */
   private attached: { path: string; name: string }[] = [];
   private uploading = 0;
   private state: ChatState | null = null;
@@ -223,7 +223,7 @@ export class ChatPanel {
     this.input.style.height = `${Math.min(200, this.input.scrollHeight)}px`;
   }
 
-  /** Uploads files to the project's anexos/ folder; they go with the next message. */
+  /** Uploads files to the project's attachments folder (named in the app's language); they go with the next message. */
   private async attach(list: File[]): Promise<void> {
     for (const f of list) {
       this.uploading++;

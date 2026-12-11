@@ -145,7 +145,7 @@ describe("chat in the editor", () => {
     const sys = call.options.systemPrompt as { append: string };
     expect(sys.append).toContain("Project file manual (.chris)");
     expect(sys.append).toContain(`Edit file: ${path.join(dir, "Exemplo.chris")} (a .chris file is plain UTF-8 JSON`);
-    expect(sys.append).toContain(path.join(dir, "memoria.md"));
+    expect(sys.append).toContain(path.join(dir, "memory.md"));
     const shot = agent.results[0][1].result as { content: { type: string; text?: string }[] };
     expect(shot.content[0].type, shot.content[0].text).toBe("image");
     expect(shot.content.at(-1)!.text).toContain("Frame at 2.000 s");
@@ -275,7 +275,7 @@ describe("chat in the editor", () => {
     await expect.poll(async () => ((await (await fetch(srv.url + "/api/memory")).json()) as MemoryView).project).toContain("Ana Souza");
     const mem = (await (await fetch(srv.url + "/api/memory")).json()) as MemoryView;
     expect(mem.global).toContain("cortes secos");
-    expect(await readFile(path.join(dir, "memoria.md"), "utf8")).toContain("Ana Souza");
+    expect(await readFile(path.join(dir, "memory.md"), "utf8")).toContain("Ana Souza");
 
     agent.script.push([{ text: "ok" }]);
     await post("/api/chat", { text: "oi" });
@@ -286,7 +286,7 @@ describe("chat in the editor", () => {
 
     page.once("dialog", (d) => void d.accept());
     await page.locator("dialog.settings .set-mem").nth(1).locator(`button:has-text('${t("settings.clear")}')`).click();
-    await expect.poll(() => existsSync(path.join(dir, "memoria.md"))).toBe(false);
+    await expect.poll(() => existsSync(path.join(dir, "memory.md"))).toBe(false);
     await page.click("dialog.settings header .ib[aria-label=Close]");
   });
 

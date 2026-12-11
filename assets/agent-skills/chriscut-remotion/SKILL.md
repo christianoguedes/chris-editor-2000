@@ -19,7 +19,7 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 ## Workflow
 
 1. Read the official guidance you need: `read_skill` with `remotion-best-practices`, then the files it links to for the task (usually `./remotion-markup/REFERENCE.md` plus the topic files it lists, e.g. `remotion-markup/timing.md`, `remotion-markup/sequencing.md`, and `./remotion-interactivity/REFERENCE.md`). Skip what this skill says does not apply.
-2. Write the animation in its own folder: `animacoes/<name>/` inside the project folder (the current directory).
+2. Write the animation in its own folder inside the project's animations folder (the system prompt gives its path; it is named in the app's language, e.g. `animations/<name>/`, `animacoes/<name>/`): `<animations>/<name>/` inside the project folder (the current directory).
 3. Put it on the timeline with the editor tool `add_hyperframes` (`path`: the folder). Call it again after you change files to refresh at once.
 4. Check it: `hyperframes_status` reports the render state, compile and runtime errors and the variables; `screenshot` shows a frame of the edit (by time, frame or spoken phrase). Fix and repeat.
 5. Tell the user what you made, where it is on the timeline, and what they can adjust in the sequence editor (double click the clip).
@@ -27,7 +27,7 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 ## The folder
 
 ```
-animacoes/<name>/
+<animations>/<name>/
   remotion.chris.json     {"entry": "src/index.ts", "composition": "<composition id>"}
   src/index.ts            registerRoot(Root)
   src/Root.tsx            <Composition id=… component=… durationInFrames fps width height defaultProps (schema)>

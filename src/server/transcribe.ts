@@ -15,6 +15,7 @@
  *   POST /api/transcripts/:assetId {force?, language?}   → JobSummary
  *   POST /api/transcripts/:assetId/analyze {instructions?} → JobSummary
  */
+import { localizedPath } from "./localized-paths.js";
 import type { Express, NextFunction, Request, Response } from "express";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -34,7 +35,7 @@ import { analyzeTranscript } from "./transcript-analysis.js";
 import type { JobSummary, ServerEvent } from "./types.js";
 import { t } from "../i18n/index.js";
 
-export const TRANSCRIPTS_DIR = "transcricoes";
+/** `.chris-cache/<transcripts>`: named in the app's language, found in any (src/core/folder-names.ts). */
 
 export interface TranscriptHost {
   dir(): string;
@@ -70,7 +71,7 @@ export class Transcripts {
   constructor(private readonly host: TranscriptHost) {}
 
   private folder(): string {
-    return path.join(this.host.dir(), CACHE_DIR, TRANSCRIPTS_DIR);
+    return localizedPath(path.join(this.host.dir(), CACHE_DIR), "transcripts");
   }
 
   file(assetId: string): string {

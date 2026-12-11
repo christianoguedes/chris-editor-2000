@@ -7,6 +7,7 @@
  * The server works out the plan (POST /api/export/plan) on every change and
  * runs the export as a job (POST /api/export).
  */
+import { folderName } from "../../../src/core/folder-names.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import type { ExportOptions, ExportPlanSummary, ExportResult } from "../../../src/core/export-plan.js";
 import type { JobSummary } from "../../../src/server/types.js";
@@ -30,8 +31,8 @@ const GROUP_HINT: Partial<Record<string, string>> = {
   hyperframes: t("export.whatAnim"),
   subtitles: t("export.whatCaptions"),
   fonts: t("export.whatFonts"),
-  transcripts: ".chris-cache/transcricoes",
-  memory: "memoria.md",
+  transcripts: `.chris-cache/${folderName("transcripts")}`,
+  memory: folderName("memory"),
 };
 
 const fmtDate = (ms: number) =>

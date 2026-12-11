@@ -6,6 +6,8 @@
  * Default folder: <Documents>/ChrisCut/Recursos (override with
  * CHRISCUT_RECURSOS or `serve --recursos <pasta>`).
  */
+import type { FolderKind } from "../core/folder-names.js";
+import { localizedPath, localizedPaths } from "./localized-paths.js";
 import { createWriteStream, existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -19,15 +21,17 @@ import { t } from "../i18n/index.js";
 
 export const MEDIA_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|mxf|png|jpe?g|webp|bmp|gif|tiff?|wav|mp3|m4a|aac|flac|ogg)$/i;
 
-export const CATEGORIES: { id: RecursoCategory; label: string; folder: string; hint: string }[] = [
-  { id: "transicoes", get label() { return t("cat.transitions"); }, folder: "Transições", get hint() { return t("recursos.hintTransicoes"); } },
-  { id: "logos", get label() { return t("cat.logos"); }, folder: "Logos", get hint() { return t("recursos.hintLogos"); } },
-  { id: "vinhetas", get label() { return t("cat.vinhetas"); }, folder: "Vinhetas", get hint() { return t("recursos.hintVinhetas"); } },
-  { id: "musicas", get label() { return t("cat.music"); }, folder: "Músicas", get hint() { return t("recursos.hintMusicas"); } },
+/** The subfolders: named in the app's language, found in any (src/core/folder-names.ts). */
+export const CATEGORIES: { id: RecursoCategory; label: string; kind: FolderKind; hint: string }[] = [
+  { id: "transicoes", get label() { return t("cat.transitions"); }, kind: "transitions", get hint() { return t("recursos.hintTransicoes"); } },
+  { id: "logos", get label() { return t("cat.logos"); }, kind: "logos", get hint() { return t("recursos.hintLogos"); } },
+  { id: "vinhetas", get label() { return t("cat.vinhetas"); }, kind: "bumpers", get hint() { return t("recursos.hintVinhetas"); } },
+  { id: "musicas", get label() { return t("cat.music"); }, kind: "music", get hint() { return t("recursos.hintMusicas"); } },
 ];
 
+/** Documents/ChrisCut/<Resources> (an existing one in any language, else in the app's language). */
 export function defaultRecursosDir(): string {
-  return process.env.CHRISCUT_RECURSOS || process.env.CHRIS_EDITOR_RECURSOS || path.join(appDocumentsDir(), "Recursos");
+  return process.env.CHRISCUT_RECURSOS || process.env.CHRIS_EDITOR_RECURSOS || localizedPath(appDocumentsDir(), "resources");
 }
 
 interface Meta {
@@ -72,7 +76,7 @@ export class Recursos {
   }
 
   async ensureFolders(): Promise<void> {
-    for (const c of CATEGORIES) await mkdir(path.join(this.dir, c.folder), { recursive: true });
+    for (const c of CATEGORIES) await mkdir(localizedPath(this.dir, c.kind), { recursive: true });
   }
 
   /** Absolute path of a recursos-relative path; refuses anything outside the folder. */
@@ -90,7 +94,7 @@ export class Recursos {
   folderOf(category: string): string {
     const c = CATEGORIES.find((x) => x.id === category);
     if (!c) throw new RecursosError(`categoria desconhecida: ${category}`);
-    return path.join(this.dir, c.folder);
+    return localizedPath(this.dir, c.kind);
   }
 
   /** Every file, with media info; `assetOf` tells which are already in the project. */
@@ -99,12 +103,14 @@ export class Recursos {
     const meta = (await this.sidecar()).files;
     const categories = [];
     for (const c of CATEGORIES) {
-      const folder = path.join(this.dir, c.folder);
-      const names = (await readdir(folder).catch(() => [] as string[])).filter((n) => !n.startsWith(".") && MEDIA_EXT.test(n));
-      names.sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true }));
+      // After a language change the same category may exist twice (Músicas and Music): show both.
+      const folders = localizedPaths(this.dir, c.kind);
+      const files: { name: string; abs: string }[] = [];
+      for (const folder of folders)
+        for (const n of await readdir(folder).catch(() => [] as string[])) if (!n.startsWith(".") && MEDIA_EXT.test(n)) files.push({ name: n, abs: path.join(folder, n) });
+      files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       const items: RecursoItem[] = [];
-      for (const name of names) {
-        const abs = path.join(folder, name);
+      for (const { name, abs } of files) {
         const rel = this.rel(abs);
         const size = (await stat(abs).catch(() => null))?.size ?? 0;
         const info = await this.probes.get(abs).catch(() => null);
@@ -121,7 +127,7 @@ export class Recursos {
           assetId: assetOf(abs),
         });
       }
-      categories.push({ ...c, items });
+      categories.push({ id: c.id, label: c.label, hint: c.hint, folder: path.basename(this.folderOf(c.id)), items });
     }
     return { dir: this.dir, categories };
   }
