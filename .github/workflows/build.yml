@@ -78,7 +78,11 @@ jobs:
         run: npx playwright install --with-deps chromium
       - run: npm run typecheck
       - name: The .chris format version follows the schema
-        run: npm run check:doc-version
+        # Against the latest release: released versions never change, and only one new version until the next release.
+        run: |
+          base=$(git ls-remote --tags --refs --sort=-version:refname origin 'v[0-9]*.[0-9]*.[0-9]*' | head -1 | sed 's#.*refs/tags/##')
+          if [ -n "$base" ]; then git fetch -q --depth=1 origin "refs/tags/$base:refs/tags/$base"; fi
+          npm run check:doc-version -- ${base:+--base "$base"}
       - name: Tests (real renders, preview in Chrome and the Electron app)
         timeout-minutes: 20
         run: xvfb-run -a npm test -- --shard=${{ matrix.shard }}/2

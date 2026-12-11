@@ -17,7 +17,7 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
 
 ```jsonc
 {
-  "version": "0.0.3",      // file format version (written by the editor)
+  "version": "0.0.2",      // file format version (written by the editor)
   "name": "Dean interview",
   "format": { "aspect": "9:16", "fps": 30, "background": "#000000" },
   "duration": 30,          // optional: default = end of the last clip or subtitle
@@ -188,7 +188,7 @@ Examples:
 
 ### `keyframes`: animation
 
-Animates `x`, `y`, `scale`, `rotation`, `opacity` and `volume` (0 to 4, like `audio.volume`). Each property has a list of keyframes `{ "t", "v", "ease" }`:
+Animates `x`, `y`, `scale`, `rotation`, `opacity`, `volume` (0 to 4, like `audio.volume`) and the crop edges `cropLeft`, `cropTop`, `cropRight`, `cropBottom` (0–1, like `crop.left`…; a keyed edge ignores its value in `crop`, so a crop can open or close over time). Each property has a list of keyframes `{ "t", "v", "ease" }`:
 
 - `t`: seconds **from the clip's start on the timeline** (`start`), not from the file. In increasing order.
 - `v`: the value, in the same unit as the `transform` (px, zoom factor, degrees, 0–1).
@@ -227,7 +227,7 @@ Works like Premiere's **cross dissolve**:
 "crop": { "left": 0.25, "top": 0, "right": 0.25, "bottom": 0.1, "feather": 24 }
 ```
 
-Cuts the clip's edges, like Premiere's Crop effect. Each side is the **fraction of the source** taken off that edge (0–1; `0.25` = a quarter of the width); what is left **stays where it was** in the frame (cropping does not move or enlarge the picture: change `transform` for that). `feather` (output px, 0–500) softens the edges: the picture fades out over that width, inside the cropped edge. Works with position, zoom, rotation, keyframes, chroma key and dissolves; a clip's `backdrop` uses the whole picture, without the crop. Good for split screens, picture-in-picture or hiding something at the edge of the frame.
+Cuts the clip's edges, like Premiere's Crop effect. Each side is the **fraction of the source** taken off that edge (0–1; `0.25` = a quarter of the width); what is left **stays where it was** in the frame (cropping does not move or enlarge the picture: change `transform` for that). Each edge also takes keyframes (`cropLeft`… in `keyframes`), to open or close the crop over time. `feather` (output px, 0–500) softens the edges: the picture fades out over that width, inside the cropped edge. Works with position, zoom, rotation, keyframes, chroma key and dissolves; a clip's `backdrop` uses the whole picture, without the crop. Good for split screens, picture-in-picture or hiding something at the edge of the frame.
 
 ### `backdrop`
 
@@ -358,13 +358,13 @@ Every field is optional. Apart from these, everything the interface does (clips,
 - **A file newer than the app is not opened**: the app says the project was saved by a newer ChrisCut and offers the releases page to update (the API answers `422` with `"code": "project_too_new"` and `releasesUrl`). Opening it anyway would drop on save what the older app does not know.
 - **A change that only adds** (a new field, a new value, a new asset type) bumps the last number (`0.0.1` → `0.0.2`). Older files open as they are: nothing to translate.
 - **A breaking change** (renaming or removing a field, changing its type or meaning) bumps the middle number and comes with a translator (`DOC_MIGRATIONS`) that turns files of the previous version into the new one when they open. Avoid it: prefer adding.
+- **One new version per release:** until a version is published in a release, more changes go into that same version (its fingerprint is updated). CI and the release pipeline compare with the last release and fail if two versions were added since it.
 - `schema/doc-versions.json` keeps a fingerprint of the schema for each version; a test fails when the schema changes without a new version.
 
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) on clips. |
-| 0.0.3 | `crop` (edges and feather) on clips. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips. |
 
 ## Full example
 

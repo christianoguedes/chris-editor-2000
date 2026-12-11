@@ -14,7 +14,7 @@ import {
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
 import { coerceValue, type VariableDecl, type VariableValue } from "../../../src/core/hf-variables.js";
-import { CHROMA_PRESETS, frameSize, isAnimationAsset, resolveKeyColor, type Aspect, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
+import { CHROMA_PRESETS, CROP_PROPS, frameSize, isAnimationAsset, resolveKeyColor, type Aspect, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import { canHaveBackdrop } from "../../../src/core/layout.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
@@ -612,22 +612,49 @@ export class Inspector {
   }
 
   private cropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {
-    const cr = { left: 0, top: 0, right: 0, bottom: 0, feather: 0, ...c.crop };
-    const set = (patch: Partial<typeof cr>) => {
-      const next = { ...cr, ...patch };
-      const empty = !next.left && !next.top && !next.right && !next.bottom && !next.feather;
-      return up({ crop: empty ? undefined : next });
-    };
-    const side = (label: string, k: "left" | "top" | "right" | "bottom", other: "left" | "top" | "right" | "bottom") =>
-      this.slider(label, cr[k], (v) => set({ [k]: Math.max(0, Math.min(0.99 - cr[other], v)) }), { min: 0, max: 99, step: 1, scale: 100, suffix: "%" });
-    const reset = c.crop ? iconButton("refresh", t("inspector.reset"), () => this.apply(up({ crop: undefined })), { cls: "crop-reset" }) : null;
+    const frame = frameSize(this.store.project);
+    const local = this.env.time() - c.start;
+    const opposite = { cropLeft: "cropRight", cropRight: "cropLeft", cropTop: "cropBottom", cropBottom: "cropTop" } as const;
+    // Each edge: its value at the playhead; with the stopwatch on, a change adds a keyframe there.
+    const side = (label: string, prop: keyof typeof opposite) =>
+      this.animated(
+        c,
+        prop,
+        local,
+        this.slider(
+          label,
+          propValue(c, prop, local, frame),
+          (v) => {
+            const tt = this.env.time() - c.start;
+            const max = 0.99 - propValue(c, opposite[prop], tt, frame);
+            return setPropAt(this.store.project, c.id, prop, tt, Math.max(0, Math.min(max, v)));
+          },
+          { min: 0, max: 99, step: 1, scale: 100, suffix: "%" },
+        ),
+      );
+    const feather = c.crop?.feather ?? 0;
+    const setFeather = (v: number) => up({ crop: { left: 0, top: 0, right: 0, bottom: 0, ...c.crop, feather: Math.max(0, Math.min(500, v)) } });
+    const keyed = CROP_PROPS.some((pr) => c.keyframes?.[pr]?.length);
+    const reset =
+      c.crop || keyed
+        ? iconButton(
+            "refresh",
+            t("inspector.reset"),
+            () => {
+              const kf = { ...c.keyframes };
+              for (const pr of CROP_PROPS) delete kf[pr];
+              this.apply(up({ crop: undefined, keyframes: Object.keys(kf).length ? kf : undefined }));
+            },
+            { cls: "crop-reset" },
+          )
+        : null;
     return this.section(
       [t("inspector.crop"), t("inspector.cropHint")],
-      side(t("inspector.left"), "left", "right"),
-      side(t("inspector.cropTop"), "top", "bottom"),
-      side(t("inspector.right"), "right", "left"),
-      side(t("inspector.cropBottom"), "bottom", "top"),
-      this.slider(t("inspector.feather"), cr.feather, (v) => set({ feather: Math.max(0, Math.min(500, v)) }), { min: 0, max: 200, step: 1, suffix: " px" }),
+      side(t("inspector.left"), "cropLeft"),
+      side(t("inspector.cropTop"), "cropTop"),
+      side(t("inspector.right"), "cropRight"),
+      side(t("inspector.cropBottom"), "cropBottom"),
+      this.slider(t("inspector.feather"), feather, setFeather, { min: 0, max: 200, step: 1, suffix: " px" }),
       reset,
     );
   }

@@ -8,9 +8,11 @@
  * 1. The schema's fingerprint (without descriptions) is the one recorded for
  *    DOC_VERSION in schema/doc-versions.json, and DOC_VERSION is its last entry.
  * 2. schema/project.schema.json is up to date.
- * 3. With --base (the release pipeline passes the last released tag): the
- *    versions recorded there are unchanged (the history only grows), and if
- *    the schema changed since then, DOC_VERSION is greater than it was.
+ * 3. With --base (the last released tag; CI and the release pipeline pass it):
+ *    the versions recorded there are unchanged (the history only grows); if
+ *    the schema changed since then, DOC_VERSION is greater than it was; and
+ *    at most ONE version was added since: until it is released, further
+ *    schema changes go into that same version (update its fingerprint).
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -33,9 +35,9 @@ if (versions.some((v, i) => i > 0 && compareDocVersions(versions[i - 1], v) >= 0
 if (compareDocVersions(MIN_DOC_VERSION, DOC_VERSION) > 0) errors.push(`MIN_DOC_VERSION ${MIN_DOC_VERSION} is greater than DOC_VERSION ${DOC_VERSION}.`);
 if (history[DOC_VERSION] !== fingerprint) {
   errors.push(
-    `The .chris schema changed without a new format version. Bump DOC_VERSION in src/schema/doc-version.ts ` +
-      `(last number when it only adds; a breaking change also needs a translator in DOC_MIGRATIONS), add "<version>": "${fingerprint}" ` +
-      `to ${HISTORY} and a line to "Format version" in docs/PROJECT-FORMAT.md.`,
+    `The .chris schema changed (fingerprint ${fingerprint}). If DOC_VERSION ${DOC_VERSION} is not released yet, put that fingerprint on its entry in ${HISTORY}. ` +
+      `If it is, bump DOC_VERSION in src/schema/doc-version.ts (last number when it only adds; a breaking change also needs a translator in DOC_MIGRATIONS), ` +
+      `add "<version>": "${fingerprint}" to ${HISTORY} and a line to "Format version" in docs/PROJECT-FORMAT.md.`,
   );
 }
 
@@ -59,7 +61,14 @@ if (base) {
     if (old[oldLatest] !== fingerprint && compareDocVersions(DOC_VERSION, oldLatest) <= 0) {
       errors.push(`The .chris schema changed since ${base} but DOC_VERSION is still ${DOC_VERSION} (released: ${oldLatest}).`);
     }
-    if (!errors.length) console.log(`Since ${base}: format ${oldLatest} → ${DOC_VERSION}.`);
+    const added = versions.filter((v) => !(v in old!));
+    if (added.length > 1) {
+      errors.push(
+        `Format versions ${added.join(", ")} were all added since the last release (${base}, format ${oldLatest}). ` +
+          `${added[0]} was never released: keep DOC_VERSION at ${added[0]}, put the new changes in it (update its fingerprint in ${HISTORY}) and merge their lines in docs/PROJECT-FORMAT.md.`,
+      );
+    }
+    if (!errors.length) console.log(`Since ${base}: format ${oldLatest} → ${DOC_VERSION}${added.length ? " (not released yet)" : ""}.`);
   }
 }
 

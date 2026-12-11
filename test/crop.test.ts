@@ -9,6 +9,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { ffmpegPath } from "../src/core/ffmpeg.js";
+import { cropAt } from "../src/core/animation.js";
 import { cropOf, croppedPlacement } from "../src/core/layout.js";
 import { loadProject, saveProject } from "../src/core/project-io.js";
 import { resolveTimeline } from "../src/core/timeline.js";
@@ -26,6 +27,12 @@ describe("crop geometry", () => {
     expect(cropOf({ left: 0, top: 0, right: 0, bottom: 0 })).toBeNull();
     const c = cropOf({ left: 0.7, right: 0.6 })!;
     expect(c.left + c.right).toBeCloseTo(0.99, 6);
+  });
+
+  it("keyframes on an edge override the static value", () => {
+    const c = { crop: { left: 0.1, top: 0.2, right: 0, bottom: 0, feather: 0 }, keyframes: { cropLeft: [{ t: 0, v: 0, ease: "linear" as const }, { t: 2, v: 0.4, ease: "linear" as const }] } };
+    expect(cropAt(c, 1)).toEqual({ left: 0.2, top: 0.2, right: 0, bottom: 0 });
+    expect(cropAt(c, 5).left).toBeCloseTo(0.4, 6);
   });
 
   it("what is left stays in place, also when rotated", () => {
@@ -53,6 +60,12 @@ describe("render plan", () => {
     expect(g.indexOf("crop=w='iw*0.5'")).toBeLessThan(g.indexOf("geq="));
     expect(plan({ left: 0.1 })).not.toContain("geq=");
   });
+
+  it("an animated crop is a per-frame mask on the whole picture", () => {
+    const g = plan({ right: 0.1, feather: 0 }, { keyframes: { cropLeft: [{ t: 0, v: 0 }, { t: 2, v: 0.5 }] } });
+    expect(g).not.toContain("crop=w='iw*");
+    expect(g).toMatch(/geq=.*if\(lt\(\(T\+0\),0\),0,.*\(1-\(0\.1\)\)\*W/);
+  });
 });
 
 describe("crop: preview matches the render", () => {
@@ -66,12 +79,12 @@ describe("crop: preview matches the render", () => {
   beforeAll(async () => {
     dir = await freshDir("crop");
     await mkdir(dir, { recursive: true });
-    execFileSync(ffmpegPath(), ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3", "-pix_fmt", "yuv420p", "-c:v", "libx264", path.join(dir, "wide.mp4")]);
+    execFileSync(ffmpegPath(), ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=5", "-pix_fmt", "yuv420p", "-c:v", "libx264", path.join(dir, "wide.mp4")]);
     const file = path.join(dir, "Crop.chris");
     await saveProject(file, {
       format: { aspect: "9:16", background: "#203040" },
       assets: [{ id: "a", type: "video", path: "wide.mp4" }],
-      tracks: [{ id: "v1" }, { id: "v2" }],
+      tracks: [{ id: "v1" }, { id: "v2" }, { id: "v3" }],
       clips: [
         // 0–1.5 s: a static picture-in-picture, cropped and feathered, slightly rotated.
         { id: "pip", asset: "a", track: "v1", start: 0, duration: 1.5, transform: { x: 540, y: 700, rotation: 8 }, crop: { left: 0.2, top: 0.1, right: 0.15, bottom: 0.2, feather: 30 } },
@@ -85,6 +98,16 @@ describe("crop: preview matches the render", () => {
           transform: { y: 1200 },
           crop: { left: 0.3, right: 0.1, feather: 12 },
           keyframes: { x: [{ t: 0, v: 400 }, { t: 1.5, v: 700 }], scale: [{ t: 0, v: 1 }, { t: 1.5, v: 1.4 }] },
+        },
+        // 3–4.5 s: the crop itself opens up (left and bottom edges keyframed), feathered.
+        {
+          id: "reveal",
+          asset: "a",
+          track: "v3",
+          start: 3,
+          duration: 1.5,
+          crop: { top: 0.15, feather: 16 },
+          keyframes: { cropLeft: [{ t: 0, v: 0.6 }, { t: 1.5, v: 0 }], cropBottom: [{ t: 0, v: 0.5, ease: "ease" }, { t: 1.5, v: 0.1 }] },
         },
       ],
     });
@@ -108,7 +131,7 @@ describe("crop: preview matches the render", () => {
     await srv?.close();
   });
 
-  for (const tt of [0.6, 2.2]) {
+  for (const tt of [0.6, 2.2, 3.4, 4.1]) {
     it(`t=${tt}s`, async () => {
       const r = await comparePreview(page, renderFile, tt, path.join(dir, `crop-${tt}.png`));
       console.log(`crop t=${tt}: mean diff ${r.mean.toFixed(2)}, pixels off ${(r.bad * 100).toFixed(2)}%`);
@@ -137,6 +160,21 @@ describe("crop: preview matches the render", () => {
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.crop)).toBeUndefined();
     await page.keyboard.press("Control+z");
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.crop?.left)).toBe(0.2);
+  });
+
+  it("the stopwatch on an edge records crop keyframes", async () => {
+    await page.evaluate(() => window.chrisCut.seek(0.3));
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "pip" }));
+    const row = page.locator('.anim[data-prop="cropRight"]');
+    await row.locator(".kf.watch").click();
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.keyframes?.cropRight?.length)).toBe(1);
+    await page.evaluate(() => window.chrisCut.seek(1.2));
+    const box = row.locator('input[type="number"]');
+    await box.fill("40");
+    await box.press("Enter");
+    await expect
+      .poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.keyframes?.cropRight?.map((k) => k.v)))
+      .toEqual([0.15, 0.4]);
   });
 
   it("no errors in the page", () => {

@@ -10,7 +10,7 @@
  * otherwise the WebM once it is rendered (src/core/render-policy.ts).
  */
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, placeClip } from "../../../src/core/layout.js";
-import { transformAt } from "../../../src/core/animation.js";
+import { cropAt, transformAt } from "../../../src/core/animation.js";
 import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
 import { previewSource } from "../../../src/core/render-policy.js";
 import { customValues, type VariableValues } from "../../../src/core/hf-variables.js";
@@ -421,7 +421,7 @@ export class PreviewEngine {
       if (!source) continue;
       const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;
       const size = { width: c.source.width, height: c.source.height };
-      const crop = cropOf(c.clip.crop);
+      const crop = cropOf(cropAt(c.clip, t - c.clip.start));
       if (c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
         // Blurred copy filling the frame, under the clip.
         items.push({
@@ -460,7 +460,8 @@ export class PreviewEngine {
 /** Where a clip is drawn at timeline time t: keyframes applied, opacity × transition ramps. */
 export function placementAt(c: ResolvedClip, frame: { width: number; height: number }, t: number): ReturnType<typeof placeClip> {
   // What is left after the crop (the same geometry as the render).
-  const p = croppedPlacement(placeClip({ width: c.source.width, height: c.source.height }, frame, transformAt(c.clip, t - c.clip.start)), cropOf(c.clip.crop));
+  const local = t - c.clip.start;
+  const p = croppedPlacement(placeClip({ width: c.source.width, height: c.source.height }, frame, transformAt(c.clip, local)), cropOf(cropAt(c.clip, local)));
   return { ...p, opacity: opacityAt(c, t) };
 }
 

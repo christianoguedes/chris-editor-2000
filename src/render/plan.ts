@@ -16,7 +16,7 @@
  * preview places things identically.
  */
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
-import { hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
+import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
@@ -327,7 +327,9 @@ function buildVideoChain(
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
 
   // Crop (clip.crop): cut the source's edges first; the placement below is moved so the rest stays put.
-  const crop = cropOf(c.clip.crop);
+  // An animated crop is a per-frame alpha mask on the whole picture instead (the picture stays put either way).
+  const animCrop = hasAnimatedCrop(c.clip);
+  const crop = animCrop ? null : cropOf(cropAt(c.clip, 0));
   if (crop) {
     const cw = 1 - crop.left - crop.right;
     const ch = 1 - crop.top - crop.bottom;
@@ -343,6 +345,16 @@ function buildVideoChain(
   const feather = c.clip.crop?.feather ?? 0;
   const featherAt = (outWidth: number): string[] => {
     const fpx = (feather * srcW) / Math.max(1, outWidth);
+    if (animCrop) {
+      // Edges from the keyframes at the frame's local time (T: seconds since this chain's first frame).
+      const T = `(T+${f(c.start + sp.skip - c.clip.start)})`;
+      const L = `(${cropExpr(c.clip, "cropLeft", T)})*W`;
+      const R = `(1-(${cropExpr(c.clip, "cropRight", T)}))*W`;
+      const Tp = `(${cropExpr(c.clip, "cropTop", T)})*H`;
+      const B = `(1-(${cropExpr(c.clip, "cropBottom", T)}))*H`;
+      const ramp = `clip(min(min(X+0.5-${L},${R}-X-0.5),min(Y+0.5-${Tp},${B}-Y-0.5))/${f(Math.max(0.5, fpx), 3)},0,1)`;
+      return ["format=yuva420p", `geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='alpha(X,Y)*${ramp}'`];
+    }
     if (fpx < 0.5) return [];
     const ramp = `clip(min(min(X+0.5,W-X-0.5),min(Y+0.5,H-Y-0.5))/${f(fpx, 3)},0,1)`;
     return ["format=yuva420p", `geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='alpha(X,Y)*${ramp}'`];

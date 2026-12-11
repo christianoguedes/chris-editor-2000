@@ -130,7 +130,10 @@ export const ChromaKeySchema = z
 export const ANIMATABLE = ["x", "y", "scale", "rotation", "opacity"] as const;
 export type Animatable = (typeof ANIMATABLE)[number];
 /** Everything that takes keyframes: the transform properties and the audio volume. */
-export const KEYFRAME_PROPS = [...ANIMATABLE, "volume"] as const;
+/** Crop edges that take keyframes (same unit as in `crop`: fraction of the source). */
+export const CROP_PROPS = ["cropLeft", "cropTop", "cropRight", "cropBottom"] as const;
+export type CropProp = (typeof CROP_PROPS)[number];
+export const KEYFRAME_PROPS = [...ANIMATABLE, "volume", ...CROP_PROPS] as const;
 export type KeyProp = (typeof KEYFRAME_PROPS)[number];
 
 export const EaseSchema = z
@@ -156,6 +159,11 @@ export const KeyframesSchema = z
     opacity: keyframeList.optional(),
     /** Audio volume (same unit as `audio.volume`: 1 = 100%). */
     volume: keyframeList.optional(),
+    /** Crop edges (same unit as `crop.left` etc.: fraction of the source, 0–1). */
+    cropLeft: keyframeList.optional(),
+    cropTop: keyframeList.optional(),
+    cropRight: keyframeList.optional(),
+    cropBottom: keyframeList.optional(),
   })
   .describe("Animation. A property with keyframes ignores its value in `transform`. Before the first / after the last keyframe the value holds.");
 

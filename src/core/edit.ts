@@ -335,12 +335,20 @@ export function edgesNear(p: Project, sources: Sources, tt: number, tolerance: n
 
 // ---------------------------------------------------------------- keyframes
 
+const CROP_FIELD = { cropLeft: "left", cropTop: "top", cropRight: "right", cropBottom: "bottom" } as const;
+const isCrop = (prop: Animatable): prop is keyof typeof CROP_FIELD => prop in CROP_FIELD;
+
 const fallbackValue = (c: Clip, prop: Animatable, frameW: number, frameH: number): number =>
-  prop === "volume" ? c.audio.volume : (c.transform[prop] ?? (prop === "x" ? frameW / 2 : prop === "y" ? frameH / 2 : 0));
+  prop === "volume"
+    ? c.audio.volume
+    : isCrop(prop)
+      ? (c.crop?.[CROP_FIELD[prop]] ?? 0)
+      : (c.transform[prop] ?? (prop === "x" ? frameW / 2 : prop === "y" ? frameH / 2 : 0));
 
 /** Sets the static (not animated) value of a property. */
 function setStatic(c: Clip, prop: Animatable, value: number): void {
   if (prop === "volume") c.audio.volume = value;
+  else if (isCrop(prop)) c.crop = { left: 0, top: 0, right: 0, bottom: 0, feather: 0, ...c.crop, [CROP_FIELD[prop]]: Math.max(0, Math.min(1, value)) };
   else c.transform[prop] = value;
 }
 

@@ -5,7 +5,7 @@
  * Keyframe times are seconds from the clip's `start` on the timeline.
  * Interpolation from keyframe i to i+1 uses keyframe i's `ease`.
  */
-import { ANIMATABLE, type Animatable, type KeyProp, type Clip, type Ease, type Keyframe, type Transform } from "../schema/project.js";
+import { ANIMATABLE, CROP_PROPS, type Animatable, type CropProp, type KeyProp, type Clip, type Ease, type Keyframe, type Transform } from "../schema/project.js";
 
 /** Eased progress for u in 0..1. Must match easeExpr(). */
 export function ease(e: Ease, u: number): number {
@@ -117,6 +117,29 @@ export function keyframeExpr(kfs: readonly Keyframe[], T: string): string {
 export function propExpr(c: Pick<Clip, "transform" | "keyframes">, prop: Animatable, T: string, fallback: number): string {
   const k = keyed(c, prop);
   return k ? keyframeExpr(k, T) : n(c.transform[prop] ?? fallback);
+}
+
+const CROP_FIELD = { cropLeft: "left", cropTop: "top", cropRight: "right", cropBottom: "bottom" } as const;
+
+/** True when a crop edge changes over time. */
+export function hasAnimatedCrop(c: Pick<Clip, "keyframes">): boolean {
+  return CROP_PROPS.some((p) => isAnimatedProp(c, p));
+}
+
+/** Crop edges at local time t (keyframes over the static `crop`), before clamping (see cropOf). */
+export function cropAt(c: Pick<Clip, "crop" | "keyframes">, t: number): { left: number; top: number; right: number; bottom: number } {
+  const out = { left: c.crop?.left ?? 0, top: c.crop?.top ?? 0, right: c.crop?.right ?? 0, bottom: c.crop?.bottom ?? 0 };
+  for (const p of CROP_PROPS) {
+    const k = keyed(c, p);
+    if (k) out[CROP_FIELD[p]] = valueAt(k, t);
+  }
+  return out;
+}
+
+/** ffmpeg expression of a crop edge at local time `T` (keyframes or the static value). */
+export function cropExpr(c: Pick<Clip, "crop" | "keyframes">, p: CropProp, T: string): string {
+  const k = keyed(c, p);
+  return k ? keyframeExpr(k, T) : n(c.crop?.[CROP_FIELD[p]] ?? 0);
 }
 
 /** Audio volume of a clip at local time t (keyframes or the static value). */
