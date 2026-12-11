@@ -67,6 +67,7 @@ import { ensureWaveform } from "../core/waveform.js";
 import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
 import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, setProxyShortSide } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
+import { APP_RELEASES_URL, isDocVersionError } from "../schema/doc-version.js";
 import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
@@ -1528,6 +1529,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ProjectValidationError) {
       res.status(422).json({ error: "invalid project", issues: err.issues });
+    } else if (isDocVersionError(err)) {
+      // A file from a newer (or much older) ChrisCut: the interface offers the releases page.
+      res.status(422).json({ error: err.message, code: err.code, docVersion: err.docVersion, releasesUrl: APP_RELEASES_URL });
     } else if (err instanceof HttpError) {
       res.status(err.status).json({ error: err.message, details: err.details });
     } else {

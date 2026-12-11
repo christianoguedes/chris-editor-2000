@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { HOMEBREW_BIN } from "../core/ffmpeg.js";
 import { findProjectFile, isProjectFile, newProject, projectFileName, saveProject } from "../core/project-io.js";
 import { startServer, type RunningServer } from "../server/server.js";
+import { APP_RELEASES_URL } from "../schema/doc-version.js";
 import { startDriveServer } from "../server/google-drive.js";
 import { startSetupServer } from "../server/setup-server.js";
 import { netFetch } from "../server/net.js";
@@ -244,9 +245,28 @@ async function openProject(file: string): Promise<void> {
       });
     } else if (file !== currentProject) {
       const r = await fetch(`${server.url}/api/project/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
-      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
+      if (!r.ok) {
+        const body = (await r.json().catch(() => ({}))) as { error?: string; code?: string };
+        throw Object.assign(new Error(body.error ?? `HTTP ${r.status}`), { code: body.code });
+      }
     }
   } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    if (code === "project_too_new") {
+      // A project saved by a newer ChrisCut: offer the releases page.
+      const opts = {
+        type: "warning" as const,
+        title: t("docVersion.title"),
+        message: t("docVersion.title"),
+        detail: `${file}\n\n${(e as Error).message}`,
+        buttons: [t("docVersion.download"), t("docVersion.cancel")],
+        defaultId: 0,
+        cancelId: 1,
+      };
+      const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+      if (r.response === 0) void shell.openExternal(APP_RELEASES_URL);
+      return;
+    }
     dialog.showErrorBox(t("desktop.openFailed"), `${file}\n\n${(e as Error).message}`);
     return;
   }

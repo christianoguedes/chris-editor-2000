@@ -11,8 +11,9 @@
  * import it too.
  */
 import { z } from "zod";
+import { DOC_VERSION, DOC_VERSION_PATTERN, upgradeDoc } from "./doc-version.js";
 
-export const PROJECT_VERSION = 1;
+export { DOC_VERSION } from "./doc-version.js";
 
 /** Named chroma key colors offered as presets. */
 export const CHROMA_PRESETS = {
@@ -355,7 +356,10 @@ export const EditorStateSchema = z
 
 const ProjectObject = z.object({
   $schema: z.string().optional(),
-  version: z.literal(PROJECT_VERSION).default(PROJECT_VERSION),
+  version: z
+    .union([z.string().regex(DOC_VERSION_PATTERN), z.literal(1)])
+    .default(DOC_VERSION)
+    .describe(`Version of the file format (${DOC_VERSION} in this app). A newer file needs a newer ChrisCut; \`1\` is the legacy form of 0.0.1.`),
   name: z.string().optional(),
   format: FormatSchema.prefault({}),
   /** Total length (s). Default: end of the last clip / subtitle. */
@@ -465,13 +469,14 @@ export class ProjectValidationError extends Error {
 
 /** Validates and fills defaults. Throws ProjectValidationError with readable paths. */
 export function parseProject(data: unknown): Project {
-  const r = ProjectSchema.safeParse(data);
+  const r = ProjectSchema.safeParse(upgradeDoc(data));
   if (!r.success) {
     throw new ProjectValidationError(
       r.error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message })),
     );
   }
-  return r.data;
+  // Written back in this app's version: a file it saved may hold what this version added.
+  return { ...r.data, version: DOC_VERSION };
 }
 
 /** JSON Schema of the project file (.chris), for agents and editors. */

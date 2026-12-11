@@ -6,9 +6,18 @@
       "type": "string"
     },
     "version": {
-      "default": 1,
-      "type": "number",
-      "const": 1
+      "default": "0.0.1",
+      "description": "Version of the file format (0.0.1 in this app). A newer file needs a newer ChrisCut; `1` is the legacy form of 0.0.1.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        {
+          "type": "number",
+          "const": 1
+        }
+      ]
     },
     "name": {
       "type": "string"

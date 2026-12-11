@@ -1,0 +1,52 @@
+# Full feature list
+
+[← Guide](README.md) · [README](../../README.md)
+
+| Feature | Status |
+|---|---|
+| Interface in English (US), Portuguese (Brazil), Spanish and Simplified Chinese | ✅ |
+| Several videos and PNGs in layers (tracks) | ✅ |
+| Position in time, range of the file (`in`/`out`) | ✅ |
+| Position, scale, rotation, opacity, `contain`/`cover`/`fill`/`none` modes | ✅ |
+| Chroma key per clip: green, blue and magenta presets, or any `#RRGGBB` | ✅ |
+| SRT subtitles (import, position, style, text editable in the JSON) | ✅ |
+| 9:16 and 16:9 | ✅ |
+| Automatic proxies (cached): 720p by default (480p or 1080p in Settings), constant frame rate | ✅ |
+| HDR (iPhone/Samsung) converted to SDR in the preview and the render | ✅ |
+| Audio waveform on the timeline clips | ✅ |
+| Settings (⚙) in sections (General, Performance, AI assistants, Memories, Transcription, Google Drive, Remotion) | ✅ |
+| Performance: encode on the **graphics card (GPU)** (NVIDIA, Intel, AMD or Apple, detected with a real test) or the **processor (CPU)**, for render, draft, proxies, export and animations. If the card fails, the processor finishes the job, with a warning | ✅ |
+| **Render** window (Ctrl+M): high quality or draft, the whole video or the marked range, folder and file name, **Maximum** (default) or **Balanced** performance (half the cores at low priority: the computer stays usable), progress, open the video, show in folder | ✅ |
+| Windows app (`.exe` installer) and Apple Silicon Mac app (`.dmg`) with a start screen and recent projects | ✅ |
+| Final render (H.264 or ProRes) and draft render (`--draft`, from the proxies) | ✅ |
+| Local server: HTTP API + WebSocket + media with *range* support | ✅ |
+| WebGL preview: layers, chroma key, scale, subtitles, frame-by-frame play/pause | ✅ |
+| "Original when paused": shows the frame of the original (4K) file when the video is stopped | ✅ |
+| Automatic refresh when an agent edits the project file (`.chris`) | ✅ |
+| Editable timeline: drag in time and across tracks, trim, cut, duplicate, delete, snapping, zoom | ✅ |
+| Tracks: create, delete, reorder, hide, mute, lock, rename | ✅ |
+| Preview handles: move, resize and rotate the clip, with center guides | ✅ |
+| Inspector: position, scale, rotation, opacity, fit, volume, chroma key (presets, RGB, eyedropper, tolerance, softness) | ✅ |
+| Subtitles: edit the text by double-clicking the preview, drag the position, style, add/delete, import and export SRT | ✅ |
+| Media library: import files from the computer (without copying) or drag from the file manager (copied into `media/`) | ✅ |
+| Undo/redo and autosave to the project file (`.chris`) | ✅ |
+| Keyframes for position, scale, rotation and opacity, with easing (linear, smooth, ease in, ease out, hold) | ✅ |
+| Premiere-style cross dissolve (at the cut, using the handles), fade in/out, duration adjustable by dragging | ✅ |
+| Premiere-style keyboard shortcuts (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, razor, ripple delete…) | ✅ |
+| Chat with Claude Code inside the editor (acts on your computer, asks before deleting), with model and effort choice | ✅ |
+| Other assistants in the chat: ChatGPT (Codex), Gemini and OpenCode, the official programs over ACP, downloaded on demand or detected if installed | ✅ |
+| Guided first-run setup (assistants, keys, transcription, performance, folders), detecting what the computer already has | ✅ |
+| Permanent memory and project memory, editable in Settings | ✅ |
+| HyperFrames animations (created or downloaded by the assistant) as blocks on the timeline, with their sound, live in the preview without waiting for a render | ✅ |
+| Remotion animations (installed separately): live preview, parameters as inspector fields, render, sound | ✅ |
+| Agent Skills for every assistant: official HyperFrames and Remotion skills plus the ChrisCut skill of each engine; engines not installed are hidden | ✅ |
+| Open an animation as a sequence (double-click, like nesting in Premiere): layers, keyframes, inspector and live preview, written back to the code | ✅ |
+| Code editor for animations next to the preview (HTML, CSS, JS, TSX and JSON with colors, search, undo; type checking and completions for Remotion), saving with Ctrl+S and the preview following | ✅ |
+| Variables in animations: type `$name` in a text of the sequence and each clip of that animation gets its own field (Texts / Variables in the inspector), live preview and per-clip render | ✅ |
+| Resources: a folder of transitions, logos, intros/outros and music shared between projects, with "Use" placing each type | ✅ |
+| Background music from public catalogs (Kevin MacLeod, Openverse): search, listen first, download only the chosen one, automatic credit | ✅ |
+| `snapshot` (image of a frame) and range render (`--from/--to`, or the I/O marks) | ✅ |
+| Animated word-by-word subtitles in 7 styles, made with HyperFrames; the preview shows the real composition | ✅ |
+| Transcription with ElevenLabs (a list of keys with automatic rotation) and automatic cuts suggested by the AI, approved in a diff screen | ✅ |
+| Export project: choose what to take, the whole files or only the parts used, as a folder or `.zip` | ✅ |
+| Google Drive: export the project to a Drive folder and open a project (folder or `.zip`) from there, with OAuth sign-in | ✅ |

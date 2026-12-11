@@ -1,0 +1,94 @@
+# Development
+
+[← Guide](README.md) · [README](../../README.md)
+
+## Development setup (Windows)
+
+1. **Node.js 20 or newer:** https://nodejs.org (LTS).
+2. **ffmpeg** (in PowerShell):
+   ```powershell
+   winget install --id Gyan.FFmpeg -e
+   ```
+   Close and reopen the terminal, then check with `ffmpeg -version`.
+   If you'd rather not touch the PATH, put `ffmpeg.exe` and `ffprobe.exe` in the repository's `bin\` folder, or set `CHRIS_FFMPEG` and `CHRIS_FFPROBE` to the full path of each.
+3. **The project:**
+   ```powershell
+   git clone https://github.com/christianoguedes/chris-editor-2000 ChrisCut
+   cd ChrisCut
+   npm install
+   npm link   # optional: makes the `chriscut` command available in any folder
+   ```
+
+Without `npm link`, use `npx chriscut ...` inside the repository folder.
+
+## Development setup (Mac, Apple Silicon)
+
+To run from source (development, or to try something before a version). If you only want to use the editor, install the `.dmg` above.
+
+1. **Apple command line tools** (brings `git`, which Claude Code uses). In Terminal:
+   ```sh
+   xcode-select --install
+   ```
+2. **Homebrew**, if you don't have it: follow https://brew.sh.
+3. **Dependencies:**
+   ```sh
+   brew install node ffmpeg-full
+   ```
+   (Instead of Homebrew's `ffmpeg-full` you can use the same ffmpeg the app ships: `npm run ffmpeg:mac` downloads it to `vendor/ffmpeg/`; then set `CHRIS_FFMPEG` and `CHRIS_FFPROBE` to the full path of each.)
+   - `node`: Node.js 20 or newer. It is only used to install and build; the app itself runs on Electron's Node.
+   - `ffmpeg-full`: **don't use Homebrew's plain `ffmpeg`**: it lacks `libass` (subtitles in the render) and `zimg` (the `zscale` filter, which converts iPhone HDR video to SDR). `ffmpeg-full` has everything, but Homebrew doesn't put it on the PATH; the editor finds it by itself in `/opt/homebrew/opt/ffmpeg-full/bin`.
+   - To check: `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg -hide_banner -filters | grep -E " (zscale|ass|chromakey|perspective) "` should list the four filters.
+4. **The project:**
+   ```sh
+   git clone https://github.com/christianoguedes/chris-editor-2000 ChrisCut
+   cd ChrisCut
+   npm ci
+   npm run app        # builds and opens the app
+   ```
+   To update later: `git pull && npm ci && npm run app`.
+5. **Optional: build the app on your machine.**
+   ```sh
+   npm run ffmpeg:mac   # downloads the ffmpeg that goes inside the app (vendor/ffmpeg)
+   npm run dist:mac     # builds release/ChrisCut-<version>-mac-arm64.dmg and release/mac-arm64/ChrisCut.app
+   cp -R release/mac-arm64/ChrisCut.app /Applications/
+   ```
+   The app gets an ad-hoc signature (no Apple developer account). Built on your own machine, it opens normally.
+
+## Building the app
+
+```powershell
+npm run app          # builds and opens the Electron app from source
+npm run ffmpeg:win   # downloads ffmpeg to vendor\ffmpeg (used by the installer)
+npm run dist:win     # builds release\ChrisCut-<version>-setup.exe
+npm run ffmpeg:mac   # (on a Mac) downloads the static arm64 ffmpeg to vendor/ffmpeg (used by the app)
+npm run dist:mac     # (on a Mac) builds release/ChrisCut-<version>-mac-arm64.dmg (ad-hoc signature, no notarization)
+```
+
+Icons: `build/icon.png` is the app's and `build/file-icon.png` is the **document icon** of `.chris` files (square, 512 or 1024 px). The formats Windows and the Mac need (`build/file-icon.ico` and `build/file-icon.icns`) are generated from it on every build by `scripts/file-icons.cjs` (`beforePack` hook); to change the document icon, change only the PNG. The extension association on Windows is in `build/installer.nsh`; on the Mac, in `mac.fileAssociations` and `mac.extendInfo` in `package.json`.
+
+The `.github/workflows/installers.yml` workflow does the same on GitHub Actions for each version. To test the build without a version, run it by hand (**Actions → Installers → Run workflow**): it builds the `.exe` and the `.dmg` as run artifacts, without publishing a Release.
+
+## Versions
+
+- Each commit on `main` (and each pull request) only runs the tests.
+- A version comes from a **`release_…` branch created from `main`** ([semantic versioning](https://semver.org/): X changes what's incompatible, Y brings features, Z only fixes):
+
+  ```bash
+  git fetch origin && git push origin origin/main:refs/heads/release_0.5.0   # or release_patch / release_minor / release_major
+  ```
+
+- The pipeline (`.github/workflows/release.yml`) does the rest, with no one creating tags by hand:
+  1. checks that every commit on the branch is already on `main` and that the version is higher than `package.json`'s and has no tag yet;
+  2. runs the tests and builds the `.exe` (Windows) and the `.dmg` (Apple Silicon Mac) with the new version;
+  3. only if everything passes: makes the "Version X.Y.Z" commit (`package.json` and `package-lock.json`), brings it to `main`, creates the `vX.Y.Z` tag, publishes the Release with both installers and the commit titles since the previous version, and deletes the branch.
+- If something fails, nothing is published: fix it on `main` and push the branch again.
+
+## Tests and builds
+
+```bash
+npx playwright install chromium   # once, for the preview tests
+npm test          # tests: real renders, preview in headless Chrome compared with the render, editing through the interface
+npm run typecheck
+npm run build     # builds the CLI/server and the interface (dist/web)
+npm run web:dev   # interface with hot reload (together with: npm run dev -- serve <project.chris>)
+```

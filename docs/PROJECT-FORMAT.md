@@ -10,12 +10,14 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
 - **Positions in pixels of the final frame**: 1080×1920 for 9:16, 1920×1080 for 16:9, whatever the resolution of the source or the proxy.
 - **File paths** are relative to the project file's folder, or absolute. Use `/` even on Windows; `\` works too.
 - **Ids** use letters, digits, `_`, `-` and `.`, and must be unique within their list.
+- **`version`** is the file format's version (see [Format version](#format-version)). Leave it as it is: the editor writes its own.
 - Omitted fields get default values. Run `chriscut validate` to check: errors come with the exact path, e.g. `clips.2.out: "out" must be greater than "in"`.
 
 ## Structure
 
 ```jsonc
 {
+  "version": "0.0.1",      // file format version (written by the editor)
   "name": "Dean interview",
   "format": { "aspect": "9:16", "fps": 30, "background": "#000000" },
   "duration": 30,          // optional: default = end of the last clip or subtitle
@@ -327,6 +329,20 @@ While you work, the editor writes here everything that does not change the video
 | `chatOpen` | chat column open |
 
 Every field is optional. Apart from these, everything the interface does (clips, tracks, transform, keyframes, transitions, chroma, subtitles, format) is in the sections above: there is no hidden setting outside the file. The only exceptions are the collapsed side panels (a screen choice, kept in the browser/app), the chat's model and effort, kept in `.chris-cache/chat.json` (they belong to the person, not the edit), and the transcripts with their suggested cuts, in `.chris-cache/transcricoes/<assetId>.json` (working material: only what is inserted on the timeline goes into the project file).
+
+## Format version
+
+`version` says which version of this format the file uses (`"X.Y.Z"`; it starts at `0.0.1`). A file with no `version`, or with the `1` of files made before versioning, counts as `0.0.1`.
+
+- Each ChrisCut opens files from its oldest supported version up to its own (`MIN_DOC_VERSION` and `DOC_VERSION` in `src/schema/doc-version.ts`), and writes its own version when it saves.
+- **A file newer than the app is not opened**: the app says the project was saved by a newer ChrisCut and offers the releases page to update (the API answers `422` with `"code": "project_too_new"` and `releasesUrl`). Opening it anyway would drop on save what the older app does not know.
+- **A change that only adds** (a new field, a new value, a new asset type) bumps the last number (`0.0.1` → `0.0.2`). Older files open as they are: nothing to translate.
+- **A breaking change** (renaming or removing a field, changing its type or meaning) bumps the middle number and comes with a translator (`DOC_MIGRATIONS`) that turns files of the previous version into the new one when they open. Avoid it: prefer adding.
+- `schema/doc-versions.json` keeps a fingerprint of the schema for each version; a test fails when the schema changes without a new version.
+
+| Version | What it added |
+|---|---|
+| 0.0.1 | First versioned format: everything in this manual. |
 
 ## Full example
 
