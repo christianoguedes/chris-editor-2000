@@ -301,6 +301,25 @@ export class RemotionCompileError extends Error {
 }
 const bundles = new Map<string, BundleState>();
 
+/**
+ * An empty code file is refused: most often it is one being written (an editor
+ * or the assistant truncates, then writes), and a TypeScript import from it
+ * would compile to `undefined` (esbuild cannot tell a missing export from a
+ * type), so the live page would mount nothing. The clip keeps its last good
+ * build and the write that follows builds again.
+ */
+const EMPTY_SOURCE: import("esbuild").Plugin = {
+  name: "chris-empty-source",
+  setup(b) {
+    b.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (a) => {
+      if (a.path.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
+      const text = await readFile(a.path, "utf8").catch(() => null);
+      if (text === null || text.trim()) return undefined;
+      return { errors: [{ text: t("remotion.emptyFile", { file: path.basename(a.path) }) }] };
+    });
+  },
+};
+
 const ASSET_LOADERS = Object.fromEntries(
   [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".mp4", ".webm", ".mov", ".woff", ".woff2", ".ttf", ".otf"].map((e) => [e, "file" as const]),
 );
@@ -337,6 +356,7 @@ export async function bundleFiles(entry: string, key: string, publicPath: string
             b.onResolve({ filter: exact }, (a) => ({ path: a.path, external: true }));
           },
         },
+        EMPTY_SOURCE,
       ],
       loader: { ...ASSET_LOADERS, ".js": "jsx" },
       publicPath: publicPath.replace(/\/$/, ""),

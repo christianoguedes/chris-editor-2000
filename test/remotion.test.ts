@@ -1191,6 +1191,11 @@ describe("a Remotion clip in the editor", () => {
       const r = await fetch(srv.url + bad.bundle);
       expect(r.status).toBe(200);
       expect(await r.text()).toBe(good);
+      // A file caught mid-write (empty): refused, not compiled to a component that is undefined.
+      await writeFile(tsx, "");
+      const empty = await build();
+      expect(empty.errors[0]).toMatchObject({ text: t("remotion.emptyFile", { file: "Tarja.tsx" }) });
+      expect(await (await fetch(srv.url + empty.bundle)).text()).toBe(good);
     } finally {
       await writeFile(tsx, original);
     }
