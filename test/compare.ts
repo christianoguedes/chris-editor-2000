@@ -15,11 +15,11 @@ function rawRgb(args: string[], w: number, h: number): Promise<Buffer> {
 
 /**
  * Compares the preview at t with the rendered frame at t, both reduced to
- * 90x160 (so the proxy's lower sharpness does not count, only placement,
+ * 90x160 by default (so the proxy's lower sharpness does not count, only placement,
  * timing and color). Returns the mean absolute difference (0..255) and the
  * share of pixels that differ by more than 48.
  */
-export async function comparePreview(page: Page, renderFile: string, t: number, shot: string): Promise<{ mean: number; bad: number }> {
+export async function comparePreview(page: Page, renderFile: string, t: number, shot: string, size: [number, number] = [90, 160]): Promise<{ mean: number; bad: number }> {
   await page.evaluate((t) => window.chrisCut.seek(t), t);
   // Wait for a settled frame (on a slow machine the seek or the switch from the
   // proxy to the original can land after the first screenshot): two equal shots in a row.
@@ -31,7 +31,7 @@ export async function comparePreview(page: Page, renderFile: string, t: number, 
     prev = cur;
   }
   await writeFile(shot, prev);
-  const [w, h] = [90, 160];
+  const [w, h] = size;
   // The render is decoded the way the browser decodes video (BT.709).
   const a = await rawRgb(["-ss", String(t), "-i", renderFile], w, h);
   const b = await rawRgb(["-i", shot], w, h);

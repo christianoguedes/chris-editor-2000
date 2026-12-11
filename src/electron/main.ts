@@ -326,14 +326,14 @@ async function createProject(): Promise<void> {
   const file = path.join(dir, projectFileName(path.basename(dir)));
   const aspect = await dialog.showMessageBox(win!, {
     type: "question",
-    buttons: [t("desktop.vertical"), t("desktop.horizontal"), t("common.cancel")],
-    cancelId: 2,
+    buttons: [t("desktop.vertical"), t("desktop.portrait45"), t("desktop.square"), t("desktop.horizontal"), t("common.cancel")],
+    cancelId: 4,
     message: t("desktop.videoFormat"),
     detail: t("desktop.formatLater"),
   });
-  if (aspect.response === 2) return;
+  if (aspect.response === 4) return;
   await mkdir(dir, { recursive: true });
-  await saveProject(file, newProject(path.basename(dir), aspect.response === 0 ? "9:16" : "16:9", 30, { captionFont: settings.value.captionFont }));
+  await saveProject(file, newProject(path.basename(dir), (["9:16", "4:5", "1:1", "16:9"] as const)[aspect.response], 30, { captionFont: settings.value.captionFont }));
   await openProject(file);
 }
 

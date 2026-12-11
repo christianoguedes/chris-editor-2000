@@ -37,7 +37,7 @@ chriscut init C:\edits\video2   # creates C:\edits\video2\video2.chris
 
 | Command | What it does |
 |---|---|
-| `init <project.chris \| folder> [--aspect 9:16\|16:9] [--fps 30]` | Creates an empty project with 3 tracks |
+| `init <project.chris \| folder> [--aspect 9:16\|4:5\|1:1\|16:9] [--fps 30]` | Creates an empty project with 3 tracks |
 | `import <project.chris> <files...>` | Adds assets (the id comes from the file name) |
 | `srt <project.chris> <file.srt>` | Imports subtitles |
 | `validate <project.chris> [--json]` | Validates and shows the duration and warnings |

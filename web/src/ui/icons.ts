@@ -39,6 +39,8 @@ const PATHS: Record<string, string> = {
   undo: `<path d="M9 14.5 4.5 10 9 5.5"/><path d="M4.5 10H14a5 5 0 0 1 0 10h-3"/>`,
   redo: `<path d="m15 14.5 4.5-4.5L15 5.5"/><path d="M19.5 10H10a5 5 0 0 0 0 10h3"/>`,
   portrait: `<rect x="7.25" y="3.5" width="9.5" height="17" rx="2"/><path d="M10.75 17.5h2.5"/>`,
+  square: `<rect x="5" y="5" width="14" height="14" rx="2"/>`,
+  portrait45: `<rect x="6" y="4" width="12" height="15" rx="2"/>`,
   landscape: `<rect x="3.5" y="7.25" width="17" height="9.5" rx="2"/><path d="M17.5 10.75v2.5"/>`,
   hq: `<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M7 9.5v5M7 12h3M10 9.5v5"/><circle cx="15.2" cy="12" r="2.4"/><path d="m16.6 13.4 1.4 1.4"/>`,
   settings: gear(),

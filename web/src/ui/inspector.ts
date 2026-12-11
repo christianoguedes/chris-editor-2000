@@ -14,7 +14,8 @@ import {
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
 import { coerceValue, type VariableDecl, type VariableValue } from "../../../src/core/hf-variables.js";
-import { CHROMA_PRESETS, frameSize, isAnimationAsset, resolveKeyColor, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
+import { CHROMA_PRESETS, frameSize, isAnimationAsset, resolveKeyColor, type Aspect, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
+import { canHaveBackdrop } from "../../../src/core/layout.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
@@ -25,7 +26,7 @@ export interface InspectorEnv {
   time(): number;
   seek(tt: number): void;
   pickColor(cb: (hex: string) => void): void;
-  setAspect(aspect: "9:16" | "16:9"): void;
+  setAspect(aspect: Aspect, size?: { width: number; height: number }): void;
   /** Applies a dissolve to an edge of a clip (it may end up on the neighbor, as a cross dissolve). */
   addDissolve(clipId: string, side: "in" | "out"): void;
   /** Starts dragging a dissolve to drop on a clip edge in the timeline. */
@@ -265,15 +266,36 @@ export class Inspector {
   // ------------------------------------------------------------ project
 
   private projectPanel(p: Project): HTMLElement[] {
-    const aspectBtn = (a: "9:16" | "16:9") =>
-      h("button", { class: p.format.aspect === a ? "on" : "", onclick: () => this.env.setAspect(a) }, a);
+    const custom = p.format.width !== undefined || p.format.height !== undefined;
+    const size = frameSize(p);
+    const aspectBtn = (a: Aspect) =>
+      h("button", { class: !custom && p.format.aspect === a ? "on" : "", "data-aspect": a, onclick: () => this.env.setAspect(a) }, a);
+    const customBtn = h("button", { class: custom ? "on" : "", "data-aspect": "custom", onclick: () => this.env.setAspect(p.format.aspect, { width: size.width, height: size.height }) }, t("inspector.custom"));
+    const dim = (v: number, set: (n: number) => { width: number; height: number }) => {
+      const input = h("input", { type: "number", min: 16, max: 8192, step: 2, value: String(v), class: "dim" });
+      input.addEventListener("change", () => {
+        const n = Math.round(Number(input.value));
+        if (Number.isFinite(n) && n >= 16 && n <= 8192) this.env.setAspect(p.format.aspect, set(n));
+        else input.value = String(v);
+      });
+      return input;
+    };
+    const sizeRow = custom
+      ? h(
+          "div",
+          { class: "f" },
+          h("span", {}, t("inspector.size")),
+          h("div", { class: "dims" }, dim(size.width, (n) => ({ width: n, height: size.height })), " × ", dim(size.height, (n) => ({ width: size.width, height: n }))),
+        )
+      : null;
     const nameInput = h("input", { type: "text", value: p.name ?? "" });
     nameInput.addEventListener("change", () => this.apply({ ...structuredClone(p), name: nameInput.value || undefined }));
     return [
       this.section(
         [t("inspector.project"), t("inspector.projectHint")],
         h("label", { class: "f" }, h("span", {}, t("inspector.name")), nameInput),
-        h("div", { class: "f" }, h("span", {}, t("inspector.format")), h("div", { class: "seg" }, aspectBtn("9:16"), aspectBtn("16:9"))),
+        h("div", { class: "f" }, h("span", {}, t("inspector.format")), h("div", { class: "seg wrap" }, aspectBtn("9:16"), aspectBtn("4:5"), aspectBtn("1:1"), aspectBtn("16:9"), customBtn)),
+        sizeRow,
         this.num(t("inspector.fps"), p.format.fps, (v) => ({ ...structuredClone(p), format: { ...p.format, fps: Math.max(1, Math.min(120, v)) } }), { step: 1, min: 1, max: 120 }),
         this.color(t("inspector.background"), p.format.background, (v) => ({ ...structuredClone(p), format: { ...p.format, background: v } })),
       ),
@@ -367,6 +389,9 @@ export class Inspector {
 
     const chromaSec = isAudio ? null : this.chromaSection(c, up);
 
+    const kind = media?.kind ?? (asset?.type === "image" ? "image" : asset?.type === "audio" ? "audio" : "video");
+    const backdropSec = canHaveBackdrop(kind, media?.alpha ?? (asset ? isAnimationAsset(asset) : false)) ? this.backdropSection(c, up) : null;
+
     const audioSec =
       isImage || (media && !media.hasAudio)
         ? null
@@ -394,7 +419,7 @@ export class Inspector {
     const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
-    return [header, timeSec, varsSec!, transformSec!, transitionSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+    return [header, timeSec, varsSec!, transformSec!, transitionSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
   }
 
   private varTimer: ReturnType<typeof setTimeout> | undefined;
@@ -583,6 +608,17 @@ export class Inspector {
       h("span", { class: "dz-chip sm", "data-tip": t("inspector.dragDissolve"), onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 12), t("timeline.dissolve")),
     );
     return sec;
+  }
+
+  private backdropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {
+    const bd = c.backdrop;
+    const toggle = h("input", { type: "checkbox", checked: !!bd });
+    toggle.addEventListener("change", () => this.apply(up({ backdrop: toggle.checked ? { blur: 0.5 } : undefined })));
+    return this.section(
+      [t("inspector.backdrop"), t("inspector.backdropHint")],
+      h("label", { class: "f check" }, toggle, h("span", {}, t("inspector.backdropOn"))),
+      bd ? this.slider(t("inspector.blur"), bd.blur, (v) => up({ backdrop: { blur: Math.max(0, Math.min(1, v)) } }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
+    );
   }
 
   private chromaSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {

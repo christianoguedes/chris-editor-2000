@@ -123,6 +123,10 @@ body.chat-open .claude-btn { border-color: var(--accent); background-color: rgba
 
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { background: var(--panel-2); border: 0; padding: 5px 10px; cursor: pointer; }
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { padding: 5px 8px; }
+.dims { display: inline-flex; align-items: center; gap: 4px; }
+.dims input.dim { width: 64px; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--accent-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; user-select: none; }

@@ -70,7 +70,7 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 - Import animation scripts (`.html`, `.tsx`, `.jsx`), validated before anything runs.
 
 **Editing**
-- Multi-track video, images, audio and subtitles; position, scale, rotation, opacity, fit modes; 9:16 and 16:9.
+- Multi-track video, images, audio and subtitles; position, scale, rotation, opacity, fit modes; 9:16, 4:5, 1:1, 16:9 or any size, with a **blurred background** to fill the frame.
 - Keyframes with easing, Premiere-style cross dissolves, fades, audio keyframes and waveforms.
 - Chroma key (green, blue, magenta or any color, with eyedropper, tolerance and softness).
 - Animated subtitles, word by word, in 7 styles; subtitles linked to the clip they came from.

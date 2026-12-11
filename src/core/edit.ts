@@ -6,7 +6,7 @@
  * Times are snapped to whole frames so that edits made in the UI land on the
  * same frame in preview and render.
  */
-import { clipDuration, type KeyProp as Animatable, type Asset, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track } from "../schema/project.js";
+import { clipDuration, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
 import { valueAt } from "./animation.js";
 import type { SourceInfo } from "./timeline.js";
 import { t } from "../i18n/index.js";
@@ -734,5 +734,42 @@ export function setAudioFade(p: Project, sources: Sources, id: string, side: Sid
   const key = side === "in" ? "fadeIn" : "fadeOut";
   if (v < 1 / next.format.fps) delete c.audio[key];
   else c.audio[key] = snapFrame(v, next.format.fps);
+  return next;
+}
+
+/**
+ * Changes the output format (a preset aspect, or a custom size, which keeps
+ * `aspect` as the nearest preset for the defaults) keeping the
+ * layout: positions set by hand (clips, their x/y keyframes, the subtitles)
+ * move with the frame, in proportion, and the subtitle size follows the
+ * frame's short side. Clips without a position stay centered on their own.
+ */
+export function changeFormat(p: Project, aspect: Aspect, size?: { width: number; height: number }): Project {
+  const from = frameSize(p);
+  // A size given = custom (kept even if it matches the preset); none = the preset's size.
+  const next: Project = { ...p, format: { ...p.format, aspect, width: size ? Math.round(size.width) : undefined, height: size ? Math.round(size.height) : undefined } };
+  const to = frameSize(next);
+  if (to.width === from.width && to.height === from.height) return next;
+  const sx = to.width / from.width;
+  const sy = to.height / from.height;
+  const sm = Math.min(to.width, to.height) / Math.min(from.width, from.height);
+  const r = (v: number) => Math.round(v * 100) / 100;
+  const kf = (list: Keyframe[] | undefined, s: number) => list?.map((k) => ({ ...k, v: r(k.v * s) }));
+  next.clips = p.clips.map((c) => {
+    const tr = { ...c.transform };
+    if (tr.x !== undefined) tr.x = r(tr.x * sx);
+    if (tr.y !== undefined) tr.y = r(tr.y * sy);
+    const keyframes = c.keyframes ? { ...c.keyframes, x: kf(c.keyframes.x, sx), y: kf(c.keyframes.y, sy) } : undefined;
+    if (keyframes && !keyframes.x) delete keyframes.x;
+    if (keyframes && !keyframes.y) delete keyframes.y;
+    return { ...c, transform: tr, ...(keyframes ? { keyframes } : {}) };
+  });
+  const st = { ...p.subtitles.style };
+  if (st.x !== undefined) st.x = r(st.x * sx);
+  if (st.y !== undefined) st.y = r(st.y * sy);
+  if (st.maxWidth !== undefined) st.maxWidth = r(st.maxWidth * sx);
+  st.fontSize = r(st.fontSize * sm);
+  st.outlineWidth = r(st.outlineWidth * sm);
+  next.subtitles = { ...p.subtitles, style: st };
   return next;
 }

@@ -17,7 +17,7 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
 
 ```jsonc
 {
-  "version": "0.0.1",      // file format version (written by the editor)
+  "version": "0.0.2",      // file format version (written by the editor)
   "name": "Dean interview",
   "format": { "aspect": "9:16", "fps": 30, "background": "#000000" },
   "duration": 30,          // optional: default = end of the last clip or subtitle
@@ -34,8 +34,10 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
 
 | Field | Default | Note |
 |---|---|---|
-| `aspect` | `"9:16"` | `"9:16"` or `"16:9"` |
-| `width` / `height` | 1080×1920 or 1920×1080 | only for another resolution |
+| `aspect` | `"9:16"` | `"9:16"` (1080×1920), `"4:5"` (1080×1350, Instagram feed), `"1:1"` (1080×1080) or `"16:9"` (1920×1080) |
+| `width` / `height` | from `aspect` | only for a custom size (both, in px, even numbers); `aspect` then only picks the defaults |
+
+Changing the format in the editor moves what was positioned by hand (clips' `x`/`y` and their keyframes, the subtitles' position, width and size) in proportion to the new frame.
 | `fps` | `30` | |
 | `background` | `"#000000"` | color where no clip covers the frame |
 
@@ -131,6 +133,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   // or "duration": 6.5      // instead of "out"; required for images
   "transform": { ... },
   "chromaKey": { ... },      // optional
+  "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
   "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity and volume
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // optional
@@ -216,6 +219,14 @@ Works like Premiere's **cross dissolve**:
 - **A clip on its own** (nothing touching): `transitionIn` makes the clip appear from transparent (video and audio) and `transitionOut` makes it vanish.
 - `cross` says whether the dissolve becomes a cross-fade when a clip touches it: `true` cross-fades (the interface writes it when the dissolve is applied to the cut between two touching clips, with Ctrl+D or by dragging); `false` keeps appearing/vanishing from transparent even if a clip is placed against it later (the interface writes it when that end is free). Without `cross` (older projects, hand-written files), it cross-fades whenever a clip touches it.
 - `duration` from 0 to 30 seconds.
+
+### `backdrop`
+
+```json
+"backdrop": { "blur": 0.5 }
+```
+
+Fills the whole frame behind the clip with the same picture, scaled to cover the frame, centered and blurred: the usual "blurred background" for a horizontal video in a vertical edit (or the other way round). It is drawn right under the clip, with the clip's opacity, fades and dissolves, and ignores the clip's position, zoom, rotation and chroma key. `blur` goes from 0 (sharp) to 1 (strongest; 0.5 is a good default). Video and image clips only (not audio, not animations).
 
 ### `chromaKey`
 
@@ -343,6 +354,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) on clips. |
 
 ## Full example
 

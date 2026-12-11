@@ -107,3 +107,21 @@ export function rotatedBounds(w: number, h: number, deg: number): Size {
 export function even(n: number): number {
   return Math.max(2, Math.round(n / 2) * 2);
 }
+
+/**
+ * Blurred backdrop (`clip.backdrop`): the source scaled to cover the whole
+ * frame, centered. The render and the preview both use this.
+ */
+export function backdropPlacement(source: Size, frame: Size): ClipPlacement {
+  return placeClip(source, frame, { fit: "cover", scale: 1, rotation: 0, opacity: 1 });
+}
+
+/** Gaussian sigma of the backdrop blur, in output px (blur 0–1, relative to the frame's short side). */
+export function backdropSigma(blur: number, frame: Size): number {
+  return Math.max(0, Math.min(1, blur)) * 0.04 * Math.min(frame.width, frame.height);
+}
+
+/** Clips that can carry a backdrop: opaque pictures (not audio, not animations with transparency). */
+export function canHaveBackdrop(kind: string, alpha?: boolean): boolean {
+  return (kind === "video" || kind === "image") && !alpha;
+}

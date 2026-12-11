@@ -12,7 +12,7 @@ import { ProbeCache, probe } from "../core/probe.js";
 import { assetIdFor, loadProject, portablePath, probeAssets, projectFileName, saveProject, newProject } from "../core/project-io.js";
 import { ensureProxy } from "../core/proxy.js";
 import { parseSrt } from "../core/srt.js";
-import { ProjectValidationError, projectJsonSchema, type ProjectInput } from "../schema/project.js";
+import { ASPECT_SIZES, ProjectValidationError, projectJsonSchema, type Aspect, type ProjectInput } from "../schema/project.js";
 import { commandLine, prepareRender, render } from "../render/render.js";
 import { resolveTimeline } from "../core/timeline.js";
 
@@ -20,7 +20,7 @@ const HELP = `chriscut — the ChrisCut editing engine
 
 Usage: chriscut <command> [options]
 
-  init <project.chris | folder> [--aspect 9:16|16:9] [--fps 30] [--name "..."]
+  init <project.chris | folder> [--aspect 9:16|4:5|1:1|16:9] [--fps 30] [--name "..."]
         Creates an empty project with 3 tracks (v1 base, v2 middle, v3 top).
         With a folder (or a name without extension), creates "<name>.chris" in it.
   import <project.chris> <files...>
@@ -126,8 +126,8 @@ async function main(argv: string[]): Promise<void> {
       // A folder (existing, or a name without extension) gets "<folder name>.chris".
       if ((existsSync(file) && statSync(file).isDirectory()) || !path.extname(file)) file = path.join(file, projectFileName(o.name ?? path.basename(file)));
       if (existsSync(file)) fail(`${file} already exists`);
-      const aspect = (o.aspect ?? "9:16") as "9:16" | "16:9";
-      if (aspect !== "9:16" && aspect !== "16:9") fail("--aspect must be 9:16 or 16:9");
+      const aspect = (o.aspect ?? "9:16") as Aspect;
+      if (!(aspect in ASPECT_SIZES)) fail(`--aspect must be one of ${Object.keys(ASPECT_SIZES).join(", ")}`);
       // Named after the .chris file ("My video.chris" → "My video"), or the folder of a project.json.
       const name = o.name ?? (path.extname(file).toLowerCase() === ".chris" ? path.basename(file, path.extname(file)) : path.basename(path.dirname(file)));
       await saveProject(file, newProject(name, aspect, o.fps ? Number(o.fps) : 30));

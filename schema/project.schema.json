@@ -6,8 +6,8 @@
       "type": "string"
     },
     "version": {
-      "default": "0.0.1",
-      "description": "Version of the file format (0.0.1 in this app). A newer file needs a newer ChrisCut; `1` is the legacy form of 0.0.1.",
+      "default": "0.0.2",
+      "description": "Version of the file format (0.0.2 in this app). A newer file needs a newer ChrisCut; `1` is the legacy form of 0.0.1.",
       "anyOf": [
         {
           "type": "string",
@@ -31,7 +31,9 @@
           "type": "string",
           "enum": [
             "9:16",
-            "16:9"
+            "16:9",
+            "1:1",
+            "4:5"
           ]
         },
         "width": {
@@ -528,6 +530,18 @@
           },
           "name": {
             "type": "string"
+          },
+          "backdrop": {
+            "description": "Blurred copy of the clip filling the frame behind it (video and image clips)",
+            "type": "object",
+            "properties": {
+              "blur": {
+                "default": 0.5,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
           },
           "role": {
             "type": "string",

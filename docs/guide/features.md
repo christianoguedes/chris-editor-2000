@@ -10,7 +10,8 @@
 | Position, scale, rotation, opacity, `contain`/`cover`/`fill`/`none` modes | ✅ |
 | Chroma key per clip: green, blue and magenta presets, or any `#RRGGBB` | ✅ |
 | SRT subtitles (import, position, style, text editable in the JSON) | ✅ |
-| 9:16 and 16:9 | ✅ |
+| 9:16, 4:5, 1:1, 16:9 and custom sizes | ✅ |
+| Blurred background (fills the frame with a blurred copy of the clip) | ✅ |
 | Automatic proxies (cached): 720p by default (480p or 1080p in Settings), constant frame rate | ✅ |
 | HDR (iPhone/Samsung) converted to SDR in the preview and the render | ✅ |
 | Audio waveform on the timeline clips | ✅ |

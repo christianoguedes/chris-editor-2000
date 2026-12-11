@@ -27,6 +27,8 @@ export type ChromaPreset = keyof typeof CHROMA_PRESETS;
 export const ASPECT_SIZES = {
   "9:16": { width: 1080, height: 1920 },
   "16:9": { width: 1920, height: 1080 },
+  "1:1": { width: 1080, height: 1080 },
+  "4:5": { width: 1080, height: 1350 },
 } as const;
 export type Aspect = keyof typeof ASPECT_SIZES;
 
@@ -47,7 +49,7 @@ const seconds = z.number().finite().min(0);
 
 export const FormatSchema = z
   .object({
-    aspect: z.enum(["9:16", "16:9"]).default("9:16"),
+    aspect: z.enum(["9:16", "16:9", "1:1", "4:5"]).default("9:16"),
     /** Output width in px. Defaults from aspect (1080 or 1920). */
     width: z.number().int().min(16).max(8192).optional(),
     /** Output height in px. Defaults from aspect (1920 or 1080). */
@@ -212,6 +214,19 @@ export const ClipSchema = z
     /** Transition at the END of the clip (fade out to transparent, or cross dissolve into a touching next clip). */
     transitionOut: TransitionSchema.optional(),
     name: z.string().optional(),
+    /**
+     * Fills the whole frame behind the clip with the same picture, scaled to
+     * cover the frame and blurred (e.g. a horizontal video in a vertical
+     * edit). Drawn just under the clip, with the clip's opacity, fades and
+     * dissolves. Video and image clips only.
+     */
+    backdrop: z
+      .object({
+        /** Blur strength, 0–1 (0 = sharp; 1 = strongest). */
+        blur: z.number().min(0).max(1).default(0.5),
+      })
+      .optional()
+      .describe("Blurred copy of the clip filling the frame behind it (video and image clips)"),
     /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */
     role: z.enum(["tarja"]).optional(),
     /**

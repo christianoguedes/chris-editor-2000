@@ -4,6 +4,8 @@ export default {
   "top.undoRedo": { en: "Undo and redo", pt: "Desfazer e refazer", es: "Deshacer y rehacer", zh: "撤销和重做" },
   "top.vertical": { en: "Vertical 9:16 (Reels, Stories)", pt: "Vertical 9:16 (Reels, Stories)", es: "Vertical 9:16 (Reels, Stories)", zh: "竖屏 9:16（Reels、Stories）" },
   "top.verticalShort": { en: "Vertical 9:16", pt: "Vertical 9:16", es: "Vertical 9:16", zh: "竖屏 9:16" },
+  "top.square": { en: "Square 1:1 (feed)", pt: "Quadrado 1:1 (feed)", es: "Cuadrado 1:1 (feed)", zh: "方形 1:1（动态）" },
+  "top.portrait45": { en: "Portrait 4:5 (Instagram feed)", pt: "Retrato 4:5 (feed do Instagram)", es: "Retrato 4:5 (feed de Instagram)", zh: "竖版 4:5（Instagram 动态）" },
   "top.horizontal": { en: "Horizontal 16:9", pt: "Horizontal 16:9", es: "Horizontal 16:9", zh: "横屏 16:9" },
   "top.hqTip": { en: "Original when paused: shows the frame from the original file instead of the proxy", pt: "Original ao pausar: mostra o quadro do arquivo original em vez do proxy", es: "Original al pausar: muestra el fotograma del archivo original en lugar del proxy", zh: "暂停时显示原始画面：显示原始文件的画面而不是代理文件" },
   "top.hq": { en: "Original when paused", pt: "Original ao pausar", es: "Original al pausar", zh: "暂停时显示原始画面" },

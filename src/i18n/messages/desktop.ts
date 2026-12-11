@@ -13,6 +13,8 @@ export default {
   "desktop.openExisting": { en: "Open the existing one", pt: "Abrir o existente", es: "Abrir el existente", zh: "打开现有项目" },
   "desktop.folderHasProject": { en: "This folder already has a project.", pt: "Essa pasta já tem um projeto.", es: "Esta carpeta ya tiene un proyecto.", zh: "此文件夹中已有项目。" },
   "desktop.vertical": { en: "Vertical 9:16 (Reels, Stories, TikTok)", pt: "Vertical 9:16 (Reels, Stories, TikTok)", es: "Vertical 9:16 (Reels, Stories, TikTok)", zh: "竖屏 9:16（Reels、Stories、TikTok）" },
+  "desktop.square": { en: "Square 1:1 (feed)", pt: "Quadrado 1:1 (feed)", es: "Cuadrado 1:1 (feed)", zh: "方形 1:1（动态）" },
+  "desktop.portrait45": { en: "Portrait 4:5 (Instagram feed)", pt: "Retrato 4:5 (feed do Instagram)", es: "Retrato 4:5 (feed de Instagram)", zh: "竖版 4:5（Instagram 动态）" },
   "desktop.horizontal": { en: "Horizontal 16:9 (YouTube)", pt: "Horizontal 16:9 (YouTube)", es: "Horizontal 16:9 (YouTube)", zh: "横屏 16:9（YouTube）" },
   "desktop.videoFormat": { en: "Video format", pt: "Formato do vídeo", es: "Formato del video", zh: "视频格式" },
   "desktop.formatLater": { en: "You can change it later at the top of the editor.", pt: "Dá para trocar depois no topo do editor.", es: "Puedes cambiarlo después en la parte superior del editor.", zh: "之后可以在编辑器顶部更改。" },

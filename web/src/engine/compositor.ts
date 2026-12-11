@@ -22,6 +22,8 @@ export interface DrawItem {
   /** Full-resolution size of the ORIGINAL media (for chroma neighbourhood spacing). */
   sourceSize: { width: number; height: number };
   chroma?: { color: string; similarity: number; blend: number };
+  /** Gaussian blur, sigma in output px (the clip's backdrop). */
+  blur?: number;
 }
 
 const VERT = /* glsl */ `#version 300 es
@@ -46,10 +48,25 @@ in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform float u_opacity;
 uniform bool u_chroma;
+uniform vec2 u_blur;         // gaussian sigma in uv units (0 = sharp)
 ${CHROMA_GLSL}
+// 9×9 taps two thirds of a sigma apart (±2.7 sigma), gaussian weights: close to ffmpeg's gblur.
+vec4 blurred(vec2 uv) {
+  vec4 sum = vec4(0.0);
+  float wsum = 0.0;
+  for (int j = -4; j <= 4; j++) {
+    for (int i = -4; i <= 4; i++) {
+      vec2 o = vec2(float(i), float(j)) * (2.0 / 3.0);
+      float w = exp(-0.5 * dot(o, o));
+      sum += texture(u_tex, uv + o * u_blur) * w;
+      wsum += w;
+    }
+  }
+  return sum / wsum;
+}
 out vec4 outColor;
 void main() {
-  vec4 c = texture(u_tex, v_uv);
+  vec4 c = u_blur.x > 0.0 ? blurred(v_uv) : texture(u_tex, v_uv);
   float a = c.a;
   if (u_chroma) a *= chromaAlpha(u_tex, v_uv);
   a *= u_opacity;
@@ -78,7 +95,7 @@ export class Compositor {
     this.gl = gl;
     this.prog = this.link(VERT, FRAG);
     gl.useProgram(this.prog);
-    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep"]) {
+    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur"]) {
       this.loc[n] = gl.getUniformLocation(this.prog, n);
     }
     const buf = gl.createBuffer();
@@ -121,6 +138,7 @@ export class Compositor {
       gl.uniform1f(this.loc.u_rot, (p.rotation * Math.PI) / 180);
       gl.uniform1f(this.loc.u_opacity, p.opacity);
       gl.uniform1i(this.loc.u_chroma, it.chroma ? 1 : 0);
+      gl.uniform2f(this.loc.u_blur, it.blur ? it.blur / p.width : 0, it.blur ? it.blur / p.height : 0);
       if (it.chroma) {
         const [u, v] = keyColorUV(it.chroma.color);
         gl.uniform2f(this.loc.u_keyUV, u, v);

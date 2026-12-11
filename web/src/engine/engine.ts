@@ -9,7 +9,7 @@
  * otherwise live (LiveLayer, HTML-in-Canvas) when the browser supports it,
  * otherwise the WebM once it is rendered (src/core/render-policy.ts).
  */
-import { placeClip } from "../../../src/core/layout.js";
+import { backdropPlacement, backdropSigma, canHaveBackdrop, placeClip } from "../../../src/core/layout.js";
 import { transformAt } from "../../../src/core/animation.js";
 import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
 import { previewSource } from "../../../src/core/render-policy.js";
@@ -420,6 +420,18 @@ export class PreviewEngine {
       const source = this.sourceFor(c);
       if (!source) continue;
       const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;
+      const size = { width: c.source.width, height: c.source.height };
+      if (c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
+        // Blurred copy filling the frame, under the clip.
+        items.push({
+          key: `bd:${c.clip.id}`,
+          source,
+          dynamic: c.source.kind !== "image",
+          placement: { ...backdropPlacement(size, frame), opacity: opacityAt(c, t) },
+          sourceSize: size,
+          blur: backdropSigma(c.clip.backdrop.blur, frame),
+        });
+      }
       items.push({
         key: c.source.kind === "image" ? `img:${c.asset.id}` : source instanceof HTMLCanvasElement ? `live:${c.clip.id}` : `clip:${c.clip.id}`,
         source,

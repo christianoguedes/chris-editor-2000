@@ -17,7 +17,7 @@
  */
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
-import { even, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
+import { backdropPlacement, backdropSigma, canHaveBackdrop, even, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
@@ -126,6 +126,13 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     const sp: Span = { skip: from - c.start, take: to - from, at: from - R0 };
     const n = addInput(c, sp);
 
+    if (c.visible && c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
+      // Blurred copy filling the frame, just under the clip (its own input: a filter input is used once).
+      const m = addInput(c, sp);
+      graph.push(`${backdropChain(c, m, tl, k, fps, sp, vi, files, !opts.proxyInputs)}[bd${vi}]`);
+      graph.push(`[${last}][bd${vi}]overlay=x=0:y=0:eof_action=pass[bv${vi}]`);
+      last = `bv${vi}`;
+    }
     if (c.visible) {
       const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files, !opts.proxyInputs);
       if (chain) {
@@ -372,26 +379,64 @@ function buildVideoChain(
     }
   }
 
-  // Opacity: constant → lut; changing (keyframes, fades, dissolves) → per-frame commands.
+  parts.push(...opacityFilters(c, sp, fps, `op${vi}`, files));
+  if (sp.at > 0) parts.push(`setpts=PTS+${f(sp.at)}/TB`);
+  return { filters: parts.join(","), x, y };
+}
+
+/** Opacity: constant → lut; changing (keyframes, fades, dissolves) → per-frame commands (file `<name>.cmd`). */
+function opacityFilters(c: ResolvedClip, sp: Span, fps: number, name: string, files: Record<string, string>): string[] {
   if (hasAnimatedOpacity(c)) {
-    const name = `op${vi}.cmd`;
     const lines: string[] = [];
     let prev = NaN;
     const frames = Math.ceil(sp.take * fps - 1e-6);
     for (let i = 0; i < frames; i++) {
       const tau = i / fps;
       const v = Math.round(opacityAt(c, c.start + sp.skip + tau) * 1000) / 1000;
-      if (v !== prev) lines.push(`${f(Math.max(0, tau - 0.5 / fps))} lut@op${vi} a val*${f(v, 3)};`);
+      if (v !== prev) lines.push(`${f(Math.max(0, tau - 0.5 / fps))} lut@${name} a val*${f(v, 3)};`);
       prev = v;
     }
-    files[name] = lines.join("\n") + "\n";
-    parts.push(`sendcmd=f=${name}`, `lut@op${vi}=a='val*${f(opacityAt(c, c.start + sp.skip), 3)}'`);
-  } else {
-    const opacity = opacityAt(c, c.start);
-    if (opacity < 1) parts.push(`lut=a='val*${f(opacity, 4)}'`);
+    files[`${name}.cmd`] = lines.join("\n") + "\n";
+    return [`sendcmd=f=${name}.cmd`, `lut@${name}=a='val*${f(opacityAt(c, c.start + sp.skip), 3)}'`];
   }
+  const opacity = opacityAt(c, c.start);
+  return opacity < 1 ? [`lut=a='val*${f(opacity, 4)}'`] : [];
+}
+
+/**
+ * `clip.backdrop`: the clip's picture scaled to cover the frame, centered,
+ * blurred (gblur, sigma from backdropSigma), with the clip's opacity. A
+ * full-frame layer drawn just under the clip.
+ */
+function backdropChain(
+  c: ResolvedClip,
+  n: number,
+  tl: ResolvedTimeline,
+  k: number,
+  fps: number,
+  sp: Span,
+  vi: number,
+  files: Record<string, string>,
+  toneMap: boolean,
+): string {
+  const frame = { width: tl.width, height: tl.height };
+  const W = even(frame.width * k);
+  const H = even(frame.height * k);
+  const p = backdropPlacement({ width: c.source.width, height: c.source.height }, frame);
+  const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=PTS-STARTPTS`];
+  if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
+  if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
+  const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
+  parts.push(
+    `scale=${even(p.width * k)}:${even(p.height * k)}:flags=bilinear${matrix}`,
+    `crop=${W}:${H}:(iw-${W})/2:(ih-${H})/2`,
+    "setsar=1",
+  );
+  const sigma = backdropSigma(c.clip.backdrop?.blur ?? 0.5, frame) * k;
+  if (sigma > 0.05) parts.push(`gblur=sigma=${f(sigma, 3)}:steps=3`);
+  parts.push("format=yuva420p", ...opacityFilters(c, sp, fps, `bd${vi}op`, files));
   if (sp.at > 0) parts.push(`setpts=PTS+${f(sp.at)}/TB`);
-  return { filters: parts.join(","), x, y };
+  return parts.join(",");
 }
 
 /**

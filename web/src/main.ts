@@ -26,8 +26,8 @@ import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { SequenceEditor } from "./ui/sequence.js";
-import { applyDissolve, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
-import { KEYFRAME_PROPS as ANIMATABLE } from "../../src/schema/project.js";
+import { applyDissolve, changeFormat, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
+import { KEYFRAME_PROPS as ANIMATABLE, type Aspect } from "../../src/schema/project.js";
 import type { JobSummary } from "../../src/server/types.js";
 import { t } from "../../src/i18n/index.js";
 
@@ -70,11 +70,7 @@ const inspector = new Inspector($("inspector"), store, {
   time: () => engine.time,
   seek,
   pickColor: (cb) => handles.pickColor(cb),
-  setAspect: (aspect) => {
-    const next = structuredClone(store.project);
-    next.format = { ...next.format, aspect, width: undefined, height: undefined };
-    store.apply(next);
-  },
+  setAspect: (aspect, size) => store.apply(changeFormat(store.project, aspect, size)),
   addDissolve: (clipId: string, side: Side) => {
     const r = applyDissolve(store.project, store.media, clipId, side);
     if (store.apply(r.project)) store.select({ kind: "transition", clipId: r.clipId, side: r.side });
@@ -315,7 +311,7 @@ function updateHeader(): void {
   const nameEl = $("projectName");
   if (!nameEl.querySelector("input")) nameEl.replaceChildren(inlineIcon("video", 13), h("span", { class: "project-name-text" }, p.name ?? store.snapshot.file));
   document.title = `${p.name ?? t("main.untitled")} — ChrisCut`;
-  for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.aspect === p.format.aspect);
+  for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.aspect === p.format.aspect && p.format.width === undefined && p.format.height === undefined);
   if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
@@ -388,11 +384,10 @@ $<HTMLInputElement>("hq").onchange = (e) => {
 };
 for (const b of $("aspect").querySelectorAll<HTMLButtonElement>("button")) {
   b.onclick = () => {
-    const aspect = b.dataset.aspect as "9:16" | "16:9";
-    if (store.project.format.aspect === aspect) return;
-    const next = structuredClone(store.project);
-    next.format = { ...next.format, aspect, width: undefined, height: undefined };
-    store.apply(next);
+    const aspect = b.dataset.aspect as Aspect;
+    const f = store.project.format;
+    if (f.aspect === aspect && f.width === undefined && f.height === undefined) return;
+    store.apply(changeFormat(store.project, aspect));
   };
 }
 
