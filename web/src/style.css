@@ -258,6 +258,24 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .sel-box .br { left: 100%; top: 100%; cursor: nwse-resize; }
 .sel-box .rot { left: 50%; top: -26px; border-radius: 50%; cursor: grab; }
 .sel-box .rot::after { content: ""; position: absolute; left: 4px; top: 10px; width: 1.5px; height: 14px; background: var(--accent); }
+/* Crop mode (Canva style): the whole picture is drawn faintly by the engine; the crop has edge and corner handles. */
+.crop-box, .crop-full { position: absolute; display: none; pointer-events: none; }
+.crop-full { border: 1px dashed #fff9; }
+.crop-box { border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0009; }
+.crop-box .ch { position: absolute; pointer-events: auto; background: #fff; box-shadow: 0 0 0 1px #0009; border-radius: 2px; }
+.crop-box .tl, .crop-box .tr, .crop-box .bl, .crop-box .br { width: 14px; height: 14px; margin: -7px 0 0 -7px; }
+.crop-box .t, .crop-box .b { width: 22px; height: 6px; margin: -3px 0 0 -11px; left: 50%; cursor: ns-resize; }
+.crop-box .l, .crop-box .r { width: 6px; height: 22px; margin: -11px 0 0 -3px; top: 50%; cursor: ew-resize; }
+.crop-box .tl { left: 0; top: 0; cursor: nwse-resize; }
+.crop-box .tr { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-box .bl { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-box .br { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-box .t { top: 0; }
+.crop-box .b { top: 100%; }
+.crop-box .l { left: 0; }
+.crop-box .r { left: 100%; }
+.handles.cropping { cursor: move; }
+.crop-on-preview { width: 100%; margin-bottom: 6px; }
 .seq-handles { z-index: 2; }
 .tl-clip.tl-code-error { box-shadow: inset 0 0 0 1.5px #f2c14e; }
 .tl-code-warn { color: #f2c14e; margin-right: 3px; font-weight: 700; }

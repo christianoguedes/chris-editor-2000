@@ -9,7 +9,7 @@
  * otherwise live (LiveLayer, HTML-in-Canvas) when the browser supports it,
  * otherwise the WebM once it is rendered (src/core/render-policy.ts).
  */
-import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, placeClip } from "../../../src/core/layout.js";
+import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, placeClip, uncroppedPlacement } from "../../../src/core/layout.js";
 import { cropAt, transformAt } from "../../../src/core/animation.js";
 import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
 import { previewSource } from "../../../src/core/render-policy.js";
@@ -412,6 +412,9 @@ export class PreviewEngine {
     return out;
   }
 
+  /** Clip being cropped on the preview: its whole picture is drawn faintly under the crop. */
+  cropGhost: string | null = null;
+
   private drawList(tl: ResolvedTimeline, t: number): DrawItem[] {
     const frame = { width: tl.width, height: tl.height };
     const items: DrawItem[] = [];
@@ -422,6 +425,17 @@ export class PreviewEngine {
       const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;
       const size = { width: c.source.width, height: c.source.height };
       const crop = cropOf(cropAt(c.clip, t - c.clip.start));
+      if (this.cropGhost === c.clip.id) {
+        // Crop mode on the preview: the whole picture, faint, under the cropped one (as in Canva).
+        const p = placementAt(c, frame, t);
+        items.push({
+          key: `ghost:${c.clip.id}`,
+          source,
+          dynamic: c.source.kind !== "image",
+          placement: { ...uncroppedPlacement(p, crop), opacity: p.opacity * 0.35 },
+          sourceSize: size,
+        });
+      }
       if (c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
         // Blurred copy filling the frame, under the clip.
         items.push({

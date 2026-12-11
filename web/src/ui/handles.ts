@@ -6,8 +6,12 @@
  *  - drag a subtitle to move ALL subtitles (or just this one if it has its own position)
  *  - double click a subtitle to edit its text in place
  *  - eyedropper mode: the next click picks the source color of the selected clip
+ *  - crop mode (double click a clip, or Crop in the inspector), as in Canva: the
+ *    whole picture shows faintly, the edge and corner handles crop, dragging
+ *    the picture moves it under the crop; Enter or a click outside ends, Esc cancels
  */
-import { transformAt } from "../../../src/core/animation.js";
+import { cropAt, transformAt } from "../../../src/core/animation.js";
+import { cropOf, uncroppedPlacement, type ClipPlacement, type CropRect } from "../../../src/core/layout.js";
 import { setPropAt, updateSubtitle } from "../../../src/core/edit.js";
 import type { Animatable, Project } from "../../../src/schema/project.js";
 import type { PreviewEngine } from "../engine/engine.js";
@@ -19,7 +23,11 @@ type Drag =
   | { kind: "move"; id: string; base: Project; px0: number; py0: number; x0: number; y0: number }
   | { kind: "scale"; id: string; base: Project; cx: number; cy: number; d0: number; s0: number }
   | { kind: "rotate"; id: string; base: Project; cx: number; cy: number; a0: number; r0: number }
-  | { kind: "sub"; index: number; base: Project; px0: number; py0: number; x0: number; y0: number; own: boolean };
+  | { kind: "sub"; index: number; base: Project; px0: number; py0: number; x0: number; y0: number; own: boolean }
+  | { kind: "cropEdge"; id: string; base: Project; edges: string; full: ClipPlacement; crop: CropRect }
+  | { kind: "cropPan"; id: string; base: Project; px0: number; py0: number; full: ClipPlacement; crop: CropRect; x0: number; y0: number };
+
+const NO_CROP: CropRect = { left: 0, top: 0, right: 0, bottom: 0 };
 
 export class PreviewHandles {
   private layer = document.createElement("div");
@@ -30,6 +38,9 @@ export class PreviewHandles {
   private drag: Drag | null = null;
   private picking: ((hex: string) => void) | null = null;
   private editor: HTMLTextAreaElement | null = null;
+  private cropBox = document.createElement("div");
+  private cropFull = document.createElement("div");
+  private cropping: { id: string; entry: Project } | null = null;
 
   constructor(
     private readonly overlay: HTMLElement,
@@ -42,7 +53,10 @@ export class PreviewHandles {
     this.subBox.className = "sub-box";
     this.guideV.className = "guide v";
     this.guideH.className = "guide h";
-    this.layer.append(this.box, this.subBox, this.guideV, this.guideH);
+    this.cropBox.className = "crop-box";
+    this.cropBox.innerHTML = ["tl", "t", "tr", "r", "br", "b", "bl", "l"].map((c) => `<i data-c="${c}" class="ch ${c}"></i>`).join("");
+    this.cropFull.className = "crop-full";
+    this.layer.append(this.cropFull, this.box, this.cropBox, this.subBox, this.guideV, this.guideH);
     overlay.appendChild(this.layer);
 
     this.layer.addEventListener("pointerdown", (e) => this.down(e));
@@ -50,9 +64,23 @@ export class PreviewHandles {
     this.layer.addEventListener("pointerup", () => this.up());
     this.layer.addEventListener("pointercancel", () => this.up());
     this.layer.addEventListener("dblclick", (e) => {
+      if (this.cropping) return this.endCrop(true);
       const i = this.subtitleAt(e.clientX, e.clientY);
-      if (i !== null) this.editSubtitleInline(i);
+      if (i !== null) return this.editSubtitleInline(i);
+      const f = this.toFrame(e.clientX, e.clientY);
+      const id = this.clipAt(f.x, f.y);
+      if (id) this.startCrop(id);
     });
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (!this.cropping || (e.key !== "Enter" && e.key !== "Escape")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.endCrop(e.key === "Enter");
+      },
+      true,
+    );
     const loop = () => {
       this.draw();
       requestAnimationFrame(loop);
@@ -69,6 +97,62 @@ export class PreviewHandles {
   cancelPick(): void {
     this.picking = null;
     this.layer.classList.remove("picking");
+  }
+
+  // ------------------------------------------------------------ crop mode
+
+  get croppingId(): string | null {
+    return this.cropping?.id ?? null;
+  }
+
+  /** Crop mode on a clip: its whole picture shows faintly, with crop handles. */
+  startCrop(id: string): void {
+    if (this.cropping?.id === id) return;
+    if (this.cropping) this.endCrop(true);
+    this.engine.pause();
+    this.store.select({ kind: "clip", id });
+    this.cropping = { id, entry: this.store.project };
+    this.engine.cropGhost = id;
+    this.layer.classList.add("cropping");
+  }
+
+  /** Leaves crop mode, keeping the changes or (Esc) going back to how the clip was. */
+  endCrop(keep: boolean): void {
+    const c = this.cropping;
+    if (!c) return;
+    this.cropping = null;
+    this.engine.cropGhost = null;
+    this.layer.classList.remove("cropping");
+    if (!keep && this.store.project !== c.entry) this.store.apply(c.entry);
+  }
+
+  /** The crop at the playhead and the whole picture's placement, for the clip being cropped. */
+  private cropState(id: string): { crop: CropRect; full: ClipPlacement; x: number; y: number } | null {
+    const hit = this.engine.clipsAtNow().find((c) => c.clip.clip.id === id);
+    if (!hit) return null;
+    const clip = hit.clip.clip;
+    const local = this.engine.time - clip.start;
+    const crop = cropOf(cropAt(clip, local)) ?? NO_CROP;
+    const tr = transformAt(clip, local);
+    return { crop, full: uncroppedPlacement(hit.placement, crop), x: tr.x ?? this.frameW() / 2, y: tr.y ?? this.frameH() / 2 };
+  }
+
+  /** Point (frame px) in the coordinates of a placement: u, v from 0 to 1 across it (may fall outside). */
+  private uv(p: ClipPlacement, fx: number, fy: number): { u: number; v: number } {
+    const a = (-p.rotation * Math.PI) / 180;
+    const dx = fx - p.cx;
+    const dy = fy - p.cy;
+    return { u: (dx * Math.cos(a) - dy * Math.sin(a)) / p.width + 0.5, v: (dx * Math.sin(a) + dy * Math.cos(a)) / p.height + 0.5 };
+  }
+
+  private setCrop(base: Project, id: string, cr: CropRect, pos?: { x: number; y: number }): Project {
+    let p = base;
+    if (pos) p = this.setAt(this.setAt(p, id, "x", Math.round(pos.x * 10) / 10), id, "y", Math.round(pos.y * 10) / 10);
+    const r = (v: number) => Math.round(v * 10000) / 10000;
+    p = this.setAt(p, id, "cropLeft", r(cr.left));
+    p = this.setAt(p, id, "cropTop", r(cr.top));
+    p = this.setAt(p, id, "cropRight", r(cr.right));
+    return this.setAt(p, id, "cropBottom", r(cr.bottom));
   }
 
   // ------------------------------------------------------------ geometry
@@ -129,6 +213,24 @@ export class PreviewHandles {
       return;
     }
 
+    if (this.cropping) {
+      const id = this.cropping.id;
+      const st = this.cropState(id);
+      const edges = (e.target as HTMLElement).dataset.c;
+      const { u, v } = st ? this.uv(st.full, f.x, f.y) : { u: -1, v: -1 };
+      if (!st || (!edges && (u < 0 || u > 1 || v < 0 || v > 1))) {
+        // A click outside the picture ends crop mode.
+        this.endCrop(true);
+        return;
+      }
+      this.drag = edges
+        ? { kind: "cropEdge", id, base: p, edges, full: st.full, crop: st.crop }
+        : { kind: "cropPan", id, base: p, px0: f.x, py0: f.y, full: st.full, crop: st.crop, x0: st.x, y0: st.y };
+      this.layer.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
+
     const handle = (e.target as HTMLElement).dataset.h;
     if (handle && sel?.kind === "clip") {
       const hit = this.engine.clipsAtNow().find((c) => c.clip.clip.id === sel.id);
@@ -184,6 +286,35 @@ export class PreviewHandles {
     let gv = false;
     let gh = false;
 
+    if (d.kind === "cropEdge") {
+      // The edges follow the pointer, over the whole picture (fixed while dragging).
+      const { u, v } = this.uv(d.full, f.x, f.y);
+      const cr = { ...d.crop };
+      const m = 0.99;
+      if (/l/.test(d.edges)) cr.left = Math.max(0, Math.min(m - cr.right, u));
+      if (/r/.test(d.edges)) cr.right = Math.max(0, Math.min(m - cr.left, 1 - u));
+      if (/t/.test(d.edges)) cr.top = Math.max(0, Math.min(m - cr.bottom, v));
+      if (/b/.test(d.edges)) cr.bottom = Math.max(0, Math.min(m - cr.top, 1 - v));
+      this.store.transient(this.setCrop(d.base, d.id, cr));
+      return;
+    }
+    if (d.kind === "cropPan") {
+      // The picture moves under the crop, which stays put; it stops where its edge meets the crop.
+      const a = (-d.full.rotation * Math.PI) / 180;
+      const dx = f.x - d.px0;
+      const dy = f.y - d.py0;
+      let du = (dx * Math.cos(a) - dy * Math.sin(a)) / d.full.width;
+      let dv = (dx * Math.sin(a) + dy * Math.cos(a)) / d.full.height;
+      du = Math.max(-d.crop.right, Math.min(d.crop.left, du));
+      dv = Math.max(-d.crop.bottom, Math.min(d.crop.top, dv));
+      const r = (d.full.rotation * Math.PI) / 180;
+      const mx = du * d.full.width;
+      const my = dv * d.full.height;
+      const cr = { left: d.crop.left - du, right: d.crop.right + du, top: d.crop.top - dv, bottom: d.crop.bottom + dv };
+      this.store.transient(this.setCrop(d.base, d.id, cr, { x: d.x0 + mx * Math.cos(r) - my * Math.sin(r), y: d.y0 + mx * Math.sin(r) + my * Math.cos(r) }));
+      return;
+    }
+
     if (d.kind === "move" || d.kind === "sub") {
       let dx = f.x - d.px0;
       let dy = f.y - d.py0;
@@ -219,7 +350,7 @@ export class PreviewHandles {
   }
 
   /** Sets a property at the playhead: a keyframe when the property is animated, else the static value. */
-  private setAt(p: Project, id: string, prop: Animatable, v: number): Project {
+  private setAt(p: Project, id: string, prop: Parameters<typeof setPropAt>[2], v: number): Project {
     const c = p.clips.find((c) => c.id === id)!;
     return setPropAt(p, id, prop, this.engine.time - c.start, v);
   }
@@ -244,7 +375,26 @@ export class PreviewHandles {
     const sel = this.store.selection;
     const k = this.engine.displayScale;
     const hit = sel?.kind === "clip" ? this.engine.clipsAtNow().find((c) => c.clip.clip.id === sel.id) : undefined;
-    if (hit) {
+    // Crop mode ends when its clip is no longer selected or on screen.
+    if (this.cropping && (!hit || hit.clip.clip.id !== this.cropping.id) && !this.drag) this.endCrop(true);
+    const crop = this.cropping ? this.cropState(this.cropping.id) : null;
+    const place = (el: HTMLElement, p: ClipPlacement) =>
+      Object.assign(el.style, {
+        display: "block",
+        left: `${p.cx * k}px`,
+        top: `${p.cy * k}px`,
+        width: `${p.width * k}px`,
+        height: `${p.height * k}px`,
+        transform: `translate(-50%, -50%) rotate(${p.rotation}deg)`,
+      });
+    if (hit && crop) {
+      this.box.style.display = "none";
+      place(this.cropBox, hit.placement);
+      place(this.cropFull, crop.full);
+    } else {
+      this.cropBox.style.display = this.cropFull.style.display = "none";
+    }
+    if (hit && !crop) {
       const p = hit.placement;
       Object.assign(this.box.style, {
         display: "block",

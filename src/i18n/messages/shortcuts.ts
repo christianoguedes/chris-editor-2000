@@ -1,6 +1,11 @@
 import type { Msgs } from "./types.js";
 
 export default {
+  "shortcuts.cropMode": { en: "Crop on the preview", pt: "Recorte no preview", es: "Recorte en el preview", zh: "预览中裁剪" },
+  "shortcuts.keyDblClickPreview": { en: "Double click a clip in the preview", pt: "Duplo clique num clipe no preview", es: "Doble clic en un clip del preview", zh: "在预览中双击片段" },
+  "shortcuts.cropEnter": { en: "Crop mode (handles on the edges, drag the picture to move it)", pt: "Modo de recorte (alças nas bordas, arraste a imagem para movê-la)", es: "Modo de recorte (tiradores en los bordes, arrastra la imagen para moverla)", zh: "裁剪模式（边缘控制点，拖动画面移动）" },
+  "shortcuts.cropDone": { en: "Finish cropping (or click outside)", pt: "Terminar o recorte (ou clique fora)", es: "Terminar el recorte (o clic fuera)", zh: "完成裁剪（或点击外部）" },
+  "shortcuts.cropCancel": { en: "Cancel cropping", pt: "Cancelar o recorte", es: "Cancelar el recorte", zh: "取消裁剪" },
   "shortcuts.playback": { en: "Playback", pt: "Reprodução", es: "Reproducción", zh: "播放" },
   "shortcuts.keySpace": { en: "Space", pt: "Espaço", es: "Espacio", zh: "空格" },
   "shortcuts.playPause": { en: "Play / pause", pt: "Play / pausa", es: "Reproducir / pausar", zh: "播放 / 暂停" },

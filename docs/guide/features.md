@@ -13,6 +13,7 @@
 | 9:16, 4:5, 1:1, 16:9 and custom sizes | ✅ |
 | Blurred background (fills the frame with a blurred copy of the clip) | ✅ |
 | Crop of the clip edges with feather | ✅ |
+| Crop on the preview with handles (Canva style), keyframes per edge | ✅ |
 | Automatic proxies (cached): 720p by default (480p or 1080p in Settings), constant frame rate | ✅ |
 | HDR (iPhone/Samsung) converted to SDR in the preview and the render | ✅ |
 | Audio waveform on the timeline clips | ✅ |

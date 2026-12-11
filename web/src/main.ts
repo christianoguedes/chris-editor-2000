@@ -76,6 +76,7 @@ const inspector = new Inspector($("inspector"), store, {
     if (store.apply(r.project)) store.select({ kind: "transition", clipId: r.clipId, side: r.side });
   },
   dragDissolve: (e) => timeline.beginDissolveDrag(e),
+  cropOnPreview: (clipId) => handles.startCrop(clipId),
 });
 // Sequence editor: an animation clip opened in the timeline area (double click).
 const sequence = new SequenceEditor(store, { timeline: $("timeline"), stage: $("stage"), inspector: $("inspector") }, {

@@ -11,6 +11,13 @@ export default {
     es: "Corta los bordes del clip, en porcentaje de la imagen original; el resto se queda donde está. El suavizado (feather) difumina los bordes.",
     zh: "按原始画面的百分比裁掉片段边缘，其余部分保持原位。羽化让边缘变柔和。",
   },
+  "inspector.cropOnPreview": { en: "Crop on the preview", pt: "Recortar no preview", es: "Recortar en el preview", zh: "在预览中裁剪" },
+  "inspector.cropOnPreviewHint": {
+    en: "Drag the handles to crop and drag the picture to move it under the crop. Enter or a click outside finishes; Esc cancels. A double click on the clip in the preview does the same.",
+    pt: "Arraste as alças para recortar e arraste a imagem para movê-la sob o recorte. Enter ou um clique fora termina; Esc cancela. Um duplo clique no clipe no preview faz o mesmo.",
+    es: "Arrastra los tiradores para recortar y arrastra la imagen para moverla bajo el recorte. Enter o un clic fuera termina; Esc cancela. Un doble clic en el clip del preview hace lo mismo.",
+    zh: "拖动控制点进行裁剪，拖动画面可在裁剪框下移动它。按 Enter 或点击外部完成；按 Esc 取消。在预览中双击片段也可进入。",
+  },
   "inspector.cropTop": { en: "Top", pt: "Topo", es: "Arriba", zh: "上" },
   "inspector.cropBottom": { en: "Bottom", pt: "Base", es: "Abajo", zh: "下" },
   "inspector.feather": { en: "Feather", pt: "Borda suave", es: "Suavizado", zh: "羽化" },

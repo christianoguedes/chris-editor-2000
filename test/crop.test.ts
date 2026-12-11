@@ -150,6 +150,82 @@ describe("crop: preview matches the render", () => {
     expect(p.width).toBeCloseTo(702, 0);
   });
 
+  const pip = () =>
+    page.evaluate(() => {
+      const c = window.chrisCut.store.project.clips.find((c) => c.id === "pip")!;
+      return { crop: c.crop!, x: c.transform?.x ?? 540, y: c.transform?.y ?? 960 };
+    });
+  const center = async (sel: string) => {
+    const b = (await page.locator(sel).boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+
+  it("crop mode on the preview: a handle crops, Esc puts it back", async () => {
+    await page.evaluate(() => window.chrisCut.seek(0.6));
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "pip" }));
+    await page.locator("button.crop-on-preview").click();
+    await expect.poll(() => page.locator(".crop-box").isVisible()).toBe(true);
+    expect(await page.evaluate(() => (window.chrisCut.engine as unknown as { cropGhost: string | null }).cropGhost)).toBe("pip");
+    // The dashed frame is the whole picture: wider than what is left.
+    const full = (await page.locator(".crop-full").boundingBox())!;
+    const box = (await page.locator(".crop-box").boundingBox())!;
+    expect(full.width).toBeGreaterThan(box.width * 1.3);
+
+    const r = await center(".crop-box .r");
+    await page.mouse.move(r.x, r.y);
+    await page.mouse.down();
+    await page.mouse.move(r.x - 30, r.y, { steps: 4 });
+    await page.mouse.up();
+    const after = await pip();
+    expect(after.crop.right).toBeGreaterThan(0.2);
+    expect(after.crop.left).toBe(0.2);
+
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator(".crop-box").isVisible()).toBe(false);
+    expect((await pip()).crop.right).toBe(0.15);
+    expect(await page.evaluate(() => (window.chrisCut.engine as unknown as { cropGhost: string | null }).cropGhost)).toBeNull();
+    // Esc only leaves crop mode: the clip stays selected.
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { selection: unknown }).selection)).toEqual({ kind: "clip", id: "pip" });
+  });
+
+  it("crop mode: dragging the picture moves it under the crop; Enter keeps it; one undo", async () => {
+    await page.evaluate(() => window.chrisCut.seek(0.6));
+    const before = await pip();
+    const c = await center(".sel-box:visible");
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(() => page.locator(".crop-box").isVisible()).toBe(true);
+    const box0 = (await page.locator(".crop-box").boundingBox())!;
+    await page.mouse.move(c.x, c.y);
+    await page.mouse.down();
+    await page.mouse.move(c.x + 400, c.y, { steps: 6 });
+    await page.mouse.up();
+    const after = await pip();
+    // Stops where the picture's left edge meets the crop: all of the left crop moves to the right.
+    expect(after.crop.left).toBeCloseTo(0, 3);
+    expect(after.crop.right).toBeCloseTo(0.35, 3);
+    expect(after.crop.top + after.crop.bottom).toBeCloseTo(before.crop.top + before.crop.bottom, 3);
+    expect(after.x).toBeGreaterThan(before.x + 100);
+    // The crop frame itself stays put on screen.
+    const box1 = (await page.locator(".crop-box").boundingBox())!;
+    expect(Math.abs(box1.x - box0.x)).toBeLessThan(3);
+    expect(Math.abs(box1.width - box0.width)).toBeLessThan(3);
+
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.locator(".crop-box").isVisible()).toBe(false);
+    expect((await pip()).crop.left).toBeCloseTo(0, 3);
+    await page.keyboard.press("Control+z");
+    await expect.poll(pip).toEqual(before);
+  });
+
+  it("crop mode: a click outside the picture ends it", async () => {
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "pip" }));
+    await page.locator("button.crop-on-preview").click();
+    await expect.poll(() => page.locator(".crop-box").isVisible()).toBe(true);
+    const o = (await page.locator("#overlay").boundingBox())!;
+    await page.mouse.click(o.x + 6, o.y + 6);
+    await expect.poll(() => page.locator(".crop-box").isVisible()).toBe(false);
+  });
+
   it("edits the crop from the inspector", async () => {
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "pip" }));
     const row = page.locator(".f", { hasText: t("inspector.feather") }).locator('input[type="number"]');

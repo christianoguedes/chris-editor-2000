@@ -31,6 +31,8 @@ export interface InspectorEnv {
   addDissolve(clipId: string, side: "in" | "out"): void;
   /** Starts dragging a dissolve to drop on a clip edge in the timeline. */
   dragDissolve(e: PointerEvent): void;
+  /** Crop mode on the preview (handles over the picture, Canva style). */
+  cropOnPreview?(clipId: string): void;
   /** The caption font chosen in the settings (the default style uses it). */
   defaultFont?(): string | undefined;
 }
@@ -648,8 +650,12 @@ export class Inspector {
             { cls: "crop-reset" },
           )
         : null;
+    const onPreview = this.env.cropOnPreview
+      ? h("button", { class: "crop-on-preview", title: t("inspector.cropOnPreviewHint"), onclick: () => this.env.cropOnPreview?.(c.id) }, t("inspector.cropOnPreview"))
+      : null;
     return this.section(
       [t("inspector.crop"), t("inspector.cropHint")],
+      onPreview,
       side(t("inspector.left"), "cropLeft"),
       side(t("inspector.cropTop"), "cropTop"),
       side(t("inspector.right"), "cropRight"),

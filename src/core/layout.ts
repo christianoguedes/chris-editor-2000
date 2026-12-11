@@ -164,3 +164,14 @@ export function croppedPlacement(p: ClipPlacement, crop: CropRect | null): ClipP
     cy: p.cy + dx * Math.sin(r) + dy * Math.cos(r),
   };
 }
+
+/** The whole picture's placement from what is left after a crop (inverse of croppedPlacement). */
+export function uncroppedPlacement(p: ClipPlacement, crop: CropRect | null): ClipPlacement {
+  if (!crop) return p;
+  const width = p.width / (1 - crop.left - crop.right);
+  const height = p.height / (1 - crop.top - crop.bottom);
+  const dx = ((crop.left - crop.right) / 2) * width;
+  const dy = ((crop.top - crop.bottom) / 2) * height;
+  const r = (p.rotation * Math.PI) / 180;
+  return { ...p, width, height, cx: p.cx - (dx * Math.cos(r) - dy * Math.sin(r)), cy: p.cy - (dx * Math.sin(r) + dy * Math.cos(r)) };
+}
