@@ -7,7 +7,9 @@
  * downloaded from the npm registry, each checked against its sha512, and
  * unpacked in npm's own layout under `<dir>/<version>/node_modules`. No
  * install scripts run. The compiler (`src/core/remotion.ts`) resolves
- * imports from there.
+ * imports from there. The official Remotion Agent Skills come along (under
+ * `<dir>/<version>/skills`, each file checked against its sha256): the
+ * assistants read them through the editor's tools (src/server/agent-skills.ts).
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -15,6 +17,8 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import * as tar from "tar";
 import { REMOTION_KIT, REMOTION_VERSION, type KitPackage } from "../core/remotion-kit-lock.js";
+import { REMOTION_SKILLS, type SkillsLock } from "../core/remotion-skills-lock.js";
+import { installSkills, skillsInstalled } from "./agent-skills.js";
 import { t } from "../i18n/index.js";
 import type { RegistryFetch } from "./agents.js";
 import type { RemotionStatus } from "./types.js";
@@ -30,6 +34,10 @@ export interface RemotionKitOptions {
   /** The packages (tests: a small fake set). */
   packages?: KitPackage[];
   version?: string;
+  /** The official Agent Skills to download along (null: none; tests: a small fake set). */
+  skills?: SkillsLock | null;
+  /** Where the skill files are downloaded from (tests: a fake server). */
+  skillsBase?: string;
 }
 
 const NPM = "https://registry.npmjs.org";
@@ -41,11 +49,35 @@ export class RemotionKit {
   private progress: RemotionKitStatus["installing"] | null = null;
   private error: string | undefined;
   private listeners = new Set<() => void>();
+  private readonly skills: SkillsLock | null;
+  private skillsJob: Promise<void> | null = null;
 
   constructor(private readonly o: RemotionKitOptions) {
     this.packages = o.packages ?? REMOTION_KIT;
     this.version = o.version ?? REMOTION_VERSION;
     this.fetchFn = o.fetch ?? ((u) => fetch(u));
+    this.skills = o.skills === undefined ? REMOTION_SKILLS : o.skills;
+  }
+
+  /** Folder of the official Agent Skills of the installed kit (null: not installed, or still missing). */
+  skillsDir(): string | null {
+    const root = this.root();
+    if (!root || !this.skills) return null;
+    const dir = path.join(root, "skills");
+    return skillsInstalled(dir, this.skills) ? dir : null;
+  }
+
+  /**
+   * Downloads the skills into an installed kit that does not have them (a kit
+   * installed before they came along, or a newer pinned commit). Once at a time.
+   */
+  ensureSkills(): Promise<void> {
+    const root = this.root();
+    if (!root || !this.skills || this.skillsDir() || this.progress) return Promise.resolve();
+    this.skillsJob ??= installSkills({ dest: path.join(root, "skills"), lock: this.skills, fetch: this.fetchFn, ...(this.o.skillsBase ? { base: this.o.skillsBase } : {}) }).finally(() => {
+      this.skillsJob = null;
+    });
+    return this.skillsJob;
   }
 
   onChange(fn: () => void): () => void {
@@ -84,7 +116,7 @@ export class RemotionKit {
   async install(): Promise<void> {
     if (this.progress) throw new Error(t("remotionKit.installing"));
     this.error = undefined;
-    this.progress = { received: 0, total: 0, done: 0, count: this.packages.length };
+    this.progress = { received: 0, total: 0, done: 0, count: this.packages.length + (this.skills ? 1 : 0) };
     this.changed();
     await mkdir(this.o.dir, { recursive: true });
     const tmp = path.join(this.o.dir, `.download-${process.pid}-${Date.now()}`);
@@ -119,6 +151,19 @@ export class RemotionKit {
         }
       };
       await Promise.all([worker(), worker(), worker(), worker()]);
+      if (this.skills) {
+        // Best effort: without them Remotion still works (ensureSkills() tries again later).
+        await installSkills({
+          dest: path.join(tmp, "skills"),
+          lock: this.skills,
+          fetch: this.fetchFn,
+          ...(this.o.skillsBase ? { base: this.o.skillsBase } : {}),
+          onBytes: (n) => {
+            this.progress!.received += n;
+          },
+        }).catch(() => {});
+        this.progress!.done++;
+      }
       await writeFile(path.join(tmp, "package.json"), JSON.stringify({ name: "chriscut-remotion-kit", private: true, version: this.version }), "utf8");
       await writeFile(path.join(tmp, "installed.json"), JSON.stringify({ version: this.version, at: Date.now() }), "utf8");
       const final = path.join(this.o.dir, this.version);

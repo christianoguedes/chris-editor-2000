@@ -97,6 +97,7 @@
       "!dist/**/*.map",
       "electron/**/*",
       "assets/**/*",
+      "docs/FORMATO-DO-PROJETO.md",
       "build/icon.png",
       "package.json",
       "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",

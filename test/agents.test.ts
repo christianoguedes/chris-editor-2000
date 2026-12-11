@@ -153,7 +153,14 @@ describe("chat with an ACP agent", () => {
     await installFake(agentsDir(), "gemini");
     process.env.FAKE_ACP_AUTH_FILE = authFile();
     process.env.FAKE_ACP_LOG = logFile();
-    srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, agents: { dir: agentsDir(), searchSystem: false } });
+    srv = await startServer({
+      projectFile: file,
+      port: 0,
+      log: false,
+      renderHyperframes: false,
+      agents: { dir: agentsDir(), searchSystem: false },
+      remotionSkillsDir: path.resolve(import.meta.dirname, "fixtures", "remotion-skills"),
+    });
   });
   afterAll(async () => {
     delete process.env.FAKE_ACP_AUTH_FILE;
@@ -226,6 +233,15 @@ describe("chat with an ACP agent", () => {
     expect(r.status).toBe(401);
   });
 
+  it("any vendor reads the same Agent Skills through the editor's tools: ChrisCut's and the official Remotion ones", async () => {
+    expect((await post("/api/chat", { text: "leia as skills" })).status).toBe(202);
+    const st = await idle();
+    const [names, heading, ref] = (st.items.at(-1) as { text: string }).text.split(" | ");
+    expect(names.split(",")).toEqual(["chriscut:chriscut-remotion", "remotion:remotion-best-practices", "remotion:remotion-markup"]);
+    expect(heading).toBe("# Remotion inside ChrisCut");
+    expect(ref).toBe("# Remotion Markup (test copy)");
+  });
+
   it("asks the user before a delete, and passes the answer back", async () => {
     expect((await post("/api/chat", { text: "apague o arquivo velho" })).status).toBe(202);
     let id = "";
@@ -265,7 +281,7 @@ describe("first-run setup (onboarding)", () => {
       agents: { dir: path.join(root, "agentes"), searchSystem: false, env: { ANTHROPIC_API_KEY: "sk-ant-do-ambiente", OPENAI_API_KEY: "x" }, home: path.join(root, "home") },
       agentAuthStatus: async () => ({ loggedIn: false }),
       // Remotion "installs" an empty package set (no download).
-      remotionKit: { packages: [], version: "0.0.0-test" },
+      remotionKit: { packages: [], version: "0.0.0-test", skills: null },
     });
     await installFake(path.join(root, "agentes"), "claude").catch(() => {});
     const browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });

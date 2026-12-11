@@ -1,0 +1,148 @@
+/**
+ * Agent Skills: the ChrisCut skill shipped with the app, the official Remotion
+ * skills pinned file by file (sha256) and downloaded with the Remotion kit
+ * (a fake server here: never GitHub), and reading them safely.
+ */
+import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { REMOTION_SKILLS, type SkillsLock } from "../src/core/remotion-skills-lock.js";
+import { REMOTION_VERSION } from "../src/core/remotion-kit-lock.js";
+import { AgentSkills, BUILTIN_SKILLS, frontMatter, installSkills, RAW_GITHUB, SkillError } from "../src/server/agent-skills.js";
+import { RemotionKit } from "../src/server/remotion-kit.js";
+import { t } from "../src/i18n/index.js";
+import { freshDir } from "./helpers.js";
+
+const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "remotion-skills");
+
+/** A lock of the fixture's files and a fake raw.githubusercontent.com that serves them (`urls`: what was asked). */
+async function fakeSkills() {
+  const files: SkillsLock["files"] = [];
+  const bodies = new Map<string, Buffer>();
+  const walk = async (dir: string) => {
+    for (const e of await readdir(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) await walk(p);
+      else {
+        const buf = await readFile(p);
+        const rel = path.relative(FIXTURE, p).split(path.sep).join("/");
+        files.push([rel, createHash("sha256").update(buf).digest("hex"), buf.length]);
+        bodies.set(rel, buf);
+      }
+    }
+  };
+  await walk(FIXTURE);
+  const lock: SkillsLock = { repo: "remotion-dev/skills", commit: "c0ffee", version: "0.0.0", files };
+  const urls: string[] = [];
+  const prefix = `http://fake-raw/${lock.repo}/${lock.commit}/skills/`;
+  const fetchFn = async (u: string) => {
+    urls.push(u);
+    const rel = decodeURIComponent(u.startsWith(prefix) ? u.slice(prefix.length) : "");
+    return bodies.has(rel) ? new Response(new Uint8Array(bodies.get(rel)!)) : new Response("no", { status: 404 });
+  };
+  return { lock, fetchFn, urls, bodies };
+}
+
+describe("Agent Skills", () => {
+  it("the pinned official skills: one commit, every file of skills/ with its sha256 and size, the router included", () => {
+    expect(REMOTION_SKILLS.repo).toBe("remotion-dev/skills");
+    expect(REMOTION_SKILLS.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(REMOTION_SKILLS.version).toBe(REMOTION_VERSION);
+    expect(REMOTION_SKILLS.files.length).toBeGreaterThan(100);
+    for (const [p, sha, size] of REMOTION_SKILLS.files) {
+      expect(p.split("/").every((s) => s && s !== "." && s !== "..")).toBe(true);
+      expect(sha).toMatch(/^[0-9a-f]{64}$/);
+      expect(size).toBeGreaterThan(0);
+    }
+    const names = REMOTION_SKILLS.files.map((f) => f[0]);
+    for (const p of ["remotion-best-practices/SKILL.md", "remotion-best-practices/remotion-markup/REFERENCE.md", "remotion-best-practices/remotion-interactivity/REFERENCE.md", "remotion-interactivity/SKILL.md"])
+      expect(names).toContain(p);
+    expect(RAW_GITHUB).toBe("https://raw.githubusercontent.com");
+  });
+
+  it("the ChrisCut skill ships with the app: Agent Skills front matter, and the particulars of Remotion here", async () => {
+    const md = await readFile(path.join(BUILTIN_SKILLS, "chriscut-remotion", "SKILL.md"), "utf8");
+    const fm = frontMatter(md);
+    expect(fm.name).toBe("chriscut-remotion");
+    expect(fm.description.length).toBeGreaterThan(40);
+    expect(fm.description.length).toBeLessThanOrEqual(1024);
+    for (const s of ["remotion.chris.json", "animacoes/", "add_hyperframes", "hyperframes_status", "screenshot", "@remotion/media", "npx remotion studio", "Interactive.Div", "zColor", "staticFile"]) expect(md).toContain(s);
+  });
+
+  it("downloads each file at the pinned commit, checks it, and lists and reads the skills", async () => {
+    const dir = await freshDir("agent-skills");
+    const { lock, fetchFn, urls } = await fakeSkills();
+    const dest = path.join(dir, "skills");
+    let bytes = 0;
+    await installSkills({ dest, lock, fetch: fetchFn, base: "http://fake-raw", onBytes: (n) => (bytes += n) });
+    expect(urls).toHaveLength(lock.files.length);
+    expect(urls).toContain("http://fake-raw/remotion-dev/skills/c0ffee/skills/remotion-best-practices/remotion-markup/REFERENCE.md");
+    expect(bytes).toBe(lock.files.reduce((a, f) => a + f[2], 0));
+    expect(JSON.parse(await readFile(path.join(dest, ".installed.json"), "utf8"))).toMatchObject({ commit: "c0ffee" });
+
+    const sk = new AgentSkills({ official: () => dest });
+    expect(await sk.list()).toEqual([
+      { name: "chriscut-remotion", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
+      { name: "remotion-best-practices", description: "Router for all Remotion skills (test copy)", source: "remotion" },
+      { name: "remotion-markup", description: "Content, animation and effects best practices (test copy)", source: "remotion" },
+    ]);
+    // SKILL.md by default; the skill's own relative links as `file`; a folder lists its files.
+    expect((await sk.read("remotion-best-practices")).text).toContain("./remotion-markup/REFERENCE.md");
+    expect((await sk.read("remotion-best-practices", "./remotion-markup/REFERENCE.md")).text).toBe("# Remotion Markup (test copy)\nAnimate with interpolate() and useCurrentFrame().\n");
+    expect(await sk.read("remotion-best-practices", "remotion-markup")).toEqual({ path: "remotion-markup", files: ["REFERENCE.md"] });
+    expect((await sk.read("remotion-markup", "timing.md")).text).toBe("Linear timing (test copy).\n");
+    // Nothing outside the skill's folder; unknown names and files are refused with a reason.
+    await expect(sk.read("remotion-markup", "../remotion-best-practices/SKILL.md")).rejects.toThrow(t("skills.outside"));
+    await expect(sk.read("remotion-markup", "/etc/passwd")).rejects.toThrow(SkillError);
+    await expect(sk.read("../remotion-markup")).rejects.toThrow(t("skills.notFound", { name: "../remotion-markup" }));
+    await expect(sk.read("remotion-markup", "nope.md")).rejects.toThrow(t("skills.noFile", { name: "remotion-markup", file: "nope.md" }));
+    // Without Remotion: only ChrisCut's.
+    expect((await new AgentSkills({ official: () => null }).list()).map((s) => s.name)).toEqual(["chriscut-remotion"]);
+  });
+
+  it("a file that does not match its checksum, or a path that leaves the folder, installs nothing", async () => {
+    const dir = await freshDir("agent-skills-bad");
+    const { lock, fetchFn } = await fakeSkills();
+    const dest = path.join(dir, "skills");
+    const bad = { ...lock, files: lock.files.map((f, i) => (i === 1 ? ([f[0], "0".repeat(64), f[2]] as typeof f) : f)) };
+    await expect(installSkills({ dest, lock: bad, fetch: fetchFn, base: "http://fake-raw" })).rejects.toThrow(t("remotionKit.badIntegrity", { name: lock.files[1][0] }));
+    expect(existsSync(dest)).toBe(false);
+    const evil = { ...lock, files: [["../fora.md", lock.files[0][1], lock.files[0][2]]] as SkillsLock["files"] };
+    await expect(installSkills({ dest, lock: evil, fetch: fetchFn, base: "http://fake-raw" })).rejects.toThrow(t("remotionKit.badIntegrity", { name: "../fora.md" }));
+    expect(existsSync(dest)).toBe(false);
+    expect(existsSync(path.join(dir, "fora.md"))).toBe(false);
+    expect((await readdir(dir)).filter((n) => n.includes(".download-"))).toEqual([]);
+  });
+
+  it("the Remotion install brings them; a kit installed before them gets them later; GitHub out of reach does not stop Remotion", async () => {
+    const dir = await freshDir("agent-skills-kit");
+    const { lock, fetchFn } = await fakeSkills();
+    const kit = new RemotionKit({ dir: path.join(dir, "kit"), packages: [], version: "1.0", skills: lock, fetch: fetchFn, skillsBase: "http://fake-raw" });
+    await kit.install();
+    expect(kit.skillsDir()).toBe(path.join(kit.root()!, "skills"));
+    expect(existsSync(path.join(kit.skillsDir()!, "remotion-best-practices", "SKILL.md"))).toBe(true);
+
+    // Installed without them (GitHub unreachable): Remotion works; ensureSkills() fetches them once it can.
+    let online = false;
+    const flaky = async (u: string) => (online ? fetchFn(u) : new Response("offline", { status: 503 }));
+    const kit2 = new RemotionKit({ dir: path.join(dir, "kit2"), packages: [], version: "1.0", skills: lock, fetch: flaky, skillsBase: "http://fake-raw" });
+    await kit2.install();
+    expect(kit2.root()).not.toBeNull();
+    expect(kit2.skillsDir()).toBeNull();
+    await expect(kit2.ensureSkills()).rejects.toThrow(/HTTP 503/);
+    online = true;
+    await kit2.ensureSkills();
+    expect(kit2.skillsDir()).not.toBeNull();
+
+    // A newer pinned commit replaces them.
+    const kit3 = new RemotionKit({ dir: path.join(dir, "kit2"), packages: [], version: "1.0", skills: { ...lock, commit: "beef" }, fetch: async () => new Response("x", { status: 404 }), skillsBase: "http://fake-raw" });
+    expect(kit3.skillsDir()).toBeNull();
+  });
+
+  it("front matter: quoted values, CRLF, no fences", () => {
+    expect(frontMatter('---\r\nname: a\r\ndescription: "b: c"\r\n---\r\nbody')).toEqual({ name: "a", description: "b: c" });
+    expect(frontMatter("# no front matter")).toEqual({});
+  });
+});

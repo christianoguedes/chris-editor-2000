@@ -80,6 +80,7 @@ import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from 
 import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
+import { AgentSkills } from "./agent-skills.js";
 import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
 import { IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core/render-policy.js";
 import { netFetch } from "./net.js";
@@ -138,6 +139,8 @@ export interface ServerOptions {
   recursosDir?: string;
   /** Remotion install: overrides for tests (fake registry, small package set). */
   remotionKit?: Partial<RemotionKitOptions>;
+  /** The official Remotion skills when the kit is not installed (tests, development; else CHRISCUT_REMOTION_SKILLS). */
+  remotionSkillsDir?: string;
   /** Replaces fetch for the music catalogs (tests). */
   catalogFetch?: typeof netFetch;
   /** User settings (default: loaded from the user's settings file). */
@@ -202,6 +205,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // Remotion: installed by the user (the kit), with the license they declared; renders use the same Chrome as HyperFrames.
   const remotionKit = new RemotionKit({ dir: path.join(path.dirname(settings.file), "remotion"), ...opts.remotionKit });
   applyRemotion(remotionKit, settings);
+  // A kit installed before its skills came along gets them in the background (they also come on demand).
+  if (remotionKit.root() && !remotionKit.skillsDir()) void remotionKit.ensureSkills().catch(() => {});
+  const devSkills = () => opts.remotionSkillsDir ?? (process.env.CHRISCUT_REMOTION_SKILLS || null);
+  const agentSkills = new AgentSkills({ official: () => remotionKit.skillsDir() ?? devSkills() });
   setRemotionBrowser(browserPath ?? null);
   /** HyperFrames renders that failed (entry → message), shown on the clip. */
   const hfErrors = new Map<string, string>();
@@ -1256,6 +1263,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       setProject: (next) => setProject(next, "chat"),
       importFiles,
       captureWindow: opts.captureWindow,
+      skills: () => ({
+        list: () => agentSkills.list(),
+        read: (name, file) => agentSkills.read(name, file),
+        remotion: () => ({ installed: !!remotionKit.root() || !!devSkills(), skills: !!(remotionKit.skillsDir() ?? devSkills()) }),
+        ensure: () => remotionKit.ensureSkills(),
+      }),
       addHyperframes: async (o) => {
         const abs = path.resolve(lp.dir, o.path);
         if (!isHyperframesPath(abs) && !isRemotionPath(abs)) throw new Error(t("server.notHf", { path: o.path }));

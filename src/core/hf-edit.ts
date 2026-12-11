@@ -84,6 +84,8 @@ export interface SequenceTween {
   reason?: string;
   /** Remotion: where the call is in the code (file relative to the animation's folder, 1-based line, 0-based column). */
   code?: { file: string; line: number; column: number };
+  /** Remotion: the input range the probe saw (frames of the call), to check what the code says. */
+  codeInput?: number[];
 }
 
 export interface SequenceElement {
@@ -148,6 +150,8 @@ export interface SequenceModel {
     fps: number;
     /** Remotion: where its <Composition> is declared. */
     code?: { file: string; line: number; column: number };
+    /** Remotion: values of the names the code uses in frame ranges (fps, durationInFrames…), as the probe saw them. */
+    codeVars?: Record<string, number>;
   };
   elements: SequenceElement[];
   /** Tweens on things that are not elements (plain objects, holds, unresolved targets): read-only. */

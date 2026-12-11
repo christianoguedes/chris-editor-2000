@@ -9,6 +9,11 @@ import { t } from "../i18n/index.js";
 import type { SequenceProp, SequenceValues } from "./hf-edit.js";
 import {
   addInterpolatePoint,
+  callArgsAt,
+  type CodeVars,
+  isSequenceTag,
+  solveNames,
+  withCodeVars,
   editInterpolate,
   type InterpolateCall,
   jsxTagAt,
@@ -248,6 +253,7 @@ export function remotionSequenceModel(p: RemotionSequenceInput): SequenceModel {
       editable: false,
       reason,
       ...(c.source ? { code: { file: c.source.file, line: c.source.line, column: c.source.column } } : {}),
+      ...(c.kind === "interpolate" && c.inputRange?.every((x) => typeof x === "number" && Number.isFinite(x)) ? { codeInput: c.inputRange as number[] } : {}),
     };
     els.get(owner.id)!.tweens.push(tw);
   });
@@ -268,6 +274,43 @@ export function remotionSequenceModel(p: RemotionSequenceInput): SequenceModel {
  * with literal ranges gets its keyframes. Everything else stays locked.
  */
 export function markRemotionEditable(m: SequenceModel, read: (file: string) => string | null, sourceFiles: string[] = []): SequenceModel {
+  const vars = codeVarsOf(m, read);
+  m.composition.codeVars = vars;
+  return withCodeVars(vars, () => markEditable(m, read, sourceFiles));
+}
+
+/**
+ * Values of the names the frame ranges use: `fps` (the composition's), and
+ * each other name (durationInFrames…) solved from what the probe saw. A
+ * name seen with two values is left out (its ranges stay locked).
+ */
+function codeVarsOf(m: SequenceModel, read: (file: string) => string | null): CodeVars {
+  const known: CodeVars = { fps: m.composition.fps || 30 };
+  const found = new Map<string, number | null>();
+  const files = new Map<string, string | null>();
+  for (const tw of [...m.elements.flatMap((e) => e.tweens), ...m.otherTweens]) {
+    if (tw.method !== "interpolate" || !tw.code || !tw.codeInput) continue;
+    if (!files.has(tw.code.file)) files.set(tw.code.file, read(tw.code.file));
+    const src = files.get(tw.code.file);
+    if (!src) continue;
+    try {
+      const pos = offsetOf(src, tw.code);
+      if (pos === null) continue;
+      const args = callArgsAt(src, pos);
+      const got = args.length >= 3 ? solveNames(src, args[1], tw.codeInput, known) : null;
+      for (const [k, v] of Object.entries(got ?? {})) {
+        const prev = found.get(k);
+        found.set(k, prev === undefined || (prev !== null && Math.abs(prev - v) < 1e-6) ? v : null);
+      }
+    } catch {
+      /* not readable */
+    }
+  }
+  for (const [k, v] of found) if (v !== null && Number.isFinite(v)) known[k] = Math.round(v * 1000) / 1000;
+  return known;
+}
+
+function markEditable(m: SequenceModel, read: (file: string) => string | null, sourceFiles: string[]): SequenceModel {
   const fps = m.composition.fps || 30;
   const styleTweens: { e: SequenceElement; src: string; st: SequenceStyle; offset: number }[] = [];
   const files = new Map<string, string | null>();
@@ -284,7 +327,7 @@ export function markRemotionEditable(m: SequenceModel, read: (file: string) => s
       if (pos === null) continue;
       const tag = jsxTagAt(src, pos);
       const ok =
-        tag.name === "Sequence"
+        isSequenceTag(tag.name)
           ? readJsxNumber(src, tag, "from") !== "computed" && readJsxNumber(src, tag, "durationInFrames") !== "computed"
           : e.kind === "audio" && readAudioVolume(src, tag) !== null;
       if (ok) delete e.readOnly;
@@ -341,7 +384,8 @@ export function markRemotionEditable(m: SequenceModel, read: (file: string) => s
     const file = e.code!.file;
     const drop = (call: InterpolateCall) => {
       const at = placeOf(src, call.at);
-      for (const x of m.elements) x.tweens = x.tweens.filter((tw) => !(tw.code && tw.code.file === file && tw.code.line === at.line && tw.code.column === at.column));
+      // Only the probe's (x and y can share one call: both stay).
+      for (const x of m.elements) x.tweens = x.tweens.filter((tw) => tw.id.startsWith("st-") || !(tw.code && tw.code.file === file && tw.code.line === at.line && tw.code.column === at.column));
       return at;
     };
     const tween = (id: string, prop: StyleProp, call: InterpolateCall, dissolve?: "in" | "out"): SequenceTween => {
@@ -399,6 +443,8 @@ export function markRemotionEditable(m: SequenceModel, read: (file: string) => s
       const src = text(tw.code.file);
       const r = src === null ? null : readInterpolate(src, tw.code);
       if (!r || r.input.length !== tw.keyframes.length || r.output.some((v) => typeof v !== "number")) continue;
+      // The range the code gives must be the one the probe saw (a name with another value there stays locked).
+      if (tw.codeInput && (tw.codeInput.length !== r.input.length || tw.codeInput.some((x, k) => Math.abs(x - r.input[k]) > 1e-6))) continue;
       tw.editable = true;
       delete tw.reason;
     }
@@ -424,6 +470,10 @@ function textNodesOf(m: SequenceModel, e: SequenceElement, src: string): JsxText
  * RemotionEditError (with the reason for the user) when it cannot be written.
  */
 export function remotionEdit(m: SequenceModel, op: SequenceOp, read: (file: string) => string | null): Map<string, string> {
+  return withCodeVars(m.composition.codeVars ?? { fps: m.composition.fps || 30 }, () => editCode(m, op, read));
+}
+
+function editCode(m: SequenceModel, op: SequenceOp, read: (file: string) => string | null): Map<string, string> {
   const fps = m.composition.fps || 30;
   const out = new Map<string, string>();
   const textOf = (file: string): string => {
@@ -493,7 +543,7 @@ export function remotionEdit(m: SequenceModel, op: SequenceOp, read: (file: stri
     const call = s.st[p] as Extract<StyleNum, { kind: "anim" }>;
     const place = placeOf(s.src, call.at);
     const k = call.input.indexOf(frame);
-    return k >= 0 ? editInterpolate(s.src, place, { output: [[k, v]] }) : addInterpolatePoint(s.src, place, frame, v);
+    return k >= 0 ? editInterpolate(s.src, place, { output: [[k, v]], slot: call.unit }) : addInterpolatePoint(s.src, place, frame, v, call.unit);
   };
   /** Inspector values at a time: keyframes where a prop is animated (`create`: animate the static ones too), else the static value. */
   const styleValues = (id: string, time: number, values: SequenceValues, create: boolean) => {
@@ -558,7 +608,7 @@ export function remotionEdit(m: SequenceModel, op: SequenceOp, read: (file: stri
       const src = textOf(e.code.file);
       const pos = offsetOf(src, e.code);
       const tag = pos === null ? null : jsxTagAt(src, pos);
-      if (!tag || tag.name !== "Sequence") throw new RemotionEditError(t("remotionEdit.onlySequence"));
+      if (!tag || !isSequenceTag(tag.name)) throw new RemotionEditError(t("remotionEdit.onlySequence"));
       let text = src;
       const st = readSequenceStyle(src, tag);
       if (op.start !== undefined) {
@@ -614,7 +664,7 @@ export function remotionEdit(m: SequenceModel, op: SequenceOp, read: (file: stri
           // Style calls are found again in the current text (an earlier edit of this op may have moved them).
           const s = styled(e.id);
           const call = s.st[tw.props[0] as StyleProp] as Extract<StyleNum, { kind: "anim" }>;
-          out.set(tw.code.file, editInterpolate(s.src, placeOf(s.src, call.at), { input: [[k, Math.round(op.to * fps) - s.offset]] }));
+          out.set(tw.code.file, editInterpolate(s.src, placeOf(s.src, call.at), { input: [[k, Math.round(op.to * fps) - s.offset]], slot: call.unit }));
           continue;
         }
         if (tw.method === "spring") {
@@ -652,7 +702,7 @@ export function remotionEdit(m: SequenceModel, op: SequenceOp, read: (file: stri
         } else if (tw.id.startsWith("st-")) {
           const s = styled(e.id);
           const call = s.st[tw.props[0] as StyleProp] as Extract<StyleNum, { kind: "anim" }>;
-          out.set(tw.code.file, editInterpolate(s.src, placeOf(s.src, call.at), { remove: k }));
+          out.set(tw.code.file, editInterpolate(s.src, placeOf(s.src, call.at), { remove: k, slot: call.unit }));
         } else out.set(tw.code.file, editInterpolate(textOf(tw.code.file), tw.code, { remove: k }));
       }
       return out;

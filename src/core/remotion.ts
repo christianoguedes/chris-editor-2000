@@ -207,12 +207,17 @@ export const spring = (o) => { rec("spring", o); return S(o); };`;
       return `import * as R from "react/jsx-runtime"; import { Internals } from "remotion";
 const wrap = (f) => (Internals.createElementSourceProxy ? Internals.createElementSourceProxy(f, null, (x) => x) : f);
 export const Fragment = R.Fragment; export const jsx = wrap(R.jsx); export const jsxs = wrap(R.jsxs);`;
-    // Live pages: each <Sequence> written in the module gets the class chris-seq-<line>-<col> (where its JSX is in
-    // the compiled module, as the probe reports it), so the editor finds it on the page (handles on the preview).
+    // Live pages: each <Sequence> (or <Interactive.Div>…) written in the module gets the class chris-seq-<line>-<col>
+    // (where its JSX is in the compiled module, as the probe reports it), so the editor finds it on the page (handles).
     if (m === "jsx-live")
-      return `import * as R from "react/jsx-runtime"; import { Sequence } from "remotion";
+      return `import * as R from "react/jsx-runtime"; import * as Rm from "remotion";
+let seqs;
+const isSeq = (type) => {
+  seqs ??= new Set([Rm.Sequence, ...Object.values(Rm.Interactive || {}).filter((x) => x && typeof x === "object" && x.$$typeof)]);
+  return seqs.has(type);
+};
 const tag = (f) => (type, props, key) => {
-  if (type === Sequence && props) {
+  if (props && type && typeof type === "object" && isSeq(type)) {
     const line = (new Error().stack || "").split("\\n")[2] || "";
     const m = line.match(/\\/b\\/bundle\\.js[^\\s)]*?:(\\d+):(\\d+)/);
     if (m) props = { ...props, className: [props.className, "chris-seq-" + m[1] + "-" + m[2]].filter(Boolean).join(" ") };

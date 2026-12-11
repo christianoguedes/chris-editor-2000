@@ -1,6 +1,6 @@
 # Animações Remotion: análise e plano
 
-> **Status: Fases 0 a 5 feitas, sem pendências nas Fases 4 e 5 (seções 14 a 19). Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
+> **Status: Fases 0 a 6 feitas, sem pendências (seções 14 a 20). Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
 > O site remotion.dev está bloqueado na rede deste ambiente. Por isso as conclusões vêm do **código publicado no npm**: tipos e `dist` de `remotion`, `@remotion/player`, `@remotion/web-renderer`, `@remotion/renderer`, `@remotion/bundler`, `@remotion/studio-server` e `@remotion/codemods`. A licença foi lida no `LICENSE.md` do pacote, e a FAQ chegou por resultados de busca. As nove páginas de documentação usadas como referência estão na seção 13. Vale abri-las antes da Fase 0 para confirmar os detalhes.
 
 ## 1. Resumo
@@ -266,7 +266,7 @@ interface AnimationEngine {
   - parâmetros no esquema zod com `defaultProps` inline;
   - som com `<Audio src={staticFile(...)}>`;
   - só as dependências curadas.
-- O Remotion publica skills para assistentes. Avaliar se dá para entregá-las ao Claude Code do chat, junto com as nossas regras.
+- O Remotion publica skills para assistentes. Avaliar se dá para entregá-las ao Claude Code do chat, junto com as nossas regras. **Feito na Fase 6 (seção 20)**, para qualquer assistente, no lugar da ferramenta `create_remotion_animation`.
 - O contexto do chat com a sequência aberta (elemento selecionado, quadro atual) vale igual para os dois formatos.
 
 ## 9. Riscos
@@ -452,4 +452,27 @@ Feitas com o Remotion 4.0.549, React 19 e esbuild, no Chromium do Playwright (15
 - **Ver no código:** o inspetor de cada elemento, de cada `interpolate()`/`spring()` e da composição tem "Ver no código", que abre o painel no arquivo e na linha (`CodeEditor.reveal`).
 - **Aviso no clipe:** quando o código para de compilar, a informação de mídia mantém a última versão que compilou (o preview e a exportação continuam) e ganha `hyperframes.codeError`; o clipe da timeline principal fica com borda amarela, ⚠ e o erro na dica. Essa versão não é renderizada de novo; o aviso some quando o código volta a compilar.
 - Compilações do mesmo módulo nunca se sobrepõem (uma chamada durante outra recebia o resultado da anterior, com os arquivos antigos).
+
+## 20. Fase 6: ensinar o Remotion às IAs (dez/2026)
+
+Pedido: ensinar a IA a usar o Remotion, de um jeito que valha para qualquer fornecedor (Claude pelo Agent SDK; Codex, Gemini e OpenCode pelo ACP), usando a skill oficial do Remotion, de preferência compartilhada e na língua dos modelos.
+
+**As skills oficiais.** O Remotion publica as suas [Agent Skills](https://agentskills.io) em `github.com/remotion-dev/skills` (pacote `@remotion/skills` do monorepo, sob a licença do Remotion, fora do npm). São pastas com `SKILL.md` (front matter `name`, `description`) e os arquivos que ele cita: `remotion-best-practices` é o roteador e traz cópias das outras (`remotion-markup`, `remotion-interactivity`, `remotion-create`…) como `REFERENCE.md`. O `npx remotion skills add` da CLI instala com o `npx skills add remotion-dev/skills` (vercel-labs/skills), em `.agents/skills`, com links para `.claude/skills` etc. Aqui não há CLI nem npm na pasta da animação, então:
+
+- **Download com a instalação do Remotion:** `src/core/remotion-skills-lock.ts` fixa um commit (`95b307d`, versão 4.0.549, a mesma do kit) e lista cada arquivo de `skills/` com sha256 e tamanho, gerado por `scripts/remotion-skills-lock.mjs` a partir de um clone. O `RemotionKit` baixa um por um de `raw.githubusercontent.com` (bytes estáveis, ao contrário dos tarballs do codeload), confere e grava em `<kit>/skills` (`installSkills` em `src/server/agent-skills.ts`). Sem acesso ao GitHub, o Remotion instala igual e as skills vêm depois (`ensureSkills()`, na abertura do editor e quando um assistente pede a lista). Um kit instalado antes delas também as ganha assim. Nada disso vai no instalador.
+- **Iguais para todos os assistentes, em inglês:** duas ferramentas novas no MCP `editor`, que todos usam (o Claude no processo, os ACP pelo HTTP): `list_skills` (nome, descrição e origem) e `read_skill { name, file? }` (o `SKILL.md`, ou um arquivo citado com o mesmo caminho relativo do link, como `./remotion-markup/REFERENCE.md`; uma pasta lista os arquivos; nada fora da pasta da skill). É a mesma leitura sob demanda (*progressive disclosure*) das skills nativas, sem depender de cada CLI saber instalar skills. O texto é o publicado, sem tradução.
+- **A skill do ChrisCut** (`assets/agent-skills/chriscut-remotion/SKILL.md`, em inglês, vai com o app): as particularidades daqui, que vencem quando discordam das oficiais. Inclui o fluxo (ler as skills, pasta `animacoes/<nome>/`, `add_hyperframes`, `hyperframes_status`, `screenshot`) e o formato da pasta (`remotion.chris.json`, `public/`, `staticFile`). Diz o que não existe aqui: Studio, CLI, `npm install`, `@remotion/media` e os outros pacotes fora do kit, vídeo dentro da animação, recursos só do Studio. Cobre o som (`<Audio>` de `remotion`, volume número ou fade linear), as fontes, o tamanho, o fps e o fundo transparente, as variáveis (zod, `zColor`) e o que a sequência consegue editar, com o que fica com cadeado.
+- **Prompt:** seção "Skills (Agent Skills)" (em português): antes de código Remotion, ler a `chriscut-remotion` e depois a `remotion-best-practices` e os arquivos indicados, sem rodar os comandos de Studio/render/instalação das oficiais.
+
+**Usando a skill oficial:** uma tarja escrita como a `remotion-interactivity` manda (`<Interactive.Div>` com `name`, `translate: interpolate(frame, [0, 0.5 * fps], ["-600px 0px", "0px 0px"], { easing: Easing.spring(...) })`, saída com `[durationInFrames - 15, durationInFrames]`) compilava e tocava, mas na sequência os elementos ficavam com cadeado e a animação de um caía em outro. Agora (`test/fixtures/remotion-skill-style`):
+- **`<Interactive.*>` é uma `<Sequence>`** para o editor (`isSequenceTag`): mover, aparar, estilo, dissolve; o `jsx-live` dá a classe `chris-seq-*` também a eles (alças no preview).
+- **Faixas com nomes:** itens como `0.5 * fps`, `fps * 2` ou `durationInFrames - 15` contam como números. O `fps` é o da composição; os outros nomes saem do que o probe viu (um nome desconhecido por item; um nome visto com dois valores fica de fora, com cadeado), guardados em `composition.codeVars`. A faixa do código precisa bater com a do probe. Ao gravar, o nome fica: muda o número da soma ou o fator do `fps` quando fica redondo (`fps`, `0.7 * fps`, `durationInFrames - 18`); senão soma um número.
+- **Saídas em texto CSS:** um `interpolate()` com `["-600px 0px", "0px 20px"]` no `translate` vira x e y (o mesmo `interpolate`, cada um na sua posição do texto), e `["0deg", "20deg"]` no `rotate` vira a rotação. Mudar um valor troca só aquele número dentro do texto. Um keyframe novo põe o outro eixo no valor que ele tem naquele quadro. Quando um eixo vira valor fixo, o outro ganha o seu próprio `interpolate()` com o mesmo quadro, a mesma faixa e as mesmas opções (easing incluído). Apagar um keyframe de x apaga o de y no mesmo quadro (é o mesmo item da lista).
+- As opções (`Easing.spring`, `extrapolate*`) ficam como escritas.
+
+**Também:** o manual do formato (`docs/FORMATO-DO-PROJETO.md`), que vai no prompt, não estava no app instalado. Agora vai, e o CI confere o manual e a skill do ChrisCut nos instaladores.
+
+**Testes:** `test/agent-skills.test.ts` cobre o lock, a skill do ChrisCut, o download com servidor falso (sha256, caminho fora da pasta), a lista e a leitura, o kit com e sem GitHub e a troca de commit. `test/agents.test.ts` cobre um agente ACP lendo as skills pelo MCP; `test/chat.test.ts` cobre o Claude, o prompt e a recusa fora da pasta. `test/remotion.test.ts` cobre as convenções no codemod e a tarja do jeito da skill de ponta a ponta: trilhas editáveis, edições que mantêm a forma, classe na página ao vivo.
+
+**Limites:** um item com dois nomes desconhecidos ou com contas além de soma e multiplicação por número (parênteses, `Math.*`) continua com cadeado; a skill oficial muda a cada versão do Remotion, e o commit é atualizado junto com o kit (rodar o script e os testes).
 

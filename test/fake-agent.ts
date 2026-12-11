@@ -27,7 +27,7 @@ export interface FakeAgent {
   script: Turn[][];
 }
 
-const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts"]);
+const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts", "list_skills", "read_skill"]);
 const msg = (m: unknown) => m as SDKMessage;
 
 /** `script`: one entry per user message; each a list of model turns. */

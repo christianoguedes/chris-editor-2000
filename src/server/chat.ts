@@ -44,6 +44,7 @@ import { CACHE_DIR } from "../core/proxy.js";
 import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion, type TranscriptBundle } from "../core/transcript.js";
 import { ProjectValidationError, type Project } from "../schema/project.js";
 import { memoryForPrompt, type MemoryFiles } from "./memory.js";
+import type { SkillInfo } from "./agent-skills.js";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -109,6 +110,8 @@ export interface ChatHost {
   addHyperframes(o: { path: string; start?: number; track?: string; duration?: number; role?: "tarja"; name?: string }): Promise<{ assetId: string; clipId?: string; status: string }>;
   /** Render state of the HyperFrames animations in the project. */
   hyperframesStatus(): Promise<unknown>;
+  /** Agent Skills (ChrisCut's and, with Remotion installed, the official Remotion ones). */
+  skills?(): SkillsHost;
   /** Starts transcribing a video (ElevenLabs) and analysing it (Claude) in the background. */
   startTranscription(assetId: string, o: { force?: boolean; language?: string }): Promise<JobSummary>;
   /** The stored transcript + analysis of an asset (null: none), and the transcription job running for it. */
@@ -118,6 +121,16 @@ export interface ChatHost {
   /** Folders the agent may change without asking (besides the project folder). */
   extraDirs(): string[];
   emit(ev: ChatEvent): void;
+}
+
+/** What the skill tools need from the editor. */
+export interface SkillsHost {
+  list(): Promise<SkillInfo[]>;
+  read(name: string, file?: string): Promise<{ path: string; text?: string; files?: string[] }>;
+  /** Remotion installed (the kit), and its official skills there. */
+  remotion(): { installed: boolean; skills: boolean };
+  /** Downloads the official skills into an installed kit that lacks them. */
+  ensure(): Promise<void>;
 }
 
 /** Result of an editor tool, in MCP form. */
@@ -276,6 +289,39 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         name: z.string().optional(),
       },
       run: async (i) => text(await h.addHyperframes(i as Parameters<ChatHost["addHyperframes"]>[0])),
+    },
+    list_skills: {
+      description:
+        "Lista as Agent Skills disponíveis (agentskills.io; em inglês, como publicadas): as do ChrisCut (como o Remotion funciona dentro do editor) e, com o Remotion instalado, as oficiais do Remotion (remotion-dev/skills). Cada uma tem nome, descrição e origem. Leia com read_skill antes de escrever código Remotion.",
+      shape: {},
+      run: async () => {
+        const sk = h.skills?.();
+        if (!sk) return text({ skills: [] });
+        let st = sk.remotion();
+        let note: string | undefined;
+        if (st.installed && !st.skills) {
+          await sk.ensure().catch((e: Error) => {
+            note = `As skills oficiais do Remotion não puderam ser baixadas agora (${e.message}); siga a chriscut-remotion e a documentação em remotion.dev.`;
+          });
+          st = sk.remotion();
+        }
+        if (!st.installed) note = "O Remotion não está instalado (Configurações › Animações Remotion): as skills oficiais chegam com ele.";
+        return text({ skills: await sk.list(), ...(note ? { note } : {}) });
+      },
+    },
+    read_skill: {
+      description:
+        "Lê uma Agent Skill: sem file, o SKILL.md; file é um caminho dentro da pasta da skill, como os links dela escrevem (ex.: \"./remotion-markup/REFERENCE.md\", \"remotion-markup/timing.md\"); uma pasta devolve a lista dos arquivos. Siga os links que a skill indicar para o assunto, lendo-os também por aqui.",
+      shape: { name: z.string().min(1), file: z.string().optional() },
+      run: async (i) => {
+        const sk = h.skills?.();
+        const { name, file } = i as { name: string; file?: string };
+        if (!sk) return { content: [{ type: "text", text: "Sem skills neste editor." }], isError: true };
+        if (sk.remotion().installed && !sk.remotion().skills) await sk.ensure().catch(() => {});
+        const r = await sk.read(name, file);
+        if (r.files) return text({ skill: name, folder: r.path, files: r.files });
+        return { content: [{ type: "text", text: `<skill name="${name}" file="${r.path}">\n${r.text}\n</skill>` }] };
+      },
     },
     hyperframes_status: {
       description: "Estado do render das animações HyperFrames e Remotion do projeto (pronta, renderizando, erro com a mensagem) e as variáveis que cada uma declara (textos editáveis por clipe: valores em clips[].variables; no Remotion são as props da composição, lidas do schema zod ou dos defaultProps).",
@@ -504,10 +550,14 @@ O comando \`hyperframes\` está disponível no terminal (CLI do HyperFrames: com
 - confira com \`hyperframes lint\` e, se quiser ver quadros, \`hyperframes snapshot\`;
 - depois chame mcp__${EDITOR_SERVER}__add_hyperframes: a animação vira um bloco na timeline (vídeo com fundo transparente) e o editor cuida do render. Fundo transparente: não pinte o body.
 - Som na animação: pode pôr efeitos sonoros e música dentro da composição com \`<audio src="sons/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>\` (data-start em segundos da composição; data-duration opcional, sem ele toca até o fim do arquivo; data-playback-start pula o começo do arquivo; data-volume é ganho, 1 = original, até ~4; fades em segundos; \`loop\` repete). \`<video>\` com som também conta (\`muted\` silencia). O arquivo precisa estar dentro da pasta da animação (caminho relativo). O editor toca esses sons no preview e mistura na exportação junto com o volume, os fades e o mudo do clipe da animação, e a forma de onda aparece no bloco. Volume animado por GSAP e som gerado por script não entram.
-- Textos editáveis por clipe (variáveis): quando um texto da animação deve mudar de um uso para outro (nome e cargo de uma tarja, título, número), declare a variável no elemento raiz e ligue o texto a ela: \`data-composition-variables='[{"id":"nome","type":"string","label":"Nome","default":"Ana Souza"}]'\` no elemento com data-composition-id e \`<h1 data-var-text="nome">Ana Souza</h1>\` (deixe o texto padrão dentro do elemento). Tipos: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` no CSS e \`data-var-src\` em img/vídeo também funcionam. Ids: letras, números, _ e -, começando com letra. Uma animação, vários clipes: cada clipe dá os seus valores em clips[].variables (ex.: patch_project com {"op":"add","path":"/clips/3/variables","value":{"nome":"João Lima","cargo":"Reitor"}}); id ausente usa o padrão. O usuário vê esses campos no inspetor (Textos / Variáveis) e cria variáveis digitando $nome num texto da sequência. O preview e o render usam os valores de cada clipe. Para trocar o texto de um clipe só, prefira variables a editar o HTML (o HTML vale para todos os clipes da animação). Animação Remotion: as variáveis são as props de primeiro nível da composição (declare um \`schema\` zod na <Composition> para dar rótulos, limites, enum e cor com zColor() de @remotion/zod-types; sem schema, valem os tipos dos defaultProps); clips[].variables vira inputProps. Fontes do Google numa animação Remotion: \`import { loadFont } from "@remotion/google-fonts/<Família>"\` (baixadas na hora; não precisam ficar na pasta). Para o usuário poder ajustar a animação Remotion pela sequência (sem abrir o código), escreva tempos e valores como números literais: \`<Sequence from={10} durationInFrames={30}>\`, \`interpolate(frame, [0, 15], [-360, 0])\` (listas de números), \`<Audio volume={0.5} />\`; o que vem de variáveis ou contas fica com cadeado na sequência.
+- Textos editáveis por clipe (variáveis): quando um texto da animação deve mudar de um uso para outro (nome e cargo de uma tarja, título, número), declare a variável no elemento raiz e ligue o texto a ela: \`data-composition-variables='[{"id":"nome","type":"string","label":"Nome","default":"Ana Souza"}]'\` no elemento com data-composition-id e \`<h1 data-var-text="nome">Ana Souza</h1>\` (deixe o texto padrão dentro do elemento). Tipos: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` no CSS e \`data-var-src\` em img/vídeo também funcionam. Ids: letras, números, _ e -, começando com letra. Uma animação, vários clipes: cada clipe dá os seus valores em clips[].variables (ex.: patch_project com {"op":"add","path":"/clips/3/variables","value":{"nome":"João Lima","cargo":"Reitor"}}); id ausente usa o padrão. O usuário vê esses campos no inspetor (Textos / Variáveis) e cria variáveis digitando $nome num texto da sequência. O preview e o render usam os valores de cada clipe. Para trocar o texto de um clipe só, prefira variables a editar o HTML (o HTML vale para todos os clipes da animação). Animação Remotion: as variáveis são as props de primeiro nível da composição (declare um \`schema\` zod na <Composition> para dar rótulos, limites, enum e cor com zColor() de @remotion/zod-types; sem schema, valem os tipos dos defaultProps); clips[].variables vira inputProps. Fontes do Google numa animação Remotion: \`import { loadFont } from "@remotion/google-fonts/<Família>"\` (baixadas na hora; não precisam ficar na pasta). Para o usuário poder ajustar a animação Remotion pela sequência (sem abrir o código), escreva tempos e valores como números literais: \`<Sequence from={10} durationInFrames={30}>\`, \`interpolate(frame, [0, 15], [-360, 0])\` (listas de números), \`<Audio volume={0.5} />\`; o que vem de variáveis ou contas fica com cadeado na sequência. Antes de escrever código Remotion, leia as skills (seção abaixo).
 - Legendas animadas: subtitles.style.animation
  escolhe a animação de todas as legendas que têm o tempo de cada palavra (subtitles.items[].words, vindas da transcrição): "palavra" (Destaque, o padrão: a palavra falada ganha a cor highlightColor), "subir" (Surgir), "maquina" (Máquina de escrever), "negrito" (Negrito na fala; dimOpacity apaga as outras), "karaoke" (Karaokê), "caixa" (Caixa na palavra; boxColor), "foco" (Palavra em foco; emphasisScale) ou "none". Legendas sem words ficam paradas. O preview, os rascunhos e o render mostram a mesma animação. Estilo padrão: Work Sans, destaque #FC831E, contorno #0D2428. Legendas com "clip" estão vinculadas a esse clipe (movem, cortam e somem junto); tirar o "clip" desvincula. Para tempos por palavra sem a ElevenLabs: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
 - Dissolve: transitionIn/transitionOut { type: "dissolve", duration, cross }. cross: true faz a fusão com o clipe encostado naquela ponta; cross: false aparece/some do transparente mesmo que outro clipe encoste depois. Para uma fusão entre dois clipes, ponha cross: true no transitionIn do clipe da direita.
+
+## Skills (Agent Skills)
+Você tem skills no formato aberto Agent Skills (agentskills.io), as mesmas para qualquer assistente, em inglês como foram publicadas: mcp__${EDITOR_SERVER}__list_skills lista (nome, descrição, origem) e mcp__${EDITOR_SERVER}__read_skill lê o SKILL.md ou um arquivo que ele cita (os links relativos da skill valem como \`file\`). Leia sob demanda, só o que o pedido precisa.
+- Animação Remotion (criar, mudar, consertar): leia primeiro a \`chriscut-remotion\` (como o Remotion funciona dentro do ChrisCut: pasta, pacotes disponíveis, o que a sequência consegue editar; ela vence quando discordar das outras) e depois a \`remotion-best-practices\` e os arquivos que ela indicar para o assunto (as skills oficiais do Remotion, que chegam com a instalação do Remotion). Não rode os comandos de Studio, render, instalação ou atualização que as oficiais citam: aqui o preview e o render são do editor.
 
 ## Transcrição e cortes automáticos
 Para vídeos falados (entrevistas, depoimentos, aulas), você pode transcrever e sugerir cortes:
@@ -1375,6 +1425,10 @@ export function describeCall(name: string, input: unknown): string {
       return t("chatSrv.toolHf", { base: base(i.path) });
     case "hyperframes_status":
       return t("chatSrv.toolHfStatus");
+    case "list_skills":
+      return t("chatSrv.toolSkills");
+    case "read_skill":
+      return t("chatSrv.toolReadSkill", { name: short(i.file ? `${i.name} › ${i.file}` : i.name, 60) });
     case "list_recursos":
       return t("chatSrv.toolRecursos");
     case "search_music":

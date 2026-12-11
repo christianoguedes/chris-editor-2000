@@ -222,6 +222,28 @@ describe("chat in the editor", () => {
     expect(JSON.parse(await readFile(path.join(dir, "Exemplo.chris"), "utf8")).clips[0].out).toBe(JSON.parse(before).clips[0].out);
   });
 
+  it("skills: the prompt points at them; Claude lists and reads them with the editor's tools (without Remotion: ChrisCut's only, and why)", async () => {
+    agent.script.push([{ tools: [{ name: "list_skills", input: {} }, { name: "read_skill", input: { name: "chriscut-remotion" } }, { name: "read_skill", input: { name: "chriscut-remotion", file: "../../x" } }] }, { text: "Li." }]);
+    await post("/api/chat", { text: "anime um título com remotion" });
+    await idle();
+    const sys = (agent.calls.at(-1)!.options.systemPrompt as { append: string }).append;
+    expect(sys).toContain("## Skills (Agent Skills)");
+    expect(sys).toContain("leia primeiro a `chriscut-remotion`");
+    const [list, read, outside] = agent.results.at(-1)!.map((r) => r.result as { isError?: boolean; content: { text: string }[] });
+    const listed = JSON.parse(list.content[0].text) as { skills: { name: string; source: string }[]; note?: string };
+    expect(listed.skills).toEqual([{ name: "chriscut-remotion", description: expect.any(String), source: "chriscut" }]);
+    expect(listed.note).toContain("Remotion não está instalado");
+    expect(read.content[0].text).toMatch(/^<skill name="chriscut-remotion" file="SKILL.md">\n---\nname: chriscut-remotion/);
+    expect(outside.isError).toBe(true);
+    expect(outside.content[0].text).toBe(t("skills.outside"));
+    const st = await chatState();
+    expect(st.items.filter((i) => i.kind === "tool").slice(-3).map((i) => (i as { summary: string }).summary)).toEqual([
+      t("chatSrv.toolSkills"),
+      t("chatSrv.toolReadSkill", { name: "chriscut-remotion" }),
+      t("chatSrv.toolReadSkill", { name: "chriscut-remotion › ../../x" }),
+    ]);
+  });
+
   it("memories: edited in the settings, sent to the agent, cleared", async () => {
     await page.click("#settings");
     await page.waitForSelector("dialog.settings .set-mem textarea");

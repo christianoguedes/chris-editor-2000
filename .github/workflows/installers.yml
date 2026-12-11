@@ -84,6 +84,10 @@ jobs:
           $nm = "release\win-unpacked\resources\app\node_modules"
           if ((Test-Path "$nm\remotion") -or (Test-Path "$nm\@remotion")) { throw "o Remotion não deveria estar no app" }
           if (-not (Test-Path "$nm\@esbuild\win32-x64\esbuild.exe")) { throw "o esbuild não está no app" }
+          # The prompt's project manual and the ChrisCut skill for the assistants (the official Remotion skills come with the kit).
+          $app = "release\win-unpacked\resources\app"
+          if (-not (Test-Path "$app\docs\FORMATO-DO-PROJETO.md")) { throw "o manual do formato não está no app" }
+          if (-not (Test-Path "$app\assets\agent-skills\chriscut-remotion\SKILL.md")) { throw "a skill do ChrisCut não está no app" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -177,6 +181,8 @@ jobs:
           if [ -e "$res/app/node_modules/remotion" ] || [ -e "$res/app/node_modules/@remotion" ]; then fail "o Remotion não deveria estar no app"; fi
           [ -x "$res/app/node_modules/@esbuild/darwin-arm64/bin/esbuild" ] || fail "o esbuild não está no app"
           [ -f "$res/app/node_modules/hyperframes/bin/hyperframes.mjs" ] || fail "o HyperFrames não está no app"
+          [ -f "$res/app/docs/FORMATO-DO-PROJETO.md" ] || fail "o manual do formato não está no app"
+          [ -f "$res/app/assets/agent-skills/chriscut-remotion/SKILL.md" ] || fail "a skill do ChrisCut não está no app"
           [ -f "$res/app/dist/licenses.json" ] && [ -f "$res/app/dist/THIRD-PARTY-NOTICES.txt" ] || fail "as licenças de terceiros não estão no app"
           # Every Mach-O binary in the app must have a valid signature (Apple Silicon refuses to run it otherwise).
           n=0

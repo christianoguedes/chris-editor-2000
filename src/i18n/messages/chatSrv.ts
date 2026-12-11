@@ -58,4 +58,6 @@ export default {
   "chatSrv.changes.one": { en: "{n} change", pt: "{n} mudança", es: "{n} cambio", zh: "{n} 处修改" },
   "chatSrv.changes.other": { en: "{n} changes", pt: "{n} mudanças", es: "{n} cambios", zh: "{n} 处修改" },
   "chatSrv.noSession": { en: "conversation not found", pt: "conversa não encontrada", es: "conversación no encontrada", zh: "找不到该对话" },
+  "chatSrv.toolSkills": { en: "Listing the skills", pt: "Vendo as skills", es: "Viendo las skills", zh: "查看技能" },
+  "chatSrv.toolReadSkill": { en: "Reading the skill {name}", pt: "Lendo a skill {name}", es: "Leyendo la skill {name}", zh: "阅读技能 {name}" },
 } satisfies Msgs;

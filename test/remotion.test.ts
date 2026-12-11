@@ -23,11 +23,35 @@ import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
 import { bundleFiles, isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
 import { remotionVariables } from "../src/core/remotion-props.js";
 import { remotionPublicSrc, remotionSequenceModel } from "../src/core/remotion-sequence.js";
-import { addInterpolatePoint, applyEdits, audioVolumeCode, editInterpolate, frameAt, jsxTagAt, jsxTextNodes, offsetOf, readAudioVolume, readInterpolate, readSpring, setJsxNumber, setJsxStyle, setSpring, swapJsxSiblings } from "../src/core/remotion-codemod.js";
+import {
+  addInterpolatePoint,
+  applyEdits,
+  audioVolumeCode,
+  editInterpolate,
+  frameAt,
+  isSequenceTag,
+  jsxTagAt,
+  jsxTextNodes,
+  offsetOf,
+  placeOf,
+  readAudioVolume,
+  readInterpolate,
+  readSequenceStyle,
+  readSpring,
+  setJsxNumber,
+  setJsxStyle,
+  setSpring,
+  shiftStyleInputs,
+  slotOf,
+  solveNames,
+  swapJsxSiblings,
+  withCodeVars,
+  writeSequenceStyle,
+} from "../src/core/remotion-codemod.js";
 import { z } from "zod";
 import { zColor } from "@remotion/zod-types";
 import type { Project } from "../src/schema/project.js";
-import type { SequenceModel } from "../src/core/hf-edit.js";
+import type { SequenceElement, SequenceModel } from "../src/core/hf-edit.js";
 import { t } from "../src/i18n/index.js";
 import { render } from "../src/render/render.js";
 import { RemotionKit } from "../src/server/remotion-kit.js";
@@ -333,6 +357,46 @@ describe("a Remotion animation: probe and render", () => {
     expect(setSpring(sp, place, { delay: 8, to: 2 })).toBe(`const v = spring({ frame, fps, delay: 8, durationInFrames: 20, from: 0, to: 2 });`);
     const sp2 = `const v = spring({ frame, fps, delay: d });`;
     expect(readSpring(sp2, { line: 1, column: sp2.indexOf("spring") })).toBeNull();
+  });
+
+  it("the official skill's conventions: <Interactive.*> as sequences, frame ranges with fps/durationInFrames, CSS string outputs", () => {
+    expect(["Sequence", "Interactive.Div", "Interactive.Svg"].map(isSequenceTag)).toEqual([true, true, true]);
+    expect(["Interactive", "Interactive.div", "AbsoluteFill", "Foo.Div"].map(isSequenceTag)).toEqual([false, false, false, false]);
+    const vars = { fps: 30, durationInFrames: 90 };
+    // Ranges written with names: numbers once their values are known (from the probe), else computed.
+    const c = `interpolate(frame, [0, 0.5 * fps, fps * 2, durationInFrames - 15], [0, 1, 1, 0])`;
+    const at = { line: 1, column: 0 };
+    expect(readInterpolate(c, at)).toBeNull();
+    expect(withCodeVars(vars, () => readInterpolate(c, at))).toEqual({ input: [0, 15, 60, 75], output: [0, 1, 1, 0] });
+    expect(withCodeVars({ fps: 30 }, () => readInterpolate(c, at))).toBeNull();
+    // Writing keeps the names: the factor of fps when it stays round, else a number added; the number of a sum.
+    const ed = (input: [number, number][]) => withCodeVars(vars, () => editInterpolate(c, at, { input }));
+    expect(ed([[1, 30]])).toContain("[0, fps, fps * 2, durationInFrames - 15]");
+    expect(ed([[1, 20]])).toContain("[0, 0.5 * fps + 5, fps * 2,");
+    expect(ed([[2, 45]])).toContain("fps * 1.5,");
+    expect(ed([[3, 72]])).toContain("durationInFrames - 18]");
+    expect(ed([[3, 90]])).toContain("durationInFrames]");
+    expect(withCodeVars(vars, () => shiftStyleInputs(`<Sequence style={{ opacity: ${c} }} />`, { line: 1, column: 0 }, 6))).toContain("[6, 0.7 * fps, fps * 2.2, durationInFrames - 9]");
+    // The names' values come from what the probe saw: one unknown name per item.
+    const arr = `[durationInFrames - 15, durationInFrames, start + 2 * fps]`;
+    expect(solveNames(arr, { start: 0, end: arr.length }, [75, 90, 70], { fps: 30 })).toEqual({ durationInFrames: 90, start: 10 });
+    // translate/rotate as CSS strings in one interpolate(): x and y are slots of the same call.
+    const tag = `<Interactive.Div name="Card" style={{ left: 60, translate: interpolate(frame, [0, 15], ["-600px 0px", "0px 20px"], { easing: Easing.spring({ damping: 200 }) }), rotate: interpolate(frame, [0, 10], ["0deg", "20deg"]) }}>`;
+    const st = readSequenceStyle(tag, jsxTagAt(tag, 0))!;
+    expect(st.x).toMatchObject({ kind: "anim", input: [0, 15], output: [-600, 0], unit: { unit: "px", slot: 0 } });
+    expect(st.y).toMatchObject({ kind: "anim", input: [0, 15], output: [0, 20], unit: { unit: "px", slot: 1 } });
+    expect(st.rotation).toMatchObject({ kind: "anim", output: [0, 20], unit: { unit: "deg", slot: 0 } });
+    const xAt = placeOf(tag, (st.x as { at: number }).at);
+    expect(editInterpolate(tag, xAt, { output: [[0, -500]], slot: { unit: "px", slot: 0 } })).toContain(`["-500px 0px", "0px 20px"]`);
+    expect(editInterpolate(tag, xAt, { output: [[1, 7]], slot: { unit: "px", slot: 1 } })).toContain(`["-600px 0px", "0px 7px"]`);
+    // A new keyframe on y: x where it is at that frame (linear between its keyframes).
+    expect(addInterpolatePoint(tag, xAt, 6, -40, { unit: "px", slot: 1 })).toContain(`[0, 6, 15], ["-600px 0px", "-360px -40px", "0px 20px"]`);
+    const three = addInterpolatePoint(tag, xAt, 6, -40, { unit: "px", slot: 1 });
+    expect(editInterpolate(three, xAt, { remove: 0, slot: { unit: "px", slot: 0 } })).toContain(`interpolate(frame, [6, 15], ["-360px -40px", "0px 20px"]`);
+    // x set to a fixed value: y keeps its animation as its own call, with the same frame, range and options.
+    const fixed = writeSequenceStyle(tag, { line: 1, column: 0 }, { translate: [{ static: 30 }, slotOf(tag, st.y)] });
+    expect(fixed).toContain("translate: `30px ${interpolate(frame, [0, 15], [0, 20], { easing: Easing.spring({ damping: 200 }) })}px`");
+    expect(fixed).not.toContain("useCurrentFrame");
   });
 
   it("the page escapes what it embeds", () => {
@@ -1127,5 +1191,100 @@ describe("a Remotion clip in the editor", () => {
 
   it("no errors in the page", () => {
     expect(errors).toEqual([]);
+  });
+});
+
+describe("Remotion code written as the official skill says (Interactive elements, fps ranges, CSS strings)", () => {
+  let dir: string;
+  let srv: RunningServer;
+  let assetId: string;
+  const agent = fakeAgent();
+  const tsxFile = () => path.join(dir, "animacoes", "lt", "src", "LowerThird.tsx");
+  type Seq = { hash: string; model: SequenceModel; error?: string };
+
+  beforeAll(async () => {
+    dir = await freshDir("remotion-skill-style");
+    const file = await makeSample(dir, { long: false });
+    await cp(path.resolve(import.meta.dirname, "fixtures", "remotion-skill-style"), path.join(dir, "animacoes", "lt"), { recursive: true });
+    srv = await startServer({ projectFile: file, port: 0, log: false, agentQuery: agent.query, renderHyperframes: false });
+    agent.script.push([{ tools: [{ name: "add_hyperframes", input: { path: "animacoes/lt", start: 0 } }] }, { text: "ok" }]);
+    await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "põe a tarja" }) });
+    for (let i = 0; i < 600 && !agent.results[0]?.length; i++) await new Promise((r) => setTimeout(r, 100));
+    const s = (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+    assetId = s.project.assets.find((a) => a.type === "remotion")!.id;
+  }, 120_000);
+  afterAll(async () => {
+    await srv?.close();
+  });
+
+  const get = async () => (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as Seq;
+  const op = async (hash: string, o: unknown) => {
+    const r = await fetch(`${srv.url}/api/sequence/${assetId}/op`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hash, op: o }) });
+    const body = (await r.json()) as Seq;
+    expect(r.status, body.error).toBe(200);
+    return body;
+  };
+  const el = (m: SequenceModel, label: string) => m.elements.find((e) => e.label === label)!;
+  const kfs = (e: SequenceElement, p: string) => e.tweens.find((tw) => tw.props[0] === p)!.keyframes.map((k) => [Math.round(k.time * 30), k.values[p]]);
+
+  it("every <Interactive.Div> is an editable track; x/y from one CSS-string interpolate(), ranges with fps and durationInFrames", async () => {
+    const { model } = await get();
+    expect(model.composition.codeVars).toEqual({ fps: 30, durationInFrames: 90 });
+    const card = el(model, "Name card");
+    const role = el(model, "Role");
+    expect(card.readOnly).toBeUndefined();
+    expect(role.readOnly).toBeUndefined();
+    expect(card.codeStyle).toBe(true);
+    expect(card.pageNode).toMatch(/^\.chris-seq-\d+-\d+$/);
+    expect(card.variable).toBe("name");
+    expect(role.text?.trim()).toBe("Reitora");
+    expect(kfs(card, "x")).toEqual([[0, -600], [15, 0]]);
+    expect(kfs(card, "y")).toEqual([[0, 0], [15, 0]]);
+    expect(kfs(card, "opacity")).toEqual([[75, 1], [90, 0]]);
+    // Each call belongs to its own element (the Role's scale is not the Name card's).
+    expect(card.tweens.map((tw) => tw.props[0]).sort()).toEqual(["opacity", "x", "y"]);
+    expect(kfs(role, "scale")).toEqual([[10, 0], [25, 1]]);
+    expect([...card.tweens, ...role.tweens].every((tw) => tw.editable)).toBe(true);
+  });
+
+  it("the live page tags the <Interactive.Div> for the preview's handles", async () => {
+    const { model } = await get();
+    const s = (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
+      await page.goto(srv.url + s.media[assetId].hyperframes!.live!);
+      await page.waitForFunction(() => (window as unknown as { __playerReady?: boolean }).__playerReady === true);
+      const sel = el(model, "Name card").pageNode!;
+      await page.waitForSelector(sel, { state: "attached" });
+      expect(await page.locator(sel).evaluate((n) => [n.tagName, n.textContent])).toEqual(["DIV", "Ana Souza"]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it("edits keep the skill's form: the CSS strings, the names in the ranges, the easing; moving the element carries its keyframes", async () => {
+    const original = await readFile(tsxFile(), "utf8");
+    let { hash, model } = await get();
+    ({ hash, model } = await op(hash, { op: "move-keyframe", element: el(model, "Name card").id, from: 0.5, to: 1, props: ["x"] }));
+    ({ hash, model } = await op(hash, { op: "props", element: el(model, "Name card").id, time: 0, values: { x: -500 } }));
+    ({ hash, model } = await op(hash, { op: "move-keyframe", element: el(model, "Name card").id, from: 2.5, to: 2.4, props: ["opacity"] }));
+    ({ hash, model } = await op(hash, { op: "keyframe", element: el(model, "Name card").id, time: 0.5, values: { y: -40 } }));
+    let now = await readFile(tsxFile(), "utf8");
+    expect(now).toContain(`translate: interpolate(frame, [0, 15, fps], ["-500px 0px", "-250px -40px", "0px 0px"], { easing: Easing.spring({ damping: 200 }), extrapolateLeft: "clamp", extrapolateRight: "clamp" })`);
+    expect(now).toContain(`opacity: interpolate(frame, [durationInFrames - 18, durationInFrames], [1, 0]`);
+    ({ hash, model } = await op(hash, { op: "timing", element: el(model, "Name card").id, start: 0.2 }));
+    now = await readFile(tsxFile(), "utf8");
+    expect(now).toContain(`<Interactive.Div from={6}`);
+    expect(now).toContain(`[6, 21, fps * 1.2]`);
+    expect(now).toContain(`[durationInFrames - 12, durationInFrames + 6]`);
+    // The Role: a fixed position next to its scale animation.
+    ({ hash, model } = await op(hash, { op: "base", element: el(model, "Role").id, values: { x: 30 } }));
+    now = await readFile(tsxFile(), "utf8");
+    expect(now).toContain(`scale: interpolate(frame, [10, 25], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }), translate: "30px 0px" }}`);
+    // The model follows; nothing else in the file changed.
+    expect(kfs(el(model, "Name card"), "x")).toEqual([[6, -500], [21, -250], [36, 0]]);
+    const rest = (x: string) => x.split("\n").filter((l) => !/translate|opacity|<Interactive\.Div/.test(l));
+    expect(rest(now)).toEqual(rest(original));
   });
 });

@@ -45,7 +45,7 @@ beforeAll(async () => {
     agentAuthStatus: async () => loginState,
     encoderProbe: async (e) => e === "h264_nvenc",
     // Remotion "installs" an empty package set (no download).
-    remotionKit: { packages: [], version: "0.0.0-test" },
+    remotionKit: { packages: [], version: "0.0.0-test", skills: null },
     keyCheck: async (key) => {
       if (key !== GOOD) throw new Error("Chave inválida.");
     },

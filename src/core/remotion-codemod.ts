@@ -231,26 +231,233 @@ export function callArgsAt(text: string, pos: number): Span[] {
   return args;
 }
 
-/** The items of an array literal made only of plain numbers (null when it is anything else). */
-export function numberArray(text: string, span: Span): (Span & { value: number })[] | null {
+/**
+ * Values of the names the code may use in frame ranges (`fps`,
+ * `durationInFrames`…), known from the probe. Set around a read or an edit
+ * with withCodeVars(); empty otherwise (then only plain numbers count).
+ */
+export type CodeVars = Record<string, number>;
+let codeVars: CodeVars = {};
+
+/** Runs `f` with the values of `vars` known (a range item like `0.5 * fps` or `durationInFrames - 15` is then a number). */
+export function withCodeVars<T>(vars: CodeVars | undefined, f: () => T): T {
+  const prev = codeVars;
+  codeVars = vars ?? {};
+  try {
+    return f();
+  } finally {
+    codeVars = prev;
+  }
+}
+
+/** One term of a linear item: `2`, `fps`, `0.5 * fps`, `fps * 2`, `fps / 2` (sign kept apart). */
+export interface LinearTerm {
+  sign: 1 | -1;
+  coef: number;
+  name: string | null;
+  /** How it is written (without its sign). */
+  code: string;
+  /** "name * coef" when the name comes first. */
+  nameFirst: boolean;
+}
+
+/** The terms of `src` when it is a sum of numbers and number × name (null when it is anything else). */
+export function linearTerms(src: string): LinearTerm[] | null {
+  const toks = src.match(/\d+(?:\.\d*)?(?:e[+-]?\d+)?|\.\d+|[A-Za-z_$][\w$]*|[-+*/]|\S/gi);
+  if (!toks) return null;
+  const terms: LinearTerm[] = [];
+  let i = 0;
+  let sign: 1 | -1 = 1;
+  if (toks[0] === "-" || toks[0] === "+") sign = toks[i++] === "-" ? -1 : 1;
+  for (;;) {
+    let coef = 1;
+    let name: string | null = null;
+    let nameFirst = false;
+    const parts: string[] = [];
+    let op = "*";
+    for (;;) {
+      const tok = toks[i++];
+      if (tok === undefined) return null;
+      parts.push(tok);
+      if (/^(\d|\.\d)/.test(tok)) {
+        const v = Number(tok);
+        if (!Number.isFinite(v)) return null;
+        if (op === "*") coef *= v;
+        else if (v) coef /= v;
+        else return null;
+      } else if (/^[A-Za-z_$]/.test(tok)) {
+        if (name !== null || op === "/") return null;
+        name = tok;
+        nameFirst = parts.length === 1;
+      } else return null;
+      if (toks[i] === "*" || toks[i] === "/") {
+        op = toks[i++];
+        parts.push(op);
+      } else break;
+    }
+    terms.push({ sign, coef, name, code: parts.join(" ").replace(/ ([*/]) /g, " $1 "), nameFirst });
+    if (i >= toks.length) return terms;
+    if (toks[i] !== "+" && toks[i] !== "-") return null;
+    sign = toks[i++] === "-" ? -1 : 1;
+  }
+}
+
+const termsValue = (terms: LinearTerm[], vars: CodeVars): number | null => {
+  let v = 0;
+  for (const tm of terms) {
+    const n = tm.name === null ? 1 : vars[tm.name];
+    if (n === undefined) return null;
+    v += tm.sign * tm.coef * n;
+  }
+  return v;
+};
+
+/** An item of a number array: a plain number, or (with withCodeVars) a sum like `durationInFrames - 0.5 * fps`. */
+export type NumberItem = Span & { value: number; terms?: LinearTerm[] };
+
+/** The items of an array literal made only of numbers (null when it is anything else). */
+export function numberArray(text: string, span: Span): NumberItem[] | null {
   const a = skipSpace(text, span.start);
   if (text[a] !== "[") return null;
   const end = matching(text, a);
   if (text.slice(end, span.end).trim()) return null;
-  const items: (Span & { value: number })[] = [];
+  const items: NumberItem[] = [];
   let start = a + 1;
   for (let i = start; i < end; i++) {
     if (text[i] === "," || i === end - 1) {
       const raw = text.slice(start, i);
       if (raw.trim()) {
-        const v = plainNumber(raw.replace(/\/\*[\s\S]*?\*\//g, ""));
-        if (v === null) return null;
-        items.push({ start: skipSpace(text, start), end: start + raw.trimEnd().length, value: v });
+        const clean = raw.replace(/\/\*[\s\S]*?\*\//g, "");
+        const v = plainNumber(clean);
+        const span = { start: skipSpace(text, start), end: start + raw.trimEnd().length };
+        if (v !== null) items.push({ ...span, value: v });
+        else {
+          const terms = clean === raw ? linearTerms(raw) : null;
+          const lv = terms && terms.some((x) => x.name !== null) ? termsValue(terms, codeVars) : null;
+          if (lv === null) return null;
+          items.push({ ...span, value: lv, terms: terms! });
+        }
       }
       start = i + 1;
     } else if (/[[({"'`]/.test(text[i])) return null;
   }
   return items;
+}
+
+/**
+ * How an item is written with a new value: a plain number as a number; a sum
+ * keeps its names and changes its number (or the factor of `fps`).
+ */
+export function itemCode(item: NumberItem, value: number): string {
+  if (!item.terms) return formatNumber(value);
+  const d = value - item.value;
+  if (Math.abs(d) < 1e-9) return item.terms.map((x, i) => (i ? (x.sign < 0 ? " - " : " + ") : x.sign < 0 ? "-" : "") + x.code).join("");
+  const terms = item.terms.map((x) => ({ ...x }));
+  const num = terms.find((x) => x.name === null);
+  const fps = codeVars.fps;
+  const perFps = terms.find((x) => x.name === "fps");
+  const nice = (v: number) => Math.abs(Math.round(v * 1000) / 1000 - v) < 1e-9;
+  if (num) {
+    const v = num.sign * num.coef + d;
+    num.sign = v < 0 ? -1 : 1;
+    num.coef = Math.abs(v);
+    num.code = formatNumber(num.coef);
+  } else if (perFps && fps && nice(perFps.coef + (perFps.sign * d) / fps)) {
+    const c = perFps.coef + (perFps.sign * d) / fps;
+    perFps.coef = Math.abs(c);
+    if (c < 0) perFps.sign = perFps.sign < 0 ? 1 : -1;
+    perFps.code = perFps.coef === 1 ? "fps" : perFps.nameFirst ? `fps * ${formatNumber(perFps.coef)}` : `${formatNumber(perFps.coef)} * fps`;
+  } else terms.push({ sign: d < 0 ? -1 : 1, coef: Math.abs(d), name: null, code: formatNumber(Math.abs(d)), nameFirst: false });
+  const kept = terms.filter((x) => x.name !== null || x.coef !== 0);
+  if (!kept.length) return "0";
+  return kept.map((x, i) => (i ? (x.sign < 0 ? " - " : " + ") : x.sign < 0 ? "-" : "") + x.code).join("");
+}
+
+/**
+ * Values of the names in an item, solved from the value the probe saw: one
+ * unknown name per item (e.g. `durationInFrames - 15` seen as 75 gives 90).
+ */
+export function solveNames(text: string, span: Span, seen: number[], known: CodeVars): CodeVars | null {
+  const a = skipSpace(text, span.start);
+  if (text[a] !== "[") return null;
+  const end = matching(text, a);
+  const raws: string[] = [];
+  let depth = 0;
+  let start = a + 1;
+  for (let i = start; i < end; i++) {
+    if (/[[({]/.test(text[i])) depth++;
+    else if (/[\])}]/.test(text[i])) depth--;
+    if ((text[i] === "," && depth === 0) || i === end - 1) {
+      if (text.slice(start, i).trim()) raws.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (raws.length !== seen.length) return null;
+  const out: CodeVars = {};
+  raws.forEach((raw, k) => {
+    const terms = linearTerms(raw);
+    if (!terms) return;
+    const unknown = [...new Set(terms.filter((x) => x.name !== null && known[x.name] === undefined).map((x) => x.name!))];
+    if (unknown.length !== 1) return;
+    let rest = 0;
+    let c = 0;
+    for (const tm of terms) {
+      if (tm.name === unknown[0]) c += tm.sign * tm.coef;
+      else rest += tm.sign * tm.coef * (tm.name === null ? 1 : known[tm.name]);
+    }
+    if (c) out[unknown[0]] = (seen[k] - rest) / c;
+  });
+  return out;
+}
+
+/**
+ * The output items of a call: numbers, or (`slot` given) the number at that
+ * place inside CSS strings like "-600px 0px" (`whole`: each string).
+ */
+function outputItems(text: string, span: Span, slot?: { unit: string; slot: number }): { items: NumberItem[]; whole: Span[]; strings?: UnitString[] } | null {
+  const nums = numberArray(text, span);
+  if (nums) return { items: nums, whole: nums };
+  if (!slot) return null;
+  const strs = unitArray(text, span, slot.unit);
+  if (!strs || !strs.every((x) => x.parts.length > slot.slot)) return null;
+  return { items: strs.map((x) => x.parts[slot.slot]), whole: strs, strings: strs };
+}
+
+/** A CSS string of numbers with a unit: "-600px 0px", "20deg" (`parts`: where each number is). */
+export interface UnitString extends Span {
+  quote: string;
+  parts: NumberItem[];
+}
+
+/** The items of an array of CSS strings with `unit` ("px", "deg"), all with as many numbers (null when anything else). */
+export function unitArray(text: string, span: Span, unit: string): UnitString[] | null {
+  const a = skipSpace(text, span.start);
+  if (text[a] !== "[") return null;
+  const end = matching(text, a);
+  if (text.slice(end, span.end).trim()) return null;
+  const out: UnitString[] = [];
+  let i = skipSpace(text, a + 1);
+  while (i < end - 1) {
+    const q = text[i];
+    if (q !== '"' && q !== "'") return null;
+    const close = skipToken(text, i);
+    const body = text.slice(i + 1, close - 1);
+    if (/[\\\n]/.test(body)) return null;
+    const parts: NumberItem[] = [];
+    const re = /\S+/g;
+    for (let m = re.exec(body); m; m = re.exec(body)) {
+      const mm = m[0].match(new RegExp(`^(-?(?:\\d+\\.?\\d*|\\.\\d+))(${unit})?$`));
+      if (!mm || (!mm[2] && Number(mm[1]) !== 0)) return null;
+      const s0 = i + 1 + m.index;
+      parts.push({ start: s0, end: s0 + mm[1].length, value: Number(mm[1]) });
+    }
+    if (!parts.length || (out.length && parts.length !== out[0].parts.length)) return null;
+    out.push({ start: i, end: close, quote: q, parts });
+    i = skipSpace(text, close);
+    if (text[i] === ",") i = skipSpace(text, i + 1);
+    else if (i !== end - 1) return null;
+  }
+  return out.length ? out : null;
 }
 
 /** The literal input and output ranges of the interpolate() at `place` (null when either is computed). */
@@ -274,13 +481,18 @@ export function readInterpolate(text: string, place: CodePlace): { input: number
  * index; `remove` takes a keyframe out of both ranges. The input range must
  * stay strictly increasing.
  */
-export function editInterpolate(text: string, place: CodePlace, o: { input?: [number, number][]; output?: [number, number][]; remove?: number }): string {
+export function editInterpolate(
+  text: string,
+  place: CodePlace,
+  o: { input?: [number, number][]; output?: [number, number][]; remove?: number; slot?: { unit: string; slot: number } },
+): string {
   const pos = offsetOf(text, place);
   if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
   const args = callArgsAt(text, pos);
   const input = args.length >= 3 ? numberArray(text, args[1]) : null;
-  const output = args.length >= 3 ? numberArray(text, args[2]) : null;
-  if (!input || !output || input.length !== output.length) throw new RemotionEditError(t("remotionEdit.computedRange", { line: place.line }));
+  const outs = args.length >= 3 ? outputItems(text, args[2], o.slot) : null;
+  const output = outs?.items;
+  if (!input || !outs || !output || input.length !== output.length) throw new RemotionEditError(t("remotionEdit.computedRange", { line: place.line }));
   const ins = input.map((x) => x.value);
   for (const [i, v] of o.input ?? []) {
     if (i < 0 || i >= ins.length) throw new RemotionEditError(t("remotionEdit.notFound"));
@@ -292,16 +504,16 @@ export function editInterpolate(text: string, place: CodePlace, o: { input?: [nu
     if (k < 0 || k >= ins.length) throw new RemotionEditError(t("remotionEdit.notFound"));
     if (ins.length <= 2) throw new RemotionEditError(t("remotionEdit.twoKeyframes"));
     // The item and the comma before it (after it, for the first one).
-    for (const arr of [input, output]) {
+    for (const arr of [input, outs.whole]) {
       const span = k === 0 ? { start: arr[0].start, end: arr[1].start } : { start: arr[k - 1].end, end: arr[k].end };
       edits.push({ span, text: "" });
     }
     ins.splice(k, 1);
   } else {
-    for (const [i] of o.input ?? []) edits.push({ span: input[i], text: formatNumber(ins[i]) });
+    for (const [i] of o.input ?? []) edits.push({ span: input[i], text: itemCode(input[i], ins[i]) });
     for (const [i, v] of o.output ?? []) {
       if (i < 0 || i >= output.length) throw new RemotionEditError(t("remotionEdit.notFound"));
-      edits.push({ span: output[i], text: formatNumber(v) });
+      edits.push({ span: output[i], text: outs.strings ? formatNumber(v) : itemCode(output[i], v) });
     }
   }
   for (let i = 1; i < ins.length; i++) if (!(ins[i] > ins[i - 1])) throw new RemotionEditError(t("remotionEdit.order"));
@@ -487,19 +699,33 @@ function editObject(text: string, obj: NonNullable<ReturnType<typeof objectProps
 }
 
 /** Adds a keyframe (input, output) to the interpolate() at `place`, in order of input. */
-export function addInterpolatePoint(text: string, place: CodePlace, input: number, output: number): string {
+export function addInterpolatePoint(text: string, place: CodePlace, input: number, output: number, slot?: { unit: string; slot: number }): string {
   const pos = offsetOf(text, place);
   if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
   const args = callArgsAt(text, pos);
   const ins = args.length >= 3 ? numberArray(text, args[1]) : null;
-  const outs = args.length >= 3 ? numberArray(text, args[2]) : null;
-  if (!ins || !outs || ins.length !== outs.length || !ins.length) throw new RemotionEditError(t("remotionEdit.computedRange", { line: place.line }));
+  const o = args.length >= 3 ? outputItems(text, args[2], slot) : null;
+  if (!ins || !o || ins.length !== o.items.length || !ins.length) throw new RemotionEditError(t("remotionEdit.computedRange", { line: place.line }));
   if (ins.some((x) => x.value === input)) throw new RemotionEditError(t("remotionEdit.kfExists"));
   const k = ins.findIndex((x) => x.value > input);
-  const at = (arr: (Span & { value: number })[], v: number) =>
-    k < 0 ? { pos: arr[arr.length - 1].end, text: `, ${formatNumber(v)}` } : { pos: arr[k].start, text: `${formatNumber(v)}, ` };
-  const e1 = at(outs, output);
-  const e2 = at(ins, input);
+  const at = (arr: Span[], code: string) => (k < 0 ? { pos: arr[arr.length - 1].end, text: `, ${code}` } : { pos: arr[k].start, text: `${code}, ` });
+  let code = formatNumber(output);
+  if (o.strings && slot) {
+    // A new CSS string: this number in its place, the others as they are at that frame (linear between keyframes).
+    const n = o.strings[0].parts.length;
+    const xs = ins.map((x) => x.value);
+    const parts = Array.from({ length: n }, (_, p) => {
+      if (p === slot.slot) return output;
+      const ys = o.strings!.map((st) => st.parts[p].value);
+      if (input <= xs[0]) return ys[0];
+      for (let i = 1; i < xs.length; i++) if (input <= xs[i]) return ys[i - 1] + ((ys[i] - ys[i - 1]) * (input - xs[i - 1])) / (xs[i] - xs[i - 1]);
+      return ys[ys.length - 1];
+    });
+    const q = o.strings[0].quote;
+    code = q + parts.map((v) => formatNumber(v) + slot.unit).join(" ") + q;
+  }
+  const e1 = at(o.whole, code);
+  const e2 = at(ins, formatNumber(input));
   // The output range comes after the input range: edit it first.
   let out = text.slice(0, e1.pos) + e1.text + text.slice(e1.pos);
   out = out.slice(0, e2.pos) + e2.text + out.slice(e2.pos);
@@ -553,6 +779,8 @@ export interface InterpolateCall {
   span: Span;
   input: number[];
   output: number[];
+  /** Outputs are CSS strings ("-600px 0px"): this call's numbers are the ones at `slot`. */
+  unit?: { unit: string; slot: number };
 }
 
 /** A number style value: a literal, an interpolate() with literal ranges, or something else. */
@@ -574,6 +802,16 @@ const FADE_OUT = "/* dissolve out */";
 
 /** The interpolate() call that is exactly `span` (nothing before or after it), else null. */
 function interpolateIn(text: string, span: Span): InterpolateCall | null {
+  const calls = interpolateCalls(text, span);
+  return calls && !calls[0].unit ? calls[0] : null;
+}
+
+/**
+ * The interpolate() call that is exactly `span`: one call with number
+ * outputs, or (`unit` given) one per number of CSS string outputs, like
+ * interpolate(frame, [0, 15], ["-600px 0px", "0px 0px"]) for x and y.
+ */
+function interpolateCalls(text: string, span: Span, unit?: { unit: string; max: number }): InterpolateCall[] | null {
   const s = skipSpace(text, span.start);
   const m = text.slice(s, span.end).match(/^(?:[A-Za-z_$][\w$]*\.)?interpolate\s*\(/);
   if (!m) return null;
@@ -584,9 +822,13 @@ function interpolateIn(text: string, span: Span): InterpolateCall | null {
     const args = callArgsAt(text, s);
     if (args.length < 3) return null;
     const ins = numberArray(text, args[1]);
+    if (!ins || ins.length < 2) return null;
+    const input = ins.map((x) => x.value);
     const outs = numberArray(text, args[2]);
-    if (!ins || !outs || ins.length !== outs.length || ins.length < 2) return null;
-    return { at: s, span: { start: s, end }, input: ins.map((x) => x.value), output: outs.map((x) => x.value) };
+    if (outs) return outs.length === ins.length ? [{ at: s, span: { start: s, end }, input, output: outs.map((x) => x.value) }] : null;
+    const strs = unit ? unitArray(text, args[2], unit.unit) : null;
+    if (!unit || !strs || strs.length !== ins.length || strs[0].parts.length > unit.max) return null;
+    return strs[0].parts.map((_, slot) => ({ at: s, span: { start: s, end }, input, output: strs.map((x) => x.parts[slot].value), unit: { unit: unit.unit, slot } }));
   } catch {
     return null;
   }
@@ -656,9 +898,18 @@ function factors(text: string, span: Span): Span[] {
   return out;
 }
 
+/**
+ * A tag the editor treats as a <Sequence>: one, or an element of Remotion's
+ * Interactive (<Interactive.Div>, <Interactive.Svg>…), which is a <Sequence>
+ * around its HTML/SVG element (from, durationInFrames and style on the tag).
+ */
+export function isSequenceTag(name: string): boolean {
+  return name === "Sequence" || /^Interactive\.[A-Z]\w*$/.test(name);
+}
+
 /** The style of a <Sequence> for the editor (null when the style is not a plain object, has a spread, or the tag lays out on its own). */
 export function readSequenceStyle(text: string, tag: JsxTag): SequenceStyle | null {
-  if (tag.name !== "Sequence" || tag.attrs.some((a) => a.name === "layout")) return null;
+  if (!isSequenceTag(tag.name) || tag.attrs.some((a) => a.name === "layout")) return null;
   const st: SequenceStyle = { x: { kind: "static", value: 0 }, y: { kind: "static", value: 0 }, scale: { kind: "static", value: 1 }, rotation: { kind: "static", value: 0 }, opacity: { kind: "static", value: 1 } };
   const a = tag.attrs.find((x) => x.name === "style");
   if (!a) return tag.attrs.some((x) => x.name === "...") ? null : st;
@@ -669,11 +920,11 @@ export function readSequenceStyle(text: string, tag: JsxTag): SequenceStyle | nu
   for (const p of obj.props) {
     const v = p.value;
     if (p.key === "translate") {
-      const sl = v ? unitSlots(text, v, "px", 2) : null;
+      const sl = v ? (unitSlots(text, v, "px", 2) ?? interpolateCalls(text, v, { unit: "px", max: 2 })?.map((c): StyleNum => ({ kind: "anim", ...c }))) : null;
       st.x = sl ? sl[0] : C;
       st.y = sl ? (sl[1] ?? { kind: "static", value: 0 }) : C;
     } else if (p.key === "rotate") {
-      const sl = v ? unitSlots(text, v, "deg", 1) : null;
+      const sl = v ? (unitSlots(text, v, "deg", 1) ?? interpolateCalls(text, v, { unit: "deg", max: 1 })?.map((c): StyleNum => ({ kind: "anim", ...c }))) : null;
       st.rotation = sl ? sl[0] : C;
     } else if (p.key === "scale") st.scale = v ? styleNum(text, v) : C;
     else if (p.key === "opacity") {
@@ -703,7 +954,10 @@ export function readSequenceStyle(text: string, tag: JsxTag): SequenceStyle | nu
 }
 
 /** How a style value is written: a number, the code of an existing call, or a new interpolate(). */
-export type StyleSlot = { static: number } | { code: string } | { anim: { input: number[]; output: number[] } };
+export type StyleSlot =
+  | { static: number }
+  | { code: string }
+  | { anim: { input: number[]; output: number[]; frameCode?: string; inputCode?: string; restCode?: string } };
 
 /** The new style values of a <Sequence> (only the keys given are written; null removes the key). */
 export interface SequenceStyleWrite {
@@ -716,6 +970,13 @@ export interface SequenceStyleWrite {
 /** The slot of an existing value (keeps its code as written). */
 export function slotOf(text: string, v: StyleNum | InterpolateCall): StyleSlot {
   if ("kind" in v && v.kind === "static") return { static: v.value };
+  if ("span" in v && v.unit) {
+    // One number of CSS string outputs: its own call with number outputs (same frame, range and options).
+    const args = callArgsAt(text, v.at);
+    const code = (a: Span) => text.slice(a.start, a.end).trim();
+    const rest = args.length > 3 ? text.slice(args[3].start, args[args.length - 1].end).trim() : undefined;
+    return { anim: { input: v.input, output: v.output, frameCode: code(args[0]), inputCode: code(args[1]), ...(rest ? { restCode: rest } : {}) } };
+  }
   if ("span" in v) return { code: text.slice(v.span.start, v.span.end) };
   throw new RemotionEditError(t("remotionEdit.notEditable"));
 }
@@ -730,12 +991,14 @@ const CLAMP = '{ extrapolateLeft: "clamp", extrapolateRight: "clamp" }';
 export function writeSequenceStyle(text: string, place: CodePlace, w: SequenceStyleWrite): string {
   const pos = offsetOf(text, place);
   if (pos === null) throw new RemotionEditError(t("remotionEdit.notFound"));
-  const needsFrame = JSON.stringify(w).includes('"anim"');
+  const slots: StyleSlot[] = [...(w.translate ?? []), w.rotate, w.scale, w.opacity?.base, w.opacity?.fadeIn, w.opacity?.fadeOut].filter((x): x is StyleSlot => !!x);
+  const needsFrame = slots.some((x) => "anim" in x && !x.anim.frameCode);
   const frame = needsFrame ? frameAt(text, pos) : null;
   const slot = (s: StyleSlot): { code: string; anim: boolean } => {
     if ("static" in s) return { code: formatNumber(s.static), anim: false };
     if ("code" in s) return { code: s.code, anim: true };
-    return { code: `interpolate(${frame!.name}, [${s.anim.input.map(formatNumber).join(", ")}], [${s.anim.output.map(formatNumber).join(", ")}], ${CLAMP})`, anim: true };
+    const a = s.anim;
+    return { code: `interpolate(${a.frameCode ?? frame!.name}, ${a.inputCode ?? `[${a.input.map(formatNumber).join(", ")}]`}, [${a.output.map(formatNumber).join(", ")}], ${a.restCode ?? CLAMP})`, anim: true };
   };
   const unit = (slots: StyleSlot[], u: string): string => {
     const xs = slots.map(slot);
@@ -894,10 +1157,11 @@ export function shiftStyleInputs(text: string, place: CodePlace, d: number, only
   re.lastIndex = a.value.start;
   for (let m = re.exec(text); m && m.index < a.value.end; m = re.exec(text)) {
     if (m.index > 0 && /[\w$]/.test(text[m.index - 1])) continue;
-    const call = interpolateIn(text, { start: m.index, end: matching(text, m.index + m[0].length - 1) });
+    const span = { start: m.index, end: matching(text, m.index + m[0].length - 1) };
+    const call = interpolateIn(text, span) ?? interpolateCalls(text, span, { unit: "px", max: 2 })?.[0] ?? interpolateCalls(text, span, { unit: "deg", max: 1 })?.[0];
     if (!call || (only && !only(call))) continue;
     const ins = numberArray(text, callArgsAt(text, m.index)[1])!;
-    for (const it of ins) edits.push({ start: it.start, end: it.end, text: formatNumber(it.value + d) });
+    for (const it of ins) edits.push({ start: it.start, end: it.end, text: itemCode(it, it.value + d) });
   }
   return applyEdits(text, edits);
 }
