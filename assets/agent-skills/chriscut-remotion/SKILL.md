@@ -69,7 +69,58 @@ The editor reads the code and shows each `<Sequence>` and `<Interactive.*>` elem
 - **spring()**: `spring({ frame, fps, delay: 10, durationInFrames: 20, from: 0, to: 1 })` with literal numbers.
 - **Audio**: `volume` as above.
 - **Structure**: the user can delete and duplicate an element (its whole JSX, children included), hide a `<Sequence>` (`display: "none"` in its `style`), mute an `<Audio>`/`<Video>`/`<OffthreadVideo>` (the `muted` attribute) and change the order of sibling `<Sequence>`s (later siblings paint on top). Keep each `<Sequence>` written in the JSX (not produced by `.map()`) when the user may want to do this, and leave those `display: "none"` and `muted` as they are: they are the user's choices.
+- **Layers**: every piece the user may adjust in its own `<Sequence>`, as siblings in the JSX. Each sibling is a layer; the later one is drawn on top, and the user can move it up or down (it swaps places with its neighbour in the code), hide it, lock it, duplicate or delete it. Write them in the order they stack: background first, sounds last.
+- **Names**: give every `<Sequence>` a short `name` in the user's language ("Bar", "Name", "Role", "Logo", "Whoosh"). The sequence editor shows it on the block and as the layer's name, instead of "Layer 3".
 - **Locked** (still works, but only in code): values computed from other variables, functions, loops, `.map()` over data, ternaries, values in shared constants, and `interpolate()` inside nested components whose frame is not the element's parent. Prefer literals where the user is likely to adjust things (positions, entrances, exits, timing); computed layout is fine for the rest.
+
+### A complete example (editable lower third)
+
+Each piece is a named `<Sequence>` with literal timing and one `interpolate()` per style key; texts are props; nothing is computed. A plain `<Sequence>` is a box the size of the frame, so `scale` and `rotate` on it turn around the frame's centre: for a piece that grows in place use `<Interactive.Div>` (official skill) or animate `translate` and `opacity`, as here.
+
+`src/Root.tsx`:
+
+```tsx
+import { Composition } from "remotion";
+import { z } from "zod";
+import { LowerThird } from "./LowerThird";
+
+export const schema = z.object({ name: z.string(), role: z.string() });
+
+export const Root: React.FC = () => (
+  <Composition id="LowerThird" component={LowerThird} schema={schema} durationInFrames={150} fps={30} width={1080} height={1920} defaultProps={{ name: "Ana Souza", role: "Director" }} />
+);
+```
+
+`src/LowerThird.tsx`:
+
+```tsx
+import { AbsoluteFill, Audio, Img, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
+
+export const LowerThird: React.FC<{ name: string; role: string }> = ({ name, role }) => {
+  const frame = useCurrentFrame();
+  return (
+    <AbsoluteFill>
+      <Sequence name="Bar" from={0} durationInFrames={150} style={{ translate: interpolate(frame, [0, 15], ["-820px 0px", "0px 0px"], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) }}>
+        <div style={{ position: "absolute", left: 60, top: 1500, width: 760, height: 150, background: "#0d2428", borderRadius: 12 }} />
+      </Sequence>
+      <Sequence name="Name" from={9} durationInFrames={141} style={{ opacity: interpolate(frame, [9, 24], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }), translate: interpolate(frame, [9, 24], ["0px 40px", "0px 0px"], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) }}>
+        <h1 style={{ position: "absolute", left: 100, top: 1515, margin: 0, font: "800 64px sans-serif", color: "#ffffff" }}>{name}</h1>
+      </Sequence>
+      <Sequence name="Role" from={15} durationInFrames={135} style={{ opacity: interpolate(frame, [15, 30], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) }}>
+        <p style={{ position: "absolute", left: 100, top: 1595, margin: 0, font: "500 40px sans-serif", color: "#fc831e" }}>{role}</p>
+      </Sequence>
+      <Sequence name="Logo" from={18} durationInFrames={132} style={{ opacity: interpolate(frame, [18, 30], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }), translate: interpolate(frame, [18, 30], ["60px 0px", "0px 0px"], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) }}>
+        <Img src={staticFile("logo.png")} style={{ position: "absolute", left: 860, top: 1515, width: 120, height: 120 }} />
+      </Sequence>
+      <Sequence name="Whoosh" from={0} durationInFrames={36}>
+        <Audio src={staticFile("whoosh.mp3")} volume={0.8} />
+      </Sequence>
+    </AbsoluteFill>
+  );
+};
+```
+
+The same lower third "adjusted by the AI" could `.map()` over the pieces with computed delays: shorter, but its timing and motion would be locked in the editor.
 
 ## Changing existing code
 

@@ -568,3 +568,26 @@ describe("sequence: structure (delete, duplicate, split, hide, mute, layer order
     rejects(TARJA, { op: "layer-order", order: [0, 1] }, /./);
   });
 });
+
+describe("the chriscut-hyperframes skill's example", () => {
+  it("is fully editable: one named layer per piece, every tween editable, texts as variables", async () => {
+    const skill = await readFile(path.resolve(import.meta.dirname, "..", "assets", "agent-skills", "chriscut-hyperframes", "SKILL.md"), "utf8");
+    const at = skill.indexOf("### A complete example");
+    expect(at).toBeGreaterThan(0);
+    const html = /```html\n([\s\S]*?)```/.exec(skill.slice(at))![1];
+    const m = readSequence(html);
+    expect(m.warnings).toEqual([]);
+    const pieces = m.elements.filter((e) => e.timed && e.id !== "root");
+    expect(pieces.map((e) => e.label)).toEqual(["Bar", "Name", "Role", "Logo", "Whoosh"]);
+    expect(new Set(pieces.map((e) => e.track)).size).toBe(pieces.length);
+    expect(pieces.every((e) => !e.readOnly)).toBe(true);
+    const tweens = pieces.flatMap((e) => e.tweens);
+    expect(tweens.length).toBe(8);
+    expect(tweens.every((tw) => tw.editable)).toBe(true);
+    expect(el(m, "name").variable).toBe("name");
+    expect(el(m, "role").variable).toBe("role");
+    // The structure actions work on it.
+    expect(readSequence(apply(html, { op: "duplicate", element: "logo" })).elements.some((e) => e.id === "logo-2")).toBe(true);
+    expect(apply(html, { op: "delete", element: "logo" })).not.toContain('"#logo"');
+  });
+});

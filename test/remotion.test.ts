@@ -1457,3 +1457,60 @@ describe("Remotion code written as the official skill says (Interactive elements
     expect(rest(now)).toEqual(rest(original));
   });
 });
+
+describe("the chriscut-remotion skill's example", () => {
+  let dir: string;
+  let srv: RunningServer;
+  let assetId: string;
+  const agent = fakeAgent();
+  const ff = (args: string[]) =>
+    new Promise<void>((resolve, reject) => {
+      const p = spawn(ffmpegPath(), ["-v", "error", "-y", ...args]);
+      p.on("error", reject);
+      p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg ${code}`))));
+    });
+
+  beforeAll(async () => {
+    dir = await freshDir("remotion-skill-example");
+    const file = await makeSample(dir, { long: false });
+    const folder = path.join(dir, "animacoes", "lt");
+    await cp(path.resolve(import.meta.dirname, "fixtures", "remotion-skill-style"), folder, { recursive: true });
+    // The two files exactly as the skill writes them.
+    const skill = await readFile(path.resolve(import.meta.dirname, "..", "assets", "agent-skills", "chriscut-remotion", "SKILL.md"), "utf8");
+    const part = skill.slice(skill.indexOf("### A complete example"));
+    const block = (name: string) => new RegExp("`src/" + name + "`:\\n\\n```tsx\\n([\\s\\S]*?)```").exec(part)![1];
+    await writeFile(path.join(folder, "src", "Root.tsx"), block("Root.tsx"));
+    await writeFile(path.join(folder, "src", "LowerThird.tsx"), block("LowerThird.tsx"));
+    await mkdir(path.join(folder, "public"), { recursive: true });
+    await ff(["-f", "lavfi", "-i", "sine=frequency=880:duration=1.2", path.join(folder, "public", "whoosh.mp3")]);
+    await ff(["-f", "lavfi", "-i", "color=c=orange:s=120x120", "-frames:v", "1", path.join(folder, "public", "logo.png")]);
+    srv = await startServer({ projectFile: file, port: 0, log: false, agentQuery: agent.query, renderHyperframes: false });
+    agent.script.push([{ tools: [{ name: "add_hyperframes", input: { path: "animacoes/lt", start: 0 } }] }, { text: "ok" }]);
+    await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "põe a tarja" }) });
+    for (let i = 0; i < 600 && !agent.results[0]?.length; i++) await new Promise((r) => setTimeout(r, 100));
+    const s = (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+    assetId = s.project.assets.find((a) => a.type === "remotion")!.id;
+  }, 120_000);
+  afterAll(async () => {
+    await srv?.close();
+  });
+
+  it("is fully editable: one named layer per piece, every interpolate() editable, texts as variables", async () => {
+    const { model } = (await (await fetch(`${srv.url}/api/sequence/${assetId}`)).json()) as { model: SequenceModel };
+    const seqs = model.elements.filter((e) => e.tag === "Sequence" || ["Bar", "Name", "Role", "Logo", "Whoosh"].includes(e.label ?? ""));
+    const names = ["Bar", "Name", "Role", "Logo", "Whoosh"];
+    for (const n of names) expect(seqs.find((e) => e.label === n), n).toBeDefined();
+    const pieces = names.map((n) => seqs.find((e) => e.label === n)!);
+    // Each its own layer, in the order written (the later on top).
+    expect(pieces.map((e) => e.track)).toEqual([...pieces.map((e) => e.track)].sort((a, b) => a - b));
+    expect(new Set(pieces.map((e) => e.track)).size).toBe(5);
+    expect(pieces.every((e) => !e.readOnly)).toBe(true);
+    const tweens = pieces.flatMap((e) => e.tweens);
+    // translate is read as x and y: Bar 2, Name 3, Role 1, Logo 3.
+    expect(tweens.length).toBe(9);
+    expect(tweens.every((tw) => tw.editable)).toBe(true);
+    expect(model.elements.some((e) => e.variable === "name")).toBe(true);
+    expect(model.elements.some((e) => e.variable === "role")).toBe(true);
+    expect(model.elements.find((e) => e.kind === "audio")?.volume).toBe(0.8);
+  });
+});

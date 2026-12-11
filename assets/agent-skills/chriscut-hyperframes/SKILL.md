@@ -80,4 +80,55 @@ Double clicking the clip opens its sequence editor: every timed element is a tra
 - **Texts and variables**: literal text inside an element, or `data-var-text`.
 - **Structure**: the user can delete, duplicate, split, hide (`data-chriscut-hidden` plus an inline `display: none !important`), mute (`muted` on `<audio>`/`<video>`) and reorder layers (top layer = highest `data-track-index` and an inline `z-index`). Duplicating or splitting copies the element with a new id (`<id>-2`) and copies its tweens retargeted to it, so keep each tween on one `#id` (a statement that animates several elements together blocks deleting and copying them). Leave `data-chriscut-hidden` and these inline styles as they are: they are the user's choices.
 
+- **Layers**: give every piece its own `data-track-index` (0 at the bottom, counting up; the highest is drawn on top), so each one is a layer the user can hide, lock and move up or down. Keep the HTML order the same as the layer order. Sounds take their own indexes too, above the visuals.
+- **Names**: give every piece a short `data-label` in the user's language ("Bar", "Name", "Role", "Logo", "Whoosh"). The sequence editor shows it on the block and as the layer's name, instead of "Layer 3".
+
+### A complete example (editable lower third)
+
+Each piece is an element with its own id, layer, name, timing and tweens; texts are variables; nothing is computed:
+
+```html
+<!doctype html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+  <style>
+    html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: transparent; }
+    #bar { position: absolute; left: 60px; top: 1500px; width: 760px; height: 150px; background: #0d2428; border-radius: 12px; }
+    #name { position: absolute; left: 100px; top: 1515px; margin: 0; font: 800 64px sans-serif; color: #ffffff; }
+    #role { position: absolute; left: 100px; top: 1595px; margin: 0; font: 500 40px sans-serif; color: #fc831e; }
+    #logo { position: absolute; left: 860px; top: 1515px; width: 120px; height: 120px; }
+  </style>
+</head>
+<body>
+  <div id="root" data-composition-id="lower-third" data-start="0" data-duration="5" data-width="1080" data-height="1920"
+       data-composition-variables='[{"id":"name","type":"string","label":"Name","default":"Ana Souza"},{"id":"role","type":"string","label":"Role","default":"Director"}]'>
+    <div id="bar" class="clip" data-label="Bar" data-start="0" data-duration="5" data-track-index="0"></div>
+    <h1 id="name" class="clip" data-label="Name" data-var-text="name" data-start="0.3" data-duration="4.6" data-track-index="1">Ana Souza</h1>
+    <p id="role" class="clip" data-label="Role" data-var-text="role" data-start="0.5" data-duration="4.4" data-track-index="2">Director</p>
+    <img id="logo" class="clip" data-label="Logo" src="assets/logo.png" alt="" data-start="0.6" data-duration="4.3" data-track-index="3" />
+    <audio id="whoosh" data-label="Whoosh" src="assets/whoosh.mp3" data-start="0" data-duration="1.2" data-track-index="4" data-volume="0.8"></audio>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      // Entrances: one statement per element, literal numbers.
+      tl.from("#bar", { scaleX: 0, transformOrigin: "left center", duration: 0.5, ease: "power3.out" }, 0);
+      tl.from("#name", { y: 40, opacity: 0, duration: 0.5, ease: "power2.out" }, 0.3);
+      tl.from("#role", { y: 30, opacity: 0, duration: 0.5, ease: "power2.out" }, 0.5);
+      tl.from("#logo", { scale: 0, rotation: -20, duration: 0.6, ease: "back.out(1.7)" }, 0.6);
+      // Exits: also one per element (not a loop), so each stays editable.
+      tl.to("#logo", { opacity: 0, duration: 0.3 }, 4.5);
+      tl.to("#role", { opacity: 0, duration: 0.3 }, 4.5);
+      tl.to("#name", { opacity: 0, duration: 0.3 }, 4.6);
+      tl.to("#bar", { scaleX: 0, transformOrigin: "left center", duration: 0.4, ease: "power3.in" }, 4.6);
+      window.__timelines["lower-third"] = tl;
+    </script>
+  </div>
+</body>
+</html>
+```
+
+The same lower third "adjusted by the AI" could build the pieces in a loop and stagger them: shorter, but its timing and motion would be locked in the editor.
+
 What stays locked (the user edits the code or asks you): tweens made in loops or functions, computed values (`Math.random()`, JS variables, `stagger` functions), CSS `@keyframes`, canvas, WebGL, Lottie and other runtimes. Use them when the design needs them, but keep the parts the user is likely to adjust (entrance timing, position, size, texts, colors) literal and per element.

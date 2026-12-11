@@ -1315,7 +1315,9 @@ export class SequenceEditor {
       if (e.timed) byTrack.set(e.track, [...(byTrack.get(e.track) ?? []), e]);
       else if (e.tweens.length || e.cssAnimations.length) inner.push(e);
     }
-    const out = [...byTrack.keys()].sort((a, b) => b - a).map((tt) => ({ key: String(tt), label: t("sequence.layerN", { n: tt }), elements: byTrack.get(tt)! }));
+    // A layer with one named element (data-label, a <Sequence>'s name) shows that name.
+    const named = (els: SequenceElement[], tt: number) => (els.length === 1 && els[0].label ? els[0].label : t("sequence.layerN", { n: tt }));
+    const out = [...byTrack.keys()].sort((a, b) => b - a).map((tt) => ({ key: String(tt), label: named(byTrack.get(tt)!, tt), elements: byTrack.get(tt)! }));
     if (inner.length) out.push({ key: "inner", label: t("sequence.untimed"), elements: inner });
     return out;
   }
@@ -1357,7 +1359,7 @@ export class SequenceEditor {
       const head = div("tl-head seq-head");
       head.dataset.laneHead = lane.key;
       head.style.height = `${height}px`;
-      const name = h("span", { class: "name" }, lane.label);
+      const name = h("span", { class: "name", title: lane.key === "inner" ? lane.label : `${lane.label} · ${t("sequence.layerN", { n: lane.key })}` }, lane.label);
       head.append(name, ...this.laneButtons(lane));
       headRows.push(head);
     }
