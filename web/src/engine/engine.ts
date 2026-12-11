@@ -339,11 +339,12 @@ export class PreviewEngine {
     if (this._playing) reportActivity();
     const t = this._time;
     const live = this.live ? tl.clips.filter((c) => this.isLive(c)) : [];
-    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps);
+    const voice = this.snapshot?.voice;
+    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice);
     // The video just got ready: keep the live frame until the video shows this instant.
     const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
     if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));
-    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing);
+    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing, voice);
     this.subs.update(t);
     // A paint that never came (hidden window): draw with what there is.
     if (this.drawPending) this.flushDraw();

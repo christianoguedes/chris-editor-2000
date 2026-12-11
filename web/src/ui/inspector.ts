@@ -10,7 +10,7 @@
 import { folderName } from "../../../src/core/folder-names.js";
 import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
-  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade,
+  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice,
 
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
@@ -458,12 +458,85 @@ export class Inspector {
               this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
               this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
             ),
+            asset && isAnimationAsset(asset) ? null : this.voiceRows(c),
           );
 
     const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
     return [header, timeSec, varsSec!, transformSec!, cropSec!, transitionSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+  }
+
+  /** Clip whose "Improve voice" choice (local or online) is open. */
+  private voiceChoosing: string | null = null;
+
+  /**
+   * "Improve voice": off, a button that opens the choice between the local
+   * engine (offline, free) and the online one (ElevenLabs, uses credits); on,
+   * the engine, the strength (local), the state of the cleaned sound and
+   * "Restore original audio".
+   */
+  private voiceRows(c: Clip): HTMLElement {
+    const v = c.audio.voice;
+    const set = (voice: Clip["audio"]["voice"]) => {
+      this.voiceChoosing = null;
+      this.apply(setClipVoice(this.store.project, c.id, voice));
+    };
+    const wrap = h("div", { class: "voice", "data-voice": v?.engine ?? "off" });
+    if (!v) {
+      if (this.voiceChoosing !== c.id) {
+        wrap.append(
+          h(
+            "div",
+            { class: "f prow" },
+            h("span", {}, t("inspector.voice")),
+            h("div", { class: "vals" }, h("button", { class: "btn sm", "data-act": "voice-open", "data-tip": t("inspector.voiceTip"), onclick: () => ((this.voiceChoosing = c.id), this.render(true)) }, `✨ ${t("inspector.voiceImprove")}`)),
+          ),
+        );
+        return wrap;
+      }
+      const card = (engine: "local" | "elevenlabs", title: string, hint: string) =>
+        h("button", { class: "voice-card", "data-engine": engine, onclick: () => set({ engine }) }, h("b", {}, title), h("small", {}, hint));
+      wrap.append(
+        h("div", { class: "voice-head" }, h("span", {}, t("inspector.voiceChoose")), iconButton("close", t("common.cancel"), () => ((this.voiceChoosing = null), this.render(true)), { cls: "sm flat" })),
+        h("div", { class: "voice-cards" }, card("local", t("inspector.voiceLocal"), t("inspector.voiceLocalHint")), card("elevenlabs", t("inspector.voiceOnline"), t("inspector.voiceOnlineHint"))),
+      );
+      return wrap;
+    }
+    const segBtn = (on: boolean, label: string, tip: string, fn: () => void, attr: Record<string, string>) => h("button", { class: on ? "on" : "", "data-tip": tip, onclick: fn, ...attr }, label);
+    const engineSeg = h(
+      "div",
+      { class: "seg" },
+      segBtn(v.engine === "local", t("inspector.voiceLocalShort"), t("inspector.voiceLocalHint"), () => v.engine !== "local" && set({ engine: "local" }), { "data-engine": "local" }),
+      segBtn(v.engine === "elevenlabs", t("inspector.voiceOnlineShort"), t("inspector.voiceOnlineHint"), () => v.engine !== "elevenlabs" && set({ engine: "elevenlabs" }), { "data-engine": "elevenlabs" }),
+    );
+    wrap.append(h("div", { class: "f prow" }, h("span", {}, t("inspector.voice")), h("div", { class: "vals" }, engineSeg)));
+    if (v.engine === "local") {
+      const st = v.strength ?? "medium";
+      const sb = (s: "light" | "medium" | "strong", label: string) =>
+        segBtn(st === s, label, t("inspector.voiceStrengthTip"), () => st !== s && set({ engine: "local", strength: s === "medium" ? undefined : s }), { "data-strength": s });
+      wrap.append(
+        h("div", { class: "f prow" }, h("span", {}, t("inspector.voiceStrength")), h("div", { class: "vals" }, h("div", { class: "seg" }, sb("light", t("inspector.voiceLight")), sb("medium", t("inspector.voiceMedium")), sb("strong", t("inspector.voiceStrong"))))),
+      );
+    } else {
+      wrap.append(h("p", { class: "hint" }, t("inspector.voiceCost")));
+    }
+    const status = this.store.snapshot.voice?.[c.id];
+    const state = h("p", { class: `hint voice-state ${status?.state ?? "working"}`, "data-state": status?.state ?? "working" });
+    if (!status || status.state === "working") state.textContent = t("inspector.voiceWorking");
+    else if (status.state === "ready") state.textContent = t("inspector.voiceReady");
+    else {
+      state.textContent = t("inspector.voiceError", { error: status.error });
+      state.append(
+        " ",
+        h("button", { class: "btn sm flat", "data-act": "voice-retry", onclick: () => void fetch(`/api/voice/${encodeURIComponent(c.id)}/retry`, { method: "POST" }) }, t("inspector.voiceRetry")),
+      );
+    }
+    wrap.append(
+      state,
+      h("div", { class: "row end" }, h("button", { class: "btn sm", "data-act": "voice-restore", "data-tip": t("inspector.voiceRestoreTip"), onclick: () => set(undefined) }, t("inspector.voiceRestore"))),
+    );
+    return wrap;
   }
 
   private varTimer: ReturnType<typeof setTimeout> | undefined;

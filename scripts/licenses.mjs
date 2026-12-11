@@ -147,6 +147,14 @@ export function components(root = ROOT, packages = npmPackages(root)) {
       "FFmpeg source code: https://ffmpeg.org/download.html.",
     texts: ffLicense ? [ffLicense] : [],
   });
+  list.push({
+    name: "DeepFilterNet (deep-filter)",
+    version: "0.5.6",
+    license: "MIT OR Apache-2.0",
+    url: "https://github.com/Rikorose/DeepFilterNet",
+    note: "Ships in the installers: the offline engine of \"Improve voice\" (noise suppression for speech), the release binary of the project's command-line tool.",
+    texts: [readText(path.join(root, "vendor", "deep-filter", "LICENSE-deep-filter.txt"))].filter(Boolean),
+  });
   for (const name of ["hyperframes", "gsap"]) {
     const p = pkg(name);
     if (!p) continue;

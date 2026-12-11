@@ -109,7 +109,7 @@ The assistants follow this table, and they only offer engines you have installed
 | **Windows** | Download `ChrisCut-<version>-setup.exe` from [Releases](https://github.com/christianoguedes/chris-editor-2000/releases) and run it (if Windows shows "Windows protected your PC": **More info → Run anyway**). |
 | **Mac (Apple Silicon)** | Download `ChrisCut-<version>-mac-arm64.dmg` from [Releases](https://github.com/christianoguedes/chris-editor-2000/releases) and drag ChrisCut to Applications. The first time: right-click the app → **Open**. |
 
-ffmpeg comes inside the app; nothing else to install. On the first run, a guided setup downloads the AI assistant you choose and sets up transcription, the graphics card and your folders. Details, Mac tips and updating: [installing ChrisCut](docs/guide/install.md).
+ffmpeg and DeepFilterNet (offline voice cleaning) come inside the app; nothing else to install. On the first run, a guided setup downloads the AI assistant you choose and sets up transcription, the graphics card and your folders. Details, Mac tips and updating: [installing ChrisCut](docs/guide/install.md).
 
 ## How it works
 

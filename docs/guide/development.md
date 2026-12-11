@@ -49,6 +49,7 @@ To run from source (development, or to try something before a version). If you o
 5. **Optional: build the app on your machine.**
    ```sh
    npm run ffmpeg:mac   # downloads the ffmpeg that goes inside the app (vendor/ffmpeg)
+   npm run deepfilter   # downloads DeepFilterNet ("Improve voice", offline) into vendor/deep-filter
    npm run dist:mac     # builds release/ChrisCut-<version>-mac-arm64.dmg and release/mac-arm64/ChrisCut.app
    cp -R release/mac-arm64/ChrisCut.app /Applications/
    ```
@@ -59,6 +60,7 @@ To run from source (development, or to try something before a version). If you o
 ```powershell
 npm run app          # builds and opens the Electron app from source
 npm run ffmpeg:win   # downloads ffmpeg to vendor\ffmpeg (used by the installer)
+npm run deepfilter   # downloads DeepFilterNet's deep-filter ("Improve voice", offline) to vendor\deep-filter (pinned release, SHA-256 checked)
 npm run dist:win     # builds release\ChrisCut-<version>-setup.exe
 npm run ffmpeg:mac   # (on a Mac) downloads the static arm64 ffmpeg to vendor/ffmpeg (used by the app)
 npm run dist:mac     # (on a Mac) builds release/ChrisCut-<version>-mac-arm64.dmg (ad-hoc signature, no notarization)

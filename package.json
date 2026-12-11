@@ -26,7 +26,8 @@
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "dist:mac": "npm run build && electron-builder --mac --arm64 --publish never",
     "ffmpeg:win": "powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg-win.ps1",
-    "ffmpeg:mac": "bash scripts/get-ffmpeg-mac.sh"
+    "ffmpeg:mac": "bash scripts/get-ffmpeg-mac.sh",
+    "deepfilter": "node scripts/get-deepfilter.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.13.2",
@@ -121,6 +122,14 @@
           ]
         },
         {
+          "from": "vendor/deep-filter",
+          "to": "deep-filter",
+          "filter": [
+            "deep-filter.exe",
+            "LICENSE*"
+          ]
+        },
+        {
           "from": "build/file-icon.ico",
           "to": "file-icon.ico"
         }
@@ -171,6 +180,14 @@
           "filter": [
             "ffmpeg",
             "ffprobe",
+            "LICENSE*"
+          ]
+        },
+        {
+          "from": "vendor/deep-filter",
+          "to": "deep-filter",
+          "filter": [
+            "deep-filter",
             "LICENSE*"
           ]
         }

@@ -193,6 +193,20 @@ export const ClipAudioSchema = z.object({
    */
   fadeIn: z.number().min(0).max(60).optional(),
   fadeOut: z.number().min(0).max(60).optional(),
+  /**
+   * "Improve voice": the clip plays a cleaned copy of its sound (noise and
+   * room removed), made in `.chris-cache/voice/`; the source file is never
+   * changed. Absent: the original sound. `engine` "local" runs DeepFilterNet
+   * on this computer (offline, free); "elevenlabs" sends the sound to the
+   * ElevenLabs Voice Isolator (online, uses the account's credits).
+   * `strength` (local only): how much noise is taken away (default "medium").
+   */
+  voice: z
+    .object({
+      engine: z.enum(["local", "elevenlabs"]),
+      strength: z.enum(["light", "medium", "strong"]).optional(),
+    })
+    .optional(),
 });
 
 export const ClipSchema = z

@@ -55,11 +55,23 @@ export interface ProjectSnapshot {
   mediaErrors?: Record<string, string>;
   timeline: TimelineSummary | null;
   error?: string;
+  /** "Improve voice": state of each clip with `audio.voice` (clip id → state). */
+  voice?: Record<string, VoiceStatus>;
 }
+
+/**
+ * A clip's cleaned sound ("Improve voice"): `ready` plays `url` (a file that
+ * starts at `start` seconds of the source); while `working` or after an
+ * `error` the clip plays its original sound.
+ */
+export type VoiceStatus =
+  | { state: "ready"; url: string; start: number }
+  | { state: "working"; progress: number; engine: "local" | "elevenlabs" }
+  | { state: "error"; error: string; engine: "local" | "elevenlabs" };
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;

@@ -50,6 +50,8 @@ export interface PlanOptions {
   captionsVideo?: string;
   /** Absolute path of sound `index` of an animation asset (its `sounds`); undefined leaves it out with a warning. */
   soundInput?: (assetId: string, index: number) => string | undefined;
+  /** "Improve voice": a clip's cleaned sound (`file` starts at `start` seconds of the source), played instead of its own. */
+  voiceInput?: (clipId: string) => { file: string; start: number } | undefined;
   /** H.264 encoder (default libx264; a graphics card's, see core/gpu.ts). ProRes ignores it. */
   encoder?: H264Encoder;
   /** Limit ffmpeg's threads (render performance "Equilibrado"). Default: ffmpeg decides (all cores). */
@@ -184,12 +186,19 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       }
     } else if (c.audible && !opts.still) {
       const label = `a${audioLabels.length}`;
+      // "Improve voice": the cleaned file (it starts at `start` seconds of the source) instead of the clip's own sound.
+      const voice = opts.voiceInput?.(c.clip.id);
+      let an = n;
+      if (voice) {
+        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip - voice.start)), "-t", f(sp.take), "-i", voice.file);
+        an = inputs.filter((x) => x === "-i").length - 1;
+      }
       const delayMs = Math.round(sp.at * 1000);
       // Fades/dissolves: volume follows the ramps (t = seconds since this clip's first rendered sample).
       const tt = `(t+${f(c.start + sp.skip)})`;
       const vol = clipVolumeFilter(c, tt);
       graph.push(
-        `[${n}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+        `[${an}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
           vol +
           (delayMs > 0 ? `,adelay=delays=${delayMs}:all=1` : "") +
           `[${label}]`,

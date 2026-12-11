@@ -159,6 +159,9 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 | `volume` | `1` | volume of the whole clip (0 to 4; `1` = 100%). With `volume` keyframes, the keyframes apply |
 | `muted` | `false` | no sound |
 | `fadeIn`, `fadeOut` | — | seconds of sound fade at the start and at the end (0 to 60). Independent of the dissolve: the two multiply, each with its own duration. Together they never exceed the clip's duration |
+| `voice` | — | "Improve voice": `{ "engine": "local" }` or `{ "engine": "elevenlabs" }`, plus `"strength"`: `"light"`, `"medium"` (default) or `"strong"` for the local engine. Absent: the clip's original sound. See below |
+
+**Improve voice** (`audio.voice`, video and audio clips, not animations). The clip plays a cleaned copy of its sound, without background noise or room echo; the source file is never changed, and removing `voice` ("Restore original audio") brings the original sound back. The copy is made in `.chris-cache/voice/` for the part of the file the clip plays (whole seconds, with one to spare on each side, so a small trim reuses it) and both the preview and the export play it. `"local"` runs DeepFilterNet on the computer (offline, free; it ships with the app); `"elevenlabs"` sends that part of the sound to the ElevenLabs Voice Isolator (online, uses the credits of the keys in Settings → Transcription, by the minute). While the copy is being made, or if it failed, the editor plays the original sound and the clip's inspector says why; the export waits for it. The command line (`chriscut render`) uses a copy already made, or makes one with the local engine.
 
 ### `transform`: position and size
 
@@ -364,7 +367,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice") on clips. |
 
 ## Full example
 

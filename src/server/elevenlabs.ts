@@ -38,7 +38,7 @@ export class ElevenLabsError extends Error {
 }
 
 /** Reads ElevenLabs' error body ({detail: {status, message}} or {detail: "..."}) into a short Portuguese reason. */
-export async function errorFrom(res: Response): Promise<ElevenLabsError> {
+export async function errorFrom(res: Response, feature: "stt" | "isolation" = "stt"): Promise<ElevenLabsError> {
   let status = "";
   let message = "";
   try {
@@ -55,7 +55,7 @@ export async function errorFrom(res: Response): Promise<ElevenLabsError> {
   const s = res.status;
   const quota = s === 402 || /quota|credit|insufficient|payment/i.test(status + " " + message);
   if (quota) return new ElevenLabsError(t("eleven.noCredits"), s, true);
-  if (s === 401 && /missing_permissions|permission/i.test(status + message)) return new ElevenLabsError(t("eleven.noStt"), s, true);
+  if (s === 401 && /missing_permissions|permission/i.test(status + message)) return new ElevenLabsError(t(feature === "isolation" ? "eleven.noIsolation" : "eleven.noStt"), s, true);
   if (s === 401) return new ElevenLabsError(t("eleven.invalid"), s, true);
   if (s === 403) return new ElevenLabsError(t("eleven.noPerm", { message: message ? `: ${message.slice(0, 120)}` : "" }), s, true);
   if (s === 429) return new ElevenLabsError(t("eleven.rate"), s, true);
@@ -93,11 +93,11 @@ export async function withKeyFailover<T>(settings: UserSettings, call: (key: Ele
 }
 
 /** multipart/form-data body (built by hand: works with both fetch implementations). */
-export function multipart(fields: Record<string, string>, file: { name: string; type: string; data: Uint8Array }): { body: Uint8Array; contentType: string } {
+export function multipart(fields: Record<string, string>, file: { name: string; type: string; data: Uint8Array }, fileField = "file"): { body: Uint8Array; contentType: string } {
   const boundary = `----chris${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`;
   const parts: Buffer[] = [];
   for (const [k, v] of Object.entries(fields)) parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`, "utf8"));
-  parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\nContent-Type: ${file.type}\r\n\r\n`, "utf8"));
+  parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${fileField}"; filename="${file.name}"\r\nContent-Type: ${file.type}\r\n\r\n`, "utf8"));
   parts.push(Buffer.from(file.data));
   parts.push(Buffer.from(`\r\n--${boundary}--\r\n`, "utf8"));
   return { body: Buffer.concat(parts), contentType: `multipart/form-data; boundary=${boundary}` };
@@ -149,6 +149,23 @@ export async function scribe(
   if (!res.ok) throw await errorFrom(res);
   const json = (await res.json()) as ScribeResponse;
   return { language: json.language_code ?? o.language ?? "", words: scribeWords(json), model: SCRIBE_MODEL };
+}
+
+/**
+ * Voice Isolator ("Improve voice", online): POST /v1/audio-isolation with the
+ * sound in the multipart field `audio`; answers the cleaned sound (MP3).
+ * Uses the account's credits, by the minute.
+ */
+export async function isolateVoice(fetchFn: ElevenFetch, key: string, audio: { name: string; type: string; data: Uint8Array }, signal?: AbortSignal): Promise<Uint8Array> {
+  const { body, contentType } = multipart({}, audio, "audio");
+  const res = await fetchFn(`${ELEVENLABS_API}/v1/audio-isolation`, {
+    method: "POST",
+    headers: { "xi-api-key": key, "content-type": contentType, accept: "audio/mpeg" },
+    body,
+    signal,
+  });
+  if (!res.ok) throw await errorFrom(res, "isolation");
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 /** Cheap check of a key: its subscription (credits used / limit). */

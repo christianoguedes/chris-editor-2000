@@ -35,7 +35,7 @@ const ICON = path.join(APP_ROOT, "build", "icon.png");
 const STATE_FILE = path.join(defaultSettingsDir(), "desktop.json");
 const MAX_RECENT = 10;
 
-// ffmpeg shipped with the installer.
+// ffmpeg and deep-filter ("Improve voice") shipped with the installer.
 {
   const exe = process.platform === "win32" ? ".exe" : "";
   const dir = path.join(process.resourcesPath ?? "", "ffmpeg");
@@ -43,6 +43,8 @@ const MAX_RECENT = 10;
     process.env.CHRIS_FFMPEG = path.join(dir, `ffmpeg${exe}`);
     process.env.CHRIS_FFPROBE = path.join(dir, `ffprobe${exe}`);
   }
+  const df = path.join(process.resourcesPath ?? "", "deep-filter", `deep-filter${exe}`);
+  if (!process.env.CHRIS_DEEPFILTER && existsSync(df)) process.env.CHRIS_DEEPFILTER = df;
 }
 
 // macOS: an app opened from the Finder or the Dock gets a minimal PATH

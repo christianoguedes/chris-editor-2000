@@ -18,6 +18,9 @@ import { animatedCaptions, tarjaSpans } from "../core/captions.js";
 import { ensureCaptionsVideo } from "./captions.js";
 import { customValues } from "../core/hf-variables.js";
 import { t } from "../i18n/index.js";
+import type { MediaInfo } from "../core/probe.js";
+import type { ResolvedClip } from "../core/timeline.js";
+import { findVoiceFile, makeVoiceFile, voiceRange, voiceTagFor, type VoiceFile } from "../core/voice.js";
 
 
 export interface RenderOptions {
@@ -47,6 +50,12 @@ export interface RenderOptions {
   acceleration?: Acceleration;
   /** Forces an H.264 encoder (tests); a hardware one still falls back to libx264. */
   encoder?: H264Encoder;
+  /**
+   * "Improve voice": the cleaned sound of a clip with `audio.voice` (the
+   * server's, which shares its jobs and the online engine). Default: the
+   * cached file, or one made here with the local engine.
+   */
+  voiceFile?: (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal) => Promise<VoiceFile>;
 }
 
 export interface RenderResult {
@@ -108,6 +117,19 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     if (file) clipInputs.set(c.clip.id, file);
   }
 
+  // "Improve voice": the cleaned sound of the clips that play in the rendered part.
+  const voiceInputs = new Map<string, VoiceFile>();
+  if (!opts.still) {
+    const R0 = Math.max(0, opts.range?.start ?? 0);
+    const R1 = Math.min(timeline.duration, opts.range?.end ?? timeline.duration);
+    for (const c of timeline.clips) {
+      const info = media.get(c.asset.id);
+      if (!c.clip.audio.voice || !c.audible || !info?.hasAudio || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
+      opts.onProgress?.(0, t("renderSrv.stageVoice"));
+      voiceInputs.set(c.clip.id, await (opts.voiceFile ?? defaultVoiceFile(lp.dir))(c, info, opts.signal));
+    }
+  }
+
   // Animated subtitles: rendered by HyperFrames for exactly the rendered part.
   let captionsVideo: string | undefined;
   if (animatedCaptions(lp.project)) {
@@ -149,6 +171,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
       range: opts.range,
       still: opts.still,
       captionsVideo,
+      voiceInput: (clipId) => voiceInputs.get(clipId),
       soundInput: (id, i) => {
         const s = media.get(id)?.sounds?.[i];
         return s && existsSync(s.file) ? s.file : undefined;
@@ -204,4 +227,14 @@ export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promi
 
 export function commandLine(plan: RenderPlan): string {
   return [ffmpegPath(), "-y", ...plan.args].map(shellQuote).join(" ");
+}
+
+/** Outside the editor (the command line): the cached cleaned sound, or one made with the local engine. */
+function defaultVoiceFile(dir: string) {
+  return async (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal): Promise<VoiceFile> => {
+    const voice = c.clip.audio.voice!;
+    const tag = voiceTagFor(info, voice);
+    const range = voiceRange(c.srcIn, c.duration, info.duration);
+    return (await findVoiceFile(dir, tag, range)) ?? (await makeVoiceFile(dir, info.path, tag, voice, range, { signal }));
+  };
 }

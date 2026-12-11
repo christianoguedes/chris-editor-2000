@@ -465,6 +465,15 @@ export function updateClip(p: Project, id: string, patch: Partial<Clip>): Projec
   return next;
 }
 
+/** "Improve voice" of a clip (`undefined`: back to the original sound). */
+export function setClipVoice(p: Project, id: string, voice: Clip["audio"]["voice"]): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (voice) c.audio.voice = { ...voice };
+  else delete c.audio.voice;
+  return next;
+}
+
 /**
  * Sets one value of an animation clip's variables (`undefined` goes back to
  * the composition's default); an empty map is removed.
