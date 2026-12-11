@@ -1,242 +1,244 @@
-# Plano: a IA do ChrisCut com vários fornecedores
+# Plan: ChrisCut's AI with several vendors
 
-Estado (dez/2026): **fases 0, 2, 3, 4, parte da 5 e o OpenCode da 6 feitos.** O chat usa Codex, Gemini e OpenCode pelos CLIs oficiais via ACP (`src/server/acp.ts`, `chat-acp.ts`), com as ferramentas do editor por MCP/HTTP; o Claude segue no Agent SDK. Nenhum CLI vai no instalador: detectados ou baixados com sha512 (`src/server/agents.ts`). Troca de assistente com passagem das últimas mensagens; configuração inicial guiada (`web/onboarding.html`). Falta: lista de sessões (fase 1), a interface `AgentBackend` (o Claude ainda é um caminho próprio em `chat.ts`) e a bateria de avaliação (fase 7). Detalhes em `docs/ARCHITECTURE.md` › Outros assistentes.
+Status (Dec 2026): **phases 0, 2, 3, 4, part of 5 and OpenCode from 6 are done.** The chat uses Codex, Gemini and OpenCode through their official CLIs over ACP (`src/server/acp.ts`, `chat-acp.ts`), with the editor's tools over MCP/HTTP; Claude stays on the Agent SDK. No CLI ships in the installer: they are detected or downloaded and checked with sha512 (`src/server/agents.ts`). Switching assistants hands over the last messages; there is a guided first-run setup (`web/onboarding.html`). Conversation history ("New conversation", "All projects", "Continue with…") is in place. Still missing: the `AgentBackend` interface (Claude is still a path of its own in `chat.ts`) and the evaluation battery (phase 7). Details in `docs/ARCHITECTURE.md` › Other assistants.
 
-## 1. Onde estamos
+## 1. Where we are
 
-- O chat roda o **Claude Code** pelo Agent SDK (`src/server/chat.ts`). O binário do CLI vem dentro do pacote do SDK (um por plataforma), então o usuário não instala nada.
-- O Claude Code já é um harness local de verdade: lê e escreve arquivos, roda comandos, busca na web, e usa as ferramentas do editor por MCP. Essas ferramentas rodam dentro do processo, com `createSdkMcpServer`.
-- Freio: apagar arquivos ou mexer fora do projeto pede OK no painel (`canUseTool`).
-- Login pela assinatura do usuário (`claude auth login`) ou pela chave da API.
-- Uma conversa por projeto (`.chris-cache/chat.json`, com o `sessionId` do CLI para retomar). Não há lista de sessões.
+- The chat runs **Claude Code** through the Agent SDK (`src/server/chat.ts`). The CLI binary comes inside the SDK's package (one per platform), so the user installs nothing.
+- Claude Code is already a real local harness: it reads and writes files, runs commands, searches the web, and uses the editor's tools over MCP. Those tools run in process, with `createSdkMcpServer`.
+- Brake: deleting files or touching anything outside the project asks for an OK in the panel (`canUseTool`).
+- Sign-in with the user's subscription (`claude auth login`) or with an API key.
+- One conversation per project (`.chris-cache/chat.json`, with the CLI's `sessionId` to resume). There is no session list.
 
-O que você pediu:
+What you asked for:
 
-1. Um harness que execute coisas na máquina local, não só chamadas de API.
-2. Conversar com Claude, ChatGPT e Gemini, e talvez outros.
-3. Sessões: listar, trocar, e escolher o modelo de cada fornecedor.
-4. Se possível, manter a conversa ao trocar de fornecedor, desde que isso não piore o harness.
-5. Não inchar o instalador com todos os CLIs: detectar o que já existe ou baixar.
-6. Algo como o Kimi CLI, que troca de modelo, desde que os testes provem que funciona tão bem quanto os CLIs dos próprios fornecedores.
+1. A harness that runs things on the local machine, not just API calls.
+2. Talking to Claude, ChatGPT and Gemini, and maybe others.
+3. Sessions: list, switch, and pick each vendor's model.
+4. If possible, keep the conversation when switching vendors, as long as that does not make the harness worse.
+5. Not bloating the installer with every CLI: detect what is already there or download it.
+6. Something like Kimi CLI, which switches models, as long as tests prove it works as well as the vendors' own CLIs.
 
-## 2. A peça-chave: ACP (Agent Client Protocol)
+## 2. The key piece: ACP (Agent Client Protocol)
 
-O ACP é o protocolo que o Zed criou para um editor conversar com qualquer agente de código, como o LSP fez para linguagens:
+ACP is the protocol Zed created so that an editor can talk to any coding agent, as LSP did for languages:
 
-- JSON-RPC pelo stdin/stdout de um processo local.
-- Mensagens para abrir sessão (`session/new`, `session/load`), mandar mensagem (`session/prompt`) e receber o andamento (`session/update`): texto, raciocínio, chamadas de ferramenta, diffs e plano.
-- O agente pede permissão ao editor (`session/request_permission`).
-- O editor passa ao agente os servidores MCP que ele deve usar.
+- JSON-RPC over the stdin/stdout of a local process.
+- Messages to open a session (`session/new`, `session/load`), send a message (`session/prompt`) and receive progress (`session/update`): text, reasoning, tool calls, diffs and plan.
+- The agent asks the editor for permission (`session/request_permission`).
+- The editor passes the agent the MCP servers it should use.
 
-Agentes que falam ACP hoje (lista oficial em agentclientprotocol.com):
+Agents that speak ACP today (official list at agentclientprotocol.com):
 
-| Agente | Fornecedor / modelos | Como fala ACP | Login |
+| Agent | Vendor / models | How it speaks ACP | Sign-in |
 |---|---|---|---|
-| Claude Code | Anthropic | adaptador do Zed sobre o Agent SDK (`claude-code-acp`) | assinatura Claude ou chave |
-| Codex CLI | OpenAI | adaptador do Zed (`codex-acp`) | conta ChatGPT ou chave |
-| Gemini CLI | Google | nativo (`gemini --acp`) | conta Google (cota gratuita) ou chave |
-| Kimi CLI | Moonshot + outros (Anthropic, compatíveis com OpenAI) | nativo (`kimi acp`) | conta Kimi ou chaves |
-| OpenCode | qualquer provedor (75+, via models.dev) | nativo | chaves (e alguns logins) |
-| Goose, Qwen Code, Copilot CLI, Cursor, Junie… | vários | nativo ou adaptador | cada um o seu |
+| Claude Code | Anthropic | Zed's adapter on the Agent SDK (`claude-code-acp`) | Claude subscription or key |
+| Codex CLI | OpenAI | Zed's adapter (`codex-acp`) | ChatGPT account or key |
+| Gemini CLI | Google | native (`gemini --acp`) | Google account (free quota) or key |
+| Kimi CLI | Moonshot + others (Anthropic, OpenAI-compatible) | native (`kimi acp`) | Kimi account or keys |
+| OpenCode | any provider (75+, via models.dev) | native | keys (and some sign-ins) |
+| Goose, Qwen Code, Copilot CLI, Cursor, Junie… | various | native or adapter | each its own |
 
-Em resumo: se o ChrisCut virar um **cliente ACP**, como o Zed e o JetBrains, cada CLI novo vira só uma linha de configuração, e o harness de cada um continua sendo o do próprio fornecedor. Isso responde aos itens 1, 2 e 6 sem a gente reescrever um agente.
+In short: if ChrisCut becomes an **ACP client**, like Zed and JetBrains, each new CLI is just a line of configuration, and each one's harness stays the vendor's own. That answers items 1, 2 and 6 without us rewriting an agent.
 
-## 3. Opções
+## 3. Options
 
-### Opção A: um integrador por fornecedor (SDKs nativos)
+### Option A: one integration per vendor (native SDKs)
 
-Claude pelo Agent SDK (como hoje), Codex pelo `codex app-server` ou pelo SDK dele, e Gemini pelo `--output-format stream-json`.
+Claude through the Agent SDK (as today), Codex through `codex app-server` or its SDK, and Gemini through `--output-format stream-json`.
 
-- **A favor:**
-  - Cada um no seu melhor: todos os recursos e eventos do SDK oficial.
-  - Claude continua exatamente como está.
-- **Contra:**
-  - Três integrações diferentes (eventos, permissões, sessões e MCP), e cada fornecedor novo é outra integração.
-  - O código de chat vira um emaranhado de casos especiais.
+- **For:**
+  - Each at its best: every feature and event of the official SDK.
+  - Claude stays exactly as it is.
+- **Against:**
+  - Three different integrations (events, permissions, sessions and MCP), and each new vendor is another integration.
+  - The chat code becomes a tangle of special cases.
 
-### Opção B: ChrisCut como cliente ACP (recomendada como espinha)
+### Option B: ChrisCut as an ACP client (recommended as the backbone)
 
-Uma única integração (`AcpBackend`) fala com qualquer agente ACP.
+A single integration (`AcpBackend`) talks to any ACP agent.
 
-- **A favor:**
-  - Uma integração para todos.
-  - Padrão aberto, com o Zed, o JetBrains e o Google por trás.
-  - Permissões, diffs, plano e chamadas de ferramenta já vêm num formato comum.
-  - As ferramentas do editor viram um servidor MCP passado na abertura de cada sessão.
-- **Contra:**
-  - Os adaptadores do Claude e do Codex são de terceiros (Zed) e podem atrasar em relação ao CLI.
-  - Partes do protocolo ainda são "instáveis" e variam por agente: escolha de modelo, listar e retomar sessões, modos.
-  - Recursos exclusivos de um CLI (por exemplo, `effort` do Claude) só passam se o adaptador expuser.
+- **For:**
+  - One integration for all.
+  - An open standard, with Zed, JetBrains and Google behind it.
+  - Permissions, diffs, plan and tool calls already come in a common format.
+  - The editor's tools become an MCP server passed when each session opens.
+- **Against:**
+  - The Claude and Codex adapters are third-party (Zed) and may lag behind the CLI.
+  - Parts of the protocol are still "unstable" and vary by agent: model choice, listing and resuming sessions, modes.
+  - A CLI's exclusive features (for example Claude's `effort`) only pass through if the adapter exposes them.
 
-### Opção C: um harness multimodelo pronto (Kimi CLI, OpenCode ou Goose)
+### Option C: a ready-made multi-model harness (Kimi CLI, OpenCode or Goose)
 
-Um único agente que troca de modelo por dentro.
+A single agent that switches models inside.
 
-- **A favor:**
-  - Trocar de modelo no meio da conversa é nativo: a mesma sessão continua com outro fornecedor (item 4 de verdade).
-  - Um só binário para todos os modelos.
-- **Contra:**
-  - **Qualidade:** cada modelo funciona melhor no harness que o próprio fornecedor afinou (prompts, ferramentas, formato de edição). Num harness genérico, GPT e Gemini costumam ficar abaixo do Codex e do Gemini CLI.
-  - **Assinaturas:** quase sempre exige chave de API, ou seja, pagar por uso. A assinatura do Claude (Pro/Max) **não pode** ser usada fora do Claude Code pelos termos da Anthropic. A do ChatGPT funciona oficialmente no Codex.
-  - **Dependências:** o Kimi CLI é Python (precisa de `uv`), mais pesado de distribuir que um binário.
+- **For:**
+  - Switching models mid-conversation is native: the same session carries on with another vendor (item 4 for real).
+  - A single binary for every model.
+- **Against:**
+  - **Quality:** each model works best in the harness its own vendor tuned (prompts, tools, edit format). In a generic harness, GPT and Gemini usually fall below Codex and Gemini CLI.
+  - **Subscriptions:** it almost always needs an API key, that is, paying per use. The Claude subscription (Pro/Max) **cannot** be used outside Claude Code under Anthropic's terms. ChatGPT's officially works in Codex.
+  - **Dependencies:** Kimi CLI is Python (it needs `uv`), heavier to ship than a binary.
 
-### Opção D: um harness próprio (loop de agente + Vercel AI SDK ou similar)
+### Option D: our own harness (an agent loop + Vercel AI SDK or similar)
 
-- **A favor:**
-  - Controle total, e conversa portátil entre fornecedores por construção.
-- **Contra:**
-  - É reescrever um Claude Code.
-  - Meses para chegar perto da qualidade dos CLIs: edição de arquivos robusta, sandbox, compactação de contexto, prompts por modelo.
-  - Manutenção eterna.
-- **Recomendação:** não fazer.
+- **For:**
+  - Full control, and a conversation portable across vendors by construction.
+- **Against:**
+  - It means rewriting a Claude Code.
+  - Months to get close to the CLIs' quality: robust file editing, sandbox, context compaction, per-model prompts.
+  - Endless maintenance.
+- **Recommendation:** do not do it.
 
-### Recomendação: B + C por cima, mantendo o Claude nativo no começo
+### Recommendation: B + C on top, keeping Claude native at first
 
 ```
-                 ┌────────────── ChrisCut (painel de chat, sessões) ──────────────┐
-                 │  AgentBackend (interface única: abrir/retomar/mandar/cancelar) │
+                 ┌────────────── ChrisCut (chat panel, sessions) ─────────────────┐
+                 │  AgentBackend (single interface: open/resume/send/cancel)      │
                  └───────┬───────────────────────────────┬───────────────────────┘
-        ClaudeSdkBackend │ (o atual, Agent SDK)           │ AcpBackend (genérico)
+        ClaudeSdkBackend │ (today's, Agent SDK)           │ AcpBackend (generic)
                          │                                ├── codex-acp      → GPT
                          │                                ├── gemini --acp   → Gemini
-                         │                                ├── claude-code-acp→ Claude (quando empatar com o nativo)
-                         │                                └── opencode/kimi  → "multimodelo" (chaves de API)
-                         └──────── MCP "editor" (servidor HTTP local com token) ───────┘
+                         │                                ├── claude-code-acp→ Claude (once on par with native)
+                         │                                └── opencode/kimi  → "multi-model" (API keys)
+                         └──────── MCP "editor" (local HTTP server with a token) ──────┘
 ```
 
-- **Claude continua no Agent SDK** enquanto ele for melhor que o adaptador ACP. Quando os testes (seção 8) mostrarem empate, ele pode migrar para o ACP e o código fica com um só caminho.
-- **Codex e Gemini entram pelo ACP**, cada um no seu próprio harness, com o login do usuário (conta ChatGPT, conta Google).
-- **Um agente multimodelo** (OpenCode ou Kimi) fica como opção "avançada" para quem tem chaves e quer trocar de modelo dentro da mesma sessão, ou usar DeepSeek, Qwen, Kimi, Grok, Mistral ou modelos locais (Ollama).
+- **Claude stays on the Agent SDK** while it is better than the ACP adapter. When the tests (section 8) show a tie, it can move to ACP and the code keeps a single path.
+- **Codex and Gemini come in through ACP**, each in its own harness, with the user's sign-in (ChatGPT account, Google account).
+- **A multi-model agent** (OpenCode or Kimi) is an "advanced" option for those who have keys and want to switch models in the same session, or use DeepSeek, Qwen, Kimi, Grok, Mistral or local models (Ollama).
 
-## 4. Sessões
+## 4. Sessions
 
-O ChrisCut passa a ter o seu próprio índice de sessões, por projeto: `.chris-cache/sessoes/<id>.json`.
+ChrisCut gets its own session index, per project: `.chris-cache/sessoes/<id>.json`.
 
 ```jsonc
 {
-  "id": "s_…", "title": "Cortes da entrevista", "createdAt": …, "updatedAt": …,
+  "id": "s_…", "title": "Interview cuts", "createdAt": …, "updatedAt": …,
   "agent": "codex",            // claude | codex | gemini | opencode | kimi | …
-  "model": "gpt-5.x",          // o que o agente aceitar
-  "native": { "sessionId": "…" }, // para retomar no próprio agente
-  "items": [ … ]               // o que o painel mostra (como o chat.json de hoje)
+  "model": "gpt-5.x",          // whatever the agent accepts
+  "native": { "sessionId": "…" }, // to resume in the agent itself
+  "items": [ … ]               // what the panel shows (like today's chat.json)
 }
 ```
 
-- **Lista no painel:** título (gerado da primeira mensagem, editável), fornecedor, modelo, data, busca. Ações: abrir, renomear, apagar, duplicar.
-- **Retomar:** no Claude pelo `resume` do SDK (como hoje); no ACP por `session/load` quando o agente oferecer. Se não oferecer, a sessão abre só para leitura, com "continuar numa sessão nova", que leva o resumo.
-- **Escolher modelo:** cada agente informa os modelos dele (pelas opções de sessão do ACP, quando expostas, ou por uma lista nossa por agente) e a gente mostra agrupado por empresa: Anthropic › Opus / Sonnet / Haiku, OpenAI › …, Google › Gemini Pro / Flash.
-- **Migração:** o `chat.json` atual vira a primeira sessão da lista.
-- **Concorrência:** só uma sessão por vez edita o projeto. As outras podem ler; um aviso aparece se duas tentarem gravar.
+(Implemented as `.chris-cache/chats/<id>.json` with a pointer in `chat.json`; see the architecture doc.)
 
-## 5. Trocar de fornecedor no meio da conversa (item 4)
+- **List in the panel:** title (made from the first message, editable), vendor, model, date, search. Actions: open, rename, delete, duplicate.
+- **Resume:** for Claude through the SDK's `resume` (as today); over ACP through `session/load` when the agent offers it. If it does not, the session opens read-only, with "continue in a new session", which carries the summary.
+- **Pick a model:** each agent reports its models (through ACP session options, when exposed, or through a list of ours per agent) and we show them grouped by company: Anthropic › Opus / Sonnet / Haiku, OpenAI › …, Google › Gemini Pro / Flash.
+- **Migration:** today's `chat.json` becomes the first session in the list.
+- **Concurrency:** only one session at a time edits the project. The others can read; a warning shows if two try to write.
 
-Uma sessão nativa não passa de um CLI para outro: cada um guarda o histórico no seu formato, com as chamadas de ferramenta e os resultados dele. Três níveis:
+## 5. Switching vendors mid-conversation (item 4)
 
-1. **Passagem de bastão (padrão):** "Continuar com o Gemini" abre uma sessão nova no outro agente com:
-   - um resumo gerado pelo agente que está saindo ("o que foi pedido, o que foi feito, o que falta");
-   - as últimas mensagens em texto;
-   - o estado atual do projeto, que já vai em toda mensagem.
+A native session does not move from one CLI to another: each keeps its history in its own format, with its own tool calls and results. Three levels:
 
-   O harness novo trabalha com força total: não perde nada, só não "lembra" dos detalhes das ferramentas antigas. A lista mostra as duas sessões ligadas ("continuação de…").
-2. **Mesmo harness, outro modelo:** no OpenCode ou no Kimi, a troca de modelo é na própria sessão, sem perda. É aqui que o item 4 é atendido de verdade, ao custo do harness genérico.
-3. **Reescrever o histórico de um formato no outro:** não fazer. É frágil (formatos internos que mudam a cada versão) e ganha pouco sobre o nível 1.
+1. **Hand-over (default):** "Continue with Gemini" opens a new session in the other agent with:
+   - a summary made by the outgoing agent ("what was asked, what was done, what is left");
+   - the last messages as text;
+   - the project's current state, which already goes with every message.
 
-## 6. Binários: detectar ou baixar (item 5)
+   The new harness works at full strength: it loses nothing, it just does not "remember" the details of the old tools. The list shows both sessions linked ("continued from…").
+2. **Same harness, another model:** in OpenCode or Kimi, the model switch happens in the session itself, with no loss. This is where item 4 is truly met, at the cost of the generic harness.
+3. **Rewriting the history from one format into another:** do not do it. It is fragile (internal formats change every version) and gains little over level 1.
 
-O instalador continua trazendo só o Claude Code (já vem no SDK). Para os outros:
+## 6. Binaries: detect or download (item 5)
 
-- **Detectar:** procurar `codex`, `gemini`, `opencode`, `kimi` e os adaptadores no PATH e em lugares comuns (npm global, Homebrew, `~/.local/bin`, `%APPDATA%\npm`). Ler a versão (`--version`) e ver se está logado.
-- **Baixar sob demanda:** botão "Instalar" na tela de IA das Configurações. Baixa para a pasta do app (`%APPDATA%\ChrisCut\agentes\<nome>\<versão>`, ou `~/Library/Application Support/ChrisCut/agentes` no Mac), sem mexer no sistema e sem precisar de Node instalado:
-  - **Codex:** binário nativo (Rust) por plataforma, do pacote npm ou da release do GitHub.
-  - **Gemini CLI, `codex-acp`, `claude-code-acp`:** pacotes Node, executados com o próprio Electron como Node (`ELECTRON_RUN_AS_NODE`, como já fazemos com o HyperFrames).
-  - **OpenCode:** binário nativo por plataforma.
-  - **Kimi:** precisa de Python. Instalar via `uv` (outro binário) ou só detectar.
-- **Versões fixadas e testadas:** o ChrisCut conhece uma faixa de versões que passou nos testes. O botão "Atualizar" leva à versão testada mais nova; versões fora da faixa funcionam com aviso.
-- **Integridade:** conferir o hash (sha512 do npm ou checksum da release) antes de usar. No Mac, tirar a quarentena só do que nós baixamos e verificamos.
-- **Login:** cada agente usa o login dele. A tela mostra "Entrar com a conta ChatGPT", "Entrar com Google" etc. e abre o fluxo do próprio CLI no navegador, como já fazemos com `claude auth login`. Chaves de API ficam no SecretStore (como a da Anthropic) e vão para o agente por variável de ambiente, nunca para o `settings.json`.
+The installer keeps shipping only Claude Code (it comes in the SDK). (Later change: no CLI ships at all; Claude Code is detected or downloaded too.) For the others:
 
-Tamanho do instalador: não muda. Cada agente baixado ocupa de ~20 MB a ~150 MB na pasta do app, só se o usuário quiser.
+- **Detect:** look for `codex`, `gemini`, `opencode`, `kimi` and the adapters on the PATH and in common places (npm global, Homebrew, `~/.local/bin`, `%APPDATA%\npm`). Read the version (`--version`) and check whether it is signed in.
+- **Download on demand:** an "Install" button in the AI screen of Settings. It downloads into the app's folder (`%APPDATA%\ChrisCut\agentes\<name>\<version>`, or `~/Library/Application Support/ChrisCut/agentes` on the Mac), without touching the system and without needing Node installed:
+  - **Codex:** a native (Rust) binary per platform, from the npm package or the GitHub release.
+  - **Gemini CLI, `codex-acp`, `claude-code-acp`:** Node packages, run by Electron itself as Node (`ELECTRON_RUN_AS_NODE`, as we already do with HyperFrames).
+  - **OpenCode:** a native binary per platform.
+  - **Kimi:** needs Python. Install via `uv` (another binary) or only detect it.
+- **Pinned, tested versions:** ChrisCut knows a range of versions that passed the tests. The "Update" button goes to the newest tested version; versions outside the range work with a warning.
+- **Integrity:** check the hash (npm's sha512 or the release checksum) before use. On the Mac, remove the quarantine only from what we downloaded and checked.
+- **Sign-in:** each agent uses its own. The screen shows "Sign in with ChatGPT", "Sign in with Google" and so on, and opens the CLI's own flow in the browser, as we already do with `claude auth login`. API keys live in the SecretStore (like Anthropic's) and reach the agent through an environment variable, never `settings.json`.
 
-## 7. As ferramentas do editor para qualquer agente
+Installer size: unchanged. Each downloaded agent takes ~20 MB to ~150 MB in the app's folder, only if the user wants it.
 
-Hoje o MCP "editor" roda dentro do processo, e só o Agent SDK o enxerga. Para os outros:
+## 7. The editor's tools for any agent
 
-- Servir o mesmo conjunto de ferramentas como servidor MCP local (HTTP "streamable", em 127.0.0.1, porta aleatória, token por sessão no cabeçalho), passado ao agente no `session/new` do ACP. Todos os CLIs listados aceitam MCP por HTTP ou stdio.
-  - Se algum não aceitar HTTP, há uma ponte stdio: um script pequeno que o agente roda e que repassa para o HTTP.
-- As mesmas ferramentas continuam valendo para o Claude (pode até passar a usar o servidor HTTP também, e sobra um caminho só).
-- **Instruções:** o prompt de sistema com memórias, contexto e regras do editor hoje vai pelo SDK. No ACP não há campo padrão para isso. Vai como primeira mensagem de contexto e/ou como arquivo de instruções que cada CLI lê na pasta do projeto (`AGENTS.md`, que Codex, OpenCode e outros leem; o Gemini lê `GEMINI.md`).
-  - Proposta: gerar `.chris-cache/agente/AGENTS.md` e apontar cada CLI para ele por configuração, sem sujar a pasta do projeto do usuário.
-- **Freio:** os pedidos de permissão do ACP caem no mesmo painel de OK de hoje. As regras atuais (apagar arquivo, fora do projeto) viram uma política aplicada a qualquer agente, mais os modos de cada um (o sandbox do Codex, os modos de aprovação do Gemini).
+Today the "editor" MCP runs in process, and only the Agent SDK sees it. For the others:
 
-## 8. Testes: como provar que "funciona bem" (item 6)
+- Serve the same set of tools as a local MCP server ("streamable" HTTP, on 127.0.0.1, random port, a per-session token in a header), passed to the agent in ACP's `session/new`. Every CLI listed accepts MCP over HTTP or stdio.
+  - If one does not accept HTTP, there is a stdio bridge: a small script the agent runs that forwards to HTTP.
+- The same tools keep working for Claude (it may even move to the HTTP server too, leaving a single path).
+- **Instructions:** the system prompt with memories, context and the editor's rules goes through the SDK today. ACP has no standard field for it. It goes as the first context message and/or as an instructions file each CLI reads in the project folder (`AGENTS.md`, which Codex, OpenCode and others read; Gemini reads `GEMINI.md`).
+  - Proposal: generate `.chris-cache/agente/AGENTS.md` and point each CLI at it through configuration, without cluttering the user's project folder.
+- **Brake:** ACP permission requests land in the same OK panel as today. The current rules (deleting a file, outside the project) become a policy applied to any agent, plus each one's modes (Codex's sandbox, Gemini's approval modes).
 
-Três camadas:
+## 8. Tests: how to prove it "works well" (item 6)
 
-1. **Contrato (CI, sempre):** um agente ACP falso (como o `test/fake-agent.ts` de hoje), cobrindo:
-   - sessões: abrir, retomar, cancelar;
-   - permissões, eventos e ferramentas do editor pelo MCP HTTP;
-   - passagem de bastão, detecção e download de binários (com um "registro" falso);
-   - nenhuma chamada a fornecedor de verdade, como hoje.
-2. **Integração real (manual ou noturno, com contas de teste, fora do CI público):** cada agente real abre sessão, chama uma ferramenta do editor, pede permissão e retoma. Isso pega quebras de versão dos CLIs.
-3. **Avaliação de qualidade (o "comprova"):** uma bateria de 20 a 30 tarefas reais do editor, com verificação automática no `.chris` resultante. Exemplos:
-   - "corte as pausas maiores que 2 s";
-   - "ponha a tarja com o nome X aos 3 s";
-   - "crie uma animação de título com som";
-   - "troque a legenda para o estilo Y";
-   - "renderize um rascunho do trecho".
+Three layers:
 
-   Cada agente/modelo roda a bateria. Medimos acerto, tempo, custo e quantas permissões pediu. A referência é o Claude Code atual: um agente só ganha o selo "recomendado" se ficar perto dela. É isso que decide, com número, se o Claude migra para o ACP e se o OpenCode/Kimi ficam como "avançado".
+1. **Contract (CI, always):** a fake ACP agent (like today's `test/fake-agent.ts`), covering:
+   - sessions: open, resume, cancel;
+   - permissions, events and the editor's tools over MCP HTTP;
+   - hand-over, detection and download of binaries (with a fake "registry");
+   - no calls to a real vendor, as today.
+2. **Real integration (manual or nightly, with test accounts, outside the public CI):** each real agent opens a session, calls an editor tool, asks permission and resumes. That catches CLI version breaks.
+3. **Quality evaluation (the "proof"):** a battery of 20 to 30 real editor tasks, with automatic checks on the resulting `.chris`. Examples:
+   - "cut the pauses longer than 2 s";
+   - "put the lower third with name X at 3 s";
+   - "create a title animation with sound";
+   - "switch the subtitles to style Y";
+   - "render a draft of this range".
 
-## 9. Cenários negativos e riscos
+   Each agent/model runs the battery. We measure accuracy, time, cost and how many permissions it asked for. The reference is today's Claude Code: an agent only gets the "recommended" badge if it comes close. That decides, with numbers, whether Claude moves to ACP and whether OpenCode/Kimi stay "advanced".
 
-| Risco | Probabilidade | Efeito | O que fazer |
+## 9. Negative scenarios and risks
+
+| Risk | Likelihood | Effect | What to do |
 |---|---|---|---|
-| Adaptador ACP do Claude ou do Codex (do Zed) atrasa ou quebra numa versão nova | média | agente para ou perde recurso | versões fixadas e testadas; Claude fica no SDK nativo; teste de integração noturno |
-| Protocolo ACP muda (partes instáveis: modelo, listar e retomar sessões) | média | código de sessão quebra | isolar no `AcpBackend`; detectar as capacidades que cada agente anuncia |
-| Termos de uso: assinatura Claude só no Claude Code; logins de terceiros "não oficiais" (ex.: plugin que usa a conta ChatGPT no OpenCode) | alta, se ignorado | conta do usuário bloqueada | usar cada assinatura só no CLI oficial; no multimodelo, só chaves de API |
-| Modelos de outros fornecedores erram mais nas ferramentas do editor | média | edições ruins no projeto | o schema (zod) já recusa projeto inválido; tudo passa pelo desfazer; a bateria de avaliação mostra quem é "recomendado" |
-| Custo: chaves de API cobram por uso, e uma tarefa longa pode custar caro | média | susto na fatura | mostrar tokens e custo por sessão (quando o agente informa); preferir logins de assinatura |
-| Cotas e limites (Gemini gratuito, limite de 5 h etc.) | alta | o agente para no meio | mensagem clara; sugerir continuar em outro fornecedor (passagem de bastão) |
-| Windows: Codex e outros CLIs historicamente melhores no WSL/Unix; caminhos e shell (PowerShell × bash) | média | comandos falham no Windows | testar cada agente no Windows antes de marcar "recomendado"; o CI do Windows já existe |
-| Mac: Gatekeeper/quarentena em binário baixado; Windows Defender/SmartScreen | média | "app danificado", bloqueio | baixar do canal oficial, conferir o hash, tirar a quarentena só do que verificamos; documentar |
-| Proxy corporativo ou rede bloqueada impede baixar e logar | baixa/média | instalação falha | aceitar o binário já instalado (detecção); caminho manual nas Configurações |
-| Execução local = risco de segurança (injeção de prompt num arquivo baixado manda rodar comando) | média | dano no computador do usuário | o freio de permissões vale para todos; sandbox do agente quando houver; o MCP só em 127.0.0.1 com token |
-| Duas sessões editando o mesmo projeto | baixa | edições se atropelam | uma sessão "dona" da escrita por vez |
-| Manutenção: cada fornecedor muda o CLI todo mês | alta | trabalho contínuo | o ACP reduz a superfície; testes de contrato; registro de versões testadas atualizável sem nova versão do app (opcional) |
-| Kimi exige Python/uv | alta | instalação mais pesada | começar pelo OpenCode (binário único) como multimodelo; o Kimi entra se a avaliação justificar |
-| Passagem de bastão perde detalhe | certa (limitação) | o novo agente pode refazer algo já tentado | resumo bom + estado do projeto + últimas mensagens; deixar claro na interface |
+| The Claude or Codex ACP adapter (Zed's) lags or breaks on a new version | medium | the agent stops or loses a feature | pinned, tested versions; Claude stays on the native SDK; nightly integration test |
+| The ACP protocol changes (unstable parts: model, listing and resuming sessions) | medium | session code breaks | isolate it in `AcpBackend`; detect the capabilities each agent announces |
+| Terms of use: the Claude subscription only in Claude Code; "unofficial" third-party sign-ins (e.g. a plugin that uses the ChatGPT account in OpenCode) | high, if ignored | the user's account blocked | use each subscription only in the official CLI; in multi-model, only API keys |
+| Other vendors' models make more mistakes with the editor's tools | medium | bad edits to the project | the schema (zod) already refuses an invalid project; everything goes through undo; the evaluation battery shows who is "recommended" |
+| Cost: API keys charge per use, and a long task can be expensive | medium | a scary bill | show tokens and cost per session (when the agent reports them); prefer subscription sign-ins |
+| Quotas and limits (free Gemini, 5 h limits and so on) | high | the agent stops midway | a clear message; suggest continuing with another vendor (hand-over) |
+| Windows: Codex and other CLIs historically better on WSL/Unix; paths and shell (PowerShell × bash) | medium | commands fail on Windows | test each agent on Windows before marking it "recommended"; the Windows CI already exists |
+| Mac: Gatekeeper/quarantine on a downloaded binary; Windows Defender/SmartScreen | medium | "app is damaged", blocked | download from the official channel, check the hash, remove the quarantine only from what we checked; document it |
+| A corporate proxy or blocked network prevents downloading and signing in | low/medium | install fails | accept an already-installed binary (detection); a manual path in Settings |
+| Local execution = security risk (prompt injection in a downloaded file says to run a command) | medium | damage to the user's computer | the permission brake applies to all; the agent's sandbox where available; MCP only on 127.0.0.1 with a token |
+| Two sessions editing the same project | low | edits trample each other | one session "owns" writing at a time |
+| Maintenance: each vendor changes its CLI every month | high | ongoing work | ACP shrinks the surface; contract tests; a registry of tested versions updatable without a new app version (optional) |
+| Kimi needs Python/uv | high | a heavier install | start with OpenCode (single binary) as the multi-model; Kimi joins if the evaluation justifies it |
+| Hand-over loses detail | certain (limitation) | the new agent may redo something already tried | a good summary + project state + last messages; make it clear in the interface |
 
-## 10. Fases
+## 10. Phases
 
-Tamanhos em ordem de grandeza, para o trabalho direto (sem subagentes).
+Sizes are orders of magnitude, for direct work (no subagents).
 
-0. **Prova de conceito ACP (pequena):** um cliente ACP mínimo no servidor que abre o `gemini --acp` e o `codex-acp`, manda uma mensagem e mostra a resposta, com o MCP do editor por HTTP. **Decide:** o MCP por HTTP funciona nos dois? Dá para escolher o modelo? `session/load` existe? Medir latência e qualidade em três tarefas.
-1. **Interface `AgentBackend` + sessões (média):**
-   - extrair o Claude atual para `ClaudeSdkBackend`;
-   - criar o índice de sessões, a lista no painel e migrar o `chat.json`;
-   - nenhum fornecedor novo ainda: só a fundação, com o Claude funcionando igual.
-2. **MCP do editor por HTTP (pequena/média):** o mesmo conjunto de ferramentas, com token, em 127.0.0.1, usado também pelo Claude para validar.
-3. **`AcpBackend` + Codex e Gemini (média/grande):**
-   - eventos e permissões no painel, escolha de modelo agrupada por empresa;
-   - detecção dos binários e login de cada um;
-   - testes de contrato com o agente ACP falso.
-4. **Baixar sob demanda (média):** registro de versões testadas, download com hash para a pasta do app, Electron como Node para os pacotes JS, botão atualizar.
-5. **Passagem de bastão entre fornecedores (pequena/média):** resumo, sessão ligada, interface "Continuar com…".
-6. **Multimodelo avançado (média):** OpenCode via ACP com chaves de API (SecretStore), troca de modelo na mesma sessão. Kimi depois, se a avaliação mostrar ganho.
-7. **Bateria de avaliação (média, contínua):** tarefas e verificadores, relatório por agente/modelo; decide o selo "recomendado" e se o Claude migra para o ACP.
+0. **ACP proof of concept (small):** a minimal ACP client in the server that opens `gemini --acp` and `codex-acp`, sends a message and shows the answer, with the editor's MCP over HTTP. **Decides:** does MCP over HTTP work in both? Can the model be picked? Does `session/load` exist? Measure latency and quality on three tasks.
+1. **`AgentBackend` interface + sessions (medium):**
+   - extract today's Claude into `ClaudeSdkBackend`;
+   - create the session index, the list in the panel and migrate `chat.json`;
+   - no new vendor yet: just the foundation, with Claude working the same.
+2. **The editor's MCP over HTTP (small/medium):** the same set of tools, with a token, on 127.0.0.1, also used by Claude to validate it.
+3. **`AcpBackend` + Codex and Gemini (medium/large):**
+   - events and permissions in the panel, model choice grouped by company;
+   - detection of the binaries and each one's sign-in;
+   - contract tests with the fake ACP agent.
+4. **Download on demand (medium):** a registry of tested versions, download with a hash check into the app's folder, Electron as Node for the JS packages, an update button.
+5. **Hand-over between vendors (small/medium):** summary, linked session, a "Continue with…" interface.
+6. **Advanced multi-model (medium):** OpenCode over ACP with API keys (SecretStore), model switching in the same session. Kimi later, if the evaluation shows a gain.
+7. **Evaluation battery (medium, ongoing):** tasks and checkers, a report per agent/model; decides the "recommended" badge and whether Claude moves to ACP.
 
-## 11. Decisões para você
+## 11. Decisions for you
 
-1. **Espinha:** cliente ACP (recomendado) ou integrador por fornecedor?
-2. **Fornecedores da primeira leva:** Codex (ChatGPT) e Gemini? Entra algum outro (Copilot CLI, Qwen Code, Grok, modelos locais pelo Ollama)?
-3. **Multimodelo:** OpenCode (binário único, 75+ provedores, só chaves de API) ou Kimi CLI (Python, ACP nativo, bom com Kimi/DeepSeek)? Ou deixar para depois da avaliação?
-4. **Trocar de fornecedor:** a passagem de bastão (nova sessão com resumo, harness completo) basta como padrão?
-5. **Download:** baixar automaticamente na primeira vez que o usuário escolher o fornecedor, ou só pelo botão nas Configurações?
-6. **Custo:** mostrar tokens e custo por sessão é importante para você?
+1. **Backbone:** ACP client (recommended) or one integration per vendor?
+2. **First wave of vendors:** Codex (ChatGPT) and Gemini? Any other (Copilot CLI, Qwen Code, Grok, local models through Ollama)?
+3. **Multi-model:** OpenCode (single binary, 75+ providers, API keys only) or Kimi CLI (Python, native ACP, good with Kimi/DeepSeek)? Or leave it until after the evaluation?
+4. **Switching vendors:** is the hand-over (a new session with a summary, full harness) enough as the default?
+5. **Download:** download automatically the first time the user picks the vendor, or only through the button in Settings?
+6. **Cost:** does showing tokens and cost per session matter to you?
 
-## Fontes
+## Sources
 
-- [Agent Client Protocol: agentes](https://agentclientprotocol.com/overview/agents) e [clientes](https://agentclientprotocol.com/overview/clients)
-- [Zed: ACP](https://zed.dev/acp), [relatório de progresso](https://zed.dev/blog/acp-progress-report), [Kimi CLI no Zed](https://zed.dev/acp/agent/kimi-cli)
-- [Kimi CLI (MoonshotAI)](https://github.com/MoonshotAI/kimi-cli), [provedores e modelos](https://moonshotai.github.io/kimi-cli/en/configuration/providers.html)
-- [OpenCode: servidor](https://opencode.ai/docs/server/) e [SDK](https://opencode.ai/docs/sdk)
+- [Agent Client Protocol: agents](https://agentclientprotocol.com/overview/agents) and [clients](https://agentclientprotocol.com/overview/clients)
+- [Zed: ACP](https://zed.dev/acp), [progress report](https://zed.dev/blog/acp-progress-report), [Kimi CLI in Zed](https://zed.dev/acp/agent/kimi-cli)
+- [Kimi CLI (MoonshotAI)](https://github.com/MoonshotAI/kimi-cli), [providers and models](https://moonshotai.github.io/kimi-cli/en/configuration/providers.html)
+- [OpenCode: server](https://opencode.ai/docs/server/) and [SDK](https://opencode.ai/docs/sdk)

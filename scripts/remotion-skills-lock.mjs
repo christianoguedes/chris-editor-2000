@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Gera src/core/remotion-skills-lock.ts a partir de um clone de remotion-dev/skills:
+// Generates src/core/remotion-skills-lock.ts from a clone of remotion-dev/skills:
 //   git clone https://github.com/remotion-dev/skills && git -C skills checkout <commit>
-//   node scripts/remotion-skills-lock.mjs <pasta do clone>
-// Cada arquivo de skills/ entra com o sha256 e o tamanho; o editor baixa um por um
-// (raw.githubusercontent.com, no commit fixo) e confere antes de instalar.
+//   node scripts/remotion-skills-lock.mjs <clone folder>
+// Each file of skills/ goes in with its sha256 and size; the editor downloads them one by one
+// (raw.githubusercontent.com, at the pinned commit) and checks them before installing.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";

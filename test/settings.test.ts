@@ -73,7 +73,7 @@ describe("settings", () => {
     expect(getProxyShortSide()).toBe(720);
   });
 
-  it("Assistentes de IA › Claude: shows the account state; the key field on demand", async () => {
+  it("AI assistants › Claude: shows the account state; the key field on demand", async () => {
     await page.click("#settings");
     const claude = page.locator('dialog.settings .ag-card[data-agent="claude"]');
     await expect.poll(() => claude.textContent()).toContain(t("agents.needAuth"));

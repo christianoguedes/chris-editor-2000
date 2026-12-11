@@ -3,7 +3,7 @@
  * what was found on this computer (an installed CLI, an account it already
  * signed in to, a key in an environment variable), download with progress,
  * sign-in in the browser, an API key instead, and the default assistant of
- * the chat. Used by Configurações › Assistentes de IA and by the first-run
+ * the chat. Used by Settings › AI assistants and by the first-run
  * setup (onboarding.ts).
  *
  * Live updates: main.ts forwards the WebSocket's "agents"/"agent" events

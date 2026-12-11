@@ -6,7 +6,7 @@ $ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root "vendor\ffmpeg"
 if ((Test-Path (Join-Path $out "ffmpeg.exe")) -and (Test-Path (Join-Path $out "ffprobe.exe"))) {
-  Write-Host "ffmpeg já está em $out"
+  Write-Host "ffmpeg is already in $out"
   exit 0
 }
 $headers = @{ "User-Agent" = "chriscut-build" }
@@ -31,7 +31,7 @@ if (-not (Test-Path $tar) -or $LASTEXITCODE -ne 0) {
   [IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
 }
 $dir = Get-ChildItem -Path $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName "bin\ffmpeg.exe") } | Select-Object -First 1
-if (-not $dir) { throw "ffmpeg.exe não encontrado no zip" }
+if (-not $dir) { throw "ffmpeg.exe not found in the zip" }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Copy-Item (Join-Path $dir.FullName "bin\ffmpeg.exe"), (Join-Path $dir.FullName "bin\ffprobe.exe") $out
 Copy-Item (Join-Path $dir.FullName "LICENSE.txt") (Join-Path $out "LICENSE-ffmpeg.txt") -ErrorAction SilentlyContinue

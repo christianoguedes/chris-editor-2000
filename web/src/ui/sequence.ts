@@ -2,8 +2,8 @@
  * Sequence editor: a HyperFrames animation opened like a nested sequence in
  * Premiere (docs/PLAN-SEQUENCES.md, sections 4, 5, 6 and 12).
  *
- * Double click on an animation clip (or "Abrir sequência" in its menu) puts
- * the animation in the timeline area, with a breadcrumb "Projeto › <nome>"
+ * Double click on an animation clip (or "Open sequence" in its menu) puts
+ * the animation in the timeline area, with a breadcrumb "Project › <name>"
  * (Esc or a click on "Projeto" goes back):
  *  - one lane per data-track-index; each timed element is a clip (visual,
  *    audio with its waveform, video, nested composition); under it, its GSAP
@@ -174,7 +174,7 @@ export class SequenceEditor {
   private soundRefs: { text: string; refs: CompositionSoundRef[] } | null = null;
   private soundFrame = 0;
   private insp = h("div", { class: "insp seq-insp" });
-  /** "Código": the animation's files in a code editor next to the preview (ui/code-editor.ts). */
+  /** "Code": the animation's files in a code editor next to the preview (ui/code-editor.ts). */
   readonly code: CodeEditor;
 
   constructor(
@@ -1563,7 +1563,7 @@ export class SequenceEditor {
   }
 
   /** The interpolate()/spring() calls of an element: keyframe times and values (locked when computed). */
-  /** "Ver no código": the code panel opens at that line. */
+  /** "View in code": the code panel opens at that line. */
   private codeLink(code: { file: string; line: number; column: number }): HTMLElement {
     const where = `${code.file}:${code.line}`;
     return h(

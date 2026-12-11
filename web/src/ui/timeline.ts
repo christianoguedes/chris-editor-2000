@@ -44,9 +44,9 @@ export interface TimelineEnv {
   marks(): { in?: number; out?: number };
   /** A recurso (from the Recursos tab) dropped on the timeline. */
   dropRecurso(path: string, category: string, trackId: string | undefined, start: number): void;
-  /** Reopen the transcription screen of a clip that came from it ("Editar transcrição"). */
+  /** Reopen the transcription screen of a clip that came from it ("Edit transcript"). */
   editTranscript(clipId: string): void;
-  /** Open an animation clip as a sequence (double click, "Abrir sequência"). */
+  /** Open an animation clip as a sequence (double click, "Open sequence"). */
   openSequence(clipId: string): void;
 }
 

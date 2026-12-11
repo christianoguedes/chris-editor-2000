@@ -1,14 +1,14 @@
-# Instaladores: Windows (.exe) e Mac Apple Silicon (.dmg), como artefatos do run.
-# Chamado pela pipeline de versão (release.yml) com a versão nova; rodado à mão
-# (Actions → Instaladores → Run workflow) gera os dois para testar, sem publicar nada.
-name: Instaladores
+# Installers: Windows (.exe) and Apple Silicon Mac (.dmg), as run artifacts.
+# Called by the release pipeline (release.yml) with the new version; run by hand
+# (Actions → Installers → Run workflow) it builds both for testing, publishing nothing.
+name: Installers
 
 on:
   workflow_dispatch:
   workflow_call:
     inputs:
       version:
-        description: "Versão (X.Y.Z) a gravar no package.json antes do build"
+        description: "Version (X.Y.Z) to write to package.json before the build"
         type: string
         required: false
         default: ""
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   windows:
-    name: Instalador do Windows
+    name: Windows installer
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -28,68 +28,68 @@ jobs:
           node-version: 22
           cache: npm
       # The release sets the version in package.json (the commit and the tag come after the builds pass).
-      - name: Versão
+      - name: Version
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
         run: |
           if [ -n "$VERSION" ]; then npm version "$VERSION" --no-git-tag-version --allow-same-version; fi
-          node -p "'versão ' + require('./package.json').version"
+          node -p "'version ' + require('./package.json').version"
       # "npm ci" builds (prepare): the Google Drive OAuth client goes into dist/google-oauth.json
-      # when these repository secrets exist (optional; otherwise the user sets it in Configurações).
+      # when these repository secrets exist (optional; otherwise the user sets it in Settings).
       - run: npm ci
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           GOOGLE_PICKER_API_KEY: ${{ secrets.GOOGLE_PICKER_API_KEY }}
           GOOGLE_CLOUD_PROJECT_NUMBER: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
-      - name: ffmpeg para Windows
+      - name: ffmpeg for Windows
         run: npm run ffmpeg:win
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Conferir o ffmpeg (HDR, legendas, H.264)
+      - name: Check ffmpeg (HDR, subtitles, H.264)
         shell: pwsh
         run: |
           $f = & vendor\ffmpeg\ffmpeg.exe -hide_banner -filters
           foreach ($n in "zscale", "tonemap", "ass", "chromakey", "perspective") {
-            if (-not ($f | Select-String -Pattern " $n ")) { throw "ffmpeg sem o filtro $n" }
+            if (-not ($f | Select-String -Pattern " $n ")) { throw "ffmpeg lacks the $n filter" }
           }
           $e = & vendor\ffmpeg\ffmpeg.exe -hide_banner -encoders
-          if (-not ($e | Select-String "libx264")) { throw "ffmpeg sem libx264" }
-          if (-not ($e | Select-String "libvpx-vp9")) { throw "ffmpeg sem libvpx-vp9 (animações HyperFrames)" }
+          if (-not ($e | Select-String "libx264")) { throw "ffmpeg lacks libx264" }
+          if (-not ($e | Select-String "libvpx-vp9")) { throw "ffmpeg lacks libvpx-vp9 (HyperFrames animations)" }
           $d = & vendor\ffmpeg\ffmpeg.exe -hide_banner -decoders
-          if (-not ($d | Select-String "libvpx-vp9")) { throw "ffmpeg sem o decodificador libvpx-vp9 (transparência das animações)" }
+          if (-not ($d | Select-String "libvpx-vp9")) { throw "ffmpeg lacks the libvpx-vp9 decoder (animation transparency)" }
           & vendor\ffmpeg\ffprobe.exe -version | Select-Object -First 1
-      # Confere o render e a mídia com o ffmpeg que vai no instalador.
-      - name: Testes do motor no Windows (render e mídia)
+      # Checks the render and media with the ffmpeg that ships in the installer.
+      - name: Engine tests on Windows (render and media)
         run: npx vitest run test/render.test.ts test/media.test.ts test/schema.test.ts
         env:
           CHRIS_FFMPEG: ${{ github.workspace }}\vendor\ffmpeg\ffmpeg.exe
           CHRIS_FFPROBE: ${{ github.workspace }}\vendor\ffmpeg\ffprobe.exe
-      - name: Conferir o Claude Code e o HyperFrames
+      - name: Check Claude Code and HyperFrames
         shell: pwsh
         run: |
-          if (-not (Test-Path node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe)) { throw "claude.exe não foi instalado" }
+          if (-not (Test-Path node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe)) { throw "claude.exe was not installed" }
           & node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe --version
           node node_modules\hyperframes\bin\hyperframes.mjs --version
-      # "Sobre o ChrisCut": the build in npm ci ran before the ffmpeg download; list it too.
-      - name: Licenças de terceiros
+      # "About ChrisCut": the build in npm ci ran before the ffmpeg download; list it too.
+      - name: Third-party licenses
         run: npm run licenses
-      - name: Gerar o instalador
+      - name: Build the installer
         run: npx electron-builder --win --x64 --publish never
       # Remotion never ships in the app (license: the user installs it, remotion-kit.ts); esbuild compiles it there.
-      - name: Conferir o conteúdo do app
+      - name: Check the app's content
         shell: pwsh
         run: |
           $nm = "release\win-unpacked\resources\app\node_modules"
-          if ((Test-Path "$nm\remotion") -or (Test-Path "$nm\@remotion")) { throw "o Remotion não deveria estar no app" }
-          if (-not (Test-Path "$nm\@esbuild\win32-x64\esbuild.exe")) { throw "o esbuild não está no app" }
+          if ((Test-Path "$nm\remotion") -or (Test-Path "$nm\@remotion")) { throw "Remotion should not be in the app" }
+          if (-not (Test-Path "$nm\@esbuild\win32-x64\esbuild.exe")) { throw "esbuild is not in the app" }
           # The prompt's project manual and the ChrisCut skill for the assistants (the official Remotion skills come with the kit).
           $app = "release\win-unpacked\resources\app"
-          if (-not (Test-Path "$app\docs\PROJECT-FORMAT.md")) { throw "o manual do formato não está no app" }
-          if (-not (Test-Path "$app\assets\agent-skills\chriscut-remotion\SKILL.md")) { throw "a skill do ChrisCut não está no app" }
-          if (-not (Test-Path "$app\assets\agent-skills\chriscut-hyperframes\SKILL.md")) { throw "a skill do ChrisCut para o HyperFrames não está no app" }
-          if (-not (Test-Path "$app\node_modules\hyperframes\dist\skills\hyperframes\SKILL.md")) { throw "as skills oficiais do HyperFrames não estão no app" }
+          if (-not (Test-Path "$app\docs\PROJECT-FORMAT.md")) { throw "the format manual is not in the app" }
+          if (-not (Test-Path "$app\assets\agent-skills\chriscut-remotion\SKILL.md")) { throw "the ChrisCut skill is not in the app" }
+          if (-not (Test-Path "$app\assets\agent-skills\chriscut-hyperframes\SKILL.md")) { throw "the ChrisCut HyperFrames skill is not in the app" }
+          if (-not (Test-Path "$app\node_modules\hyperframes\dist\skills\hyperframes\SKILL.md")) { throw "the official HyperFrames skills are not in the app" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -97,7 +97,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: App para Mac (Apple Silicon)
+    name: Mac app (Apple Silicon)
     # macos-15 (arm64) often failed to get a machine ("capacity constraints"); macos-14 is retired.
     runs-on: macos-26
     timeout-minutes: 40
@@ -108,38 +108,38 @@ jobs:
           node-version: 22
           cache: npm
       # The release sets the version in package.json (the commit and the tag come after the builds pass).
-      - name: Versão
+      - name: Version
         env:
           VERSION: ${{ inputs.version }}
         run: |
           if [ -n "$VERSION" ]; then npm version "$VERSION" --no-git-tag-version --allow-same-version; fi
-          node -p "'versão ' + require('./package.json').version"
+          node -p "'version ' + require('./package.json').version"
       # "npm ci" builds (prepare): the Google Drive OAuth client goes into dist/google-oauth.json
-      # when these repository secrets exist (optional; otherwise the user sets it in Configurações).
+      # when these repository secrets exist (optional; otherwise the user sets it in Settings).
       - run: npm ci
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           GOOGLE_PICKER_API_KEY: ${{ secrets.GOOGLE_PICKER_API_KEY }}
           GOOGLE_CLOUD_PROJECT_NUMBER: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
-      - name: ffmpeg para Mac
+      - name: ffmpeg for Mac
         run: npm run ffmpeg:mac
-      - name: Conferir o ffmpeg (HDR, legendas, H.264, VP9, estático)
+      - name: Check ffmpeg (HDR, subtitles, H.264, VP9, static)
         run: |
           ff=vendor/ffmpeg/ffmpeg
           fail() { echo "::error::$1"; exit 1; }
           file "$ff" vendor/ffmpeg/ffprobe
-          lipo -archs "$ff" | grep -q arm64 || fail "ffmpeg não é arm64"
+          lipo -archs "$ff" | grep -q arm64 || fail "ffmpeg is not arm64"
           "$ff" -hide_banner -version | head -n 3
           filters=$("$ff" -hide_banner -filters)
           for n in zscale tonemap ass chromakey perspective; do
-            grep -q -E "^ *[A-Z.|]+ +$n +" <<<"$filters" || fail "ffmpeg sem o filtro $n"
+            grep -q -E "^ *[A-Z.|]+ +$n +" <<<"$filters" || fail "ffmpeg lacks the $n filter"
           done
           encoders=$("$ff" -hide_banner -encoders)
           for n in libx264 aac libvpx-vp9; do
-            grep -q -E "^ *[A-Z.]+ +$n +" <<<"$encoders" || fail "ffmpeg sem o codificador $n"
+            grep -q -E "^ *[A-Z.]+ +$n +" <<<"$encoders" || fail "ffmpeg lacks the $n encoder"
           done
-          "$ff" -hide_banner -decoders | grep -q -E "^ *[A-Z.]+ +libvpx-vp9 +" || fail "ffmpeg sem o decodificador libvpx-vp9 (transparência das animações)"
+          "$ff" -hide_banner -decoders | grep -q -E "^ *[A-Z.]+ +libvpx-vp9 +" || fail "ffmpeg lacks the libvpx-vp9 decoder (animation transparency)"
           # Must not depend on Homebrew or other non-system libraries.
           for b in vendor/ffmpeg/ffmpeg vendor/ffmpeg/ffprobe; do
             libs=$(otool -L "$b" | tail -n +2 | awk '{print $1}')
@@ -149,54 +149,54 @@ jobs:
             codesign --verify --verbose=2 "$b"
           done
           vendor/ffmpeg/ffprobe -version | head -n 1
-      - name: Chrome headless para as animações HyperFrames
+      - name: Headless Chrome for the HyperFrames animations
         run: npx playwright install chromium chromium-headless-shell
-      # Confere o render, a mídia e as animações com o ffmpeg que vai no app.
-      - name: Testes do motor no Mac (render, mídia e HyperFrames)
+      # Checks the render, media and animations with the ffmpeg that ships in the app.
+      - name: Engine tests on the Mac (render, media and HyperFrames)
         run: npx vitest run test/render.test.ts test/media.test.ts test/schema.test.ts test/hyperframes.test.ts
         env:
           CHRIS_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
           CHRIS_FFPROBE: ${{ github.workspace }}/vendor/ffmpeg/ffprobe
-      - name: Conferir o Claude Code e o HyperFrames
+      - name: Check Claude Code and HyperFrames
         run: |
           c=node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude
-          [ -x "$c" ] || { echo "::error::o Claude Code (darwin-arm64) não foi instalado"; exit 1; }
+          [ -x "$c" ] || { echo "::error::Claude Code (darwin-arm64) was not installed"; exit 1; }
           "$c" --version
           node node_modules/hyperframes/bin/hyperframes.mjs --version
-      # "Sobre o ChrisCut": the build in npm ci ran before the ffmpeg download; list it too.
-      - name: Licenças de terceiros
+      # "About ChrisCut": the build in npm ci ran before the ffmpeg download; list it too.
+      - name: Third-party licenses
         run: npm run licenses
-      - name: Gerar o app e o .dmg
+      - name: Build the app and the .dmg
         run: npx electron-builder --mac --arm64 --publish never
-      - name: Conferir o app (assinatura ad-hoc, ffmpeg, Claude Code)
+      - name: Check the app (ad-hoc signature, ffmpeg, Claude Code)
         run: |
           app=release/mac-arm64/ChrisCut.app
           res="$app/Contents/Resources"
           fail() { echo "::error::$1"; exit 1; }
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier|Format"
-          [ -x "$res/ffmpeg/ffmpeg" ] && [ -x "$res/ffmpeg/ffprobe" ] || fail "ffmpeg não está no app"
+          [ -x "$res/ffmpeg/ffmpeg" ] && [ -x "$res/ffmpeg/ffprobe" ] || fail "ffmpeg is not in the app"
           "$res/ffmpeg/ffmpeg" -hide_banner -version | head -n 1
           # No assistant CLI goes in the installer (detected or downloaded on first use: agents.ts).
-          if compgen -G "$res/app/node_modules/@anthropic-ai/claude-agent-sdk-*" >/dev/null; then fail "o Claude Code não deveria estar no app"; fi
+          if compgen -G "$res/app/node_modules/@anthropic-ai/claude-agent-sdk-*" >/dev/null; then fail "Claude Code should not be in the app"; fi
           # Remotion never ships in the app (license: the user installs it, remotion-kit.ts); esbuild compiles it there.
-          if [ -e "$res/app/node_modules/remotion" ] || [ -e "$res/app/node_modules/@remotion" ]; then fail "o Remotion não deveria estar no app"; fi
-          [ -x "$res/app/node_modules/@esbuild/darwin-arm64/bin/esbuild" ] || fail "o esbuild não está no app"
-          [ -f "$res/app/node_modules/hyperframes/bin/hyperframes.mjs" ] || fail "o HyperFrames não está no app"
-          [ -f "$res/app/docs/PROJECT-FORMAT.md" ] || fail "o manual do formato não está no app"
-          [ -f "$res/app/assets/agent-skills/chriscut-remotion/SKILL.md" ] || fail "a skill do ChrisCut não está no app"
-          [ -f "$res/app/assets/agent-skills/chriscut-hyperframes/SKILL.md" ] || fail "a skill do ChrisCut para o HyperFrames não está no app"
-          [ -f "$res/app/node_modules/hyperframes/dist/skills/hyperframes/SKILL.md" ] || fail "as skills oficiais do HyperFrames não estão no app"
-          [ -f "$res/app/dist/licenses.json" ] && [ -f "$res/app/dist/THIRD-PARTY-NOTICES.txt" ] || fail "as licenças de terceiros não estão no app"
+          if [ -e "$res/app/node_modules/remotion" ] || [ -e "$res/app/node_modules/@remotion" ]; then fail "Remotion should not be in the app"; fi
+          [ -x "$res/app/node_modules/@esbuild/darwin-arm64/bin/esbuild" ] || fail "esbuild is not in the app"
+          [ -f "$res/app/node_modules/hyperframes/bin/hyperframes.mjs" ] || fail "HyperFrames is not in the app"
+          [ -f "$res/app/docs/PROJECT-FORMAT.md" ] || fail "the format manual is not in the app"
+          [ -f "$res/app/assets/agent-skills/chriscut-remotion/SKILL.md" ] || fail "the ChrisCut skill is not in the app"
+          [ -f "$res/app/assets/agent-skills/chriscut-hyperframes/SKILL.md" ] || fail "the ChrisCut HyperFrames skill is not in the app"
+          [ -f "$res/app/node_modules/hyperframes/dist/skills/hyperframes/SKILL.md" ] || fail "the official HyperFrames skills are not in the app"
+          [ -f "$res/app/dist/licenses.json" ] && [ -f "$res/app/dist/THIRD-PARTY-NOTICES.txt" ] || fail "the third-party licenses are not in the app"
           # Every Mach-O binary in the app must have a valid signature (Apple Silicon refuses to run it otherwise).
           n=0
           while IFS= read -r -d '' f; do
             if file -b "$f" | grep -q "Mach-O"; then
               n=$((n + 1))
-              codesign --verify --strict "$f" || fail "assinatura inválida: $f"
+              codesign --verify --strict "$f" || fail "invalid signature: $f"
             fi
           done < <(find "$app" -type f -print0)
-          echo "$n binários Mach-O com assinatura válida"
+          echo "$n Mach-O binaries with a valid signature"
           # The app's own Electron runs as Node (as it does for HyperFrames).
           ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/ChrisCut" -e "console.log('electron', process.versions.electron, process.arch)"
           ls -lh release/*.dmg

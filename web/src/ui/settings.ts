@@ -5,8 +5,8 @@
  * recursos folder, the preview quality, the graphics card or processor for
  * video encoding, and the ElevenLabs keys used to transcribe videos.
  *
- * Layout: a navigation column (Geral, Desempenho, Assistentes de IA, Memórias,
- * Transcrição, Google Drive, Sobre) beside one scrolling page of sections;
+ * Layout: a navigation column (General, Performance, AI assistants, Memories,
+ * Transcription, Google Drive, About) beside one scrolling page of sections;
  * the item of the section in view is highlighted.
  */
 import { iconButton, inlineIcon } from "./icons.js";
@@ -455,7 +455,7 @@ export async function openSettings(
   }
 }
 
-/** "hoje às 14:05", "em 03/12/2026". */
+/** "today at 14:05", "on 03/12/2026" (localized). */
 function fmtWhen(ms: number): string {
   const d = new Date(ms);
   const today = new Date().toDateString() === d.toDateString();

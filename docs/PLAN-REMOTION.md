@@ -1,478 +1,487 @@
-# Animações Remotion: análise e plano
+# Remotion animations: analysis and plan
 
-> **Status: Fases 0 a 6 feitas, sem pendências (seções 14 a 20). Licença decidida: o Remotion é instalado à parte pela pessoa (seção 10.1).** Pesquisa de dezembro de 2026 com o Remotion **4.0.549** (versão `latest` no npm).
-> O site remotion.dev está bloqueado na rede deste ambiente. Por isso as conclusões vêm do **código publicado no npm**: tipos e `dist` de `remotion`, `@remotion/player`, `@remotion/web-renderer`, `@remotion/renderer`, `@remotion/bundler`, `@remotion/studio-server` e `@remotion/codemods`. A licença foi lida no `LICENSE.md` do pacote, e a FAQ chegou por resultados de busca. As nove páginas de documentação usadas como referência estão na seção 13. Vale abri-las antes da Fase 0 para confirmar os detalhes.
+> **Status: Phases 0 to 7 are done, nothing pending (sections 14 to 21). License decided: Remotion is installed separately by the user (section 10.1).** Research from December 2026 with Remotion **4.0.549** (the `latest` version on npm).
+> The remotion.dev site is blocked on this environment's network. So the conclusions come from the **code published on npm**: types and `dist` of `remotion`, `@remotion/player`, `@remotion/web-renderer`, `@remotion/renderer`, `@remotion/bundler`, `@remotion/studio-server` and `@remotion/codemods`. The license was read in the package's `LICENSE.md`, and the FAQ came through search results. The nine documentation pages used as reference are in section 13. They are worth opening before Phase 0 to confirm the details.
 
-## 1. Resumo
+## 1. Summary
 
-A ideia é que uma animação **Remotion** (React) seja um clipe da timeline com as mesmas capacidades que o HyperFrames já tem.
+The idea is that a **Remotion** (React) animation becomes a timeline clip with the same capabilities HyperFrames already has.
 
-- **Abrir como sequência:** duplo clique abre a animação com timeline, inspetor e preview próprios.
-- **Parâmetros por clipe:** cada clipe pode ter valores próprios para os parâmetros da animação.
-- **Som pelo nosso mixer:** o áudio da animação toca e é exportado pelo mesmo caminho do resto do projeto.
-- **Editor de código:** o mesmo editor da sequência, agora também para TSX.
-- **Preview ao vivo:** a animação aparece no preview sem esperar render, com render quando o app está ocioso.
+- **Open as a sequence:** double-click opens the animation with its own timeline, inspector and preview.
+- **Per-clip parameters:** each clip can have its own values for the animation's parameters.
+- **Sound through our mixer:** the animation's audio plays and is exported through the same path as the rest of the project.
+- **Code editor:** the same sequence editor, now for TSX too.
+- **Live preview:** the animation shows in the preview without waiting for a render, with rendering while the app is idle.
 
-Pontos centrais da recomendação:
+Key points of the recommendation:
 
-1. **O código continua sendo a fonte da verdade.** Os arquivos `.tsx` são para o Remotion o que o `index.html` é para o HyperFrames. Uma edição na sequência vira uma emenda mínima no código: muda o literal de um `interpolate()`, o `from`/`durationInFrames` de uma `<Sequence>` ou o `style` de um elemento `Interactive`. Nada de uma cópia da animação dentro do JSON do projeto.
-2. **Reaproveitar o que o Remotion já publica, em vez de escrever um parser.** Desde a 4.0.475 o Remotion Studio edita animações visualmente e grava o resultado no código. As peças estão no npm:
-   - `@remotion/codemods` e `@remotion/studio-server`, ambos **MIT**, com `updateSequenceProps`, `updateSequenceKeyframes`, keyframes que viram `interpolate()` e leitura do que é editável. Usam `recast` e `@babel/parser`.
-   - Um **registro em tempo de execução**: cada `<Sequence>`, `<Audio>`, `<Video>`, `<Img>` e elemento `Interactive` se registra com início, duração, trilha, mídia, volume e controles editáveis.
-   - É o equivalente exato do `@hyperframes/parsers` com `window.__timelines`.
-3. **A sequência edita valores do React, não HTML** (pedido 3).
-   - O modelo da sequência vem do registro em tempo de execução. Ele diz o que existe e quando, mesmo para código gerado por laço.
-   - O que é editável e onde fica no código vem do `nodePath` de cada elemento.
-   - Durante o arraste, o valor é sobreposto **na memória da página** (`overrideId` e `runtimeValues`, o mesmo mecanismo do Studio), a 60 fps e sem recompilar.
-   - Ao soltar, o codemod grava o arquivo e a recompilação incremental confirma.
-4. **O preview ao vivo usa o motor que já temos.**
-   - A camada HTML-in-Canvas (`web/src/engine/live-layer.ts`) desenha uma página nossa (`/rm/<asset>/`) que monta a composição com o `<Player>` do Remotion e é controlada quadro a quadro com `seekTo`.
-   - Assim posição, escala, opacidade, dissolve, chroma, ordem das camadas e "Ver no contexto" funcionam sem código especial, como no HyperFrames.
-5. **O render roda dentro do próprio app**, com `renderMediaOnWeb` do `@remotion/web-renderer`. Ele aceita `transparent`, áudio, `allowHtmlInCanvas` e `frameRange`.
-   - Roda numa janela escondida do Electron.
-   - Não precisa baixar um Chrome nem embutir o binário nativo do `@remotion/renderer`, que tem 18 a 30 MB por plataforma.
-   - O `@remotion/renderer` (Node) fica como reserva, se a Fase 0 mostrar diferença de fidelidade.
-6. **Uma abstração comum de "motor de animação"**, para a interface da sequência (`web/src/ui/sequence.ts`), o render quando ocioso, as variáveis e o som servirem aos dois formatos sem duplicar código.
-7. **⚠️ Licença: decidir antes de começar** (seção 10). O Remotion não é código aberto: o uso gratuito vale para pessoas, empresas de até 3 pessoas e organizações sem fins lucrativos. Os resultados de busca da FAQ dizem que **instituições de ensino e órgãos públicos não contam como sem fins lucrativos**. Uma universidade pública como a UFCAT provavelmente precisa de **Company License**.
+1. **The code stays the source of truth.** The `.tsx` files are to Remotion what `index.html` is to HyperFrames. An edit in the sequence becomes a minimal splice in the code: it changes the literal of an `interpolate()`, the `from`/`durationInFrames` of a `<Sequence>` or the `style` of an `Interactive` element. No copy of the animation inside the project JSON.
+2. **Reuse what Remotion already publishes instead of writing a parser.** Since 4.0.475 the Remotion Studio edits animations visually and writes the result to the code. The pieces are on npm:
+   - `@remotion/codemods` and `@remotion/studio-server`, both **MIT**, with `updateSequenceProps`, `updateSequenceKeyframes`, keyframes that become `interpolate()`, and reading of what is editable. They use `recast` and `@babel/parser`.
+   - A **runtime registry**: each `<Sequence>`, `<Audio>`, `<Video>`, `<Img>` and `Interactive` element registers itself with start, duration, track, media, volume and editable controls.
+   - It is the exact equivalent of `@hyperframes/parsers` with `window.__timelines`.
+3. **The sequence edits React values, not HTML** (request 3).
+   - The sequence model comes from the runtime registry. It says what exists and when, even for code generated in a loop.
+   - What is editable and where it lives in the code comes from each element's `nodePath`.
+   - During a drag, the value is overridden **in the page's memory** (`overrideId` and `runtimeValues`, the Studio's own mechanism), at 60 fps and without recompiling.
+   - On release, the codemod writes the file and the incremental rebuild confirms it.
+4. **The live preview uses the engine we already have.**
+   - The HTML-in-Canvas layer (`web/src/engine/live-layer.ts`) draws a page of ours (`/rm/<asset>/`) that mounts the composition with Remotion's `<Player>` and is driven frame by frame with `seekTo`.
+   - So position, scale, opacity, dissolve, chroma, layer order and "View in context" work without special code, as with HyperFrames.
+5. **The render runs inside the app**, with `renderMediaOnWeb` from `@remotion/web-renderer`. It accepts `transparent`, audio, `allowHtmlInCanvas` and `frameRange`.
+   - It runs in a hidden Electron window.
+   - No need to download a Chrome or embed the native `@remotion/renderer` binary, which is 18 to 30 MB per platform.
+   - `@remotion/renderer` (Node) stays as a fallback, if Phase 0 shows a fidelity difference.
+6. **A common "animation engine" abstraction**, so the sequence interface (`web/src/ui/sequence.ts`), the idle render, variables and sound serve both formats without duplicating code.
+7. **⚠️ License: decide before starting** (section 10). Remotion is not open source: free use applies to individuals, companies of up to 3 people and non-profit organisations. The FAQ search results say that **educational institutions and public bodies do not count as non-profit**. A public university would likely need a **Company License**.
 
-## 2. O que muda em relação ao HyperFrames
+## 2. What changes compared with HyperFrames
 
-| | HyperFrames (hoje) | Remotion |
+| | HyperFrames (today) | Remotion |
 |---|---|---|
-| Fonte da animação | HTML + GSAP, sem compilar | TSX/React, **precisa de compilação** (bundle) |
-| Tempo | Segundos | **Quadros** (`useCurrentFrame()`, `fps` da composição) |
-| Estrutura | `data-start`/`data-duration`/`data-track-index` no HTML | `<Sequence from durationInFrames>`, `<Series>`, `<Interactive.*>`, ordem do JSX = ordem das camadas |
-| Animação | Tweens GSAP (`tl.to`, keyframes) | `interpolate(frame, [entrada], [saída], {easing})`, `spring()`, ou código arbitrário |
-| Parâmetros | `data-composition-variables` + `--variables` | **Esquema zod** da `<Composition schema>` + `defaultProps`/`inputProps` |
-| Leitura e escrita do código | `@hyperframes/parsers` (Apache-2.0) | `@remotion/codemods` e `@remotion/studio-server` (MIT) |
-| Estrutura em tempo de execução | `window.__timelines` (GSAP) | Registro de sequências do Remotion (`TSequence`: `from`, `duration`, `parent`, `timelineTrack`, `controls`, mídia) |
-| Controle do tempo no preview | `timeline.seek(t)` | `playerRef.seekTo(frame)`. O React renderiza e o `delayRender` segura fontes e imagens |
-| Render | CLI `hyperframes render` (Chrome) | `renderMediaOnWeb` (navegador, WebCodecs) ou `renderMedia` (Node + Chrome headless + binário nativo) |
-| Som | `<audio>`/`<video>` do HTML, lidos por `composition-audio.ts` | `<Audio>`/`<Video>` registrados com `src`, `startMediaFrom`, `playbackRate`, `muted` e volume (número ou função por quadro). Também áudio sintetizado (`inline-audio`) |
-| Licença | Apache-2.0 | **Remotion License** (gratuita só para alguns, seção 10) |
+| Animation source | HTML + GSAP, no compiling | TSX/React, **needs compiling** (bundle) |
+| Time | Seconds | **Frames** (`useCurrentFrame()`, the composition's `fps`) |
+| Structure | `data-start`/`data-duration`/`data-track-index` in the HTML | `<Sequence from durationInFrames>`, `<Series>`, `<Interactive.*>`, JSX order = layer order |
+| Animation | GSAP tweens (`tl.to`, keyframes) | `interpolate(frame, [input], [output], {easing})`, `spring()`, or arbitrary code |
+| Parameters | `data-composition-variables` + `--variables` | The `<Composition schema>`'s **zod schema** + `defaultProps`/`inputProps` |
+| Reading and writing code | `@hyperframes/parsers` (Apache-2.0) | `@remotion/codemods` and `@remotion/studio-server` (MIT) |
+| Runtime structure | `window.__timelines` (GSAP) | Remotion's sequence registry (`TSequence`: `from`, `duration`, `parent`, `timelineTrack`, `controls`, media) |
+| Time control in the preview | `timeline.seek(t)` | `playerRef.seekTo(frame)`. React renders and `delayRender` holds fonts and images |
+| Render | `hyperframes render` CLI (Chrome) | `renderMediaOnWeb` (browser, WebCodecs) or `renderMedia` (Node + headless Chrome + native binary) |
+| Sound | The HTML's `<audio>`/`<video>`, read by `composition-audio.ts` | `<Audio>`/`<Video>` registered with `src`, `startMediaFrom`, `playbackRate`, `muted` and volume (number or per-frame function). Also synthesised audio (`inline-audio`) |
+| License | Apache-2.0 | **Remotion License** (free only for some, section 10) |
 
-## 3. O que o Remotion 4.0.549 oferece (pesquisa no pacote)
+## 3. What Remotion 4.0.549 offers (research in the package)
 
-| Peça | Pacote | O que faz | Uso para nós |
+| Piece | Package | What it does | Use for us |
 |---|---|---|---|
-| Player | `@remotion/player` | `<Player component inputProps durationInFrames fps compositionWidth compositionHeight>` com `seekTo(frame)`, `getCurrentFrame()`, eventos (`seeked`, `waiting`, `resume`…) e `inputProps` reativos | Página ao vivo de cada clipe (`/rm/<asset>/`), na sequência e na timeline principal |
-| Elementos editáveis | `remotion` (`Interactive.div`, `Interactive.h1`, `Interactive.svg`…, `withSchema`) | Elementos HTML/SVG registrados na timeline com `from`, `durationInFrames`, `trimBefore`, `style` e um **esquema de interatividade** (`number`, `translate`, `scale`, `rotation-degrees`, `transform-origin`…, cada um podendo ser `keyframable`) | São os elementos com cadeado aberto na nossa sequência |
-| Registro em tempo de execução | `remotion` (`SequenceManager`, `TSequence`) | Árvore de sequências com `from`, `duration`, `parent`, `timelineTrack`, tipo (`sequence`/`audio`/`video`/`image`), `src`, volume, `controls` (esquema, `runtimeValues`, `overrideId`) e pilha de origem | Montar as trilhas e os clipes da sequência e os sons para o mixer |
-| Codemods | `@remotion/codemods` (MIT), `@remotion/studio-server` (MIT) | `updateSequenceProps`, `updateSequenceKeyframes`, `add-keyframes`, `delete-keyframes`, `can-update-sequence-props`, `read-visual-control-values`, `parse-ast`. Gravam com `recast`, preservando o resto do arquivo, e devolvem o diff | Núcleo do "editar a sequência grava o código" |
-| Props visuais | Studio (`saveDefaultProps`) | Grava `defaultProps` inline na `<Composition>` a partir do esquema zod | Editar o **padrão** de um parâmetro de dentro da sequência |
-| Render no navegador | `@remotion/web-renderer` (`renderMediaOnWeb`) | Codifica com WebCodecs/mediabunny. Opções `transparent`, `muted`, `audioCodec`, `container`, `frameRange`, `scale`, `allowHtmlInCanvas`, `hardwareAcceleration`, `licenseKey`. Marcado como estável a partir da 4.0.491 | Render quando ocioso e exportação, dentro do Electron |
-| Render no Node | `@remotion/renderer` (`renderMedia`) + `@remotion/bundler` (webpack/rspack) | O caminho oficial e mais completo. Baixa o Chrome headless e usa um binário nativo por plataforma | Reserva, se a Fase 0 mostrar diferença |
-| Licenciamento | `@remotion/licensing` | Registro de uso para a Company License (`licenseKey`) | Ligar à chave da organização, se for comprada |
-| Skills para agentes | `@remotion/studio-server` (`remotion-skill-names`) | O Remotion publica skills para assistentes de código | Base para o Claude gerar animações no nosso formato |
+| Player | `@remotion/player` | `<Player component inputProps durationInFrames fps compositionWidth compositionHeight>` with `seekTo(frame)`, `getCurrentFrame()`, events (`seeked`, `waiting`, `resume`…) and reactive `inputProps` | Each clip's live page (`/rm/<asset>/`), in the sequence and on the main timeline |
+| Editable elements | `remotion` (`Interactive.div`, `Interactive.h1`, `Interactive.svg`…, `withSchema`) | HTML/SVG elements registered on the timeline with `from`, `durationInFrames`, `trimBefore`, `style` and an **interactivity schema** (`number`, `translate`, `scale`, `rotation-degrees`, `transform-origin`…, each possibly `keyframable`) | The elements with an open lock in our sequence |
+| Runtime registry | `remotion` (`SequenceManager`, `TSequence`) | A tree of sequences with `from`, `duration`, `parent`, `timelineTrack`, type (`sequence`/`audio`/`video`/`image`), `src`, volume, `controls` (schema, `runtimeValues`, `overrideId`) and source stack | Building the sequence's tracks and clips and the sounds for the mixer |
+| Codemods | `@remotion/codemods` (MIT), `@remotion/studio-server` (MIT) | `updateSequenceProps`, `updateSequenceKeyframes`, `add-keyframes`, `delete-keyframes`, `can-update-sequence-props`, `read-visual-control-values`, `parse-ast`. They write with `recast`, preserving the rest of the file, and return the diff | The core of "editing the sequence writes the code" |
+| Visual props | Studio (`saveDefaultProps`) | Writes inline `defaultProps` on the `<Composition>` from the zod schema | Editing a parameter's **default** from inside the sequence |
+| Browser render | `@remotion/web-renderer` (`renderMediaOnWeb`) | Encodes with WebCodecs/mediabunny. Options `transparent`, `muted`, `audioCodec`, `container`, `frameRange`, `scale`, `allowHtmlInCanvas`, `hardwareAcceleration`, `licenseKey`. Marked stable from 4.0.491 | Idle render and export, inside Electron |
+| Node render | `@remotion/renderer` (`renderMedia`) + `@remotion/bundler` (webpack/rspack) | The official and most complete path. Downloads headless Chrome and uses a native binary per platform | Fallback, if Phase 0 shows a difference |
+| Licensing | `@remotion/licensing` | Usage reporting for the Company License (`licenseKey`) | Tie to the organisation's key, if one is bought |
+| Skills for agents | `@remotion/studio-server` (`remotion-skill-names`) | Remotion publishes skills for coding assistants | A base for the AI to make animations in our format |
 
-**O que conferir na documentação** (seção 13): os padrões exatos que o Studio aceita como editáveis, como `interpolate()` com faixas literais e `defaultProps` inline; as limitações de CSS do render no navegador; e o uso do HTML-in-Canvas no `renderMediaOnWeb`.
+**What to check in the documentation** (section 13): the exact patterns the Studio accepts as editable, such as `interpolate()` with literal ranges and inline `defaultProps`; the browser render's CSS limitations; and the use of HTML-in-Canvas in `renderMediaOnWeb`.
 
-## 4. A animação Remotion dentro do projeto
+## 4. The Remotion animation inside the project
 
-### 4.1 Formato da pasta
+### 4.1 Folder format
 
-Fica em `animacoes/<nome>/`, como hoje:
+It lives in `animacoes/<name>/`, as today:
 
 ```
 animacoes/tarja-remotion/
-  remotion.chris.json   ← marcador: { "entry": "src/Root.tsx", "composition": "Tarja" }
+  remotion.chris.json   ← marker: { "entry": "src/Root.tsx", "composition": "Tarja" }
   src/Root.tsx          ← registerRoot/<Composition id="Tarja" schema={…} defaultProps={…} …/>
   src/Tarja.tsx
-  public/               ← staticFile(): imagens, fontes, áudio
-  package.json          ← opcional
+  public/               ← staticFile(): images, fonts, audio
+  package.json          ← optional
 ```
 
-- **Asset novo `type: "remotion"`** no schema, com `path` (a pasta) e `composition` (o id). Uma pasta com várias `<Composition>` vira um asset por composição usada.
-- **Dependências: um conjunto curado que vem no app.**
-  - `remotion`, `@remotion/player`, `@remotion/shapes`, `@remotion/paths`, `@remotion/transitions`, `@remotion/noise`, `@remotion/layout-utils`, `@remotion/media`, `@remotion/google-fonts`, `zod` e `@remotion/zod-types`.
-  - Ficam todos na mesma versão exata, e a compilação resolve as importações a partir da cópia do app.
-  - Assim uma animação feita pelo Claude não precisa de `npm install` (centenas de MB por pasta).
-  - Uma pasta com `package.json` e `node_modules` próprios também funciona: as importações que não são do conjunto curado vêm de lá.
-  - Importação que não resolve vira erro de compilação no editor de código, com a dica "Peça ao Claude".
-- **Compilação com esbuild** no servidor. Ele já vem no app através do Vite e do bundler do Remotion.
-  - Gera `/rm/<asset>/bundle.js` com recompilação incremental (`context.rebuild()`, dezenas de ms) a cada mudança na pasta, com o observador recursivo que já existe.
-  - React e Remotion entram como dependências **compartilhadas** (import map), uma cópia por página.
-  - Erros de compilação aparecem no editor de código e no clipe, que mantém a última versão boa.
+- **A new asset `type: "remotion"`** in the schema, with `path` (the folder) and `composition` (the id). A folder with several `<Composition>` becomes one asset per composition used.
+- **Dependencies: a curated set that comes with the app.**
+  - `remotion`, `@remotion/player`, `@remotion/shapes`, `@remotion/paths`, `@remotion/transitions`, `@remotion/noise`, `@remotion/layout-utils`, `@remotion/media`, `@remotion/google-fonts`, `zod` and `@remotion/zod-types`.
+  - All at the same exact version, and the build resolves imports from the app's copy.
+  - So an animation made by the AI does not need `npm install` (hundreds of MB per folder).
+  - A folder with its own `package.json` and `node_modules` also works: imports outside the curated set come from there.
+  - An import that does not resolve becomes a build error in the code editor, with the tip "Ask the AI".
+- **Building with esbuild** on the server. It already comes with the app through Vite and Remotion's bundler.
+  - It produces `/rm/<asset>/bundle.js` with incremental rebuilds (`context.rebuild()`, tens of ms) on each change in the folder, with the existing recursive watcher.
+  - React and Remotion come in as **shared** dependencies (import map), one copy per page.
+  - Build errors show in the code editor and on the clip, which keeps the last good version.
 
-### 4.2 Quadros × segundos
+### 4.2 Frames × seconds
 
-- O projeto continua em segundos. A animação, em quadros.
-- O servidor lê `fps`, `durationInFrames`, `width` e `height` da composição, executando `calculateMetadata` quando existe.
-- A sequência mostra quadros na régua e as edições se encaixam no quadro (`frame = round(t × fps)`).
-- Um clipe Remotion num projeto de 30 fps com composição de 60 fps funciona: o preview usa `floor(tLocal × fpsComposição)`.
+- The project stays in seconds. The animation, in frames.
+- The server reads the composition's `fps`, `durationInFrames`, `width` and `height`, running `calculateMetadata` when it exists.
+- The sequence shows frames on the ruler and edits snap to the frame (`frame = round(t × fps)`).
+- A Remotion clip in a 30 fps project with a 60 fps composition works: the preview uses `floor(tLocal × compositionFps)`.
 
-## 5. Os seis pedidos
+## 5. The six requests
 
-### 5.1 Parâmetros (pedido 1)
+### 5.1 Parameters (request 1)
 
-- **O esquema zod da `<Composition>` é a declaração.** O servidor executa a composição num contexto isolado (a mesma página ao vivo, sem desenhar) e transforma o esquema em JSON Schema. O `zod` 4 já faz isso (`z.toJSONSchema`).
-- **Valores por clipe:** reaproveitar `clips[].variables`, que hoje guarda os valores do HyperFrames, como valores de `inputProps`. O formato do projeto não ganha um campo novo, só passa a aceitar objetos e listas além de texto, número e booleano.
-- **Inspetor:** "Textos / Parâmetros", gerado do esquema.
+- **The `<Composition>`'s zod schema is the declaration.** The server runs the composition in an isolated context (the same live page, without drawing) and turns the schema into JSON Schema. `zod` 4 already does this (`z.toJSONSchema`).
+- **Per-clip values:** reuse `clips[].variables`, which today keeps HyperFrames values, as `inputProps` values. The project format gets no new field; it just accepts objects and lists besides text, number and boolean.
+- **Inspector:** "Texts / Parameters", generated from the schema.
 
-  | No esquema | Campo no inspetor |
+  | In the schema | Field in the inspector |
   |---|---|
-  | `z.string()` | Texto |
-  | `z.number().min().max()` | Número com arraste |
-  | `zColor()` (`@remotion/zod-types`) | Cor |
-  | `z.boolean()` | Caixa |
-  | `z.enum()` | Lista |
-  | `zTextarea()` | Texto longo |
-  | `z.object()` | Grupo |
-  | `z.array()` simples | Lista editável |
-  | O resto | "Editar no código" |
+  | `z.string()` | Text |
+  | `z.number().min().max()` | Number with drag |
+  | `zColor()` (`@remotion/zod-types`) | Color |
+  | `z.boolean()` | Checkbox |
+  | `z.enum()` | List |
+  | `zTextarea()` | Long text |
+  | `z.object()` | Group |
+  | simple `z.array()` | Editable list |
+  | The rest | "Edit in the code" |
 
-  O padrão aparece como dica, com o botão de voltar ao padrão, como já funciona com as variáveis.
-- **Preview:** os novos `inputProps` vão para o `<Player>` da página do clipe, **sem recarregar**: o React só re-renderiza e a camada ao vivo captura de novo. É mais simples que o `__chrisSetVariables` do HyperFrames.
-- **Mudar o padrão** de dentro da sequência grava os `defaultProps` inline com o codemod. Se os `defaultProps` não forem inline, o campo mostra o cadeado.
-- **Render:** a chave do vídeo é a impressão digital da pasta mais o hash dos valores, como já é hoje (`valuesKey`). Clipes com valores diferentes dos padrões ficam ao vivo no preview e ganham vídeo próprio na exportação.
+  The default shows as a hint, with a button back to the default, as variables already work.
+- **Preview:** the new `inputProps` go to the clip page's `<Player>` **without reloading**: React just re-renders and the live layer captures again. Simpler than HyperFrames' `__chrisSetVariables`.
+- **Changing the default** from inside the sequence writes the inline `defaultProps` with the codemod. If the `defaultProps` are not inline, the field shows the lock.
+- **Render:** the video's key is the folder fingerprint plus the hash of the values, as it already is (`valuesKey`). Clips with values different from the defaults stay live in the preview and get their own video in the export.
 
-### 5.2 Sequências editáveis (pedido 2)
+### 5.2 Editable sequences (request 2)
 
-**Abrir a sequência:** é a mesma experiência do HyperFrames. Duplo clique ou o menu "Abrir sequência", trilha de navegação `Projeto › Tarja`, Esc para voltar e "Ver no contexto".
+**Opening the sequence:** the same experience as HyperFrames. Double click or the "Open sequence" menu, breadcrumb `Project › Lower third`, Esc to go back and "View in context".
 
-**Timeline da sequência, montada a partir do registro em tempo de execução:**
-- Cada `TSequence` com `showInTimeline` vira um clipe. As aninhadas (`parent`) aparecem recolhidas sob a mãe, como o Studio faz.
-- A trilha vem de `timelineTrack`/`timelineOrder`. Na falta deles, uma trilha por irmão, na ordem do JSX (o último desenha por cima).
-- `<Audio>` e `<Video>` viram clipes de áudio com forma de onda (`src`, `startMediaFrom`, `playbackRate`).
-- Abaixo de cada elemento `Interactive`, as propriedades com keyframes aparecem como barras com losangos. Os keyframes vêm de `read-visual-control-values`, a partir do `interpolate()` gravado no código.
-- Elementos gerados por `.map()` e componentes sem `Interactive` aparecem **com cadeado**: dá para ver e navegar, mas a edição é pelo código ou pelo Claude. É a mesma regra do HyperFrames (seção 5.3 de `PLAN-SEQUENCES.md`).
+**The sequence timeline, built from the runtime registry:**
+- Each `TSequence` with `showInTimeline` becomes a clip. Nested ones (`parent`) show collapsed under their parent, as the Studio does.
+- The track comes from `timelineTrack`/`timelineOrder`. Without them, one track per sibling, in JSX order (the last draws on top).
+- `<Audio>` and `<Video>` become audio clips with a waveform (`src`, `startMediaFrom`, `playbackRate`).
+- Under each `Interactive` element, the keyframed properties show as bars with diamonds. The keyframes come from `read-visual-control-values`, from the `interpolate()` written in the code.
+- Elements generated by `.map()` and components without `Interactive` show **with a lock**: they can be seen and navigated, but editing is through the code or the AI. The same rule as HyperFrames (section 5.3 of `PLAN-SEQUENCES.md`).
 
-**O que dá para editar visualmente:**
+**What can be edited visually:**
 
-| Edição na sequência | Vira no código |
+| Edit in the sequence | Becomes in the code |
 |---|---|
-| Mover ou aparar um clipe | `from`, `durationInFrames`, `trimBefore` da `<Sequence>`/`Interactive` (`updateSequenceProps`) |
-| Trocar a ordem das camadas | Reordenar os irmãos no JSX (mover o nó, com `recast`) |
-| Posição, escala, rotação, opacidade, origem pelo inspetor ou pelas alças do preview | `style` do elemento `Interactive`: valor fixo sem keyframes, ou keyframe no quadro atual (`updateSequenceKeyframes` gera ou altera `interpolate(frame, [...], [...], {easing})`) |
-| Mover, apagar ou trocar a curva de um keyframe | `add-keyframes`/`delete-keyframes`/`batch-update-keyframe-settings` |
-| Dissolve (entrada e saída) | Keyframes de `opacity` nas bordas, como no HyperFrames |
-| Volume e fades de um `<Audio>` | Prop `volume` (número, ou `interpolate` por quadro para fades) |
-| Texto de um elemento | Filho literal do JSX. Se vier de uma prop, edita o parâmetro (5.1) |
+| Move or trim a clip | `from`, `durationInFrames`, `trimBefore` of the `<Sequence>`/`Interactive` (`updateSequenceProps`) |
+| Change layer order | Reorder the siblings in the JSX (move the node, with `recast`) |
+| Position, scale, rotation, opacity, origin from the inspector or the preview handles | The `Interactive` element's `style`: a fixed value without keyframes, or a keyframe at the current frame (`updateSequenceKeyframes` creates or changes `interpolate(frame, [...], [...], {easing})`) |
+| Move, delete or change the curve of a keyframe | `add-keyframes`/`delete-keyframes`/`batch-update-keyframe-settings` |
+| Dissolve (in and out) | `opacity` keyframes at the edges, as in HyperFrames |
+| Volume and fades of an `<Audio>` | The `volume` prop (a number, or a per-frame `interpolate` for fades) |
+| An element's text | A literal JSX child. If it comes from a prop, it edits the parameter (5.1) |
 
-**Instâncias:** valem as mesmas regras do HyperFrames. Editar a sequência muda todos os clipes que usam a pasta, e "Separar este clipe" copia a pasta.
+**Instances:** the same rules as HyperFrames. Editing the sequence changes every clip that uses the folder, and "Separate this clip" copies the folder.
 
-### 5.3 A sequência edita os valores do React, não HTML (pedido 3)
+### 5.3 The sequence edits React values, not HTML (request 3)
 
-O fluxo de uma edição:
+The flow of one edit:
 
-1. Você arrasta um valor no inspetor ou um keyframe na timeline.
-2. **Ao vivo, sem tocar no disco:** a sequência manda o valor para a página da animação. A página o aplica em `runtimeValues` do elemento (chave `overrideId`), que é o mecanismo do próprio Remotion para o Studio. O React re-renderiza só aquele elemento e a captura atualiza no mesmo quadro.
-3. **Ao soltar:**
-   - O servidor aplica o codemod no arquivo indicado pelo `nodePath`.
-   - Só o literal muda; o `recast` preserva comentários e formatação.
-   - O servidor grava com escrita atômica e com o hash do texto lido, recusando com 409 se o arquivo mudou.
-4. A recompilação incremental roda. A página carrega o módulo novo **sem recarregar** (troca do componente no `<Player>`, mantendo o quadro), e a sobreposição em memória é limpa.
-5. O desfazer guarda `{arquivo, antes, depois}` na pilha única do projeto. É o mesmo caminho do `PUT /api/sequence/:assetId`, generalizado para vários arquivos.
-6. Muda a impressão digital da pasta e o render em segundo plano volta para a fila.
+1. You drag a value in the inspector or a keyframe on the timeline.
+2. **Live, without touching the disk:** the sequence sends the value to the animation's page. The page applies it in the element's `runtimeValues` (key `overrideId`), Remotion's own mechanism for the Studio. React re-renders only that element and the capture updates in the same frame.
+3. **On release:**
+   - The server applies the codemod to the file given by the `nodePath`.
+   - Only the literal changes; `recast` preserves comments and formatting.
+   - The server writes atomically, with the hash of the text it read, refusing with 409 if the file changed.
+4. The incremental rebuild runs. The page loads the new module **without reloading** (swapping the component in the `<Player>`, keeping the frame), and the in-memory override is cleared.
+5. Undo keeps `{file, before, after}` on the project's single stack. The same path as `PUT /api/sequence/:assetId`, generalised to several files.
+6. The folder's fingerprint changes and the background render goes back to the queue.
 
-**Regra de fidelidade:** a sobreposição em memória só vale durante o arraste. O que fica é sempre o que o código compilado produz, então o preview nunca mostra algo que a exportação não mostraria.
+**Fidelity rule:** the in-memory override only applies during the drag. What stays is always what the compiled code produces, so the preview never shows something the export would not.
 
-**O que fica somente leitura** (cadeado, "Peça ao Claude ou edite o código"):
-- `spring()` com configuração calculada.
-- Valores vindos de variáveis JS ou de `Math.random()`.
-- Elementos gerados em laço.
-- Componentes de terceiros sem esquema.
-- CSS arbitrário.
+**What stays read-only** (lock, "Ask the AI or edit the code"):
+- `spring()` with a computed config.
+- Values from JS variables or `Math.random()`.
+- Elements generated in a loop.
+- Third-party components without a schema.
+- Arbitrary CSS.
 
-O Claude é orientado (seção 8) a escrever no padrão editável: `Interactive.*`, `interpolate` com faixas literais e `defaultProps` inline.
+The AI is guided (section 8) to write in the editable pattern: `Interactive.*`, `interpolate` with literal ranges and inline `defaultProps`.
 
-### 5.4 Som (pedido 4)
+### 5.4 Sound (request 4)
 
-- **No preview:** o registro em tempo de execução já lista os `<Audio>`/`<Video>` com `src`, `startMediaFrom`, `playbackRate`, `muted` e volume. Isso vira o mesmo modelo de `CompositionSound` do HyperFrames (`src/core/composition-audio.ts`), e o **nosso mixer** (`web/src/engine/sound-pool.ts`) toca. A página da animação fica muda (`<Player muted>`).
-  - Sincronia, volume, keyframes, fades, mudo e forma de onda já existem.
-  - Volume em função (`volume={(f) => …}`) é amostrado por quadro e vira uma curva de ganho.
-- **Na exportação:** o ffmpeg mistura esses arquivos (`src/render/plan.ts`), como faz com o som do HyperFrames. O vídeo da animação é renderizado mudo, então o preview e a exportação usam o mesmo caminho de som.
-- **Áudio sintetizado** (`inline-audio`, ou som gerado por código) não tem arquivo.
-  - Nesse caso o render da animação sai **com o áudio** (`renderMediaOnWeb` com `muted: false`) e esse áudio entra no mix como mais uma faixa do clipe.
-  - No preview, enquanto não há render, esse som específico não toca, e o clipe avisa.
-- **Na sequência:** cada `<Audio>` aparece na sua trilha com forma de onda. Volume e fades editáveis viram prop `volume` no código (5.2).
+- **In the preview:** the runtime registry already lists the `<Audio>`/`<Video>` with `src`, `startMediaFrom`, `playbackRate`, `muted` and volume. That becomes the same `CompositionSound` model as HyperFrames (`src/core/composition-audio.ts`), and **our mixer** (`web/src/engine/sound-pool.ts`) plays it. The animation's page stays muted (`<Player muted>`).
+  - Sync, volume, keyframes, fades, mute and waveform already exist.
+  - A volume function (`volume={(f) => …}`) is sampled per frame and becomes a gain curve.
+- **In the export:** ffmpeg mixes those files (`src/render/plan.ts`), as it does with HyperFrames sound. The animation's video is rendered muted, so the preview and the export use the same sound path.
+- **Synthesised audio** (`inline-audio`, or sound generated by code) has no file.
+  - In that case the animation's render comes out **with its audio** (`renderMediaOnWeb` with `muted: false`) and that audio joins the mix as one more track of the clip.
+  - In the preview, until there is a render, that particular sound does not play, and the clip warns.
+- **In the sequence:** each `<Audio>` shows on its track with a waveform. Editable volume and fades become the `volume` prop in the code (5.2).
 
-### 5.5 Editor de código (pedido 5)
+### 5.5 Code editor (request 5)
 
-É o editor da sequência que já existe (`web/src/ui/code-editor.ts`, CodeMirror 6), com estas mudanças:
+It is the sequence's existing editor (`web/src/ui/code-editor.ts`, CodeMirror 6), with these changes:
 
-- **TS/TSX:** `@codemirror/lang-javascript` com `jsx` e `typescript`. Abas com os arquivos da pasta (`src/**`, `remotion.chris.json`, `package.json`).
-- **Erros de compilação** do esbuild aparecem como diagnósticos no editor (linha e coluna). O preview fica na última versão que compilou, com um aviso no clipe.
-- **Salvar** (Ctrl+S) usa o caminho atual: hash, 409, desfazer, edições de fora, recompilação e atualização sem recarregar.
-- **Depois:** checagem de tipos sob demanda com `tsc` num worker, autocompletar das APIs do Remotion a partir dos `.d.ts` que vêm no app e ir para a linha do elemento selecionado na timeline (pelo `nodePath`/`getStack`).
+- **TS/TSX:** `@codemirror/lang-javascript` with `jsx` and `typescript`. Tabs with the folder's files (`src/**`, `remotion.chris.json`, `package.json`).
+- **esbuild build errors** show as diagnostics in the editor (line and column). The preview stays on the last version that compiled, with a warning on the clip.
+- **Save** (Ctrl+S) uses the current path: hash, 409, undo, outside edits, rebuild and update without reloading.
+- **Later:** on-demand type checking with `tsc` in a worker, completion of Remotion's APIs from the `.d.ts` that come with the app, and going to the line of the element selected on the timeline (through the `nodePath`/`getStack`).
 
-### 5.6 Preview geral performático, sem exigir render (pedido 6)
+### 5.6 A fast general preview, without requiring a render (request 6)
 
-Reaproveita a fase 1 do HyperFrames (seção 13 de `PLAN-SEQUENCES.md`).
+It reuses HyperFrames' phase 1 (section 13 of `PLAN-SEQUENCES.md`).
 
-**A página ao vivo `/rm/<asset>/?clip=…`:**
-- Monta só a composição com o `<Player>`, sem controles e com fundo transparente.
-- Expõe `__chrisSeek(frame)`, que resolve quando o quadro está pronto. Isso significa: `seekTo` → commit do React → nenhum `delayRender` pendente (fontes, imagens, `staticFile`) → evento `paint`.
-- Expõe `__chrisSetProps(props)` e `__chrisOverride(...)` (5.3).
+**The live page `/rm/<asset>/?clip=…`:**
+- Mounts only the composition with the `<Player>`, without controls and with a transparent background.
+- Exposes `__chrisSeek(frame)`, which resolves when the frame is ready. That means: `seekTo` → React commit → no pending `delayRender` (fonts, images, `staticFile`) → `paint` event.
+- Exposes `__chrisSetProps(props)` and `__chrisOverride(...)` (5.3).
 
-**A camada ao vivo** (`live-layer.ts`) trata o clipe Remotion como trata um HyperFrames:
-- Um canvas de captura por clipe, com qualidade automática pelo tamanho no preview.
-- Criado um pouco antes de o clipe aparecer e descartado depois.
-- O compositor desenha como um quadro de vídeo.
+**The live layer** (`live-layer.ts`) treats the Remotion clip as it treats a HyperFrames one:
+- One capture canvas per clip, with automatic quality from its size in the preview.
+- Created a little before the clip shows and dropped afterwards.
+- The compositor draws it like a video frame.
 
-**Desempenho:**
-- O custo de um quadro é uma renderização do React da árvore da composição, normalmente leve, mais a captura.
-- Composições pesadas (muitos elementos, `@remotion/three`, vídeo dentro da animação) podem não acompanhar.
-- Valem as defesas já previstas para o HyperFrames: qualidade ½/¼, limite de camadas ao vivo e **queda automática para o vídeo renderizado** quando o tempo de quadro estoura.
-- Vídeos dentro da animação (`<Video>`/`<OffthreadVideo>`) são o caso mais frágil no seek. Na Fase 0 medimos `@remotion/media`, que decodifica com WebCodecs e foi feito para seek preciso.
+**Performance:**
+- The cost of a frame is one React render of the composition's tree, usually light, plus the capture.
+- Heavy compositions (many elements, `@remotion/three`, video inside the animation) may not keep up.
+- The defences already planned for HyperFrames apply: ½/¼ quality, a limit on live layers and **automatic fallback to the rendered video** when the frame time overflows.
+- Videos inside the animation (`<Video>`/`<OffthreadVideo>`) are the most fragile case on seek. In Phase 0 we measure `@remotion/media`, which decodes with WebCodecs and was made for accurate seeking.
 
-**Render quando ocioso:** a mesma política (`src/core/render-policy.ts`).
-- Com o app parado, renderiza num **processo escondido do Electron**: uma janela invisível com `renderMediaOnWeb({ transparent: true, muted: true, container: "webm", videoCodec: "vp9", allowHtmlInCanvas: true })`.
-- O vídeo resultante (WebM com alfa) é usado quando está em dia, como hoje.
-- A janela é separada para não travar a interface. É um processo do Electron, o equivalente aos processos do Chrome do HyperFrames.
-- Qualquer mudança na pasta ou nos `inputProps` descarta o vídeo, e o preview passa para o ao vivo no mesmo quadro.
+**Render when idle:** the same policy (`src/core/render-policy.ts`).
+- With the app idle, it renders in a **hidden Electron process**: an invisible window with `renderMediaOnWeb({ transparent: true, muted: true, container: "webm", videoCodec: "vp9", allowHtmlInCanvas: true })`.
+- The resulting video (WebM with alpha) is used when up to date, as today.
+- The window is separate so it does not freeze the interface. It is an Electron process, the equivalent of HyperFrames' Chrome processes.
+- Any change in the folder or in the `inputProps` discards the video, and the preview switches to live in the same frame.
 
-**Exportação:** renderiza o que falta antes de começar, com o mesmo caminho, como já acontece com o HyperFrames.
+**Export:** renders what is missing before starting, through the same path, as already happens with HyperFrames.
 
-**Sem Electron** (modo navegador, `chriscut serve`):
-- Sem HTML-in-Canvas (Chrome antes da 157), o clipe cai no vídeo renderizado.
-- O render no navegador precisa de uma aba aberta, então nesse modo a reserva é o `@remotion/renderer` no Node. Isso será decidido na Fase 0.
+**Without Electron** (browser mode, `chriscut serve`):
+- Without HTML-in-Canvas (Chrome before 157), the clip falls back to the rendered video.
+- The browser render needs an open tab, so in that mode the fallback is `@remotion/renderer` in Node. To be decided in Phase 0.
 
-## 6. Arquitetura: um "motor de animação" para os dois formatos
+## 6. Architecture: one "animation engine" for both formats
 
-Hoje o HyperFrames está espalhado em `hyperframes.ts`, `hf-live.ts`, `hf-edit.ts`, `hf-variables.ts`, `composition-audio.ts`, `sequence.ts` (servidor e interface) e `live-layer.ts`. Proposta:
+Today HyperFrames is spread over `hyperframes.ts`, `hf-live.ts`, `hf-edit.ts`, `hf-variables.ts`, `composition-audio.ts`, `sequence.ts` (server and interface) and `live-layer.ts`. Proposal:
 
 ```ts
-// src/core/animation-engine.ts (sem Node: a interface também usa)
+// src/core/animation-engine.ts (no Node: the interface uses it too)
 interface AnimationEngine {
   kind: "hyperframes" | "remotion";
-  info(entry): CompositionInfo;              // largura, altura, fps, duração
-  liveUrl(asset, clip): string;              // /hf/... ou /rm/...
-  readModel(source): SequenceModel;          // mesmo SequenceModel que a sequence.ts já desenha
-  apply(source, op: SequenceOp): Patch[];    // emenda mínima; HTML ou TSX
-  parameters(source): ParameterSchema;       // variáveis HF ou esquema zod → mesmo formato
-  sounds(model): CompositionSoundRef[];      // para o mixer e o ffmpeg
-  render(entry, out, o): Promise<void>;      // CLI HF ou renderMediaOnWeb
+  info(entry): CompositionInfo;              // width, height, fps, duration
+  liveUrl(asset, clip): string;              // /hf/... or /rm/...
+  readModel(source): SequenceModel;          // the same SequenceModel sequence.ts already draws
+  apply(source, op: SequenceOp): Patch[];    // minimal splice; HTML or TSX
+  parameters(source): ParameterSchema;       // HF variables or zod schema → same format
+  sounds(model): CompositionSoundRef[];      // for the mixer and ffmpeg
+  render(entry, out, o): Promise<void>;      // HF CLI or renderMediaOnWeb
 }
 ```
 
-- O `SequenceModel` atual (elementos, trilhas, tweens com keyframes, variáveis, mídia) já é genérico o bastante. No Remotion, um tween é uma propriedade com `interpolate()`, e os quadros viram segundos na borda.
-- A diferença: no Remotion o **modelo vem da página** (registro em tempo de execução) mais a **análise do código** (o que é editável e onde). No HyperFrames vem só do HTML. Por isso `readModel` no Remotion é assíncrono e passa pela página ao vivo, que manda o registro por `postMessage`.
-- Os testes de contrato do HyperFrames ganham o equivalente para o Remotion, com animações de exemplo no formato curado.
+- Today's `SequenceModel` (elements, tracks, tweens with keyframes, variables, media) is already generic enough. In Remotion, a tween is a property with `interpolate()`, and frames become seconds at the boundary.
+- The difference: in Remotion the **model comes from the page** (runtime registry) plus **code analysis** (what is editable and where). In HyperFrames it comes from the HTML alone. So in Remotion `readModel` is asynchronous and goes through the live page, which sends the registry by `postMessage`.
+- HyperFrames' contract tests get a Remotion equivalent, with example animations in the curated format.
 
-## 7. Segurança
+## 7. Security
 
-- O código da animação roda na **mesma origem** do editor, condição para o HTML-in-Canvas capturar. Vale o que já está pendente para o HyperFrames (seção 7.3 de `PLAN-SEQUENCES.md`): um token secreto nas mutações da API e uma CSP restritiva nas páginas `/rm/`.
-- A compilação só resolve importações do conjunto curado e de `node_modules` da própria pasta. Nada de `require` do Node, e o código nunca roda no processo do servidor.
-- Os metadados e o esquema são lidos **na página**, não no servidor. Isso evita executar código de terceiros no Node.
+- The animation's code runs on the editor's **own origin**, a condition for HTML-in-Canvas to capture it. What is already pending for HyperFrames applies (section 7.3 of `PLAN-SEQUENCES.md`): a secret token on the API's mutations and a restrictive CSP on the `/rm/` pages.
+- The build only resolves imports from the curated set and the folder's own `node_modules`. No Node `require`, and the code never runs in the server process.
+- Metadata and the schema are read **in the page**, not on the server. That avoids running third-party code in Node.
 
-## 8. Claude e as animações Remotion
+## 8. The AI and Remotion animations
 
-- Uma ferramenta nova no MCP do editor, `create_remotion_animation`, cria a pasta no formato 4.1 e adiciona o clipe, como a que já existe para o HyperFrames.
-- **Prompt (em português)** orientando ao padrão editável:
-  - `Interactive.*` para o que se move;
-  - `interpolate()` com faixas literais;
-  - `<Sequence>` com `from`/`durationInFrames` literais;
-  - parâmetros no esquema zod com `defaultProps` inline;
-  - som com `<Audio src={staticFile(...)}>`;
-  - só as dependências curadas.
-- O Remotion publica skills para assistentes. Avaliar se dá para entregá-las ao Claude Code do chat, junto com as nossas regras. **Feito na Fase 6 (seção 20)**, para qualquer assistente, no lugar da ferramenta `create_remotion_animation`.
-- O contexto do chat com a sequência aberta (elemento selecionado, quadro atual) vale igual para os dois formatos.
+- A new tool in the editor's MCP, `create_remotion_animation`, creates the folder in format 4.1 and adds the clip, like the existing one for HyperFrames.
+- **A prompt** guiding to the editable pattern:
+  - `Interactive.*` for what moves;
+  - `interpolate()` with literal ranges;
+  - `<Sequence>` with literal `from`/`durationInFrames`;
+  - parameters in the zod schema with inline `defaultProps`;
+  - sound with `<Audio src={staticFile(...)}>`;
+  - only the curated dependencies.
+- Remotion publishes skills for assistants. Evaluate whether they can be given to the chat's assistant, together with our rules. **Done in Phase 6 (section 20)**, for any assistant, instead of the `create_remotion_animation` tool.
+- The chat context with the open sequence (selected element, current frame) works the same for both formats. **Done in Phase 7 (section 21).**
 
-## 9. Riscos
+## 9. Risks
 
-| Risco | Impacto | Probabilidade | Mitigação |
+| Risk | Impact | Likelihood | Mitigation |
 |---|---|---|---|
-| **Licença**: a UFCAT (pública, de ensino) não se enquadra na licença gratuita | Alto | **Alta** | Decidir antes da Fase 0 (seção 10). Confirmar com o Remotion por escrito |
-| APIs internas do Studio (registro, `runtimeValues`, `overrideId`, codemods) mudam entre versões 4.0.x | Médio | Alta (mudam toda semana) | Versão exata fixada, adaptador isolado (`src/core/rm-edit.ts`), testes de contrato. Mudança de versão só com a suíte verde |
-| Remotion 5.0 muda a licença e as APIs | Médio | Média | Esperar a 5.0 estabilizar antes de atualizar. A licença 5.0 já foi anunciada (PR #3750 do Remotion) |
-| `renderMediaOnWeb` com fidelidade menor que o render no Node (CSS não suportado) | Médio | Média | `allowHtmlInCanvas` (o mesmo desenho do preview), teste de pixel ao vivo × render, `@remotion/renderer` como reserva |
-| Recompilação lenta em animações grandes | Baixo | Baixa | esbuild incremental (ms), sobreposição em memória durante o arraste |
-| Seek com vídeo dentro da animação | Médio | Média | `@remotion/media`, queda para o vídeo renderizado, medir na Fase 0 |
-| Tamanho do instalador | Baixo | Média | Só pacotes de navegador (sem binário nativo, sem Chrome). Medir: estimativa de +10 a 20 MB |
-| Código editável só no padrão `Interactive` | Baixo | Alta | Cadeado + Claude + editor de código, como no HyperFrames |
+| **License**: a public educational institution does not qualify for the free license | High | **High** | Decide before Phase 0 (section 10). Confirm with Remotion in writing |
+| The Studio's internal APIs (registry, `runtimeValues`, `overrideId`, codemods) change between 4.0.x versions | Medium | High (they change every week) | Pinned exact version, isolated adapter (`src/core/rm-edit.ts`), contract tests. Version changes only with a green suite |
+| Remotion 5.0 changes the license and the APIs | Medium | Medium | Wait for 5.0 to settle before updating. The 5.0 license was already announced (Remotion PR #3750) |
+| `renderMediaOnWeb` with lower fidelity than the Node render (unsupported CSS) | Medium | Medium | `allowHtmlInCanvas` (the same drawing as the preview), live × render pixel test, `@remotion/renderer` as fallback |
+| Slow rebuild on large animations | Low | Low | Incremental esbuild (ms), in-memory override during the drag |
+| Seek with video inside the animation | Medium | Medium | `@remotion/media`, fallback to the rendered video, measure in Phase 0 |
+| Installer size | Low | Medium | Only browser packages (no native binary, no Chrome). Measure: an estimated +10 to 20 MB |
+| Code only editable in the `Interactive` pattern | Low | High | Lock + AI + code editor, as with HyperFrames |
 
-## 10. Licença (decisão necessária antes de tudo)
+## 10. License (a decision needed before anything else)
 
-**O que diz o `LICENSE.md` do pacote 4.0.549**, que avisa que a licença muda na 5.0:
-- A licença gratuita vale para "an individual", "a for-profit organization with up to 3 employees", "a non-profit or not-for-profit organization" e quem está apenas avaliando.
-- Os demais precisam de **Company License**.
+**What the 4.0.549 package's `LICENSE.md` says**, which warns that the license changes in 5.0:
+- The free license applies to "an individual", "a for-profit organization with up to 3 employees", "a non-profit or not-for-profit organization" and anyone just evaluating.
+- Everyone else needs a **Company License**.
 
-**O que dizem os termos e a FAQ** (por resultados de busca, porque o site está bloqueado aqui):
-- Entidades governamentais, órgãos públicos e **instituições de ensino** não contam como sem fins lucrativos.
-- Preços: "Remotion for Creators" a US$ 25 por assento por mês; Enterprise a partir de US$ 500 por mês.
+**What the terms and the FAQ say** (through search results, because the site is blocked here):
+- Government entities, public bodies and **educational institutions** do not count as non-profit.
+- Prices: "Remotion for Creators" at US$ 25 per seat per month; Enterprise from US$ 500 per month.
 
-**Consequência para nós:**
-- Quem usa o Remotion para criar vídeos é a **organização do usuário final**. Usado pela SECOM/UFCAT, o ChrisCut com Remotion provavelmente exige Company License da UFCAT.
-- O código do ChrisCut não é vendido (é `private`/`UNLICENSED`), então o veto a "vender derivados do Remotion" não se aplica.
-- O `@remotion/web-renderer` aceita `licenseKey`. O app teria um campo nas Configurações para a chave da organização.
+**Consequence for us:**
+- Whoever uses Remotion to make videos is the **end user's organisation**. A public institution using ChrisCut with Remotion probably needs its own Company License.
+- ChrisCut's code is not sold (it is `private`/`UNLICENSED`), so the ban on "selling Remotion derivatives" does not apply.
+- `@remotion/web-renderer` accepts a `licenseKey`. The app would have a field in Settings for the organisation's key.
 
-**Opções:**
-- **A.** Comprar a licença (ou pedir isenção) e seguir o plano.
-- **B.** Recurso **opcional**: o Remotion só é instalado e ligado quando o usuário declara ter uma licença ou se enquadrar na gratuita, como os CLIs de IA, que são detectados ou baixados. É mais trabalho de empacotamento, mas tira o Remotion do instalador.
-- **C.** Não adotar o Remotion e concentrar no HyperFrames (Apache-2.0), que já tem tudo isso funcionando.
+**Options:**
+- **A.** Buy the license (or ask for an exemption) and follow the plan.
+- **B.** An **optional** feature: Remotion is only installed and turned on when the user declares they have a license or qualify for the free one, like the AI CLIs, which are detected or downloaded. More packaging work, but it takes Remotion out of the installer.
+- **C.** Not adopting Remotion and focusing on HyperFrames (Apache-2.0), which already has all of this working.
 
-### 10.1 Decisão do usuário (dez/2026): opção B
+### 10.1 The user's decision (Dec 2026): option B
 
-O produto é para qualquer pessoa, não só a UFCAT. **O Remotion não vem no instalador.**
+The product is for anyone. **Remotion does not ship in the installer.**
 
-- No onboarding, ou depois em Configurações › Animações Remotion, a pessoa escolhe instalar.
-- Ela informa a chave da Company License ou declara que se enquadra na licença gratuita: indivíduo, empresa de até 3 pessoas ou organização sem fins lucrativos. A tela tem o link dos termos.
-- Os pacotes são baixados do npm para a pasta de dados do app, numa versão exata fixada, como já é feito com os CLIs de IA (`src/server/agents.ts`). A chave é segredo, guardada no SecretStore como as outras, e vai para o `licenseKey` do render.
-- Sem o Remotion instalado:
-  - um projeto com clipes Remotion abre normalmente;
-  - o clipe usa o vídeo já renderizado, se existir, ou mostra "Instale o Remotion para editar esta animação";
-  - a exportação avisa.
-- O esbuild passa a ser dependência do app (≈10 MB por plataforma), porque a compilação acontece no computador da pessoa.
+- In the first-run setup, or later in Settings › Remotion animations, the user chooses to install it.
+- They enter the Company License key or declare they qualify for the free license: an individual, a company of up to 3 people or a non-profit. The screen links the terms.
+- The packages are downloaded from npm into the app's data folder, at a pinned exact version, as is already done with the AI CLIs (`src/server/agents.ts`). The key is a secret, kept in the SecretStore like the others, and goes to the render's `licenseKey`.
+- Without Remotion installed:
+  - a project with Remotion clips opens normally;
+  - the clip uses the already rendered video, if it exists, or shows "Install Remotion to edit this animation";
+  - the export warns.
+- esbuild becomes a dependency of the app (≈10 MB per platform), because building happens on the user's computer.
 
-## 11. Plano em fases
+## 11. Phased plan
 
-Esforço: **P** ≈ 1 a 3 dias, **M** ≈ 1 semana, **G** ≈ 2 semanas ou mais.
+Effort: **S** ≈ 1 to 3 days, **M** ≈ 1 week, **L** ≈ 2 weeks or more.
 
-| Fase | Entrega | Esforço | Pronto quando |
+| Phase | Deliverable | Effort | Done when |
 |---|---|---|---|
-| **0. Provas de conceito** | (1) Página `/rm/` com `<Player>` + `seekTo` dentro da camada ao vivo: fps com 1, 3 e 5 animações. (2) `renderMediaOnWeb` numa janela escondida com alfa: tempo e pixels × ao vivo × `@remotion/renderer`. (3) Codemod de keyframe numa animação nossa: diff mínimo. (4) Sobreposição em memória (`runtimeValues`) a 60 fps. (5) Medir o aumento do instalador | P a M | Números e decisão de seguir, com a licença já resolvida |
-| **1. Clipe Remotion na timeline** | Asset `remotion`, formato da pasta, esbuild incremental com dependências curadas, página ao vivo, camada ao vivo, render quando ocioso e exportação, som dos arquivos pelo mixer, abstração `AnimationEngine` (refatorar o HyperFrames por trás dela) | G | Uma animação Remotion feita pelo Claude aparece ao vivo, com som, e exporta igual |
-| **2. Parâmetros** | Esquema zod → inspetor, `inputProps` por clipe sem recarregar, render por valores | M | Duas tarjas Remotion com nomes diferentes a partir da mesma pasta |
-| **3. Sequência somente leitura** | Modelo pelo registro, trilhas, áudio com forma de onda, keyframes lidos, "Ver no contexto", cadeados | M | Navegar e tocar qualquer animação nossa |
-| **4. Edição** | Mover e aparar, ordem das camadas, inspetor e alças, keyframes, dissolve, volume e fades, texto, desfazer único, 409, sobreposição durante o arraste | G | Ajustar a entrada da tarja sem abrir o código; diff mínimo |
-| **5. Editor de código TSX** | Linguagem, erros do esbuild, salvar e atualizar sem recarregar; depois tipos e autocompletar | P a M | Corrigir um erro de digitação pelo editor e ver na hora |
-| **6. Claude** | Ferramenta `create_remotion_animation`, prompt do padrão editável, contexto da sequência | P | "Faz uma tarja Remotion com o nome do reitor" cria uma animação editável |
-| **7. Testes, documentação, versão** | Contrato dos codemods, pixel ao vivo × render, interface, CI; FORMATO, ARQUITETURA e README | M | Suíte verde local e no CI |
+| **0. Proofs of concept** | (1) A `/rm/` page with `<Player>` + `seekTo` inside the live layer: fps with 1, 3 and 5 animations. (2) `renderMediaOnWeb` in a hidden window with alpha: time and pixels × live × `@remotion/renderer`. (3) A keyframe codemod on an animation of ours: minimal diff. (4) In-memory override (`runtimeValues`) at 60 fps. (5) Measure the installer growth | S to M | Numbers and a decision to proceed, with the license already settled |
+| **1. Remotion clip on the timeline** | `remotion` asset, folder format, incremental esbuild with curated dependencies, live page, live layer, idle render and export, file sounds through the mixer, the `AnimationEngine` abstraction (refactoring HyperFrames behind it) | L | A Remotion animation made by the AI shows live, with sound, and exports the same |
+| **2. Parameters** | zod schema → inspector, per-clip `inputProps` without reloading, render by values | M | Two Remotion lower thirds with different names from the same folder |
+| **3. Read-only sequence** | Model from the registry, tracks, audio with waveform, keyframes read, "View in context", locks | M | Navigate and play any animation of ours |
+| **4. Editing** | Move and trim, layer order, inspector and handles, keyframes, dissolve, volume and fades, text, single undo, 409, override during the drag | L | Adjust the lower third's entrance without opening the code; minimal diff |
+| **5. TSX code editor** | Language, esbuild errors, save and update without reloading; then types and completion | S to M | Fix a typo in the editor and see it at once |
+| **6. The AI** | The `create_remotion_animation` tool, the editable-pattern prompt, sequence context | S | "Make a Remotion lower third with the dean's name" creates an editable animation |
+| **7. Tests, documentation, release** | Codemod contracts, live × render pixels, interface, CI; PROJECT-FORMAT, ARCHITECTURE and README | M | Suite green locally and in CI |
 
-**Ordem sugerida:** resolver a licença → Fase 0 → 1 → 2 → 3 → 4, com a 5 e a 6 em paralelo a partir da 3. São 2 a 3 meses de trabalho focado, menos que o HyperFrames, porque a interface da sequência, a camada ao vivo, o render quando ocioso, as variáveis e o mixer já existem.
+**Suggested order:** settle the license → Phase 0 → 1 → 2 → 3 → 4, with 5 and 6 in parallel from 3. That is 2 to 3 months of focused work, less than HyperFrames, because the sequence interface, the live layer, the idle render, variables and the mixer already exist.
 
-## 12. Decisões para você
+## 12. Decisions for you
 
-1. ~~**Licença**~~ **Decidido: B** (seção 10.1). O Remotion é instalado à parte, e a pessoa informa a licença dela ou declara a gratuita.
-2. **Render:** dentro do app (`renderMediaOnWeb`, sem Chrome nem binário nativo, recomendado) ou o render oficial no Node (mais completo, instalador maior)? A Fase 0 traz os números.
-3. **Dependências:** só o conjunto curado (recomendado: a animação funciona sem `npm install`) ou também pastas com `node_modules` próprios desde o início?
-4. **Escopo da edição visual:** só elementos `Interactive` e `interpolate()` literal (recomendado, é o que o Remotion sabe gravar) ou investir num codemod próprio para `spring()` e padrões do Claude?
+1. ~~**License**~~ **Decided: B** (section 10.1). Remotion is installed separately, and the user enters their license or declares the free one.
+2. **Render:** inside the app (`renderMediaOnWeb`, no Chrome or native binary, recommended) or the official render in Node (more complete, bigger installer)? Phase 0 brings the numbers.
+3. **Dependencies:** only the curated set (recommended: the animation works without `npm install`) or also folders with their own `node_modules` from the start?
+4. **Scope of visual editing:** only `Interactive` elements and literal `interpolate()` (recommended, it is what Remotion knows how to write) or invest in our own codemod for `spring()` and the AI's patterns?
 
-## 13. Fontes
+## 13. Sources
 
-- Pacotes npm lidos (4.0.549):
+- npm packages read (4.0.549):
   - `remotion`: `Interactive`, `interactivity-schema`, `CompositionManager`/`TSequence`;
-  - `@remotion/player`: `seekTo`, eventos;
-  - `@remotion/web-renderer`: opções de `renderMediaOnWeb`;
-  - `@remotion/renderer` e `@remotion/compositor-*`: tamanhos;
-  - `@remotion/bundler`: dependências;
-  - `@remotion/studio-server` e `@remotion/codemods`: MIT, `update-keyframes`, `update-sequence-props`, rotas do Studio.
-- Licença: `LICENSE.md` do pacote `remotion` e <https://github.com/remotion-dev/remotion/blob/main/LICENSE.md>. Mudança na 5.0: <https://github.com/remotion-dev/remotion/pull/3750>.
-- Documentação a conferir (bloqueada neste ambiente):
-  - FAQ da licença: <https://www.remotion.dev/docs/license/faq>
-  - Preços: <https://www.remotion.dev/docs/license/pricing>
-  - Interatividade no Studio: <https://www.remotion.dev/docs/studio/interactivity>
-  - Boas práticas de interatividade: <https://www.remotion.dev/docs/studio/interactivity-best-practices>
-  - Edição visual de props: <https://www.remotion.dev/docs/visual-editing>
-  - Render no navegador: <https://www.remotion.dev/docs/web-renderer/render-media-on-web>
-  - HTML-in-Canvas no render no navegador: <https://www.remotion.dev/docs/client-side-rendering/html-in-canvas>
-  - Limitações do render no navegador: <https://www.remotion.dev/docs/client-side-rendering/limitations>
+  - `@remotion/player`: `seekTo`, events;
+  - `@remotion/web-renderer`: `renderMediaOnWeb` options;
+  - `@remotion/renderer` and `@remotion/compositor-*`: sizes;
+  - `@remotion/bundler`: dependencies;
+  - `@remotion/studio-server` and `@remotion/codemods`: MIT, `update-keyframes`, `update-sequence-props`, Studio routes.
+- License: the `remotion` package's `LICENSE.md` and <https://github.com/remotion-dev/remotion/blob/main/LICENSE.md>. The 5.0 change: <https://github.com/remotion-dev/remotion/pull/3750>.
+- Documentation to check (blocked in this environment):
+  - License FAQ: <https://www.remotion.dev/docs/license/faq>
+  - Pricing: <https://www.remotion.dev/docs/license/pricing>
+  - Interactivity in the Studio: <https://www.remotion.dev/docs/studio/interactivity>
+  - Interactivity best practices: <https://www.remotion.dev/docs/studio/interactivity-best-practices>
+  - Visual editing of props: <https://www.remotion.dev/docs/visual-editing>
+  - Browser render: <https://www.remotion.dev/docs/web-renderer/render-media-on-web>
+  - HTML-in-Canvas in the browser render: <https://www.remotion.dev/docs/client-side-rendering/html-in-canvas>
+  - Browser render limitations: <https://www.remotion.dev/docs/client-side-rendering/limitations>
   - Player: <https://www.remotion.dev/docs/player>
-- Plano e implementação do HyperFrames, que este plano reaproveita: `docs/PLAN-SEQUENCES.md`.
+- The HyperFrames plan and implementation this plan reuses: `docs/PLAN-SEQUENCES.md`.
 
-## 14. Fase 0: provas de conceito (dez/2026)
+## 14. Phase 0: proofs of concept (Dec 2026)
 
-Feitas com o Remotion 4.0.549, React 19 e esbuild, no Chromium do Playwright (158, HTML-in-Canvas no formato `drawable`), numa máquina de 4 núcleos sem placa de vídeo. Animação de teste: tarja 1080×1920, 90 quadros a 30 fps, com `Interactive.Div`/`Interactive.H1`, `interpolate`, esquema zod e um `<Audio>` dentro de uma `<Sequence>`. Os componentes editáveis se chamam `Interactive.Div`, `Interactive.H1` etc. (com maiúscula).
+Done with Remotion 4.0.549, React 19 and esbuild, in Playwright's Chromium (158, HTML-in-Canvas in the `drawable` form), on a 4-core machine without a graphics card. Test animation: a 1080×1920 lower third, 90 frames at 30 fps, with `Interactive.Div`/`Interactive.H1`, `interpolate`, a zod schema and an `<Audio>` inside a `<Sequence>`. The editable components are named `Interactive.Div`, `Interactive.H1` and so on (capitalised).
 
-| Prova | Resultado |
+| Proof | Result |
 |---|---|
-| **Gravar no código** (`@remotion/codemods`, API pública com o projeto como `{ rootDir, files }`) | `getNodes` lista os elementos com `nodePath` e linha. `getNodeProps` diz o estado de cada propriedade: `static` (com o valor), `keyframed` (com os keyframes e as curvas) ou `computed` (cadeado). `updateNodeProps` (`from` 0→5) e `updateNodeKeyframes` (add, move, várias propriedades de uma vez) levam **~40 ms** e mudam só o literal: `interpolate(frame, [0, 20], [0.8, 1])` → `[0, 25]`. `setCompositionDefaultProps` grava os padrões. **Cuidado:** a primeira edição de um objeto (o `style`) ou de um `import` reformata aquele trecho no estilo do Prettier, e as seguintes são mínimas. Posição (`translate`) vira `interpolateColors(frame, […], ["-600px 0px", "0px 0px"])`, porque é texto. Um `translate` montado com template string é `computed` e fica com cadeado. |
-| **Preview ao vivo** (página com `<Player>`, seek síncrono com `flushSync(() => seekTo(f))`, mesma interface `__player.seek(t)` do HyperFrames, captura pela camada HTML-in-Canvas) | Quadro exato em todas as idas e voltas: testado o quadro 14 contra o 15, pixel a pixel na borda da caixa. **16,6 ms por quadro (60 fps) com 1, 3 e 5 animações** a 0,375 de qualidade (o limite é o ritmo de pintura do navegador). Como o contrato é o mesmo, a `live-layer.ts` serve sem mudanças. |
-| **Atualização depois de editar o código** (esbuild incremental + `import()` do módulo novo + troca do componente no `<Player>`, React e Remotion compartilhados por import map) | Recompilação incremental de **2 a 9 ms**. Da gravação do arquivo até o quadro novo na tela: **14 a 26 ms**, sem recarregar a página. Com o codemod (~40 ms), uma edição no inspetor aparece em ~60 ms. **Dá para atualizar durante o arraste sem usar as sobreposições internas do Studio** (`VisualModeDragOverrides`), que ficam como otimização futura. Os pacotes compartilhados são gerados uma vez (155 ms, 1 MB) e precisam de exportações nomeadas explícitas para os pacotes CommonJS (React). |
-| **Render dentro do app** (`renderMediaOnWeb`, `transparent: true`, WebM/VP9) | 90 quadros 1080×1920 em **2,3 s** pelo desenho próprio do Remotion e em 3,2 s com `allowHtmlInCanvas`. O WebM sai com alfa (`alpha_mode=1`). **Fidelidade:** quadro 30 do render × captura ao vivo, diferença média **0,03 de 255**, 0,003% dos pixels acima de 24. Sem `licenseKey`, o Remotion avisa no console e tenta falar com `www.remotion.pro` (registro de uso da licença). O app vai passar a chave da pessoa, ou `"free-license"` quando ela declara a gratuita. |
-| **Estrutura em tempo de execução** (o registro de sequências) | No `<Player>`, o registro vem desligado. Liga envolvendo a composição com `Internals.SequenceManagerProvider` + `Internals.SequenceRegistrationContext.Provider value={true}`. Vêm `<AbsoluteFill>`, `<Interactive.Div>`, `<Interactive.H1>` e a `<Sequence name="Som">` com `from`, `duration` e `parent`. O `<Audio>` aparece (`type: "audio"`, `src`, `startMediaFrom`, duração) **só enquanto a cena dele está montada**, então o servidor percorre a composição uma vez (seek por todos os quadros, ~1 ms cada) para listar os sons. Fora do Studio não vem `nodePath` nem pilha: a ligação entre o registro e o código sai da ordem e do tipo dos elementos (`getNodes`), ou de um `name` que o nosso compilador injeta. Na Fase 3 a ligação saiu do sourcemap (seção 17). |
+| **Writing to the code** (`@remotion/codemods`, public API with the project as `{ rootDir, files }`) | `getNodes` lists the elements with `nodePath` and line. `getNodeProps` gives each property's state: `static` (with the value), `keyframed` (with the keyframes and curves) or `computed` (locked). `updateNodeProps` (`from` 0→5) and `updateNodeKeyframes` (add, move, several properties at once) take **~40 ms** and change only the literal: `interpolate(frame, [0, 20], [0.8, 1])` → `[0, 25]`. `setCompositionDefaultProps` writes the defaults. **Caution:** the first edit of an object (the `style`) or of an `import` reformats that piece in Prettier's style, and the following ones are minimal. Position (`translate`) becomes `interpolateColors(frame, […], ["-600px 0px", "0px 0px"])`, because it is text. A `translate` built with a template string is `computed` and stays locked. |
+| **Live preview** (a page with `<Player>`, synchronous seek with `flushSync(() => seekTo(f))`, the same `__player.seek(t)` interface as HyperFrames, captured by the HTML-in-Canvas layer) | The exact frame on every back and forth: frame 14 against 15 tested, pixel by pixel at the box's edge. **16.6 ms per frame (60 fps) with 1, 3 and 5 animations** at 0.375 quality (the limit is the browser's paint cadence). Since the contract is the same, `live-layer.ts` works unchanged. |
+| **Updating after editing the code** (incremental esbuild + `import()` of the new module + component swap in the `<Player>`, React and Remotion shared through an import map) | Incremental rebuild in **2 to 9 ms**. From writing the file to the new frame on screen: **14 to 26 ms**, without reloading the page. With the codemod (~40 ms), an inspector edit shows in ~60 ms. **Updating during the drag works without the Studio's internal overrides** (`VisualModeDragOverrides`), which stay as a future optimisation. The shared packages are built once (155 ms, 1 MB) and need explicit named exports for the CommonJS packages (React). |
+| **Render inside the app** (`renderMediaOnWeb`, `transparent: true`, WebM/VP9) | 90 frames at 1080×1920 in **2.3 s** with Remotion's own drawing and 3.2 s with `allowHtmlInCanvas`. The WebM comes out with alpha (`alpha_mode=1`). **Fidelity:** render frame 30 × live capture, mean difference **0.03 of 255**, 0.003% of pixels above 24. Without `licenseKey`, Remotion warns in the console and tries to reach `www.remotion.pro` (license usage reporting). The app passes the user's key, or `"free-license"` when they declare the free one. |
+| **Runtime structure** (the sequence registry) | In the `<Player>`, the registry is off. It is turned on by wrapping the composition with `Internals.SequenceManagerProvider` + `Internals.SequenceRegistrationContext.Provider value={true}`. Out come `<AbsoluteFill>`, `<Interactive.Div>`, `<Interactive.H1>` and the `<Sequence name="Som">` with `from`, `duration` and `parent`. The `<Audio>` shows (`type: "audio"`, `src`, `startMediaFrom`, duration) **only while its scene is mounted**, so the server walks the composition once (seeking through every frame, ~1 ms each) to list the sounds. Outside the Studio there is no `nodePath` or stack: the link between the registry and the code comes from the order and type of the elements (`getNodes`), or from a `name` our compiler injects. In Phase 3 the link came from the sourcemap (section 17). |
 
-**Decisões que saem da Fase 0:**
-- **Render dentro do app**, pelo desenho próprio do Remotion: é o mais rápido e o mais fiel ao preview. O `@remotion/renderer` sai do plano.
-- **Edição ao vivo por recompilação**, sem as APIs internas de sobreposição.
-- Sons pelo registro, com uma varredura da composição, mais o código para o volume quando ele é fixo.
+**Decisions from Phase 0:**
+- **Render inside the app**, with Remotion's own drawing: it is the fastest and the most faithful to the preview. `@remotion/renderer` leaves the plan.
+- **Live editing by rebuilding**, without the internal override APIs.
+- Sounds from the registry, with one sweep of the composition, plus the code for the volume when it is fixed.
 
-## 15. Fase 1: clipe Remotion na timeline (dez/2026)
+## 15. Phase 1: Remotion clip on the timeline (Dec 2026)
 
-**Feito:**
-- **Instalação à parte** (`src/server/remotion-kit.ts`, lista fixa em `src/core/remotion-kit-lock.ts`): 23 pacotes do npm (≈100 MB depois do Google Fonts), cada um conferido pelo sha512 do lockfile, desempacotados no formato do npm em `<configurações>/remotion/<versão>/node_modules`, sem rodar scripts. Configurações › Animações Remotion: licença gratuita ou Company License (a chave vai para o SecretStore `remotion-license`, nunca para o `settings.json` nem de volta pela API), aceite dos termos, instalar, trocar a licença e remover. O render passa a chave ou `"free-license"` no `licenseKey`.
-- **Asset `remotion`** apontando para o `remotion.chris.json` (`{ entry, composition }`). `isAnimationAsset()` no schema trata HyperFrames e Remotion juntos onde o comportamento é o mesmo.
-- **Compilação** (`src/core/remotion.ts`): esbuild agora é dependência do app. Os módulos compartilhados (React, React DOM, Remotion e o runtime da página) são compilados uma vez por instalação, com divisão em pedaços, e entram por import map. A animação é compilada à parte, com recompilação incremental pela impressão digital da pasta. Erros de compilação voltam com arquivo, linha e coluna, antes de abrir qualquer navegador.
-- **Página** (`src/remotion-page/runtime.ts`): carrega o módulo, lê as `<Composition>` pelo gerenciador do próprio Remotion e roda em três modos. *Ao vivo*: `<Player>` transparente, sem controles, com `__player.seek(t)`, `__playerReady` e `__chrisSetVariables`, que é o contrato da `live-layer.ts`; a camada ao vivo não mudou. *Probe*: tamanho, fps, duração e props padrão (com `calculateMetadata`), mais os `<Audio>` achados pelo registro de sequências, quadro a quadro. *Render*: `renderMediaOnWeb` em WebM VP9 com alfa, sem som.
-- **Probe e render num Chrome headless** (puppeteer-core, o mesmo Chrome do HyperFrames), com um servidor HTTP local de uma animação só. O probe fica no cache da pasta (`.chris-cache/`, fora da impressão digital). O render entra no `ensureProxy` como o do HyperFrames: render quando ocioso, preview pelo vídeo quando está em dia, exportação.
-- **Som** pelo mixer: os `<Audio>` de `staticFile()` viram `sounds` do clipe (início no quadro certo, `startMediaFrom`, `playbackRate`).
-- **Claude:** `add_hyperframes` aceita a pasta de uma animação Remotion.
-- **Sem o Remotion:** o projeto abre, a animação aparece com o motivo (`mediaErrors` no snapshot), e os vídeos já renderizados ficam no cache.
-- **CI:** confere que `remotion` e `@remotion/*` não estão no app e que o esbuild está. Nos testes, o Remotion vem das devDependencies (`CHRISCUT_REMOTION_KIT`). `test/remotion.test.ts` cobre instalador (registro falso), probe, render com alfa (pixels), erro de compilação, servidor `/rm/`, preview ao vivo, render ocioso e exportação com o som.
+**Done:**
+- **Separate install** (`src/server/remotion-kit.ts`, a pinned list in `src/core/remotion-kit-lock.ts`): 23 npm packages (≈100 MB after Google Fonts), each checked against the lockfile's sha512, unpacked in npm's layout into `<settings>/remotion/<version>/node_modules`, without running scripts. Settings › Remotion animations: free license or Company License (the key goes to the `remotion-license` SecretStore, never to `settings.json` nor back through the API), accepting the terms, install, change license and remove. The render passes the key or `"free-license"` as `licenseKey`.
+- **The `remotion` asset** pointing at `remotion.chris.json` (`{ entry, composition }`). `isAnimationAsset()` in the schema treats HyperFrames and Remotion together where behaviour is the same.
+- **Building** (`src/core/remotion.ts`): esbuild is now a dependency of the app. The shared modules (React, React DOM, Remotion and the page runtime) are built once per install, with code splitting, and come in through an import map. The animation is built separately, with incremental rebuilds keyed by the folder's fingerprint. Build errors come back with file, line and column, before any browser opens.
+- **Page** (`src/remotion-page/runtime.ts`): loads the module, reads the `<Composition>`s through Remotion's own manager and runs in three modes. *Live*: a transparent `<Player>`, without controls, with `__player.seek(t)`, `__playerReady` and `__chrisSetVariables`, which is `live-layer.ts`'s contract; the live layer did not change. *Probe*: size, fps, duration and default props (with `calculateMetadata`), plus the `<Audio>`s found by the sequence registry, frame by frame. *Render*: `renderMediaOnWeb` to VP9 WebM with alpha, without sound.
+- **Probe and render in a headless Chrome** (puppeteer-core, the same Chrome as HyperFrames), with a local HTTP server for a single animation. The probe is cached in the folder (`.chris-cache/`, outside the fingerprint). The render joins `ensureProxy` like HyperFrames': render when idle, preview from the video when it is up to date, export.
+- **Sound** through the mixer: the `<Audio>`s of `staticFile()` become the clip's `sounds` (start at the right frame, `startMediaFrom`, `playbackRate`).
+- **The AI:** `add_hyperframes` accepts a Remotion animation's folder.
+- **Without Remotion:** the project opens, the animation shows with the reason (`mediaErrors` in the snapshot), and already rendered videos stay in the cache.
+- **CI:** checks that `remotion` and `@remotion/*` are not in the app and that esbuild is. In tests, Remotion comes from devDependencies (`CHRISCUT_REMOTION_KIT`). `test/remotion.test.ts` covers the installer (fake registry), probe, render with alpha (pixels), build error, the `/rm/` server, live preview, idle render and export with sound.
 
-**O que mudou em relação ao plano:**
-- O render quando ocioso roda num **Chrome headless via puppeteer-core**, não numa janela escondida do Electron. Assim funciona igual no app, no `chriscut serve` e na linha de comando, e não precisa do `@remotion/renderer`.
-- O `<Audio>` clássico de `remotion` não é aceito pelo `renderMediaOnWeb`. Como o render é mudo (o editor mistura o som), a página de render troca esse `<Audio>` por um componente vazio. O de `@remotion/media` funciona direto.
-- **Volume do `<Audio>`:** o registro de sequências do Remotion não traz o volume, então o som entra a 1. Ler o volume fixo do código fica para a Fase 3 (codemods).
-- **Fora do conjunto, por enquanto:** `@remotion/media`. O `@remotion/google-fonts` entrou depois (dez/2026, ≈52 MB a mais na instalação, 9 MB de download): as fontes são baixadas do Google quando a animação roda, fora da pasta dela. Um asset com `composition` próprio (várias composições da mesma pasta) também ficou de fora: vale a do marcador.
+**What changed from the plan:**
+- The idle render runs in a **headless Chrome through puppeteer-core**, not in a hidden Electron window. That way it works the same in the app, in `chriscut serve` and on the command line, and does not need `@remotion/renderer`.
+- The classic `<Audio>` from `remotion` is not accepted by `renderMediaOnWeb`. Since the render is muted (the editor mixes the sound), the render page swaps that `<Audio>` for an empty component. The one from `@remotion/media` works directly.
+- **`<Audio>` volume:** Remotion's sequence registry does not carry the volume, so the sound goes in at 1. Reading the fixed volume from the code was left for Phase 3 (codemods).
+- **Outside the set, for now:** `@remotion/media`. `@remotion/google-fonts` came in later (Dec 2026, ≈52 MB more in the install, 9 MB download): fonts are downloaded from Google when the animation runs, outside its folder. An asset with its own `composition` (several compositions from the same folder) was also left out: the marker's applies.
 
-**Pendente da Fase 1:** a etapa de instalação no onboarding (hoje só em Configurações) e a abstração `AnimationEngine`. O HyperFrames e o Remotion compartilham o slot `MediaInfo.hyperframes` com `engine: "remotion"`, o que bastou para a fase 1.
+**Pending from Phase 1:** the install step in the first-run setup (today only in Settings) and the `AnimationEngine` abstraction. HyperFrames and Remotion share the `MediaInfo.hyperframes` slot with `engine: "remotion"`, which was enough for phase 1. (The first-run setup step was added later.)
 
-## 16. Fase 2: parâmetros e pastas de animação (dez/2026)
+## 16. Phase 2: parameters and animation folders (Dec 2026)
 
-**Feito:**
-- **Parâmetros pelo schema zod** (`src/core/remotion-props.ts`, roda na página de probe): as props de primeiro nível viram `VariableDecl` (o mesmo formato das variáveis do HyperFrames) e vão para `MediaInfo.hyperframes.variables`. Lê a estrutura do zod 4 (`_zod.def`, com fallback para o `_def` do zod 3) sem depender do zod do editor: `string` (`maxLength`), `number` (`min`/`max`), `boolean`, `enum`, cor pelo `zColor()` (descrição `__remotion-color`), rótulo pelo `.describe()`, padrão pelo `.default()` ou pelos `defaultProps`. Sem schema, os tipos saem dos `defaultProps`. O probe guardado em cache ganhou versão (`-p2`), então os antigos são refeitos.
-- **Inspetor, preview e render** reaproveitam o que já existia para o HyperFrames: a seção Textos / Variáveis aparece para qualquer animação; o preview ao vivo troca as props por `__chrisSetVariables` sem recarregar; a exportação renderiza um WebM por conjunto de valores (`proxyPath` com o hash dos valores). Teste: duas tarjas da mesma pasta, laranja e azul, no preview ao vivo e no render final.
-- **Correção:** `@remotion/zod-types` importa `remotion/no-react`, que ficava sem resolver no navegador porque o `external: ["remotion"]` do esbuild também deixa de fora os subcaminhos. Agora só os nomes exatos do import map ficam de fora; o resto é empacotado com a animação.
-- **Pastas de animação e importação de scripts** (`src/server/animation-import.ts`): `.html`, `.tsx`, `.jsx`, `.ts` e `.js` soltos na Mídia (ou escolhidos em Importar…) viram `animacoes/<nome>/`, e uma pasta inteira pode ser importada (copiada se for autocontida). O código é só analisado pelo esbuild (sem executar, com todos os imports coletados e deixados de fora); são recusados nomes inseguros, módulos do Node, `require()`, `import()` calculado, URLs, caminhos absolutos, pacotes fora do conjunto, arquivos fora da pasta e links. A Mídia lista as animações à parte, cada uma com a pasta, os arquivos e os problemas (`GET /api/assets/:id/files`).
+**Done:**
+- **Parameters from the zod schema** (`src/core/remotion-props.ts`, runs in the probe page): first-level props become `VariableDecl` (the same format as HyperFrames variables) and go to `MediaInfo.hyperframes.variables`. It reads zod 4's structure (`_zod.def`, with a fallback to zod 3's `_def`) without depending on the editor's zod: `string` (`maxLength`), `number` (`min`/`max`), `boolean`, `enum`, color through `zColor()` (description `__remotion-color`), label from `.describe()`, default from `.default()` or from the `defaultProps`. Without a schema, the types come from the `defaultProps`. The cached probe got a version (`-p2`), so old ones are redone.
+- **Inspector, preview and render** reuse what already existed for HyperFrames: the Texts / Variables section shows for any animation; the live preview swaps the props through `__chrisSetVariables` without reloading; the export renders one WebM per set of values (`proxyPath` with the hash of the values). Test: two lower thirds from the same folder, orange and blue, in the live preview and the final render.
+- **Fix:** `@remotion/zod-types` imports `remotion/no-react`, which was left unresolved in the browser because esbuild's `external: ["remotion"]` also leaves out subpaths. Now only the exact names of the import map are left out; the rest is bundled with the animation.
+- **Animation folders and script import** (`src/server/animation-import.ts`): loose `.html`, `.tsx`, `.jsx`, `.ts` and `.js` dropped on Media (or picked in Import…) become `animacoes/<name>/`, and a whole folder can be imported (copied if it is self-contained). The code is only analysed by esbuild (without running it, with every import collected and left out); refused are unsafe names, Node modules, `require()`, computed `import()`, URLs, absolute paths, packages outside the set, files outside the folder and links. Media lists animations separately, each with its folder, files and problems (`GET /api/assets/:id/files`).
 
-**Pendente:** várias composições da mesma pasta como assets separados; props aninhadas (objetos e listas) no inspetor.
+**Pending:** several compositions from the same folder as separate assets; nested props (objects and lists) in the inspector.
 
-## 17. Fase 3: sequência somente leitura (dez/2026)
+## 17. Phase 3: read-only sequence (Dec 2026)
 
-**Feito:**
-- **Probe com estrutura e chamadas** (`src/remotion-page/runtime.ts`): enquanto percorre os quadros com o registro de sequências ligado, o probe guarda cada `<Sequence>`, `<Audio>`, `<Video>`, `<Img>`… (início e duração absolutos, mãe, `showInTimeline`, `src`, `startMediaFrom`), sem repetir as que remontam (os ids do registro mudam a cada montagem; a chave é tipo + nome + início + duração + `src` + mãe). Na página de probe, o `remotion` do import map é um módulo que envolve `interpolate()` e `spring()` e avisa a página a cada chamada, com a pilha (`/b/bundle.js:linha:coluna`) e os argumentos. Por chamada: `inputRange`, `outputRange`, se tem `easing`; no `spring()`, `delay`, duração (`durationInFrames` ou `measureSpring`), `from`/`to`; e o deslocamento quadro da composição − entrada (fixo quando a entrada é o quadro, `null` quando não é).
-- **Ligação com o código** (`mapProbeCalls` em `src/core/remotion.ts`): o módulo compilado tem sourcemap embutido (com o código-fonte). O Node usa o `SourceMap` de `node:module` para levar cada chamada ao arquivo e à linha da pasta, e tira o nome da propriedade do código antes da chamada (`const x = interpolate(...)` → `x`). Chamadas dentro de pacotes ficam de fora. O cache do probe passou para `-p3`.
-- **Modelo da sequência** (`src/core/remotion-sequence.ts`, roda no navegador): a raiz é a composição; cada sequência visível vira um elemento (trilha pela ordem do JSX: o último desenha por cima e fica mais alto), as escondidas passam os filhos para a mãe; `<Audio>`/`<Video>` com `staticFile()` levam o `src` (`public/...`) para a forma de onda. Cada `interpolate()`/`spring()` vira uma barra com losangos no elemento em que roda (a sequência mais funda que começa no deslocamento da chamada), com o motivo do cadeado apontando o arquivo e a linha. Sem deslocamento fixo, a barra fica sem lugar na régua.
-- **Servidor** (`src/server/sequence.ts`): `GET /api/sequence/:id` de um asset `remotion` devolve o modelo, `engine: "remotion"`, a página ao vivo e, como `hash`, a impressão digital da pasta. Editar (`/op`, `PUT`) responde 422 com o motivo. A lista e a leitura de arquivos do editor de código, a forma de onda e "Separar este clipe" valem para a pasta Remotion.
-- **Interface:** duplo clique ou "Abrir sequência" num clipe Remotion abre a mesma tela do HyperFrames, tudo com cadeado. A página ao vivo ganhou `play`, `pause`, `getTime` e `isPlaying` (muda; o editor toca os sons do probe no relógio da sequência). Quando o código muda (editor de código, Claude), a sequência relê o modelo e recarrega a página. O editor de código destaca `.ts`, `.tsx` e `.jsx`.
+**Done:**
+- **Probe with structure and calls** (`src/remotion-page/runtime.ts`): while walking the frames with the sequence registry on, the probe records each `<Sequence>`, `<Audio>`, `<Video>`, `<Img>`… (absolute start and duration, parent, `showInTimeline`, `src`, `startMediaFrom`), without repeating the ones that remount (registry ids change on every mount; the key is type + name + start + duration + `src` + parent). In the probe page, the import map's `remotion` is a module that wraps `interpolate()` and `spring()` and tells the page on every call, with the stack (`/b/bundle.js:line:column`) and the arguments. Per call: `inputRange`, `outputRange`, whether it has `easing`; for `spring()`, `delay`, duration (`durationInFrames` or `measureSpring`), `from`/`to`; and the offset composition frame − input (fixed when the input is the frame, `null` when it is not).
+- **Linking to the code** (`mapProbeCalls` in `src/core/remotion.ts`): the built module has an embedded sourcemap (with the source). Node uses `SourceMap` from `node:module` to bring each call to the folder's file and line, and takes the property's name from the code before the call (`const x = interpolate(...)` → `x`). Calls inside packages are left out. The probe cache moved to `-p3`.
+- **Sequence model** (`src/core/remotion-sequence.ts`, runs in the browser): the root is the composition; each visible sequence becomes an element (track by JSX order: the last draws on top and sits higher), hidden ones pass their children to the parent; `<Audio>`/`<Video>` with `staticFile()` carry the `src` (`public/...`) for the waveform. Each `interpolate()`/`spring()` becomes a bar with diamonds on the element it runs in (the deepest sequence starting at the call's offset), with the lock's reason pointing at the file and line. Without a fixed offset, the bar has no place on the ruler.
+- **Server** (`src/server/sequence.ts`): `GET /api/sequence/:id` of a `remotion` asset returns the model, `engine: "remotion"`, the live page and, as `hash`, the folder's fingerprint. Editing (`/op`, `PUT`) answered 422 with the reason (until Phase 4). The code editor's file listing and reading, the waveform and "Separate this clip" work for the Remotion folder.
+- **Interface:** double click or "Open sequence" on a Remotion clip opens the same screen as HyperFrames, everything locked. The live page got `play`, `pause`, `getTime` and `isPlaying` (muted; the editor plays the probe's sounds on the sequence clock). When the code changes (code editor, AI), the sequence rereads the model and reloads the page. The code editor highlights `.ts`, `.tsx` and `.jsx`.
 
-**Pendente:** "Ver no contexto" (o HyperFrames também não tem; a parte do clipe que fica de fora aparece sombreada).
+**Pending:** "View in context" (HyperFrames does not have it either; the part of the clip left out shows shaded).
 
-## 18. Fase 4: edição pela sequência (dez/2026)
+## 18. Phase 4: editing from the sequence (Dec 2026)
 
-**Feito:**
-- **Onde cada elemento está no código:** na página de probe, o `react/jsx-runtime` do import map passa pelo `Internals.createElementSourceProxy` do Remotion (o mesmo do Studio), e a composição roda dentro do `EnableInteractivityProvider`. Assim o registro de sequências guarda a pilha do JSX de cada `<Sequence>`, `<AbsoluteFill>`, `<Audio>`… (`getStack`), e o sourcemap a leva ao arquivo, à linha e à coluna. Cache do probe em `-p4`.
-- **Gravar no código sem `@remotion/codemods`** (`src/core/remotion-codemod.ts`, sem Node): a partir da posição conhecida, um leitor pequeno percorre a tag JSX ou os argumentos do `interpolate(...)`, pulando textos, template strings, comentários e colchetes aninhados, e troca **só o número**. Se o valor é uma variável ou uma expressão (ou há `{...spread}` na tag), recusa com o motivo e a linha. Ficamos sem o `recast`/Babel e sem a reformatação que o Prettier fazia na primeira edição (seção 14).
-- **O que dá para editar** (`remotionEdit` em `src/core/remotion-sequence.ts`): mover e aparar uma `<Sequence>` (`from` relativo à mãe, `durationInFrames`; `from` é criado ou retirado quando precisa), o `volume` de um `<Audio>`, e nos `interpolate()` com listas de números: mover um keyframe (entrada), mudar o valor (saída) e apagar um keyframe (mínimo de dois; a entrada precisa continuar crescente). `markRemotionEditable` tira o cadeado só do que pode ser gravado. O `spring()`, `<AbsoluteFill>` e o que é calculado continuam com cadeado.
-- **Servidor:** `POST /api/sequence/:id/op` de um asset Remotion grava os arquivos (escrita atômica, só dentro da pasta, sem links), responde com o modelo já com a edição e a impressão digital nova (409 se a pasta mudou), e roda o probe da versão nova em segundo plano. A página `/rm/` usa a impressão digital do momento, então o preview mostra o código novo na hora.
-- **Interface:** arrastar e aparar na timeline da sequência, arrastar e apagar keyframes, e o inspetor do elemento (início, duração, volume, e cada keyframe com tempo e valor) gravam no código. Cada edição é um passo do desfazer único do projeto (os arquivos voltam pelo `PUT /api/sequence/:id/file`, só se ainda estiverem como ficaram). Depois de cada edição, a página recarrega e a sequência adota a estrutura da versão nova quando o probe termina.
+**Done:**
+- **Where each element is in the code:** in the probe page, the import map's `react/jsx-runtime` goes through Remotion's `Internals.createElementSourceProxy` (the same as the Studio's), and the composition runs inside the `EnableInteractivityProvider`. So the sequence registry keeps the JSX stack of each `<Sequence>`, `<AbsoluteFill>`, `<Audio>`… (`getStack`), and the sourcemap brings it to the file, line and column. Probe cache at `-p4`.
+- **Writing to the code without `@remotion/codemods`** (`src/core/remotion-codemod.ts`, no Node): from the known position, a small reader walks the JSX tag or the arguments of `interpolate(...)`, skipping strings, template strings, comments and nested brackets, and swaps **only the number**. If the value is a variable or an expression (or there is a `{...spread}` on the tag), it refuses with the reason and the line. We do without `recast`/Babel and without the reformatting Prettier did on the first edit (section 14).
+- **What can be edited** (`remotionEdit` in `src/core/remotion-sequence.ts`): move and trim a `<Sequence>` (`from` relative to the parent, `durationInFrames`; `from` is added or removed when needed), the `volume` of an `<Audio>`, and in `interpolate()`s with number lists: move a keyframe (input), change the value (output) and delete a keyframe (minimum of two; the input must stay increasing). `markRemotionEditable` unlocks only what can be written. `spring()`, `<AbsoluteFill>` and computed things stay locked.
+- **Server:** `POST /api/sequence/:id/op` on a Remotion asset writes the files (atomic writes, only inside the folder, no links), answers with the model already with the edit and the new fingerprint (409 if the folder changed), and runs the new version's probe in the background. The `/rm/` page uses the current fingerprint, so the preview shows the new code at once.
+- **Interface:** dragging and trimming on the sequence timeline, dragging and deleting keyframes, and the element inspector (start, duration, volume, and each keyframe with time and value) write to the code. Each edit is a step of the project's single undo (the files come back through `PUT /api/sequence/:id/file`, only if they are still as they were left). After each edit, the page reloads and the sequence adopts the new version's structure when the probe finishes.
 
-- **Posição, escala, rotação e opacidade** de uma `<Sequence>`: valores fixos no `style={{…}}` dela, com as propriedades CSS `translate` (`"Xpx Ypx"`), `scale`, `rotate` (`"Ndeg"`) e `opacity`, que se somam a um `transform` que já esteja lá. O `style` é criado quando falta; as outras chaves ficam como estão. Se o `style` não é um objeto literal, tem `...spread`, alguma dessas chaves é calculada ou a `<Sequence>` tem `layout`, fica com cadeado (`codeStyle` no modelo). Inspetor: seção Movimento.
-- **Keyframe novo** num `interpolate()` editável: "+ Adicionar keyframe" põe um ponto no tempo da agulha, com o valor que a curva tem ali (linear entre os vizinhos), na ordem da entrada (`code-keyframe`; recusa se já houver um no mesmo quadro).
-- **Ordem das camadas:** arrastar para outra trilha ou mudar "Camada" no inspetor troca a `<Sequence>` com a irmã vizinha no JSX (o elemento inteiro, com os filhos), só se as duas estiverem lado a lado no mesmo arquivo, com apenas espaço entre elas.
+- **Position, scale, rotation and opacity** of a `<Sequence>`: fixed values in its `style={{…}}`, with the CSS properties `translate` (`"Xpx Ypx"`), `scale`, `rotate` (`"Ndeg"`) and `opacity`, which add to a `transform` already there. The `style` is created when missing; other keys stay as they are. If the `style` is not an object literal, has `...spread`, one of these keys is computed or the `<Sequence>` has `layout`, it stays locked (`codeStyle` in the model). Inspector: the Motion section.
+- **New keyframe** on an editable `interpolate()`: "+ Add keyframe" puts a point at the playhead's time, with the value the curve has there (linear between neighbours), in input order (`code-keyframe`; refused if there is already one at the same frame).
+- **Layer order:** dragging to another track or changing "Layer" in the inspector swaps the `<Sequence>` with its neighbouring sibling in the JSX (the whole element, with its children), only if both sit side by side in the same file, with only whitespace between them.
 
-- **Keyframes de estilo (cronômetro do inspetor):** ligar o cronômetro de Posição, Escala, Rotação ou Opacidade transforma o valor fixo num `interpolate(frame, [a, b], [v, v], CLAMP)` dentro do `style` (`translate` vira template `` `${interpolate(…)}px Ypx` ``, `rotate` termina em `deg`). O `frame` é o `const x = useCurrentFrame()` do componente; quando não há, ele é declarado na função mais externa ao redor (uma arrow com corpo `( … )` ganha chaves e `return`; o nome vira `chrisFrame` se `frame` já existe) e os imports faltantes entram no `import { … } from "remotion"` (`frameAt`, `remotionImports`). Mais keyframes, mover, apagar (com dois pontos, volta a valor fixo). As entradas contam nos quadros da mãe: mover a `<Sequence>` desloca as entradas junto. Ids `st-<elemento>-<prop>` no modelo.
-- **Dissolve** de entrada e saída: um fator `* interpolate(…) /* dissolve in */` na `opacity`, que aparar a `<Sequence>` acompanha (o fade-out fica no fim).
-- **Volume e fades do `<Audio>`:** `volume={0.8}` ou `volume={(f) => interpolate(f, [0, fi, L-fo, L], [0, v, v, 0], CLAMP)}`; onde o arquivo começa vai em `trimBefore`. O probe lê o `.volume` de cada `<audio>` quadro a quadro (`fitVolume`) e leva volume e fades ao mixer e ao render (cache em `-p5`).
-- **Texto:** o único texto literal de um elemento (sem contar outras sequências dentro dele) é editado no lugar; caracteres especiais vão como `{"…"}`. Quando o texto é `{prop}`, o campo mostra a variável e edita o `defaultProps` do `<Composition>` (achado nos scripts da pasta). Vincular e desvincular variáveis não existe no Remotion.
-- **`spring()`** com config literal: início → `delay`, fim → `durationInFrames`, valores → `from`/`to`.
-- **Alças no preview** (`web/src/ui/seq-handles.ts`): na página ao vivo, o `react/jsx-runtime` do import map (`jsx-live`) dá a cada `<Sequence>` a classe `chris-seq-<linha>-<coluna>` (onde o JSX está no módulo compilado, a mesma posição que o probe registra; `pageNode` no modelo). Clicar na imagem seleciona a `<Sequence>` desenhada ali (teste de clique da própria página); arrastar move (`translate`), os cantos escalam, o botão de cima gira (Shift: eixo travado / passos de 15°). Durante o arraste o nó recebe os valores no `style` inline, em memória; ao soltar, uma operação `props` grava no tempo da agulha. O que é calculado esconde a alça correspondente.
-- **Ver a edição durante o arraste:** valores de estilo vão direto ao nó da página. O resto (mover e aparar na timeline, arrastar keyframes, valores de `interpolate`, dissolve) vai para `POST /api/sequence/:id/preview`, que aplica a edição sem gravar e compila numa build incremental à parte, com os arquivos trocados em memória (`previewBundle`, sem sourcemap); a página importa o módulo por um `blob:` e troca o componente (`__chrisHotSwap`). Um pedido de cada vez, o último vence; se a edição não for gravada, a página volta ao código.
+- **Style keyframes (the inspector's stopwatch):** turning on the stopwatch for Position, Scale, Rotation or Opacity turns the fixed value into an `interpolate(frame, [a, b], [v, v], CLAMP)` inside the `style` (`translate` becomes a template `` `${interpolate(…)}px Ypx` ``, `rotate` ends in `deg`). The `frame` is the component's `const x = useCurrentFrame()`; when there is none, it is declared in the outermost enclosing function (an arrow with a `( … )` body gets braces and `return`; the name becomes `chrisFrame` if `frame` already exists) and missing imports join the `import { … } from "remotion"` (`frameAt`, `remotionImports`). More keyframes, move, delete (with two points, it goes back to a fixed value). Inputs count in the parent's frames: moving the `<Sequence>` shifts the inputs with it. Ids `st-<element>-<prop>` in the model.
+- **Dissolve** in and out: a factor `* interpolate(…) /* dissolve in */` on the `opacity`, which trimming the `<Sequence>` follows (the fade-out stays at the end).
+- **`<Audio>` volume and fades:** `volume={0.8}` or `volume={(f) => interpolate(f, [0, fi, L-fo, L], [0, v, v, 0], CLAMP)}`; where the file starts goes in `trimBefore`. The probe reads each `<audio>`'s `.volume` frame by frame (`fitVolume`) and brings volume and fades to the mixer and the render (cache at `-p5`).
+- **Text:** an element's only literal text (not counting other sequences inside it) is edited in place; special characters go as `{"…"}`. When the text is `{prop}`, the field shows the variable and edits the `<Composition>`'s `defaultProps` (found in the folder's scripts). Binding and unbinding variables does not exist in Remotion.
+- **`spring()`** with a literal config: start → `delay`, end → `durationInFrames`, values → `from`/`to`.
+- **Preview handles** (`web/src/ui/seq-handles.ts`): in the live page, the import map's `react/jsx-runtime` (`jsx-live`) gives each `<Sequence>` the class `chris-seq-<line>-<column>` (where the JSX is in the built module, the same position the probe records; `pageNode` in the model). Clicking the image selects the `<Sequence>` drawn there (the page's own hit test); dragging moves it (`translate`), the corners scale, the top button rotates (Shift: locked axis / 15° steps). During the drag the node gets the values in its inline `style`, in memory; on release, a `props` operation writes at the playhead's time. Computed values hide the matching handle.
+- **Seeing the edit during the drag:** style values go straight to the page's node. The rest (moving and trimming on the timeline, dragging keyframes, `interpolate` values, dissolve) goes to `POST /api/sequence/:id/preview`, which applies the edit without writing and builds in a separate incremental build, with the files swapped in memory (`previewBundle`, no sourcemap); the page imports the module through a `blob:` and swaps the component (`__chrisHotSwap`). One request at a time, the last one wins; if the edit is not written, the page goes back to the code.
 
-## 19. Fase 5: editor de código TSX (dez/2026)
+## 19. Phase 5: TSX code editor (Dec 2026)
 
-**Feito:**
-- **Salvar atualiza sem recarregar:** depois de salvar, a interface pede `GET /api/sequence/:id/build` (compila com o esbuild incremental) e, se compilou, a página ao vivo importa o módulo novo e troca o componente no lugar (`__chrisHotSwap` em `src/remotion-page/runtime.ts`), no mesmo quadro e com os parâmetros de antes. Se o tamanho, o fps ou a duração mudaram, a página recarrega. As edições pela sequência usam o mesmo caminho. Todos os módulos de página (`remotion-live`, `remotion-render`, `remotion-probe`) trocam o `registerRoot` para guardar a raiz em `window.__chrisRoot`, porque o do Remotion recusa ser chamado duas vezes.
-- **Erros de compilação no editor:** o `/build` devolve os erros do esbuild com arquivo (relativo à pasta), linha e coluna; o editor marca a linha (`@codemirror/lint`, na margem e sublinhado) e mostra um aviso com o primeiro erro e "Abrir o arquivo" quando ele está em outro arquivo.
-- **O preview fica na última versão que compilou:** o esbuild guarda o último resultado bom (`BundleState.good`) e a rota `/rm/` do editor o serve enquanto o código não compila. A rota encontra a animação pelo próprio asset, não pela informação de mídia, que perde a animação enquanto o código está quebrado.
+**Done:**
+- **Saving updates without reloading:** after saving, the interface asks `GET /api/sequence/:id/build` (builds with incremental esbuild) and, if it compiled, the live page imports the new module and swaps the component in place (`__chrisHotSwap` in `src/remotion-page/runtime.ts`), at the same frame and with the same parameters. If size, fps or duration changed, the page reloads. Edits from the sequence use the same path. Every page module (`remotion-live`, `remotion-render`, `remotion-probe`) swaps `registerRoot` to keep the root in `window.__chrisRoot`, because Remotion's refuses to be called twice.
+- **Build errors in the editor:** `/build` returns esbuild's errors with file (relative to the folder), line and column; the editor marks the line (`@codemirror/lint`, in the gutter and underlined) and shows a warning with the first error and "Open the file" when it is in another file.
+- **The preview stays on the last version that compiled:** esbuild keeps the last good result (`BundleState.good`) and the editor's `/rm/` route serves it while the code does not compile. The route finds the animation through the asset itself, not the media information, which loses the animation while the code is broken.
 
-- **Tipos e autocompletar:** o TypeScript e os tipos do React (`typescript`, `@types/react`, `csstype`) vêm com a instalação do Remotion (lock em `src/core/remotion-kit-lock.ts`), nunca com o app. `src/server/remotion-types.ts` mantém um language service por pasta, com o texto ainda não salvo no lugar do arquivo; os módulos e os tipos são os do kit (`paths` para `node_modules/@types` e `node_modules`), e importações de imagens, sons e fontes viram `string`. `POST /api/sequence/:id/types` dá os erros de tipo (o editor os mostra como avisos, um instante depois de parar de digitar: o código compila mesmo assim) e `POST /api/sequence/:id/complete` as sugestões no cursor (fonte de autocompletar do CodeMirror). O código só é analisado, nunca roda no Node. Uma instalação sem o TypeScript responde `available: false` e o editor segue sem isso.
-- **Ver no código:** o inspetor de cada elemento, de cada `interpolate()`/`spring()` e da composição tem "Ver no código", que abre o painel no arquivo e na linha (`CodeEditor.reveal`).
-- **Aviso no clipe:** quando o código para de compilar, a informação de mídia mantém a última versão que compilou (o preview e a exportação continuam) e ganha `hyperframes.codeError`; o clipe da timeline principal fica com borda amarela, ⚠ e o erro na dica. Essa versão não é renderizada de novo; o aviso some quando o código volta a compilar.
-- Compilações do mesmo módulo nunca se sobrepõem (uma chamada durante outra recebia o resultado da anterior, com os arquivos antigos).
+- **Types and completion:** TypeScript and the React types (`typescript`, `@types/react`, `csstype`) come with the Remotion install (lock in `src/core/remotion-kit-lock.ts`), never with the app. `src/server/remotion-types.ts` keeps one language service per folder, with the unsaved text in place of the file; modules and types are the kit's (`paths` to `node_modules/@types` and `node_modules`), and imports of images, sounds and fonts become `string`. `POST /api/sequence/:id/types` gives the type errors (the editor shows them as warnings, a moment after typing stops: the code compiles anyway) and `POST /api/sequence/:id/complete` the suggestions at the cursor (a CodeMirror completion source). The code is only analysed, never run in Node. An install without TypeScript answers `available: false` and the editor carries on without it.
+- **View in code:** the inspector of each element, of each `interpolate()`/`spring()` and of the composition has "View in code", which opens the panel at the file and line (`CodeEditor.reveal`).
+- **Warning on the clip:** when the code stops compiling, the media information keeps the last version that compiled (preview and export carry on) and gets `hyperframes.codeError`; the clip on the main timeline gets a yellow border, ⚠ and the error in its tooltip. That version is not rendered again; the warning goes away when the code compiles again.
+- Builds of the same module never overlap (a call during another used to get the previous one's result, with the old files).
 
-## 20. Fase 6: ensinar o Remotion às IAs (dez/2026)
+## 20. Phase 6: teaching Remotion to the AIs (Dec 2026)
 
-Pedido: ensinar a IA a usar o Remotion, de um jeito que valha para qualquer fornecedor (Claude pelo Agent SDK; Codex, Gemini e OpenCode pelo ACP), usando a skill oficial do Remotion, de preferência compartilhada e na língua dos modelos.
+Request: teach the AI to use Remotion, in a way that works for any vendor (Claude through the Agent SDK; Codex, Gemini and OpenCode over ACP), using Remotion's official skill, preferably shared and in the models' language.
 
-**As skills oficiais.** O Remotion publica as suas [Agent Skills](https://agentskills.io) em `github.com/remotion-dev/skills` (pacote `@remotion/skills` do monorepo, sob a licença do Remotion, fora do npm). São pastas com `SKILL.md` (front matter `name`, `description`) e os arquivos que ele cita: `remotion-best-practices` é o roteador e traz cópias das outras (`remotion-markup`, `remotion-interactivity`, `remotion-create`…) como `REFERENCE.md`. O `npx remotion skills add` da CLI instala com o `npx skills add remotion-dev/skills` (vercel-labs/skills), em `.agents/skills`, com links para `.claude/skills` etc. Aqui não há CLI nem npm na pasta da animação, então:
+**The official skills.** Remotion publishes its [Agent Skills](https://agentskills.io) at `github.com/remotion-dev/skills` (the monorepo's `@remotion/skills` package, under the Remotion license, not on npm). They are folders with a `SKILL.md` (front matter `name`, `description`) and the files it cites: `remotion-best-practices` is the router and carries copies of the others (`remotion-markup`, `remotion-interactivity`, `remotion-create`…) as `REFERENCE.md`. The CLI's `npx remotion skills add` installs them with `npx skills add remotion-dev/skills` (vercel-labs/skills), into `.agents/skills`, with links to `.claude/skills` and so on. Here there is no CLI or npm in the animation folder, so:
 
-- **Download com a instalação do Remotion:** `src/core/remotion-skills-lock.ts` fixa um commit (`95b307d`, versão 4.0.549, a mesma do kit) e lista cada arquivo de `skills/` com sha256 e tamanho, gerado por `scripts/remotion-skills-lock.mjs` a partir de um clone. O `RemotionKit` baixa um por um de `raw.githubusercontent.com` (bytes estáveis, ao contrário dos tarballs do codeload), confere e grava em `<kit>/skills` (`installSkills` em `src/server/agent-skills.ts`). Sem acesso ao GitHub, o Remotion instala igual e as skills vêm depois (`ensureSkills()`, na abertura do editor e quando um assistente pede a lista). Um kit instalado antes delas também as ganha assim. Nada disso vai no instalador.
-- **Iguais para todos os assistentes, em inglês:** duas ferramentas novas no MCP `editor`, que todos usam (o Claude no processo, os ACP pelo HTTP): `list_skills` (nome, descrição e origem) e `read_skill { name, file? }` (o `SKILL.md`, ou um arquivo citado com o mesmo caminho relativo do link, como `./remotion-markup/REFERENCE.md`; uma pasta lista os arquivos; nada fora da pasta da skill). É a mesma leitura sob demanda (*progressive disclosure*) das skills nativas, sem depender de cada CLI saber instalar skills. O texto é o publicado, sem tradução.
-- **A skill do ChrisCut** (`assets/agent-skills/chriscut-remotion/SKILL.md`, em inglês, vai com o app): as particularidades daqui, que vencem quando discordam das oficiais. Inclui o fluxo (ler as skills, pasta `animacoes/<nome>/`, `add_hyperframes`, `hyperframes_status`, `screenshot`) e o formato da pasta (`remotion.chris.json`, `public/`, `staticFile`). Diz o que não existe aqui: Studio, CLI, `npm install`, `@remotion/media` e os outros pacotes fora do kit, vídeo dentro da animação, recursos só do Studio. Cobre o som (`<Audio>` de `remotion`, volume número ou fade linear), as fontes, o tamanho, o fps e o fundo transparente, as variáveis (zod, `zColor`) e o que a sequência consegue editar, com o que fica com cadeado.
-- **Prompt:** seção "Skills (Agent Skills)" (em português): antes de código Remotion, ler a `chriscut-remotion` e depois a `remotion-best-practices` e os arquivos indicados, sem rodar os comandos de Studio/render/instalação das oficiais.
+- **Download with the Remotion install:** `src/core/remotion-skills-lock.ts` pins a commit (`95b307d`, version 4.0.549, the same as the kit) and lists every file of `skills/` with sha256 and size, generated by `scripts/remotion-skills-lock.mjs` from a clone. The `RemotionKit` downloads them one by one from `raw.githubusercontent.com` (stable bytes, unlike codeload tarballs), checks them and writes them to `<kit>/skills` (`installSkills` in `src/server/agent-skills.ts`). Without access to GitHub, Remotion installs anyway and the skills come later (`ensureSkills()`, when the editor opens and when an assistant asks for the list). A kit installed before them gets them this way too. None of this ships in the installer.
+- **The same for every assistant, in English:** two new tools in the `editor` MCP, which all of them use (Claude in process, the ACP ones over HTTP): `list_skills` (name, description and source) and `read_skill { name, file? }` (the `SKILL.md`, or a cited file with the same relative path as the link, such as `./remotion-markup/REFERENCE.md`; a folder lists its files; nothing outside the skill's folder). It is the same on-demand reading (*progressive disclosure*) as native skills, without depending on each CLI knowing how to install skills. The text is as published, untranslated.
+- **The ChrisCut skill** (`assets/agent-skills/chriscut-remotion/SKILL.md`, in English, ships with the app): the particulars of this editor, which win when they disagree with the official ones. It includes the workflow (read the skills, the `animacoes/<name>/` folder, `add_hyperframes`, `hyperframes_status`, `screenshot`) and the folder format (`remotion.chris.json`, `public/`, `staticFile`). It says what does not exist here: the Studio, the CLI, `npm install`, `@remotion/media` and the other packages outside the kit, video inside the animation, Studio-only features. It covers sound (`<Audio>` from `remotion`, volume as a number or a linear fade), fonts, size, fps and the transparent background, variables (zod, `zColor`) and what the sequence can edit, with what stays locked.
+- **Prompt:** a "Skills (Agent Skills)" section: before Remotion code, read `chriscut-remotion` and then `remotion-best-practices` and the files it points to, without running the official skills' Studio/render/install commands.
 
-**Usando a skill oficial:** uma tarja escrita como a `remotion-interactivity` manda (`<Interactive.Div>` com `name`, `translate: interpolate(frame, [0, 0.5 * fps], ["-600px 0px", "0px 0px"], { easing: Easing.spring(...) })`, saída com `[durationInFrames - 15, durationInFrames]`) compilava e tocava, mas na sequência os elementos ficavam com cadeado e a animação de um caía em outro. Agora (`test/fixtures/remotion-skill-style`):
-- **`<Interactive.*>` é uma `<Sequence>`** para o editor (`isSequenceTag`): mover, aparar, estilo, dissolve; o `jsx-live` dá a classe `chris-seq-*` também a eles (alças no preview).
-- **Faixas com nomes:** itens como `0.5 * fps`, `fps * 2` ou `durationInFrames - 15` contam como números. O `fps` é o da composição; os outros nomes saem do que o probe viu (um nome desconhecido por item; um nome visto com dois valores fica de fora, com cadeado), guardados em `composition.codeVars`. A faixa do código precisa bater com a do probe. Ao gravar, o nome fica: muda o número da soma ou o fator do `fps` quando fica redondo (`fps`, `0.7 * fps`, `durationInFrames - 18`); senão soma um número.
-- **Saídas em texto CSS:** um `interpolate()` com `["-600px 0px", "0px 20px"]` no `translate` vira x e y (o mesmo `interpolate`, cada um na sua posição do texto), e `["0deg", "20deg"]` no `rotate` vira a rotação. Mudar um valor troca só aquele número dentro do texto. Um keyframe novo põe o outro eixo no valor que ele tem naquele quadro. Quando um eixo vira valor fixo, o outro ganha o seu próprio `interpolate()` com o mesmo quadro, a mesma faixa e as mesmas opções (easing incluído). Apagar um keyframe de x apaga o de y no mesmo quadro (é o mesmo item da lista).
-- As opções (`Easing.spring`, `extrapolate*`) ficam como escritas.
+**Using the official skill:** a lower third written the way `remotion-interactivity` says (`<Interactive.Div>` with `name`, `translate: interpolate(frame, [0, 0.5 * fps], ["-600px 0px", "0px 0px"], { easing: Easing.spring(...) })`, exit with `[durationInFrames - 15, durationInFrames]`) compiled and played, but in the sequence its elements were locked and one's animation landed on another. Now (`test/fixtures/remotion-skill-style`):
+- **`<Interactive.*>` is a `<Sequence>`** for the editor (`isSequenceTag`): move, trim, style, dissolve; `jsx-live` gives them the `chris-seq-*` class too (preview handles).
+- **Ranges with names:** items such as `0.5 * fps`, `fps * 2` or `durationInFrames - 15` count as numbers. `fps` is the composition's; other names come from what the probe saw (one unknown name per item; a name seen with two values is left out, locked), kept in `composition.codeVars`. The code's range must match the probe's. On writing, the name stays: it changes the sum's number or the `fps` factor when it comes out round (`fps`, `0.7 * fps`, `durationInFrames - 18`); otherwise it adds a number.
+- **CSS text outputs:** an `interpolate()` with `["-600px 0px", "0px 20px"]` on the `translate` becomes x and y (the same `interpolate`, each at its position in the text), and `["0deg", "20deg"]` on the `rotate` becomes the rotation. Changing a value swaps only that number inside the text. A new keyframe puts the other axis at the value it has at that frame. When one axis becomes a fixed value, the other gets its own `interpolate()` with the same frame, the same range and the same options (easing included). Deleting an x keyframe deletes the y one at the same frame (it is the same list item).
+- Options (`Easing.spring`, `extrapolate*`) stay as written.
 
-**Também:** o manual do formato (`docs/PROJECT-FORMAT.md`), que vai no prompt, não estava no app instalado. Agora vai, e o CI confere o manual e a skill do ChrisCut nos instaladores.
+**Also:** the format manual (`docs/PROJECT-FORMAT.md`), which goes into the prompt, was not in the installed app. Now it is, and CI checks the manual and the ChrisCut skill in the installers.
 
-**Testes:** `test/agent-skills.test.ts` cobre o lock, a skill do ChrisCut, o download com servidor falso (sha256, caminho fora da pasta), a lista e a leitura, o kit com e sem GitHub e a troca de commit. `test/agents.test.ts` cobre um agente ACP lendo as skills pelo MCP; `test/chat.test.ts` cobre o Claude, o prompt e a recusa fora da pasta. `test/remotion.test.ts` cobre as convenções no codemod e a tarja do jeito da skill de ponta a ponta: trilhas editáveis, edições que mantêm a forma, classe na página ao vivo.
+**Tests:** `test/agent-skills.test.ts` covers the lock, the ChrisCut skill, the download with a fake server (sha256, a path outside the folder), listing and reading, the kit with and without GitHub and a commit change. `test/agents.test.ts` covers an ACP agent reading the skills over MCP; `test/chat.test.ts` covers Claude, the prompt and the refusal outside the folder. `test/remotion.test.ts` covers the conventions in the codemod and the skill-style lower third end to end: editable tracks, edits that keep the shape, the class in the live page.
 
-**Limites:** um item com dois nomes desconhecidos ou com contas além de soma e multiplicação por número (parênteses, `Math.*`) continua com cadeado; a skill oficial muda a cada versão do Remotion, e o commit é atualizado junto com o kit (rodar o script e os testes).
+**Limits:** an item with two unknown names or with arithmetic beyond addition and multiplication by a number (parentheses, `Math.*`) stays locked; the official skill changes with every Remotion version, and the commit is updated together with the kit (run the script and the tests).
 
+## 21. Phase 7: every engine taught the same way, and the right tool for each job (Dec 2026)
+
+Request: give HyperFrames the same treatment (official skills plus a ChrisCut adapter); do not tell the assistant about Remotion when it is not installed; teach the assistants which tool fits each job, always obeying the user's explicit choice.
+
+- **HyperFrames skills.** The official ones ship inside the `hyperframes` npm package itself (`dist/skills`: `hyperframes`, `hyperframes-cli`, `media-use`; Apache-2.0), at the same version as the CLI, so nothing is downloaded: `hyperframesSkillsDir()` in `src/server/agent-skills.ts` finds them and they are listed with source `hyperframes`. `assets/agent-skills/chriscut-hyperframes/SKILL.md` carries this editor's particulars and wins where it disagrees: the folder, the size from `get_project` (not the official 1920×1080 default), the transparent background, `add_hyperframes`, which CLI commands apply here (`hyperframes <command>` on the PATH; no preview, render, Studio, cloud, account, telemetry or skills-install commands), sound, per-clip variables and what the sequence editor can edit. The agent's environment gets `HYPERFRAMES_SKIP_SKILLS=1` (the editor serves the skills itself) next to `HYPERFRAMES_NO_TELEMETRY=1`. CI checks both in the installers.
+- **Engines hidden until enabled.** `AgentSkills` takes `engines: () => ({ hyperframes: true, remotion: installed })` and hides the `chriscut-<engine>` skill of an engine that is off; the official Remotion skills only exist with the kit. The format manual marks Remotion-only parts with `<!-- engine:remotion -->…<!-- /engine:remotion -->`, which `engineBlocks` drops from the prompt when Remotion is not installed. The tool descriptions are engine-neutral. Without Remotion, the prompt does not mention it at all (`test/chat.test.ts` checks there is no match for /remotion/i).
+- **Which tool for which job** (the prompt's "Animation engines and which tool to use" section): plain editing uses the editor's own tools; motion graphics use HyperFrames by default (always there, ~450 registry blocks, editable HTML); anything that starts from the web (a page, HTML/CSS, `hyperframes capture <url>`) uses HyperFrames; when Remotion is installed, anything from React, data-driven variants from a typed schema or `@remotion/*` packages use Remotion, and when both fit the assistant says which it chose and why. If the user names a technology, the assistant uses it; if it is not enabled here, it says so and offers the closest one that is. New engines follow the same pattern.
+- **The open sequence in the chat context.** While a HyperFrames or Remotion animation is open in the sequence editor, every chat message carries it (`ChatContext.sequence`, `sequenceLines` in `src/server/chat.ts`): engine, clip and asset, the file, the sequence playhead (seconds and frame) and the selected element with its id, tag, text, time range, selected keyframe, code line and lock reason. "Here", "this frame" and "this element" refer to it.
+- **Tests:** `test/agent-skills.test.ts` (HyperFrames package skills, sibling links within a source, hiding by engine, the manual's engine blocks), `test/agents.test.ts` (an ACP agent lists the ChrisCut, HyperFrames and Remotion skills), `test/chat.test.ts` (the prompt without Remotion, `sequenceLines`) and `test/sequence-ui.test.ts` (the sequence's chat context from the interface).

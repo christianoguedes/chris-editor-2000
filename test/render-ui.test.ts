@@ -45,7 +45,7 @@ const dlg = () => page.locator("dialog.renderizar");
 const jobs = async () => (await (await fetch(srv.url + "/api/jobs")).json()) as JobSummary[];
 
 describe("render dialog", () => {
-  it("one Renderizar button; opens with HQ, the whole timeline and Máximo", async () => {
+  it("one Render button; opens with HQ, the whole timeline and Maximum", async () => {
     expect(await page.locator("#renderDraft, #renderFinal").count()).toBe(0);
     expect(await page.locator("#render").textContent()).toBe(t("render.render"));
     await page.click("#render");

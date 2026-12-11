@@ -247,7 +247,7 @@ export type ChatEvent =
   | { op: "append"; index: number; text: string }
   | { op: "busy"; busy: boolean };
 
-/** Claude Code sign-in (Configurações). */
+/** Claude Code sign-in (Settings). */
 export interface AgentStatus {
   loggedIn: boolean;
   authMethod?: string;
@@ -283,7 +283,7 @@ export type ServerEvent =
 
 /** User settings as the UI sees them (GET /api/settings). The key itself is never sent. */
 /**
- * One ElevenLabs API key of the list in Configurações (the key itself never
+ * One ElevenLabs API key of the list in Settings (the key itself never
  * leaves the server). Transcription tries the keys in order and moves on to the
  * next one when a key is out of credits, invalid or rate limited.
  */
@@ -292,14 +292,14 @@ export interface ElevenLabsKeySummary {
   /** Last characters, e.g. "…a1B2". */
   hint: string;
   label?: string;
-  /** Last failure (e.g. "sem créditos"), cleared on the next success. */
+  /** Last failure (e.g. "no credits"), cleared on the next success. */
   lastError?: string;
   lastUsedAt?: number;
 }
 
-/** Graphics card or processor for video encoding (Configurações › Desempenho). */
+/** Graphics card or processor for video encoding (Settings › Performance). */
 export type Acceleration = "gpu" | "cpu";
-/** How much of the computer a render may use: "max" (Máximo) or "balanced" (Equilibrado). */
+/** How much of the computer a render may use: "max" (Maximum) or "balanced" (Balanced). */
 export type RenderPerformance = "max" | "balanced";
 
 /** GET /api/settings/acceleration: what this computer has. */

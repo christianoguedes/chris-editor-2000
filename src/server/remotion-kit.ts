@@ -1,6 +1,6 @@
 /**
  * Installing Remotion (the "kit"): the user chooses to install it, in the
- * onboarding or in Configurações, and declares their license (a Company
+ * onboarding or in Settings, and declares their license (a Company
  * License key, or the free license). Remotion never ships inside the app.
  *
  * The packages of the pinned lockfile (`src/core/remotion-kit-lock.ts`) are

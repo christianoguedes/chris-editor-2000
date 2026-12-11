@@ -76,7 +76,7 @@ function licenseTexts(dir, pkg) {
 /** Production npm packages that are installed (deduplicated by name@version). */
 export function npmPackages(root = ROOT) {
   const lock = readJson(path.join(root, "package-lock.json"));
-  if (!lock?.packages) throw new Error("package-lock.json não encontrado (rode npm install)");
+  if (!lock?.packages) throw new Error("package-lock.json not found (run npm install)");
   const seen = new Map();
   for (const [key, entry] of Object.entries(lock.packages)) {
     if (!key || entry.dev || entry.link) continue;
@@ -120,31 +120,31 @@ export function components(root = ROOT, packages = npmPackages(root)) {
       version: electron.version,
       license: licenseOf(electron),
       url: "https://www.electronjs.org",
-      note: "Base do app para Windows e Mac.",
+      note: "The app's base on Windows and Mac.",
       texts: licenseTexts(electronDir, electron),
     });
     list.push({
       name: "Chromium",
-      version: `do Electron ${electron.version}`,
-      license: "BSD-3-Clause e outras",
+      version: `of Electron ${electron.version}`,
+      license: "BSD-3-Clause and others",
       url: "https://www.chromium.org",
-      note: "Navegador embutido no Electron. As licenças de todos os componentes do Chromium vêm com o app, no arquivo LICENSES.chromium.html (na pasta de instalação no Windows; em ChrisCut.app/Contents/Frameworks no Mac).",
+      note: "The browser embedded in Electron. The licenses of every Chromium component come with the app, in the file LICENSES.chromium.html (in the install folder on Windows; in ChrisCut.app/Contents/Frameworks on the Mac).",
       texts: existsSync(chromiumFile)
-        ? ["A lista completa das licenças do Chromium acompanha o app em LICENSES.chromium.html."]
+        ? ["The full list of Chromium's licenses comes with the app in LICENSES.chromium.html."]
         : [],
     });
   }
   const ffLicense = readText(path.join(root, "vendor", "ffmpeg", "LICENSE-ffmpeg.txt"));
   list.push({
-    name: "FFmpeg (ffmpeg e ffprobe)",
+    name: "FFmpeg (ffmpeg and ffprobe)",
     version: ffmpegVersion(root),
     license: "GPL (Windows: GPL-3.0-or-later; Mac: GPL)",
     url: "https://ffmpeg.org",
     note:
-      "Vem nos instaladores. O FFmpeg em si é LGPL-2.1-or-later, mas os builds embutidos incluem componentes GPL (como o x264), então valem os termos da GPL. " +
-      "Windows: build win64-gpl do BtbN/FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds). " +
-      "Mac: build estático arm64 de https://ffmpeg.martin-riedl.de (scripts em https://git.martin-riedl.de/ffmpeg/build-script). " +
-      "Código-fonte do FFmpeg: https://ffmpeg.org/download.html.",
+      "Ships in the installers. FFmpeg itself is LGPL-2.1-or-later, but the embedded builds include GPL components (such as x264), so the GPL terms apply. " +
+      "Windows: the win64-gpl build of BtbN/FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds). " +
+      "Mac: the static arm64 build from https://ffmpeg.martin-riedl.de (scripts at https://git.martin-riedl.de/ffmpeg/build-script). " +
+      "FFmpeg source code: https://ffmpeg.org/download.html.",
     texts: ffLicense ? [ffLicense] : [],
   });
   for (const name of ["hyperframes", "gsap"]) {
@@ -153,7 +153,7 @@ export function components(root = ROOT, packages = npmPackages(root)) {
     list.push({
       ...p,
       name: name === "gsap" ? "GSAP" : "HyperFrames",
-      note: name === "gsap" ? "Animações das legendas e dos clipes HyperFrames." : "Animações em HTML renderizadas em vídeo.",
+      note: name === "gsap" ? "Animation of the subtitles and the HyperFrames clips." : "HTML animations rendered to video.",
       texts: [], // already in the npm list
     });
   }
@@ -165,7 +165,7 @@ export function components(root = ROOT, packages = npmPackages(root)) {
       version: fonts.map((f) => f.replace(/^WorkSans-|\.\w+$/g, "")).join(", "),
       license: "OFL-1.1",
       url: "https://github.com/weiweihuanghuang/Work-Sans",
-      note: "Fonte das legendas animadas, vem com o app.",
+      note: "Font of the animated subtitles, ships with the app.",
       texts: [readText(path.join(fontsDir, "OFL.txt"))].filter(Boolean),
     });
   }
@@ -174,9 +174,9 @@ export function components(root = ROOT, packages = npmPackages(root)) {
     list.push({
       name: "Chrome Headless Shell",
       version: "",
-      license: "BSD-3-Clause e outras",
+      license: "BSD-3-Clause and others",
       url: "https://developer.chrome.com/blog/chrome-headless-shell",
-      note: "Não vem no instalador: o HyperFrames baixa na primeira animação renderizada, com as suas próprias licenças.",
+      note: "Not in the installer: HyperFrames downloads it on the first animation render, with its own licenses.",
       texts: [],
     });
   }
@@ -186,17 +186,17 @@ export function components(root = ROOT, packages = npmPackages(root)) {
 function noticesText(app, comps, packages) {
   const line = "=".repeat(78);
   const block = (it) =>
-    [line, `${it.name}${it.version ? ` ${it.version}` : ""}`, `Licença: ${it.license}`, `Link: ${it.url}`, it.note ? `\n${it.note}` : "", "", ...(it.texts.length ? it.texts : ["(o pacote não traz o texto da licença; veja o link acima)"]), ""]
+    [line, `${it.name}${it.version ? ` ${it.version}` : ""}`, `License: ${it.license}`, `Link: ${it.url}`, it.note ? `\n${it.note}` : "", "", ...(it.texts.length ? it.texts : ["(the package does not include the license text; see the link above)"]), ""]
       .filter((x) => x !== undefined)
       .join("\n");
   return [
-    `${app.productName} ${app.version}: software de terceiros`,
+    `${app.productName} ${app.version}: third-party software`,
     "",
-    `O ${app.productName} usa e distribui os programas abaixo, cada um sob a sua própria licença.`,
+    `${app.productName} uses and distributes the programs below, each under its own license.`,
     "",
-    "COMPONENTES EMBUTIDOS",
+    "EMBEDDED COMPONENTS",
     ...comps.map(block),
-    "PACOTES NPM",
+    "NPM PACKAGES",
     ...packages.map(block),
   ].join("\n");
 }
@@ -219,5 +219,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const i = process.argv.indexOf("--out");
   const outDir = i > 0 ? path.resolve(process.argv[i + 1]) : path.join(ROOT, "dist");
   const json = generate({ outDir });
-  console.log(`licenças: ${json.packages.length} pacotes npm e ${json.components.length} componentes em ${outDir}`);
+  console.log(`licenses: ${json.packages.length} npm packages and ${json.components.length} components in ${outDir}`);
 }

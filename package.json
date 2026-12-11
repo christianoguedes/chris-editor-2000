@@ -1,7 +1,7 @@
 {
   "name": "chriscut",
   "version": "0.4.3",
-  "description": "Motor de edição de vídeo não linear com preview leve (proxies) e render em qualidade máxima via ffmpeg. Projetos 100% parametrizáveis em JSON para agentes de IA.",
+  "description": "The AI video editor: one place for the best AI tools for video — Claude, Codex, Gemini and OpenCode assistants, HyperFrames and Remotion animation engines, transcription and automatic cuts — on a non-linear editor with a light preview and full-quality ffmpeg renders. Projects are plain JSON any AI agent can edit.",
   "type": "module",
   "license": "UNLICENSED",
   "private": true,
@@ -177,7 +177,7 @@
         {
           "ext": "chris",
           "name": "Projeto do ChrisCut",
-          "description": "Projeto do ChrisCut (JSON)",
+          "description": "ChrisCut project (JSON)",
           "role": "Editor",
           "rank": "Owner",
           "isPackage": false,

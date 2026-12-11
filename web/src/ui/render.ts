@@ -2,7 +2,7 @@
  * "Renderizar" dialog: quality (HQ from the originals, or a quick draft from
  * the preview copies), what to render (the whole timeline or the part between
  * the in/out marks), where to save it, and how much of the computer to use
- * (Máximo, the default, or Equilibrado). The render runs as a server job
+ * (Maximum, the default, or Balanced). The render runs as a server job
  * (POST /api/render): its progress shows here and in the jobs list; when it
  * is done the video can be opened (and, in the desktop app, shown in its folder).
  * The last choices are remembered in this browser.

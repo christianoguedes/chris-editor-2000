@@ -31,7 +31,7 @@ export function registerAboutRoutes(app: Express, dir: string = DEFAULT_ABOUT_DI
   app.get("/api/about/licenses", (_req, res) => {
     const file = path.join(dir, LICENSES);
     if (!existsSync(file)) {
-      res.status(404).json({ error: 'a lista de licenças não foi gerada: rode "npm run build"' });
+      res.status(404).json({ error: 'the license list has not been generated: run "npm run build"' });
       return;
     }
     res.sendFile(file, { dotfiles: "allow" });

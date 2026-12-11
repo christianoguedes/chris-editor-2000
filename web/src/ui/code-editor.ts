@@ -1,5 +1,5 @@
 /**
- * "Código": a small code editor for the files of the animation open in the
+ * "Code": a small code editor for the files of the animation open in the
  * sequence editor (ui/sequence.ts), side by side with its live preview.
  *
  * The panel sits on the right of the preview area (resizable). It lists the
@@ -157,7 +157,7 @@ export class CodeEditor {
     return { visible: this.open, file: this.current, dirty: this.dirty, text: this.view?.text ?? "" };
   }
 
-  /** The "Código" toggle of the sequence toolbar (made again on each render). */
+  /** The "Code" toggle of the sequence toolbar (made again on each render). */
   button(): HTMLButtonElement {
     this.btn = h("button", { class: `seq-code-btn${this.open ? " on" : ""}`, type: "button", "data-tip": t("codeEditor.toggle"), "data-key": "E", "aria-pressed": String(this.open), onclick: () => this.toggle() }, inlineIcon("code", 14), t("codeEditor.code"));
     return this.btn;

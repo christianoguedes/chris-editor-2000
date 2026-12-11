@@ -1,8 +1,8 @@
 /**
  * Remotion animations: install Remotion (it never ships inside the app) and
  * declare the license, the free one (individuals, companies of up to 3
- * people, non-profits) or a Company License key. Used by Configurações ›
- * Animações Remotion.
+ * people, non-profits) or a Company License key. Used by Settings ›
+ * Remotion animations.
  *
  * Polls while the download runs (the page may have no WebSocket).
  */

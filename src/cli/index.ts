@@ -16,49 +16,49 @@ import { ProjectValidationError, projectJsonSchema, type ProjectInput } from "..
 import { commandLine, prepareRender, render } from "../render/render.js";
 import { resolveTimeline } from "../core/timeline.js";
 
-const HELP = `chriscut — motor de edição (fase 2: preview no navegador)
+const HELP = `chriscut — the ChrisCut editing engine
 
-Uso: chriscut <comando> [opções]
+Usage: chriscut <command> [options]
 
-  init <projeto.chris | pasta> [--aspect 9:16|16:9] [--fps 30] [--name "..."]
-        Cria um projeto vazio com 3 trilhas (v1 base, v2 meio, v3 topo).
-        Com uma pasta (ou um nome sem extensão), cria "<nome>.chris" nela.
-  import <projeto.chris> <arquivos...>
-        Adiciona arquivos como assets (id gerado pelo nome do arquivo).
-  srt <projeto.chris> <legenda.srt>
-        Importa as legendas de um .srt para o projeto (substitui as atuais).
-  validate <projeto.chris>
-        Valida o projeto e mostra duração, clipes e avisos.
-  probe <arquivo>
-        Mostra as informações de mídia de um arquivo (JSON).
-  proxy <projeto.chris>
-        Gera os proxies de preview (480p) de todos os vídeos do projeto.
-  render <projeto.chris> [-o saida.mp4] [--draft] [--from s] [--to s] [--keep-temp] [--equilibrado] [--cpu]
-        Renderiza. --draft usa os proxies em ~480p (rápido, para conferência).
-        --from/--to renderizam só um trecho (em segundos).
-        --equilibrado usa só metade dos núcleos, com prioridade baixa (o computador
-        continua usável); o padrão é o máximo. --cpu codifica pelo processador em vez
-        da placa de vídeo (por padrão a placa é usada quando existe uma que funcione).
-  snapshot <projeto.chris> <segundos> [-o quadro.png] [--draft]
-        Salva um quadro do vídeo final naquele instante (para conferir a edição).
-  plan <projeto.chris> [--draft]
-        Mostra o comando ffmpeg e o grafo de filtros sem renderizar.
-  serve <projeto.chris> [--port 4800] [--host 127.0.0.1] [--open] [--recursos pasta]
-        Abre o editor: servidor local + interface no navegador (http://127.0.0.1:4800).
-        --open abre o navegador automaticamente.
-        --recursos escolhe a pasta de recursos (transições, logos, vinhetas, músicas);
-        padrão: Documentos/ChrisCut/Recursos.
+  init <project.chris | folder> [--aspect 9:16|16:9] [--fps 30] [--name "..."]
+        Creates an empty project with 3 tracks (v1 base, v2 middle, v3 top).
+        With a folder (or a name without extension), creates "<name>.chris" in it.
+  import <project.chris> <files...>
+        Adds files as assets (id made from the file name).
+  srt <project.chris> <subtitles.srt>
+        Imports the subtitles of an .srt into the project (replacing the current ones).
+  validate <project.chris>
+        Validates the project and shows duration, clips and warnings.
+  probe <file>
+        Shows a file's media information (JSON).
+  proxy <project.chris>
+        Makes the preview proxies of every video in the project.
+  render <project.chris> [-o output.mp4] [--draft] [--from s] [--to s] [--keep-temp] [--balanced] [--cpu]
+        Renders. --draft uses the ~480p proxies (fast, for checking).
+        --from/--to render only a range (in seconds).
+        --balanced uses only half the cores, at low priority (the computer stays
+        usable); the default is maximum. --cpu encodes on the processor instead of
+        the graphics card (by default the card is used when one works).
+  snapshot <project.chris> <seconds> [-o frame.png] [--draft]
+        Saves a frame of the final video at that instant (to check the edit).
+  plan <project.chris> [--draft]
+        Shows the ffmpeg command and the filter graph without rendering.
+  serve <project.chris> [--port 4800] [--host 127.0.0.1] [--open] [--recursos folder]
+        Opens the editor: local server + interface in the browser (http://127.0.0.1:4800).
+        --open opens the browser automatically.
+        --recursos picks the resources folder (transitions, logos, stings, music);
+        default: Documents/ChrisCut/Recursos.
   setup [--port 4801] [--open]
-        Configuração inicial no navegador: assistentes de IA (baixar, entrar, chaves),
-        transcrição, desempenho e pastas.
-  schema [--out arquivo.json]
-        Imprime o JSON Schema do arquivo do projeto (.chris).
+        First-run setup in the browser: AI assistants (download, sign in, keys),
+        transcription, performance and folders.
+  schema [--out file.json]
+        Prints the JSON Schema of the project file (.chris).
 
-O arquivo do projeto é um JSON com a extensão .chris. Nos comandos, dá para passar
-também a pasta do projeto ou um project.json antigo (continua abrindo, com o mesmo nome).
+The project file is JSON with the .chris extension. Commands also accept the
+project folder or an older project.json (it still opens, keeping its name).
 
-Variáveis: CHRIS_FFMPEG / CHRIS_FFPROBE = caminho do ffmpeg/ffprobe.
-           CHRISCUT_RECURSOS = pasta de recursos. HTTPS_PROXY = proxy para os catálogos de música.
+Variables: CHRIS_FFMPEG / CHRIS_FFPROBE = path of ffmpeg/ffprobe.
+           CHRISCUT_RECURSOS = resources folder. HTTPS_PROXY = proxy for the music catalogs.
 `;
 
 function openBrowser(url: string): void {
@@ -90,7 +90,8 @@ async function main(argv: string[]): Promise<void> {
       output: { type: "string", short: "o" },
       out: { type: "string" },
       draft: { type: "boolean" },
-      equilibrado: { type: "boolean" },
+      balanced: { type: "boolean" },
+      equilibrado: { type: "boolean" }, // older spelling of --balanced
       cpu: { type: "boolean" },
       "keep-temp": { type: "boolean" },
       port: { type: "string" },
@@ -103,7 +104,7 @@ async function main(argv: string[]): Promise<void> {
     },
   });
 
-  const need = (i: number, what: string) => pos[i] ?? fail(`faltou ${what}. Veja: chriscut help`);
+  const need = (i: number, what: string) => pos[i] ?? fail(`missing ${what}. See: chriscut help`);
 
   switch (cmd) {
     case undefined:
@@ -121,23 +122,23 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "init": {
-      let file = path.resolve(need(0, "o caminho do projeto (ex.: \"Meu vídeo.chris\")"));
+      let file = path.resolve(need(0, "the project path (e.g. \"My video.chris\")"));
       // A folder (existing, or a name without extension) gets "<folder name>.chris".
       if ((existsSync(file) && statSync(file).isDirectory()) || !path.extname(file)) file = path.join(file, projectFileName(o.name ?? path.basename(file)));
-      if (existsSync(file)) fail(`${file} já existe`);
+      if (existsSync(file)) fail(`${file} already exists`);
       const aspect = (o.aspect ?? "9:16") as "9:16" | "16:9";
-      if (aspect !== "9:16" && aspect !== "16:9") fail("--aspect deve ser 9:16 ou 16:9");
-      // Named after the .chris file ("Meu vídeo.chris" → "Meu vídeo"), or the folder of a project.json.
+      if (aspect !== "9:16" && aspect !== "16:9") fail("--aspect must be 9:16 or 16:9");
+      // Named after the .chris file ("My video.chris" → "My video"), or the folder of a project.json.
       const name = o.name ?? (path.extname(file).toLowerCase() === ".chris" ? path.basename(file, path.extname(file)) : path.basename(path.dirname(file)));
       await saveProject(file, newProject(name, aspect, o.fps ? Number(o.fps) : 30));
-      console.log(`criado ${file}`);
+      console.log(`created ${file}`);
       return;
     }
 
     case "import": {
-      const file = need(0, "o arquivo do projeto (.chris)");
+      const file = need(0, "the project file (.chris)");
       const files = pos.slice(1);
-      if (!files.length) fail("informe ao menos um arquivo");
+      if (!files.length) fail("give at least one file");
       const lp = await loadProject(file);
       const taken = new Set(lp.project.assets.map((a) => a.id));
       for (const f of files) {
@@ -154,38 +155,38 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "srt": {
-      const file = need(0, "o arquivo do projeto (.chris)");
-      const srt = need(1, "o arquivo .srt");
+      const file = need(0, "the project file (.chris)");
+      const srt = need(1, "the .srt file");
       const lp = await loadProject(file);
       const items = parseSrt(await readFile(srt, "utf8"));
       lp.project.subtitles.items = items;
       lp.project.subtitles.source = portablePath(lp.dir, srt);
       await saveProject(lp.file, lp.project);
-      console.log(`${items.length} legendas importadas`);
+      console.log(`${items.length} subtitles imported`);
       return;
     }
 
     case "probe": {
-      console.log(JSON.stringify(await probe(need(0, "o arquivo")), null, 2));
+      console.log(JSON.stringify(await probe(need(0, "the file")), null, 2));
       return;
     }
 
     case "validate": {
-      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
+      const lp = await loadProject(need(0, "the project file (.chris)"));
       const media = await probeAssets(lp);
       const tl = resolveTimeline(lp.project, media);
       if (o.json) {
         console.log(JSON.stringify({ ok: true, duration: tl.duration, width: tl.width, height: tl.height, clips: tl.clips.length, warnings: tl.warnings }, null, 2));
         return;
       }
-      console.log(`ok — ${tl.width}x${tl.height} @ ${tl.fps}fps, ${tl.duration.toFixed(2)}s, ${tl.clips.length} clipes, ${lp.project.subtitles.items.length} legendas`);
-      for (const [id, m] of media) if (m.hdr) console.log(`"${id}" é HDR: convertido para SDR (BT.709) no preview e no render`);
-      for (const w of tl.warnings) console.log(`aviso: ${w}`);
+      console.log(`ok — ${tl.width}x${tl.height} @ ${tl.fps}fps, ${tl.duration.toFixed(2)}s, ${tl.clips.length} clips, ${lp.project.subtitles.items.length} subtitles`);
+      for (const [id, m] of media) if (m.hdr) console.log(`"${id}" is HDR: converted to SDR (BT.709) in the preview and the render`);
+      for (const w of tl.warnings) console.log(`warning: ${w}`);
       return;
     }
 
     case "proxy": {
-      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
+      const lp = await loadProject(need(0, "the project file (.chris)"));
       const media = await probeAssets(lp);
       for (const [id, info] of media) {
         if (info.kind !== "video") continue;
@@ -197,49 +198,49 @@ async function main(argv: string[]): Promise<void> {
     }
 
     case "plan": {
-      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
+      const lp = await loadProject(need(0, "the project file (.chris)"));
       const { plan, workDir } = await prepareRender(lp, { draft: o.draft });
-      console.log(`# executar a partir de: ${workDir}\n# (graph.txt e subs.ass são gravados lá pelo render)\n`);
+      console.log(`# run from: ${workDir}\n# (the render writes graph.txt and subs.ass there)\n`);
       console.log(commandLine(plan));
       console.log("\n# graph.txt\n" + plan.filterGraph);
       if (plan.ass) console.log("# subs.ass\n" + plan.ass);
-      for (const w of plan.warnings) console.log(`aviso: ${w}`);
+      for (const w of plan.warnings) console.log(`warning: ${w}`);
       return;
     }
 
     case "render": {
-      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
+      const lp = await loadProject(need(0, "the project file (.chris)"));
       const t0 = Date.now();
       const r = await render(lp, {
         output: o.output,
         draft: o.draft,
         keepTemp: o["keep-temp"],
-        performance: o.equilibrado ? "balanced" : "max",
+        performance: o.balanced || o.equilibrado ? "balanced" : "max",
         acceleration: o.cpu ? "cpu" : "gpu",
         range: o.from || o.to ? { start: Number(o.from ?? 0), end: Number(o.to ?? Infinity) } : undefined,
         probeCache: new ProbeCache(),
         onProgress: (p, stage) => bar(p, stage),
       });
       process.stderr.write("\n");
-      for (const w of r.warnings) console.log(`aviso: ${w}`);
-      if (r.encoder !== "libx264") console.log(`codificado pela placa de vídeo (${r.encoder})`);
-      console.log(`✔ ${r.output}  (${r.width}x${r.height}, ${r.duration.toFixed(2)}s, em ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+      for (const w of r.warnings) console.log(`warning: ${w}`);
+      if (r.encoder !== "libx264") console.log(`encoded on the graphics card (${r.encoder})`);
+      console.log(`✔ ${r.output}  (${r.width}x${r.height}, ${r.duration.toFixed(2)}s, in ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
       return;
     }
 
     case "snapshot": {
-      const lp = await loadProject(need(0, "o arquivo do projeto (.chris)"));
-      const t = Number(need(1, "o instante em segundos"));
-      if (!Number.isFinite(t) || t < 0) fail("instante inválido");
+      const lp = await loadProject(need(0, "the project file (.chris)"));
+      const t = Number(need(1, "the instant in seconds"));
+      if (!Number.isFinite(t) || t < 0) fail("invalid instant");
       const r = await render(lp, { output: o.output, draft: o.draft, still: true, range: { start: t, end: t + 1 }, probeCache: new ProbeCache() });
-      for (const w of r.warnings) console.log(`aviso: ${w}`);
+      for (const w of r.warnings) console.log(`warning: ${w}`);
       console.log(`✔ ${r.output}`);
       return;
     }
 
     case "serve": {
       const { startServer } = await import("../server/server.js");
-      const file = need(0, "o arquivo do projeto (.chris)");
+      const file = need(0, "the project file (.chris)");
       const srv = await startServer({ projectFile: file, port: Number(o.port ?? 4800), host: o.host ?? "127.0.0.1", recursosDir: o.recursos });
       if (o.open) openBrowser(srv.url);
       return;
@@ -249,17 +250,17 @@ async function main(argv: string[]): Promise<void> {
       const { startSetupServer } = await import("../server/setup-server.js");
       const { UserSettings } = await import("../server/settings.js");
       const srv = await startSetupServer({ settings: await new UserSettings().load(), port: Number(o.port ?? 4801), openExternal: openBrowser });
-      console.log(`Configuração inicial: ${srv.url}/onboarding.html`);
+      console.log(`First-run setup: ${srv.url}/onboarding.html`);
       if (o.open) openBrowser(`${srv.url}/onboarding.html`);
       return;
     }
 
     default:
-      fail(`comando desconhecido "${cmd}". Veja: chriscut help`);
+      fail(`unknown command "${cmd}". See: chriscut help`);
   }
 }
 
 main(process.argv.slice(2)).catch((e: unknown) => {
   if (e instanceof ProjectValidationError) fail(e.message);
-  fail(`erro: ${(e as Error).message}`);
+  fail(`error: ${(e as Error).message}`);
 });

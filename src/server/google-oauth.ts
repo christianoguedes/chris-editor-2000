@@ -11,7 +11,7 @@
  *   Google's "testing" mode) forgets the token: the UI shows "disconnected".
  *
  * The OAuth client (a "Desktop app" client of Google Cloud) comes from, in
- * order: Configurações (ID in settings.json, secret in the SecretStore), the
+ * order: Settings (ID in settings.json, secret in the SecretStore), the
  * GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET environment variables, or
  * dist/google-oauth.json written at build time (scripts/google-oauth-config.mjs).
  * The Google Picker (choosing other folders/files of the user's Drive) also
@@ -142,7 +142,7 @@ export class GoogleAuth extends EventEmitter {
     return built.clientId ? { clientId: built.clientId, clientSecret: built.clientSecret ?? "", source: "build" } : null;
   }
 
-  /** API key and app id of the Google Picker (each from Configurações, the environment or the build), or null. */
+  /** API key and app id of the Google Picker (each from Settings, the environment or the build), or null. */
   picker(): PickerConfig | null {
     const built = readBuildConfig(this.o.buildConfigFiles ?? BUILD_CONFIG_FILES);
     const apiKey = this.o.settings.googleSecrets.pickerApiKey || process.env.GOOGLE_PICKER_API_KEY?.trim() || built.pickerApiKey;
@@ -176,7 +176,7 @@ export class GoogleAuth extends EventEmitter {
     this.emit("change", this.status());
   }
 
-  /** Saves the client typed in Configurações (`null`/"" clears a field). */
+  /** Saves the client typed in Settings (`null`/"" clears a field). */
   async setClient(o: { clientId?: string | null; clientSecret?: string | null; pickerApiKey?: string | null; appId?: string | null }): Promise<void> {
     const before = this.client();
     if (o.clientId !== undefined || o.appId !== undefined) {

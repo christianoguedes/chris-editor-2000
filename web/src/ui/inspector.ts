@@ -399,7 +399,7 @@ export class Inspector {
 
   private varTimer: ReturnType<typeof setTimeout> | undefined;
   /**
-   * "Textos / Variáveis" of an animation clip: one field per variable the
+   * "Texts / Variables" of an animation clip: one field per variable the
    * composition declares. Typing shows at once in the preview (transient)
    * and becomes one undo step after a pause or when the field loses focus.
    */

@@ -10,10 +10,10 @@ out="$root/vendor/ffmpeg"
 base="https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release"
 
 if [ -x "$out/ffmpeg" ] && [ -x "$out/ffprobe" ]; then
-  echo "ffmpeg já está em $out"
+  echo "ffmpeg is already in $out"
   exit 0
 fi
-[ "$(uname -s)" = "Darwin" ] || echo "aviso: este ffmpeg é para macOS arm64; ele não roda aqui" >&2
+[ "$(uname -s)" = "Darwin" ] || echo "warning: this ffmpeg is for macOS arm64; it does not run here" >&2
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -28,17 +28,17 @@ for name in ffmpeg ffprobe; do
     got="$(shasum -a 256 "$tmp/$name.zip" 2>/dev/null || sha256sum "$tmp/$name.zip")"
     got="${got%% *}"
     if [ -n "$want" ] && [ "$want" != "$got" ]; then
-      echo "erro: checksum de $name.zip não confere ($got, esperado $want)" >&2
+      echo "error: checksum of $name.zip does not match ($got, expected $want)" >&2
       exit 1
     fi
     echo "  sha256 ok: $got"
   else
-    echo "aviso: sem checksum publicado para $name.zip" >&2
+    echo "warning: no published checksum for $name.zip" >&2
   fi
   mkdir -p "$tmp/$name"
   unzip -q -o "$tmp/$name.zip" -d "$tmp/$name"
   bin="$(find "$tmp/$name" -type f -name "$name" | head -n 1)"
-  [ -n "$bin" ] || { echo "erro: $name não encontrado no zip" >&2; exit 1; }
+  [ -n "$bin" ] || { echo "error: $name not found in the zip" >&2; exit 1; }
   install -m 0755 "$bin" "$out/$name"
 done
 

@@ -75,7 +75,7 @@ export interface CutSuggestion {
   /** Source-time range removed. For word cuts: words[from].start .. words[to].end (padding is applied later). */
   start: number;
   end: number;
-  /** Short explanation in Portuguese for the user ("repetiu a frase; ficou a 2ª tentativa"). */
+  /** Short explanation in the interface language for the user ("repetiu a frase; ficou a 2ª tentativa"). */
   note?: string;
   /** Default state in the UI. */
   enabled: boolean;
@@ -424,7 +424,7 @@ export function transcriptGroup(p: Project, group: string): { clips: Clip[]; tra
 }
 
 /**
- * "Editar transcrição": replaces the clips of a transcription insert (and the
+ * "Edit transcript": replaces the clips of a transcription insert (and the
  * captions linked to them) with a new cut of the same video, starting where
  * the old one started, on the same track. What came after the old cut on the
  * timeline (clips and subtitles starting at or after its end) moves by the
@@ -458,7 +458,7 @@ export function replaceTranscribed(
     if (base.duration !== undefined) base.duration = r6(Math.max(0.1, base.duration + d));
   }
   const next = insertTranscribed(base, { ...args, at: old.start, track: old.track });
-  // Keep the transcription id, so the next "Editar transcrição" finds the clips again.
+  // Keep the transcription id, so the next "Edit transcript" finds the clips again.
   const before = new Set(base.clips.map((c) => c.transcript));
   for (const c of next.clips) if (c.transcript && !before.has(c.transcript)) c.transcript = group;
   return next;

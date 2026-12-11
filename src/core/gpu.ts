@@ -23,7 +23,7 @@ export function isAcceleration(v: unknown): v is Acceleration {
 }
 
 let preference: Acceleration = "gpu";
-/** The user's choice (Configurações › Desempenho). */
+/** The user's choice (Settings › Performance). */
 export function setAcceleration(a: Acceleration): void {
   preference = a;
 }
@@ -80,7 +80,7 @@ export async function chooseEncoder(acc: Acceleration = preference): Promise<H26
   return (await detectHwEncoder()) ?? "libx264";
 }
 
-/** What Configurações shows. */
+/** What Settings shows. */
 export interface AccelerationStatus {
   preference: Acceleration;
   /** Hardware encoder found on this computer (null: none works). */

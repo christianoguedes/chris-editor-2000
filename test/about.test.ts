@@ -51,7 +51,7 @@ describe("about", () => {
     expect(generated.packages.some((p) => p.name === "body-parser")).toBe(true);
     expect(generated.packages.some((p) => p.name === "vitest" || p.name === "typescript")).toBe(false);
     const names = generated.components.map((c) => c.name);
-    expect(names).toEqual(expect.arrayContaining(["Electron", "Chromium", "FFmpeg (ffmpeg e ffprobe)", "HyperFrames", "GSAP", "Work Sans"]));
+    expect(names).toEqual(expect.arrayContaining(["Electron", "Chromium", "FFmpeg (ffmpeg and ffprobe)", "HyperFrames", "GSAP", "Work Sans"]));
     expect(generated.components.find((c) => c.name === "HyperFrames")!.license).toBe("Apache-2.0");
     expect(generated.components.find((c) => c.name === "Work Sans")!.license).toBe("OFL-1.1");
   });

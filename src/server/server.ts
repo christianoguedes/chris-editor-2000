@@ -579,7 +579,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     app.get("/", (_req, res) => {
       res
         .type("text/plain")
-        .send(`ChrisCut — servidor local\nprojeto: ${lp.file}\n\nA interface não foi compilada: rode "npm run build".\n`);
+        .send(`ChrisCut — local server\nproject: ${lp.file}\n\nThe interface has not been built: run "npm run build".\n`);
     });
   }
   // Fonts that come with the editor (Work Sans of the UFCAT subtitles), for the preview.
@@ -670,7 +670,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       else res.type(out.type).send(typeof out.body === "string" ? out.body : Buffer.from(out.body));
     }),
   );
-  // ---- Remotion install and license (Configurações › Animações Remotion, onboarding)
+  // ---- Remotion install and license (Settings › Remotion animations, onboarding)
   remotionKit.onChange(() => broadcast({ type: "remotion" }));
   registerRemotionRoutes(app, {
     kit: remotionKit,

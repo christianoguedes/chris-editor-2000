@@ -15,7 +15,7 @@ import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 export interface ChatEnv {
   context(): ChatContext;
   message(text: string, kind?: "error" | "warn" | "info"): void;
-  /** Opens Configurações (at the assistants). */
+  /** Opens Settings (at the assistants). */
   openSettings?(section?: "assistentes"): void;
 }
 
@@ -483,7 +483,7 @@ export class ChatPanel {
 /** Assistant names by id (set by the panel), for the summary items. */
 let agentNameOf = (id: string): string => id;
 
-/** How an error item opens Configurações (set by the panel). */
+/** How an error item opens Settings (set by the panel). */
 let openSettingsHook: (() => void) | null = null;
 
 function itemEl(item: ChatItem): HTMLElement {
@@ -544,7 +544,7 @@ function itemEl(item: ChatItem): HTMLElement {
         "div",
         { class: "msg error" },
         item.text,
-        /Configurações/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, t("chat.openSettings"))) : null,
+        /⚙|Settings|Configurações|Configuración|设置/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, t("chat.openSettings"))) : null,
       );
   }
 }

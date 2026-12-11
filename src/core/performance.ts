@@ -1,9 +1,9 @@
 /**
  * How much of the computer a render may use.
  *
- * - "max" (Máximo): every core (ffmpeg's own thread count, HyperFrames
+ * - "max" (Maximum): every core (ffmpeg's own thread count, HyperFrames
  *   workers "auto"), normal priority.
- * - "balanced" (Equilibrado): about half the cores and a lower OS priority
+ * - "balanced" (Balanced): about half the cores and a lower OS priority
  *   for the child processes, so the computer stays usable while it renders.
  */
 import os from "node:os";

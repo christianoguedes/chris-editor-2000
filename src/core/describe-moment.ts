@@ -22,43 +22,43 @@ const n2 = (x: number) => (Math.round(x * 100) / 100).toString();
 
 export function describeMoment(project: Project, tl: ResolvedTimeline | null, t: number): string[] {
   const fps = project.format.fps;
-  const lines = [`tempo: ${timecode(t)} (${t.toFixed(3)} s, quadro ${Math.floor(t * fps + 1e-6)} a ${fps} fps)`];
-  if (!tl) return [...lines, "na tela: (timeline indisponível)"];
+  const lines = [`time: ${timecode(t)} (${t.toFixed(3)} s, frame ${Math.floor(t * fps + 1e-6)} at ${fps} fps)`];
+  if (!tl) return [...lines, "on screen: (timeline unavailable)"];
   const tracks = new Map(project.tracks.map((tr, i) => [tr.id, { name: tr.name ?? tr.id, i }]));
   const active = activeClipsAt(tl, t).filter((c) => c.visible || c.source.kind === "audio");
   const visual = active.filter((c) => c.source.kind !== "audio" && c.visible).reverse(); // top first
   const audio = active.filter((c) => c.audible && (c.source.kind === "audio" || c.source.hasAudio));
-  if (!visual.length) lines.push("na tela: nada (só o fundo)");
+  if (!visual.length) lines.push("on screen: nothing (only the background)");
   else {
-    lines.push("na tela (de cima para baixo):");
+    lines.push("on screen (top to bottom):");
     for (const c of visual) {
       const tr = tracks.get(c.clip.track);
       const tf = transformAt(c.clip, t - c.clip.start);
       const op = opacityAt(c, t);
-      const kind = c.asset.type === "hyperframes" ? "animação HyperFrames" : c.asset.type === "remotion" ? "animação Remotion" : c.source.kind === "image" ? "imagem" : "vídeo";
+      const kind = c.asset.type === "hyperframes" ? "HyperFrames animation" : c.asset.type === "remotion" ? "Remotion animation" : c.source.kind === "image" ? "image" : "video";
       const bits = [
-        `clipe "${c.clip.id}"`,
+        `clip "${c.clip.id}"`,
         `${kind} "${c.asset.name ?? c.asset.id}"`,
-        `trilha "${tr?.name ?? c.clip.track}"`,
+        `track "${tr?.name ?? c.clip.track}"`,
         `${n2(c.clip.start)}–${n2(c.clip.start + (c.clip.duration ?? c.duration))} s`,
       ];
-      if (c.source.kind !== "image") bits.push(`mostra ${n2(sourceTimeAt(c, t))} s do arquivo`);
+      if (c.source.kind !== "image") bits.push(`shows ${n2(sourceTimeAt(c, t))} s of the file`);
       if (tf.scale !== 1) bits.push(`zoom ${n2(tf.scale)}`);
-      if (tf.rotation) bits.push(`rotação ${n2(tf.rotation)}°`);
-      if (tf.x !== undefined || tf.y !== undefined) bits.push(`posição ${n2(tf.x ?? 0)},${n2(tf.y ?? 0)}`);
-      if (op < 0.999) bits.push(`opacidade ${n2(op)}`);
+      if (tf.rotation) bits.push(`rotation ${n2(tf.rotation)}°`);
+      if (tf.x !== undefined || tf.y !== undefined) bits.push(`position ${n2(tf.x ?? 0)},${n2(tf.y ?? 0)}`);
+      if (op < 0.999) bits.push(`opacity ${n2(op)}`);
       if (c.clip.chromaKey?.enabled) bits.push("chroma key");
-      if (c.clip.role) bits.push(`papel: ${c.clip.role}`);
-      if (c.dissolve && t < c.dissolve.cut + c.dissolve.after) bits.push(`entrando por dissolve (corte em ${n2(c.dissolve.cut)} s)`);
+      if (c.clip.role) bits.push(`role: ${c.clip.role}`);
+      if (c.dissolve && t < c.dissolve.cut + c.dissolve.after) bits.push(`coming in by dissolve (cut at ${n2(c.dissolve.cut)} s)`);
       lines.push(`- ${bits.join(", ")}`);
     }
   }
   const sub = project.subtitles.hidden ? undefined : project.subtitles.items.findIndex((s) => t >= s.start && t < s.end);
   if (sub !== undefined && sub >= 0) {
     const s = project.subtitles.items[sub];
-    lines.push(`legenda ${sub} (${n2(s.start)}–${n2(s.end)} s): "${s.text}"`);
-  } else lines.push("legenda: nenhuma neste instante");
-  if (audio.length) lines.push(`áudio: ${audio.map((c) => `"${c.asset.name ?? c.asset.id}" (clipe ${c.clip.id})`).join(", ")}`);
+    lines.push(`subtitle ${sub} (${n2(s.start)}–${n2(s.end)} s): "${s.text}"`);
+  } else lines.push("subtitle: none at this instant");
+  if (audio.length) lines.push(`audio: ${audio.map((c) => `"${c.asset.name ?? c.asset.id}" (clip ${c.clip.id})`).join(", ")}`);
   return lines;
 }
 

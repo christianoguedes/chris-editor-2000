@@ -1,6 +1,6 @@
 /**
  * The CodeMirror 6 part of the code editor (ui/code-editor.ts), in a chunk of
- * its own: loaded with a dynamic import the first time the "Código" panel
+ * its own: loaded with a dynamic import the first time the "Code" panel
  * opens, so the rest of the interface does not carry it.
  *
  * One EditorView; each open file keeps its own EditorState (text, cursor,

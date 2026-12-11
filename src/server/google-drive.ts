@@ -3,7 +3,7 @@
  * Drive folder and import a project folder from Drive.
  *
  *   GET  /api/drive/status                       → DriveStatus (never a token)
- *   PUT  /api/drive/client {clientId?, clientSecret?}   OAuth client typed in Configurações
+ *   PUT  /api/drive/client {clientId?, clientSecret?}   OAuth client typed in Settings
  *   POST /api/drive/connect                      → {url, opened}: consent page (see google-oauth.ts)
  *   POST /api/drive/cancel | /api/drive/disconnect
  *   GET  /api/drive/list?folder=app|<folderId>&pageToken=   → DriveListing

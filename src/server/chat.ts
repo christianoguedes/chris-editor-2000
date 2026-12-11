@@ -180,18 +180,18 @@ export function applyPatch(doc: unknown, ops: z.infer<typeof PatchOp>[]): unknow
     let parent: unknown = root;
     for (const p of parts) {
       parent = (parent as Record<string, unknown>)?.[p];
-      if (parent === undefined || parent === null || typeof parent !== "object") throw new Error(`ops[${i}]: caminho inexistente: ${o.path}`);
+      if (parent === undefined || parent === null || typeof parent !== "object") throw new Error(`ops[${i}]: path does not exist: ${o.path}`);
     }
     if (Array.isArray(parent)) {
       const idx = key === "-" ? parent.length : Number(key);
       if (!Number.isInteger(idx) || idx < 0 || idx > parent.length || (o.op !== "add" && idx >= parent.length))
-        throw new Error(`ops[${i}]: índice inválido: ${o.path}`);
+        throw new Error(`ops[${i}]: invalid index: ${o.path}`);
       if (o.op === "add") parent.splice(idx, 0, o.value);
       else if (o.op === "replace") parent[idx] = o.value;
       else parent.splice(idx, 1);
     } else {
       const obj = parent as Record<string, unknown>;
-      if (o.op !== "add" && !(key in obj)) throw new Error(`ops[${i}]: campo inexistente: ${o.path}`);
+      if (o.op !== "add" && !(key in obj)) throw new Error(`ops[${i}]: field does not exist: ${o.path}`);
       if (o.op === "remove") delete obj[key];
       else obj[key] = o.value;
     }
@@ -200,7 +200,7 @@ export function applyPatch(doc: unknown, ops: z.infer<typeof PatchOp>[]): unknow
 }
 
 function validationMessage(e: unknown): string {
-  if (e instanceof ProjectValidationError) return `Projeto inválido, nada foi alterado:\n${e.issues.map((i) => `${i.path}: ${i.message}`).join("\n")}`;
+  if (e instanceof ProjectValidationError) return `Invalid project, nothing was changed:\n${e.issues.map((i) => `${i.path}: ${i.message}`).join("\n")}`;
   return (e as Error).message;
 }
 
@@ -219,13 +219,13 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
   return {
     get_project: {
       description:
-        "Lê o arquivo do projeto aberto (.chris, em JSON; exatamente como está salvo) e um resumo: duração, avisos da timeline e informações das mídias. Releia antes de editar se não tiver certeza do estado atual: o usuário edita na interface enquanto vocês conversam.",
+        "Reads the open project file (.chris, JSON, exactly as saved) and a summary: duration, timeline warnings and media information. Read it again before editing if you are not sure of the current state: the user edits in the interface while you talk.",
       shape: {},
       run: async () => text({ file: h.projectFile(), project: h.project(), summary: h.describe() }),
     },
     patch_project: {
       description:
-        'Edita partes do arquivo do projeto (o JSON do .chris) com operações JSON Patch (RFC 6902: replace, add, remove; caminhos JSON Pointer, ex.: "/clips/2/start", "/clips/-" para acrescentar, "/subtitles/items/0/text"). Aplicado de uma vez e validado; se o resultado for inválido nada muda e o erro diz o campo. Prefira esta ferramenta para mudanças pontuais. A mudança aparece na hora na interface e o usuário pode desfazer.',
+        'Edits parts of the project file (the .chris JSON) with JSON Patch operations (RFC 6902: replace, add, remove; JSON Pointer paths, e.g. "/clips/2/start", "/clips/-" to append, "/subtitles/items/0/text"). Applied at once and validated; if the result is invalid nothing changes and the error names the field. Prefer this tool for targeted changes. The change shows in the interface at once and the user can undo it.',
       shape: { ops: z.array(PatchOp).min(1) },
       run: async (i) => {
         await h.setProject(applyPatch(h.project(), i.ops as z.infer<typeof PatchOp>[]));
@@ -233,7 +233,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       },
     },
     update_project: {
-      description: "Substitui o conteúdo inteiro do arquivo do projeto (o JSON do .chris; validado antes de salvar). Use para reestruturações grandes; para ajustes, use patch_project.",
+      description: "Replaces the whole content of the project file (the .chris JSON; validated before saving). Use it for large restructurings; for adjustments, use patch_project.",
       shape: { project: z.record(z.string(), z.unknown()) },
       run: async (i) => {
         await h.setProject(i.project);
@@ -242,7 +242,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     screenshot: {
       description:
-        'Mostra como fica a edição (o vídeo final, em rascunho) em um instante, para você conferir algo. Diga o instante de um destes jeitos: time (segundos na timeline), frame (número do quadro na timeline, contando do 0, na taxa de quadros do projeto), phrase (um trecho de fala/legenda: usa o momento em que ela é dita) ou at="cursor" (a posição atual do cursor do usuário na timeline). Use sempre que precisar validar enquadramento, legendas, animações, chroma key etc. interface=true mostra também a janela do editor (só no app).',
+        'Shows how the edit looks (the final video, as a draft) at an instant, so you can check something. Give the instant in one of these ways: time (seconds on the timeline), frame (frame number on the timeline, from 0, at the project frame rate), phrase (a piece of speech/subtitle: uses the moment it is said) or at="cursor" (the current position of the user\'s playhead). Use it whenever you need to check framing, subtitles, animations, chroma key and so on. interface=true also shows the editor window (app only).',
       shape: {
         time: z.number().min(0).optional(),
         frame: z.number().int().min(0).optional(),
@@ -257,9 +257,9 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         else if (typeof i.frame === "number") t = i.frame / h.project().format.fps;
         else if (typeof i.phrase === "string") {
           const found = h.findPhrase(i.phrase);
-          if (!found.length) return { isError: true, content: [{ type: "text", text: `A frase "${i.phrase}" não está nas legendas. Use time em segundos.` }] };
+          if (!found.length) return { isError: true, content: [{ type: "text", text: `The phrase "${i.phrase}" is not in the subtitles. Use time in seconds.` }] };
           t = found[0].time;
-          note = ` (legenda ${found[0].index}: "${found[0].text}")` + (found.length > 1 ? `; também aparece em ${found.slice(1).map((f) => `${f.time.toFixed(2)} s`).join(", ")}` : "");
+          note = ` (subtitle ${found[0].index}: "${found[0].text}")` + (found.length > 1 ? `; also appears at ${found.slice(1).map((f) => `${f.time.toFixed(2)} s`).join(", ")}` : "");
         } else t = h.playhead();
         const content: ToolResult["content"] = [];
         const png = await h.frame(t);
@@ -268,18 +268,18 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
           const win = await h.captureWindow().catch(() => null);
           if (win) content.push({ type: "image", data: win.toString("base64"), mimeType: "image/png" });
         }
-        content.push({ type: "text", text: `Quadro em ${t.toFixed(3)} s${note}.\n${h.moment(t).join("\n")}` });
+        content.push({ type: "text", text: `Frame at ${t.toFixed(3)} s${note}.\n${h.moment(t).join("\n")}` });
         return { content };
       },
     },
     import_media: {
-      description: "Adiciona arquivos de mídia (vídeo, imagem, áudio) do computador aos assets do projeto, por caminho absoluto. Devolve os ids criados.",
+      description: "Adds media files (video, image, audio) from the computer to the project's assets, by absolute path. Returns the ids created.",
       shape: { paths: z.array(z.string().min(1)).min(1) },
       run: async (i) => text({ ids: await h.importFiles(i.paths as string[]) }),
     },
     add_hyperframes: {
       description:
-        "Coloca uma animação HyperFrames (composição HTML: a pasta dela ou o caminho do index.html/composição .html) na timeline como um bloco, igual a um vídeo com fundo transparente. O editor renderiza a animação sozinho (em segundo plano) e refaz o render quando os arquivos mudam; chame de novo com o mesmo path depois de editar para atualizar já. start (s, padrão: cursor), track (id da trilha; padrão: uma trilha nova no topo), duration (padrão: a da composição), role=\"tarja\" para uma tarja de nome (as legendas animadas sobem enquanto ela aparece). Também aceita a pasta de uma animação de outro motor habilitado no editor (veja «Animation engines» nas instruções).",
+        "Puts an animation on the timeline as a block, like a video with a transparent background: a HyperFrames composition (its folder or the path of the index.html/.html composition), or the folder of an animation of another engine enabled in the editor (see «Animation engines» in the instructions). The editor renders the animation by itself (in the background) and renders again when its files change; call again with the same path after editing to refresh at once. start (s, default: playhead), track (track id; default: a new track on top), duration (default: the composition's), role=\"tarja\" for a name lower third (animated subtitles move up while it shows).",
       shape: {
         path: z.string().min(1),
         start: z.number().min(0).optional(),
@@ -314,7 +314,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       run: async (i) => {
         const sk = h.skills?.();
         const { name, file } = i as { name: string; file?: string };
-        if (!sk) return { content: [{ type: "text", text: "Sem skills neste editor." }], isError: true };
+        if (!sk) return { content: [{ type: "text", text: "No skills in this editor." }], isError: true };
         if (sk.remotion().installed && !sk.remotion().skills) await sk.ensure().catch(() => {});
         const r = await sk.read(name, file);
         if (r.files) return text({ skill: name, folder: r.path, files: r.files });
@@ -328,24 +328,24 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     render_video: {
       description:
-        "Começa um render em segundo plano (a interface mostra o progresso). draft=true é rápido, a partir dos proxies; draft=false é a qualidade final. start/end limitam o trecho. Só renderize em qualidade final quando o usuário pedir.",
+        "Starts a render in the background (the interface shows the progress). draft=true is fast, from the proxies; draft=false is final quality. start/end limit the range. Only render in final quality when the user asks.",
       shape: { draft: z.boolean().default(true), start: z.number().min(0).optional(), end: z.number().positive().optional() },
       run: async (i) => {
         const { draft, start, end } = i as { draft: boolean; start?: number; end?: number };
         const range = start !== undefined || end !== undefined ? { start: start ?? 0, end: end ?? Number.MAX_SAFE_INTEGER } : undefined;
         const job = h.startRender({ draft: draft !== false, range });
-        return text({ job: job.id, status: job.status, note: "O render roda em segundo plano; o usuário vê o progresso e o link do arquivo na interface." });
+        return text({ job: job.id, status: job.status, note: "The render runs in the background; the user sees the progress and the file link in the interface." });
       },
     },
     list_recursos: {
       description:
-        "Lista a pasta de recursos do usuário, compartilhada entre projetos: transições (vídeos com fundo verde/azul), logos (PNG), vinhetas e músicas já baixadas, com duração, resolução e licença.",
+        "Lists the user's resources folder, shared between projects: transitions (videos on a green/blue background), logos (PNG), stings and music already downloaded, with duration, resolution and license.",
       shape: {},
       run: async () => text(await h.listRecursos()),
     },
     search_music: {
       description:
-        'Busca músicas de fundo livres. provider "incompetech" (padrão): ~1.400 trilhas de Kevin MacLeod, CC BY 4.0; o resultado traz os ids de gênero e de clima (mood, ex.: "Uplifting", "Calming", "Epic") para filtrar. provider "openverse": músicas Creative Commons de vários artistas, busca em inglês funciona melhor; commercial=true exclui licenças NC. length: short (<1 min), medium (1–3 min), long (>3 min).',
+        'Searches free background music. provider "incompetech" (default): ~1,400 tracks by Kevin MacLeod, CC BY 4.0; the result brings the genre and mood ids (e.g. "Uplifting", "Calming", "Epic") to filter by. provider "openverse": Creative Commons music by many artists, searches in English work best; commercial=true excludes NC licenses. length: short (<1 min), medium (1–3 min), long (>3 min).',
       shape: {
         provider: z.enum(["incompetech", "openverse"]).default("incompetech"),
         q: z.string().optional(),
@@ -381,7 +381,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     use_music: {
       description:
-        'Baixa uma música do catálogo (id de search_music) para Recursos/Músicas, se ainda não foi baixada, e a coloca como trilha de fundo: trilha "Música", do início ao fim do vídeo, volume 30% e fade de 2 s no fim. O crédito da licença fica no asset (campo credit).',
+        'Downloads a catalog track (id from search_music) into the resources music folder, if not downloaded yet, and places it as background music: a "Music" track, from the start to the end of the video, volume 30% and a 2 s fade at the end. The license credit stays in the asset (credit field).',
       shape: { id: z.string().min(1) },
       run: async (i) => {
         const p = await h.downloadMusic(i.id as string);
@@ -391,31 +391,31 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     transcribe_video: {
       description:
-        "Transcreve um vídeo/áudio da biblioteca (asset) com a ElevenLabs, palavra por palavra e literal (com muletas, repetições e sons), e em seguida analisa a transcrição com o Claude, que sugere cortes (erros, repetições, hesitações, sons, falas fora do vídeo) e um texto limpo para legendas. Roda em segundo plano (a interface mostra o progresso); acompanhe com read_transcript. Se já existe transcrição válida, só refaz a análise que faltar; force=true transcreve de novo. language: código ISO (\"por\" para português) só se o usuário pedir; o padrão detecta sozinho.",
+        "Transcribes a library video/audio (asset) with ElevenLabs, word by word and verbatim (with fillers, repetitions and sounds), then analyses the transcript with Claude, which suggests cuts (mistakes, repetitions, hesitations, sounds, off-topic speech) and a clean text for subtitles. Runs in the background (the interface shows the progress); follow it with read_transcript. If a valid transcript exists, only the missing analysis is redone; force=true transcribes again. language: an ISO code (\"eng\" for English) only if the user asks; by default it is detected.",
       shape: { asset: z.string().min(1), force: z.boolean().optional(), language: z.string().min(2).max(8).optional() },
       run: async (i) => {
         const job = await h.startTranscription(i.asset as string, { force: i.force as boolean | undefined, language: i.language as string | undefined });
-        return text({ job: job.id, status: job.status, note: "Transcrevendo em segundo plano. Use read_transcript para ver o resultado quando terminar." });
+        return text({ job: job.id, status: job.status, note: "Transcribing in the background. Use read_transcript to see the result when it finishes." });
       },
     },
     read_transcript: {
       description:
-        "Lê a transcrição e a análise de um asset em forma compacta: as palavras numeradas (id, tempo no arquivo, texto literal; [som] para sons; ~~riscado~~ o que um corte sugerido tira), os cortes sugeridos (id, motivo, palavras, se vem ligado por padrão, nota), as pausas longas e o texto limpo resultante. Diz também se a transcrição ainda está rodando ou se a análise falhou.",
+        "Reads an asset's transcript and analysis in compact form: the numbered words (id, time in the file, verbatim text; [sound] for sounds; ~~struck~~ what a suggested cut removes), the suggested cuts (id, reason, words, whether it is on by default, note), the long pauses and the resulting clean text. Also says whether the transcription is still running or the analysis failed.",
       shape: { asset: z.string().min(1), pauseMin: z.number().positive().optional() },
       run: async (i) => {
         const { bundle, job } = await h.transcript(i.asset as string);
         if (!bundle)
           return text(
             job
-              ? `Ainda transcrevendo (${Math.round(job.progress * 100)}%${job.stage ? `, ${job.stage}` : ""}). Tente de novo daqui a pouco.`
-              : `O asset "${i.asset}" ainda não foi transcrito: use transcribe_video.`,
+              ? `Still transcribing (${Math.round(job.progress * 100)}%${job.stage ? `, ${job.stage}` : ""}). Try again in a moment.`
+              : `O asset "${i.asset}" has not been transcribed yet: use transcribe_video.`,
           );
-        return text(transcriptForModel(bundle, (i.pauseMin as number | undefined) ?? 5) + (job ? `\n\n(Uma nova análise está rodando: ${Math.round(job.progress * 100)}%.)` : ""));
+        return text(transcriptForModel(bundle, (i.pauseMin as number | undefined) ?? 5) + (job ? `\n\n(A new analysis is running: ${Math.round(job.progress * 100)}%.)` : ""));
       },
     },
     apply_transcript_cuts: {
       description:
-        "Coloca o vídeo transcrito na timeline JÁ CORTADO (um clipe por trecho mantido, emendados, em uma trilha livre ou nova) e, com captions=true, cria as legendas com o texto limpo e os tempos de cada palavra (substitui as legendas que estiverem nesse trecho). Por padrão usa os cortes sugeridos que vêm ligados; enable/disable mudam cortes pelo id (\"c3\", ou \"p12\" para uma pausa). pauseMin: corta pausas maiores que isso (s; null desliga; padrão 5). pad: silêncio mantido em volta de cada corte (padrão 0.12 s). at: onde inserir na timeline (s; padrão: o cursor). SÓ use depois que o usuário aprovar os cortes.",
+        "Puts the transcribed video on the timeline ALREADY CUT (one clip per kept range, butted together, on a free or new track) and, with captions=true, creates the subtitles with the clean text and each word's timing (replacing the subtitles in that range). By default it uses the suggested cuts that are on; enable/disable change cuts by id (\"c3\", or \"p12\" for a pause). pauseMin: cuts pauses longer than this (s; null turns it off; default 5). pad: silence kept around each cut (default 0.12 s). at: where to insert on the timeline (s; default: the playhead). ONLY use it after the user approves the cuts.",
       shape: {
         asset: z.string().min(1),
         enable: z.array(z.string()).optional(),
@@ -427,7 +427,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       },
       run: async (i) => {
         const { bundle } = await h.transcript(i.asset as string);
-        if (!bundle) throw new Error(`O asset "${i.asset}" ainda não foi transcrito: use transcribe_video.`);
+        if (!bundle) throw new Error(`O asset "${i.asset}" has not been transcribed yet: use transcribe_video.`);
         const options = { pauseMin: i.pauseMin === undefined ? 5 : (i.pauseMin as number | null), pad: i.pad as number | undefined };
         const enable = new Set((i.enable as string[] | undefined) ?? []);
         const disable = new Set((i.disable as string[] | undefined) ?? []);
@@ -435,7 +435,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         const allPauses = pauseCuts(bundle.transcript, 0, options.pad);
         const known = new Set([...(bundle.analysis?.cuts ?? []).map((c) => c.id), ...allPauses.map((c) => c.id)]);
         const unknown = [...enable, ...disable].filter((id) => !known.has(id));
-        if (unknown.length) throw new Error(`cortes desconhecidos: ${unknown.join(", ")} (veja os ids em read_transcript)`);
+        if (unknown.length) throw new Error(`unknown cuts: ${unknown.join(", ")} (see the ids in read_transcript)`);
         const cuts: CutSuggestion[] = (bundle.analysis?.cuts ?? []).map((c) => ({ ...c, enabled: disable.has(c.id) ? false : enable.has(c.id) ? true : c.enabled }));
         for (const pc of allPauses) {
           if (disable.has(pc.id)) cuts.push({ ...pc, enabled: false });
@@ -461,7 +461,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     use_recurso: {
       description:
-        'Coloca um arquivo da pasta de recursos (path de list_recursos) na edição com o padrão da categoria: transição com chroma key verde centrada no corte mais perto do cursor; logo no canto superior direito durante o vídeo todo; vinheta no início (where="start") ou no fim (where="end"); música como trilha de fundo.',
+        'Puts a file from the resources folder (path from list_recursos) into the edit with its category\'s default: a transition with green chroma key centred on the cut nearest the playhead; a logo in the top right corner for the whole video; a sting at the start (where="start") or the end (where="end"); music as the background track.',
       shape: {
         path: z.string().min(1),
         category: z.enum(["transicoes", "logos", "vinhetas", "musicas"]),
@@ -483,32 +483,32 @@ export function transcriptForModel(b: TranscriptBundle, pauseMin = 5): string {
   const cuts = a?.cuts ?? [];
   const inCut = new Map<number, CutSuggestion>();
   for (const c of cuts) for (let i = c.from; i <= c.to; i++) inCut.set(i, c);
-  const lines: string[] = [`asset "${t.assetId}": ${t.duration.toFixed(1)} s, idioma ${t.language || "?"}, ${t.words.length} palavras (ElevenLabs ${t.model}).`];
-  lines.push("", "Palavras (id@início texto; ~~x~~ = tirada por um corte ligado, ~x~ = corte sugerido desligado):");
+  const lines: string[] = [`asset "${t.assetId}": ${t.duration.toFixed(1)} s, language ${t.language || "?"}, ${t.words.length} words (ElevenLabs ${t.model}).`];
+  lines.push("", "Words (id@start text; ~~x~~ = removed by a cut that is on, ~x~ = suggested cut that is off):");
   const parts: string[] = [];
   for (const w of t.words) {
     const c = inCut.get(w.id);
-    const label = w.type === "event" ? `[som] ${w.text}` : w.text;
+    const label = w.type === "event" ? `[sound] ${w.text}` : w.text;
     parts.push(`${w.id}@${w.start.toFixed(1)} ${c ? (c.enabled ? `~~${label}~~` : `~${label}~`) : label}`);
   }
   lines.push(parts.join(" | "));
   if (a) {
-    lines.push("", `Cortes sugeridos (${cuts.length}):`);
+    lines.push("", `Suggested cuts (${cuts.length}):`);
     for (const c of cuts)
       lines.push(
-        `- ${c.id} [${c.reason}] palavras ${c.from}–${c.to} (${c.start.toFixed(2)}–${c.end.toFixed(2)} s) ${c.enabled ? "ligado" : "desligado (duvidoso)"}: "${t.words
+        `- ${c.id} [${c.reason}] words ${c.from}–${c.to} (${c.start.toFixed(2)}–${c.end.toFixed(2)} s) ${c.enabled ? "on" : "off (uncertain)"}: "${t.words
           .slice(c.from, c.to + 1)
           .map((w) => w.text)
           .join(" ")}"${c.note ? ` — ${c.note}` : ""}`,
       );
-    if (a.summary) lines.push("", `Resumo da análise: ${a.summary}`);
-  } else lines.push("", b.analysisError ? `A análise do Claude falhou: ${b.analysisError}` : "Ainda sem análise.");
+    if (a.summary) lines.push("", `Analysis summary: ${a.summary}`);
+  } else lines.push("", b.analysisError ? `Claude's analysis failed: ${b.analysisError}` : "No analysis yet.");
   const pauses = pauseCuts(t, pauseMin);
-  lines.push("", `Pausas maiores que ${pauseMin} s (${pauses.length}): ${pauses.map((p) => `${p.id} ${p.start.toFixed(1)}–${p.end.toFixed(1)} s`).join(", ") || "nenhuma"}.`);
+  lines.push("", `Pauses longer than ${pauseMin} s (${pauses.length}): ${pauses.map((p) => `${p.id} ${p.start.toFixed(1)}–${p.end.toFixed(1)} s`).join(", ") || "none"}.`);
   const enabled = cuts.filter((c) => c.enabled);
   const total = keptRanges(t, enabled, { pauseMin }).reduce((s, k) => s + k.end - k.start, 0);
-  lines.push(`Com os cortes ligados e essas pausas: ${total.toFixed(1)} s de ${t.duration.toFixed(1)} s.`);
-  lines.push("", `Texto limpo: ${cleanText(t, a, enabled)}`);
+  lines.push(`With the cuts that are on and these pauses: ${total.toFixed(1)} s of ${t.duration.toFixed(1)} s.`);
+  lines.push("", `Clean text: ${cleanText(t, a, enabled)}`);
   return lines.join("\n");
 }
 
@@ -519,8 +519,8 @@ const DOCS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 /** How the prompt describes the open project file. */
 function projectFileNote(file: string): string {
   return path.extname(file).toLowerCase() === ".chris"
-    ? "um arquivo .chris é JSON puro em UTF-8, no formato do manual"
-    : "projeto antigo, project.json: o mesmo formato JSON dos arquivos .chris";
+    ? "a .chris file is plain UTF-8 JSON, in the format of the manual"
+    : "an older project, project.json: the same JSON format as .chris files";
 }
 
 function systemPrompt(h: ChatHost, memory: { global: string; project: string }): string {
@@ -529,58 +529,57 @@ function systemPrompt(h: ChatHost, memory: { global: string; project: string }):
   const manual = engineBlocks(existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "", { remotion });
   const mf = h.memoryFiles();
   // The app's language: the user reads it in the interface, so the answers follow it.
-  const lang = `\n## Idioma\n\nO aplicativo está em ${localeEnglishName()} (${getLocale()}). Responda ao usuário em ${localeEnglishName()}, a menos que ele escreva em outra língua; textos que você criar no vídeo (legendas, tarjas) seguem a língua do vídeo.\n`;
+  const lang = `\n## Language\n\nThe app is in ${localeEnglishName()} (${getLocale()}). Answer the user in ${localeEnglishName()}, unless they write in another language; texts you create in the video (subtitles, lower thirds) follow the video's language.\n`;
   return lang + `
 # ChrisCut
 
-Você é o Claude Code rodando dentro do ChrisCut, um editor de vídeo no computador do usuário (normalmente Windows). O usuário conversa com você pelo painel de chat do editor. Você tem autonomia: pode criar arquivos, rodar comandos, baixar coisas e usar a internet para cumprir o pedido. Apagar arquivos e mexer fora da pasta do projeto, da pasta de recursos e das suas memórias pedem a aprovação do usuário no painel (ele vê um pedido e clica em Permitir); se ele negar, siga sem aquilo.
+You are Claude Code running inside ChrisCut, a video editor on the user's computer (usually Windows or a Mac). The user talks to you through the editor's chat panel. You have autonomy: you may create files, run commands, download things and use the internet to do what was asked. Deleting files and touching anything outside the project folder, the resources folder and your memories need the user's approval in the panel (they see a request and click Allow); if they deny it, carry on without it.
 
-## O projeto
-- Pasta do projeto (diretório atual): ${h.dir()}
-- Arquivo da edição: ${h.projectFile()} (${projectFileNote(h.projectFile())}; formato no manual abaixo).
-- Edite a edição pelas ferramentas mcp__${EDITOR_SERVER}__* (patch_project, update_project…): elas validam, a mudança aparece na hora na timeline e no preview do usuário, e ele pode desfazer com Ctrl+Z. Não escreva ${path.basename(h.projectFile())} direto.
-- O usuário também edita pela interface: releia (get_project) quando precisar do estado atual.
-- Cada mensagem do usuário começa com um bloco <editor>: o tempo EXATO do cursor na timeline e o que está na tela nesse instante (clipes de cima para baixo, legenda, áudio), mais a seleção (clipe, legenda ou transição selecionada na timeline, com trilha e tempos), a trilha ativa (a camada em que o usuário está trabalhando) e o trecho marcado (I/O). "Aqui", "agora", "esse clipe", "nessa camada" e "este trecho" se referem a ele: o que você criar sem outra indicação vai para a trilha ativa, e "esse clipe" é o selecionado.
-- Para validar algo visualmente, chame mcp__${EDITOR_SERVER}__screenshot quando achar necessário: por tempo (segundos), por número do quadro, por frase falada (legenda) ou na posição atual do cursor.
-- Renders finais demoram: só chame render_video com draft=false quando o usuário pedir.
+## The project
+- Project folder (current directory): ${h.dir()}
+- Edit file: ${h.projectFile()} (${projectFileNote(h.projectFile())}; format in the manual below).
+- Change the edit through the mcp__${EDITOR_SERVER}__* tools (patch_project, update_project…): they validate, the change shows at once on the user's timeline and preview, and they can undo it with Ctrl+Z. Do not write ${path.basename(h.projectFile())} directly.
+- The user also edits in the interface: read it again (get_project) when you need the current state.
+- Each user message starts with an <editor> block: the EXACT time of the playhead on the timeline and what is on screen at that instant (clips top to bottom, subtitle, audio), plus the selection (the clip, subtitle or transition selected on the timeline, with track and times), the active track (the layer the user is working on) and the marked range (I/O). "Here", "now", "this clip", "on this layer" and "this range" refer to it: what you create without other directions goes on the active track, and "this clip" is the selected one.
+- To check something visually, call mcp__${EDITOR_SERVER}__screenshot when you think it is needed: by time (seconds), by frame number, by spoken phrase (subtitle) or at the playhead's current position.
+- Final renders take time: only call render_video with draft=false when the user asks.
 ${enginesSection(h, remotion)}
-## Animações HyperFrames
-O comando \`hyperframes\` está disponível no terminal (CLI do HyperFrames: composições HTML + GSAP renderizadas em vídeo). Para criar ou baixar uma animação:
-- crie em ${path.join(h.dir(), "animacoes", "<nome>")} (\`hyperframes init\`, ou escreva o index.html: elemento raiz com data-composition-id, data-width/data-height iguais ao tamanho do vídeo, data-duration; timeline GSAP pausada registrada em window.__timelines); para baixar blocos prontos: \`hyperframes catalog\` / \`hyperframes add <bloco>\`; \`hyperframes docs\` explica o formato;
-- confira com \`hyperframes lint\` e, se quiser ver quadros, \`hyperframes snapshot\`;
-- depois chame mcp__${EDITOR_SERVER}__add_hyperframes: a animação vira um bloco na timeline (vídeo com fundo transparente) e o editor cuida do render. Fundo transparente: não pinte o body.
-- Som na animação: pode pôr efeitos sonoros e música dentro da composição com \`<audio src="sons/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>\` (data-start em segundos da composição; data-duration opcional, sem ele toca até o fim do arquivo; data-playback-start pula o começo do arquivo; data-volume é ganho, 1 = original, até ~4; fades em segundos; \`loop\` repete). \`<video>\` com som também conta (\`muted\` silencia). O arquivo precisa estar dentro da pasta da animação (caminho relativo). O editor toca esses sons no preview e mistura na exportação junto com o volume, os fades e o mudo do clipe da animação, e a forma de onda aparece no bloco. Volume animado por GSAP e som gerado por script não entram.
-- Textos editáveis por clipe (variáveis): quando um texto da animação deve mudar de um uso para outro (nome e cargo de uma tarja, título, número), declare a variável no elemento raiz e ligue o texto a ela: \`data-composition-variables='[{"id":"nome","type":"string","label":"Nome","default":"Ana Souza"}]'\` no elemento com data-composition-id e \`<h1 data-var-text="nome">Ana Souza</h1>\` (deixe o texto padrão dentro do elemento). Tipos: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` no CSS e \`data-var-src\` em img/vídeo também funcionam. Ids: letras, números, _ e -, começando com letra. Uma animação, vários clipes: cada clipe dá os seus valores em clips[].variables (ex.: patch_project com {"op":"add","path":"/clips/3/variables","value":{"nome":"João Lima","cargo":"Reitor"}}); id ausente usa o padrão. O usuário vê esses campos no inspetor (Textos / Variáveis) e cria variáveis digitando $nome num texto da sequência. O preview e o render usam os valores de cada clipe. Para trocar o texto de um clipe só, prefira variables a editar o HTML (o HTML vale para todos os clipes da animação).
-- Legendas animadas: subtitles.style.animation
- escolhe a animação de todas as legendas que têm o tempo de cada palavra (subtitles.items[].words, vindas da transcrição): "palavra" (Destaque, o padrão: a palavra falada ganha a cor highlightColor), "subir" (Surgir), "maquina" (Máquina de escrever), "negrito" (Negrito na fala; dimOpacity apaga as outras), "karaoke" (Karaokê), "caixa" (Caixa na palavra; boxColor), "foco" (Palavra em foco; emphasisScale) ou "none". Legendas sem words ficam paradas. O preview, os rascunhos e o render mostram a mesma animação. Estilo padrão: Work Sans, destaque #FC831E, contorno #0D2428. Legendas com "clip" estão vinculadas a esse clipe (movem, cortam e somem junto); tirar o "clip" desvincula. Para tempos por palavra sem a ElevenLabs: \`hyperframes transcribe <vídeo>\` gera tempos por palavra; converta para o tempo da timeline e grave em subtitles.items[].words.
-- Dissolve: transitionIn/transitionOut { type: "dissolve", duration, cross }. cross: true faz a fusão com o clipe encostado naquela ponta; cross: false aparece/some do transparente mesmo que outro clipe encoste depois. Para uma fusão entre dois clipes, ponha cross: true no transitionIn do clipe da direita.
+## HyperFrames animations
+The \`hyperframes\` command is available in the terminal (the HyperFrames CLI: HTML + GSAP compositions rendered to video). To create or download an animation:
+- create it in ${path.join(h.dir(), "animacoes", "<name>")} (\`hyperframes init --skip-skills\`, or write the index.html: a root element with data-composition-id, data-width/data-height equal to the video's size, data-duration; a paused GSAP timeline registered in window.__timelines); to download ready-made blocks: \`hyperframes catalog\` / \`hyperframes add <block>\`; \`hyperframes docs\` explains the format;
+- check it with \`hyperframes lint\` and, to see frames, \`hyperframes snapshot\`;
+- then call mcp__${EDITOR_SERVER}__add_hyperframes: the animation becomes a block on the timeline (a video with a transparent background) and the editor takes care of the render. Transparent background: do not paint the body.
+- Sound in the animation: you can put sound effects and music inside the composition with \`<audio src="sounds/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>\` (data-start in composition seconds; data-duration optional, without it it plays to the end of the file; data-playback-start skips the start of the file; data-volume is a gain, 1 = original, up to ~4; fades in seconds; \`loop\` repeats). A \`<video>\` with sound counts too (\`muted\` silences it). The file must be inside the animation's folder (relative path). The editor plays these sounds in the preview and mixes them in the export together with the animation clip's volume, fades and mute, and the waveform shows on the block. Volume animated by GSAP and sound generated by script are not included.
+- Texts editable per clip (variables): when a text of the animation should change from one use to another (name and role in a lower third, title, number), declare the variable on the root element and bind the text to it: \`data-composition-variables='[{"id":"name","type":"string","label":"Name","default":"Ana Souza"}]'\` on the element with data-composition-id and \`<h1 data-var-text="name">Ana Souza</h1>\` (leave the default text inside the element). Types: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` in CSS and \`data-var-src\` on img/video work too. Ids: letters, digits, _ and -, starting with a letter. One animation, several clips: each clip gives its values in clips[].variables (e.g. patch_project with {"op":"add","path":"/clips/3/variables","value":{"name":"João Lima","role":"Dean"}}); a missing id uses the default. The user sees these fields in the inspector (Texts / Variables) and creates variables by typing $name in a text of the sequence. The preview and the render use each clip's values. To change the text of a single clip, prefer variables to editing the HTML (the HTML applies to every clip of the animation).
+- Animated subtitles: subtitles.style.animation picks the animation of every subtitle that has each word's timing (subtitles.items[].words, from the transcription): "palavra" (Highlight, the default: the spoken word takes highlightColor), "subir" (Rise), "maquina" (Typewriter), "negrito" (Bold on speech; dimOpacity dims the others), "karaoke" (Karaoke), "caixa" (Box on the word; boxColor), "foco" (Word in focus; emphasisScale) or "none". Subtitles without words stay still. The preview, the drafts and the render show the same animation. Default style: Work Sans, highlight #FC831E, outline #0D2428. Subtitles with "clip" are linked to that clip (they move, split and go away with it); removing "clip" unlinks them. For word timings without ElevenLabs: \`hyperframes transcribe <video>\` gives word timings; convert them to timeline time and write them in subtitles.items[].words.
+- Dissolve: transitionIn/transitionOut { type: "dissolve", duration, cross }. cross: true blends with the clip touching that end; cross: false fades from/to transparent even if another clip touches it later. For a cross-fade between two clips, put cross: true on the right clip's transitionIn.
 
 ${skillsSection(remotion)}
-## Transcrição e cortes automáticos
-Para vídeos falados (entrevistas, depoimentos, aulas), você pode transcrever e sugerir cortes:
-1. mcp__${EDITOR_SERVER}__transcribe_video (asset da biblioteca): a ElevenLabs transcreve palavra por palavra (literal, com muletas e sons) e o Claude sugere cortes (erros, repetições — fica a última tentativa boa —, hesitações, sons, falas fora do vídeo) e o texto limpo. Roda em segundo plano; precisa de uma chave da ElevenLabs em ⚙ Configurações → Transcrição (se faltar, explique isso ao usuário).
-2. mcp__${EDITOR_SERVER}__read_transcript: veja a transcrição, os cortes (ids c1, c2…; pausas p<id da palavra antes>) e o texto limpo. Apresente ao usuário um resumo claro dos cortes sugeridos (o que sai e por quê, quanto tempo sobra).
-3. SEMPRE peça a aprovação do usuário antes de inserir. Ele também pode revisar tudo na tela Transcrição, ligando e desligando cada corte.
-4. Com o OK, mcp__${EDITOR_SERVER}__apply_transcript_cuts insere o vídeo já cortado na timeline (com legendas palavra por palavra, se ele quiser), respeitando os cortes que ele ligou ou desligou.
+## Transcription and automatic cuts
+For spoken videos (interviews, testimonials, lessons), you can transcribe and suggest cuts:
+1. mcp__${EDITOR_SERVER}__transcribe_video (a library asset): ElevenLabs transcribes word by word (verbatim, with fillers and sounds) and Claude suggests cuts (mistakes, repetitions — the last good take stays —, hesitations, sounds, off-topic speech) and the clean text. Runs in the background; it needs an ElevenLabs key in ⚙ Settings → Transcription (if it is missing, explain that to the user).
+2. mcp__${EDITOR_SERVER}__read_transcript: see the transcript, the cuts (ids c1, c2…; pauses p<id of the word before>) and the clean text. Give the user a clear summary of the suggested cuts (what goes and why, how much time is left).
+3. ALWAYS ask for the user's approval before inserting. They can also review everything in the Transcription screen, turning each cut on and off.
+4. With their OK, mcp__${EDITOR_SERVER}__apply_transcript_cuts inserts the video already cut on the timeline (with word-by-word subtitles, if they want them), following the cuts they turned on or off.
 
-## Memórias
-Você tem duas memórias permanentes, arquivos Markdown que o usuário também vê e edita nas Configurações:
-- Global (vale para todos os projetos): ${mf.global}
-- Deste projeto: ${mf.project}
-Quando perceber uma preferência duradoura do usuário (estilo, cores, jeito de editar, nomes), ou ele pedir "lembre que…", anote na memória certa editando o arquivo (crie se não existir). Decisões e fatos deste vídeo vão na do projeto. Mantenha curtas, em tópicos, sem repetir; corrija o que mudou. Não anote o que já está no arquivo do projeto.
+## Memories
+You have two permanent memories, Markdown files the user also sees and edits in Settings:
+- Global (applies to every project): ${mf.global}
+- This project's: ${mf.project}
+When you notice a lasting preference of the user (style, colors, editing habits, names), or they ask "remember that…", note it in the right memory by editing the file (create it if it does not exist). Decisions and facts about this video go in the project's. Keep them short, in bullets, without repeating; fix what changed. Do not note what is already in the project file.
 
-<memoria-global>
+<global-memory>
 ${memoryForPrompt(memory.global)}
-</memoria-global>
+</global-memory>
 
-<memoria-do-projeto>
+<project-memory>
 ${memoryForPrompt(memory.project)}
-</memoria-do-projeto>
+</project-memory>
 
-## Como responder
-Faça o que foi pedido e, ao terminar, diga em poucas frases o que mudou (tempos e ids ajudam o usuário a achar na timeline). Para música de fundo, transições, logos e vinhetas, use os recursos (list_recursos, use_recurso) e o catálogo de músicas livres (search_music, use_music); com música CC BY, lembre o usuário do crédito (botão "Créditos" na aba Mídia).
+## How to answer
+Do what was asked and, when done, say in a few sentences what changed (times and ids help the user find it on the timeline). For background music, transitions, logos and stings, use the resources (list_recursos, use_recurso) and the free music catalog (search_music, use_music); with CC BY music, remind the user of the credit (the "Credits" button in the Media tab).
 
-# Manual do arquivo do projeto (.chris)
+# Project file manual (.chris)
 
 ${manual}`;
 }
@@ -637,30 +636,30 @@ You have skills in the open Agent Skills format (agentskills.io), the same for a
 `;
 }
 
-/** What the user has selected in the timeline and which track is active, for "aqui" / "esse clipe" requests. */
+/** What the user has selected in the timeline and which track is active, for "here" / "this clip" requests. */
 export function selectionLines(p: Project, c: ChatContext | undefined): string[] {
   const out: string[] = [];
   const trackName = (id: string) => {
     const i = p.tracks.findIndex((t) => t.id === id);
     const t = p.tracks[i];
-    return t ? `"${t.id}"${t.name ? ` (${t.name})` : ""}, camada ${p.tracks.length - i} de ${p.tracks.length} contando de baixo` : `"${id}"`;
+    return t ? `"${t.id}"${t.name ? ` (${t.name})` : ""}, layer ${p.tracks.length - i} of ${p.tracks.length} counting from the bottom` : `"${id}"`;
   };
   const clipLine = (id: string) => {
     const cl = p.clips.find((x) => x.id === id);
-    if (!cl) return `clipe "${id}"`;
+    if (!cl) return `clip "${id}"`;
     const asset = p.assets.find((a) => a.id === cl.asset);
     const end = cl.duration !== undefined ? cl.start + cl.duration : cl.out !== undefined ? cl.start + cl.out - cl.in : undefined;
-    return `clipe "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "vídeo", image: "imagem", audio: "áudio", hyperframes: "animação HyperFrames", remotion: "animação Remotion" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", trilha ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s)`;
+    return `clip "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "video", image: "image", audio: "audio", hyperframes: "HyperFrames animation", remotion: "Remotion animation" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", track ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s)`;
   };
   const s = c?.selection as { kind?: string; id?: string; index?: number; clipId?: string; side?: string } | null | undefined;
-  if (s?.kind === "clip" && s.id) out.push(`seleção: ${clipLine(s.id)}`);
+  if (s?.kind === "clip" && s.id) out.push(`selection: ${clipLine(s.id)}`);
   else if (s?.kind === "subtitle" && s.index !== undefined) {
     const it = p.subtitles.items[s.index];
-    out.push(`seleção: legenda ${s.index} ("${it?.text ?? ""}", ${it?.start.toFixed(3)}–${it?.end.toFixed(3)} s${it?.clip ? `, vinculada ao clipe "${it.clip}"` : ""})`);
-  } else if (s?.kind === "subtitles") out.push("seleção: a faixa de legendas (estilo de todas)");
-  else if (s?.kind === "transition" && s.clipId) out.push(`seleção: transição ${s.side === "in" ? "de entrada" : "de saída"} do ${clipLine(s.clipId)}`);
-  else out.push("seleção: nenhuma");
-  out.push(c?.activeTrack ? `trilha ativa: ${trackName(c.activeTrack)}` : "trilha ativa: nenhuma");
+    out.push(`selection: subtitle ${s.index} ("${it?.text ?? ""}", ${it?.start.toFixed(3)}–${it?.end.toFixed(3)} s${it?.clip ? `, linked to clip "${it.clip}"` : ""})`);
+  } else if (s?.kind === "subtitles") out.push("selection: the subtitles track (style of all of them)");
+  else if (s?.kind === "transition" && s.clipId) out.push(`selection: ${s.side === "in" ? "in" : "out"} transition of ${clipLine(s.clipId)}`);
+  else out.push("selection: none");
+  out.push(c?.activeTrack ? `active track: ${trackName(c.activeTrack)}` : "active track: none");
   out.push(...sequenceLines(c?.sequence));
   return out;
 }
@@ -690,7 +689,7 @@ function contextBlock(h: ChatHost, c: ChatContext | undefined): string {
   const lines = h.moment(t);
   lines.push(...selectionLines(p, c));
   if (c?.marks && (c.marks.in !== undefined || c.marks.out !== undefined))
-    lines.push(`trecho marcado: ${c.marks.in?.toFixed(3) ?? "início"} s → ${c.marks.out?.toFixed(3) ?? "fim"} s`);
+    lines.push(`marked range: ${c.marks.in?.toFixed(3) ?? "start"} s → ${c.marks.out?.toFixed(3) ?? "end"} s`);
   return `<editor>\n${lines.join("\n")}\n</editor>\n\n`;
 }
 
@@ -805,17 +804,17 @@ export function handoffText(items: ChatItem[], from: number, agentName: (id: str
   const lines: string[] = [];
   for (const it of items.slice(0, from).slice(-16)) {
     if (it.kind === "summary") {
-      lines.push(`Resumo da conversa anterior (com ${agentName(it.from)}${it.project ? `, no projeto "${it.project}"` : ""}):`);
-      if (it.goal) lines.push(`- Pedido inicial da pessoa: ${it.goal}`);
-      if (it.done.length) lines.push(`- O que já foi feito no editor:\n${it.done.map((d) => `  • ${d}`).join("\n")}`);
-      for (const r of it.recent) lines.push(`${r.who === "user" ? "Pessoa" : "Assistente"}: ${r.text}`);
-      lines.push("(fim do resumo)");
-    } else if (it.kind === "user") lines.push(`Pessoa: ${it.text.slice(0, 800)}`);
-    else if (it.kind === "assistant" && it.text.trim()) lines.push(`Assistente: ${it.text.slice(0, 800)}`);
-    else if (it.kind === "tool") lines.push(`(ferramenta: ${it.summary.slice(0, 120)})`);
+      lines.push(`Summary of the previous conversation (with ${agentName(it.from)}${it.project ? `, in project "${it.project}"` : ""}):`);
+      if (it.goal) lines.push(`- The person's first request: ${it.goal}`);
+      if (it.done.length) lines.push(`- What was already done in the editor:\n${it.done.map((d) => `  • ${d}`).join("\n")}`);
+      for (const r of it.recent) lines.push(`${r.who === "user" ? "Person" : "Assistant"}: ${r.text}`);
+      lines.push("(end of summary)");
+    } else if (it.kind === "user") lines.push(`Person: ${it.text.slice(0, 800)}`);
+    else if (it.kind === "assistant" && it.text.trim()) lines.push(`Assistant: ${it.text.slice(0, 800)}`);
+    else if (it.kind === "tool") lines.push(`(tool: ${it.summary.slice(0, 120)})`);
   }
   return lines.length
-    ? `[Esta conversa começou com outro assistente. Últimas mensagens, para você continuar de onde parou (o estado atual do projeto está no arquivo; releia se precisar):\n${lines.join("\n")}]\n\n`
+    ? `[This conversation started with another assistant. The last messages, so you can carry on where it left off (the project's current state is in the file; read it again if needed):\n${lines.join("\n")}]\n\n`
     : "";
 }
 
@@ -1328,7 +1327,7 @@ export class ChatSession {
       void this.save().catch(() => {});
       return allow
         ? ({ behavior: "allow", updatedInput: input, decisionClassification: "user_temporary" } as PermissionResult)
-        : ({ behavior: "deny", message: "O usuário não permitiu esta ação. Siga sem ela ou pergunte o que ele prefere.", decisionClassification: "user_reject" } as PermissionResult);
+        : ({ behavior: "deny", message: "The user did not allow this action. Carry on without it or ask what they prefer.", decisionClassification: "user_reject" } as PermissionResult);
     };
   }
 
@@ -1343,12 +1342,12 @@ export class ChatSession {
     try {
       const memory = await this.host.readMemory();
       const attachedNote = files.length
-        ? `[Arquivos que a pessoa anexou a esta mensagem, na pasta do projeto (leia com a ferramenta de leitura de arquivos; imagens e PDFs também):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
+        ? `[Files the person attached to this message, in the project folder (read them with the file reading tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
       const handoff = this.handoffFrom !== undefined ? handoffText(this.items, this.handoffFrom, (id) => AGENTS[id as AgentId]?.name ?? id) : "";
       if (this.agent !== "claude") {
         const st = await this.ensureAcp();
-        const intro = st.fresh ? `[Instruções do editor ChrisCut, valem para toda a conversa]\n${systemPrompt(this.host, memory)}\n\n` : "";
+        const intro = st.fresh ? `[Instructions from the ChrisCut editor, for the whole conversation]\n${systemPrompt(this.host, memory)}\n\n` : "";
         const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + contextBlock(this.host, context) + attachedNote + userText, abort.signal);
         this.handoffFrom = undefined;
         if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: t("chatSrv.maxTurns") });
@@ -1378,7 +1377,7 @@ export class ChatSession {
       this.stderr = "";
       const run = this.runtime.query ?? ((p) => sdkQuery(p));
       const attached = files.length
-        ? `[Arquivos que a pessoa anexou a esta mensagem, na pasta do projeto (leia com a ferramenta Read; imagens e PDFs também):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
+        ? `[Files the person attached to this message, in the project folder (read them with the Read tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
       await this.consume(run({ prompt: handoff + contextBlock(this.host, context) + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) }), abort.signal);
       this.handoffFrom = undefined;

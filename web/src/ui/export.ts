@@ -1,7 +1,7 @@
 /**
  * "Exportar projeto" dialog: pick a destination, what to take along (media
  * groups, rendered videos, transcripts, memory) with a "select all" box, and,
- * under "Mais opções", whole files (default) or only the used parts, and
+ * under "More options", whole files (default) or only the used parts, and
  * unused media. "Exportar como .zip" (footer) writes a single .zip instead
  * of a folder.
  * The server works out the plan (POST /api/export/plan) on every change and

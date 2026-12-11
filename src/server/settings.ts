@@ -55,7 +55,7 @@ export const SettingsSchema = z.object({
   acceleration: z.enum(["gpu", "cpu"]).default("gpu"),
   /** How Claude Code signs in: the user's Claude subscription (claude auth login) or the saved API key. */
   agentAuth: z.enum(["subscription", "apiKey"]).default("subscription"),
-  /** Google Drive: OAuth client ID typed in Configurações (the secret goes to the SecretStore). */
+  /** Google Drive: OAuth client ID typed in Settings (the secret goes to the SecretStore). */
   googleClientId: z.string().optional(),
   /** Google Picker: number of the Google Cloud project (app id). */
   googleAppId: z.string().optional(),

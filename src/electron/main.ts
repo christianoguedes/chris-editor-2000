@@ -378,10 +378,10 @@ function buildMenu(): void {
     // Copy/paste in text fields on macOS needs an Edit menu; on Windows it would
     // steal Ctrl+Z/Ctrl+C/Ctrl+V from the timeline, so it is left out.
     template.splice(1, 0, { role: "editMenu", label: t("desktop.mEdit") });
-    // The first menu on macOS is the app's: Configurações and Sair live there.
+    // The first menu on macOS is the app's: Settings and Quit live there.
     const file = template[0].submenu as MenuItemConstructorOptions[];
     file.splice(file.length - 4, 4);
-    // Ajuda › Sobre moves to the app menu, like on every Mac app.
+    // Help › About moves to the app menu, like on every Mac app.
     const help = template[template.length - 1].submenu as MenuItemConstructorOptions[];
     help.splice(
       help.findIndex((i) => i.label === t("desktop.mAboutDots")),

@@ -1,8 +1,8 @@
 ﻿; Windows installer additions (electron-builder `nsis.include`).
 ;
 ; The installer is "assisted" (oneClick: false) but kept to the fewest pages:
-;   1. Opções: a checkbox, checked by default,
-;      "Associar arquivos .chris ao ChrisCut";
+;   1. Options: a checkbox, checked by default,
+;      "Associate .chris files with ChrisCut";
 ;   2. progress; 3. finish (with "run the app").
 ; It always installs for the current user only (no admin): the "for all users
 ; or only me?" page is skipped (customInstallMode) and the folder cannot be
@@ -53,23 +53,23 @@
     StrCpy $chrisAssociate 1
   !macroend
 
-  ; The "Opções" page, shown before the files are copied.
+  ; The "Options" page, shown before the files are copied.
   !macro customPageAfterChangeDir
     Page custom chrisOptionsPageCreate chrisOptionsPageLeave
 
     Function chrisOptionsPageCreate
-      !insertmacro MUI_HEADER_TEXT "Opções" "Instalação do ChrisCut para o seu usuário."
+      !insertmacro MUI_HEADER_TEXT "Options" "Installing ChrisCut for your user."
       nsDialogs::Create 1018
       Pop $0
       ${If} $0 == error
         Abort
       ${EndIf}
-      ${NSD_CreateLabel} 0 0 100% 24u "O app é instalado só para o seu usuário, sem pedir permissão de administrador, com atalhos na área de trabalho e no menu Iniciar."
+      ${NSD_CreateLabel} 0 0 100% 24u "The app is installed only for your user, without asking for administrator permission, with shortcuts on the desktop and in the Start menu."
       Pop $0
-      ${NSD_CreateCheckbox} 0 36u 100% 12u "Associar arquivos .chris ao ChrisCut"
+      ${NSD_CreateCheckbox} 0 36u 100% 12u "Associate .chris files with ChrisCut"
       Pop $chrisAssociateBox
       ${NSD_SetState} $chrisAssociateBox $chrisAssociate
-      ${NSD_CreateLabel} 12u 50u 95% 24u "Os projetos (.chris) passam a abrir no editor com um clique duplo e ganham o ícone do ChrisCut."
+      ${NSD_CreateLabel} 12u 50u 95% 24u "Projects (.chris) open in the editor with a double click and get the ChrisCut icon."
       Pop $0
       nsDialogs::Show
     FunctionEnd

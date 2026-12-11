@@ -2,7 +2,7 @@
  * The first-run setup (onboarding) server: the web UI plus the settings and
  * AI-assistant routes, without a project. The desktop app opens it before
  * the start screen while `settings.onboarded` is false, and again from the
- * menu (Ajuda › Configuração inicial). In development:
+ * menu (Help › First-run setup). In development:
  * `npm run dev -- setup` opens it in the browser.
  *
  *   GET /onboarding.html          the setup page (dist/web)

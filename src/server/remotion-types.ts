@@ -1,5 +1,5 @@
 /**
- * Type checking and completions for a Remotion animation's code (the "Código"
+ * Type checking and completions for a Remotion animation's code (the "Code"
  * panel): a TypeScript language service over the folder's scripts, with the
  * text being edited in place of the file on disk. TypeScript and React's types
  * come from the Remotion install (the kit), never from the app; the code is

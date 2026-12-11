@@ -1,5 +1,5 @@
 /**
- * Google Drive in the UI: the Configurações section (OAuth client, connect,
+ * Google Drive in the UI: the Settings section (OAuth client, connect,
  * disconnect), the Drive folder browser, the export destination switch and
  * the "Abrir projeto do Google Drive" dialog. Talks to /api/drive/* (see
  * src/server/google-drive.ts). With the drive.file scope the app only sees
@@ -139,9 +139,9 @@ export async function pickInGoogle(mode: "folder" | "import"): Promise<DrivePick
   return null;
 }
 
-// ------------------------------------------------------------------ Configurações
+// ------------------------------------------------------------------ Settings
 
-/** The "Google Drive" section of Configurações (also shown in the import dialog when not connected). */
+/** The "Google Drive" section of Settings (also shown in the import dialog when not connected). */
 export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "error" | "") => void = () => {}): HTMLElement {
   const box = h("div", { class: "drive-settings" });
   const clientId = h("input", { type: "text", placeholder: "…apps.googleusercontent.com", autocomplete: "off", spellcheck: false, class: "drive-client-id" });

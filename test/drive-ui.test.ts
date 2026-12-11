@@ -60,7 +60,7 @@ afterAll(async () => {
 });
 
 describe("Google Drive UI", () => {
-  it("connects from Configurações", async () => {
+  it("connects from Settings", async () => {
     await page.click("#settings");
     const dlg = page.locator("dialog.settings");
     const connect = dlg.locator(".drive-connect");

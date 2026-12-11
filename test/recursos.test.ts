@@ -136,7 +136,7 @@ describe("placing recursos", () => {
     return { p, media: { v: m("video", 20), wipe: m("video", 1), logo: m("image", 0, 400, 200), intro: m("video", 3), song: m("audio", 60, 0, 0) } };
   };
 
-  it("transição: chroma key, centered on the nearest cut, under the logos", () => {
+  it("transition: chroma key, centered on the nearest cut, under the logos", () => {
     const { p, media } = base();
     const r = placeRecurso(p, media, { category: "transicoes", assetId: "wipe", playhead: 4.6, duration: 10 });
     const c = r.project.clips.find((x) => x.id === r.clipId)!;
@@ -168,7 +168,7 @@ describe("placing recursos", () => {
     expect(end.project.clips.find((x) => x.id === end.clipId)!.start).toBe(10);
   });
 
-  it("música: whole video, 30% volume, fade out", () => {
+  it("music: whole video, 30% volume, fade out", () => {
     const { p, media } = base();
     const r = placeRecurso(p, media, { category: "musicas", assetId: "song", playhead: 5, duration: 10 });
     const c = r.project.clips.find((x) => x.id === r.clipId)!;
@@ -181,7 +181,7 @@ describe("placing recursos", () => {
 
 const agent = fakeAgent();
 
-describe("recursos and músicas in the editor", () => {
+describe("resources and music in the editor", () => {
   let srv: RunningServer;
   let browser: Browser;
   let page: Page;
@@ -243,7 +243,7 @@ describe("recursos and músicas in the editor", () => {
     await expect.poll(() => page.locator(".mus-row .ok").count()).toBe(1);
   });
 
-  it("Créditos lists the credit of the music in use", async () => {
+  it("Credits lists the credit of the music in use", async () => {
     await page.click('#leftTabs button[data-tab="library"]');
     await page.click(`text=${t("library.credits")}`);
     expect(await page.locator("dialog.credits textarea").inputValue()).toContain("Licensed under Creative Commons: By Attribution 4.0 License");

@@ -185,7 +185,7 @@ describe("HyperFrames in the editor (real renders)", () => {
     agent.script.push([{ text: "ok" }]);
     await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "e agora?", context: { time: 1.5 } }) });
     await expect.poll(() => agent.calls.length).toBe(2);
-    expect(agent.calls[1].prompt).toMatch(/clipe "[^"]+", animação HyperFrames "caixa", trilha "Lower third", 0\.5–2\.5 s.*papel: tarja/);
+    expect(agent.calls[1].prompt).toMatch(/clip "[^"]+", HyperFrames animation "caixa", track "Lower third", 0\.5–2\.5 s.*role: tarja/);
   });
 
   it("the final render overlays the animation (its transparent parts show what is below)", async () => {

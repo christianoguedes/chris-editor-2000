@@ -4,7 +4,7 @@
  * starting from what is already on this computer (installed CLIs, accounts
  * they signed in to, keys in environment variables). Served by
  * src/server/setup-server.ts; the desktop app shows it until it is finished
- * or skipped (settings.onboarded), and again from Ajuda › Configuração
+ * or skipped (settings.onboarded), and again from Help › First-run
  * inicial. Works in a browser too (`chriscut setup --open`).
  */
 import type { AccelerationView, AgentSummary, RemotionStatus, SettingsView } from "../../src/server/types.js";

@@ -213,7 +213,7 @@ describe("chat with an ACP agent", () => {
     expect(st.items.some((i) => i.kind === "thinking" && i.text === "pensando…")).toBe(true);
     // The first prompt of the session carries the editor's instructions; the next ones don't.
     const prompts = (await readFile(logFile(), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === "session/prompt");
-    expect(prompts[0].params.prompt[0].text).toContain("[Instruções do editor ChrisCut");
+    expect(prompts[0].params.prompt[0].text).toContain("[Instructions from the ChrisCut editor");
     // The settings remember the assistant.
     expect((await get<{ default: string }>("/api/agents")).default).toBe("gemini");
   });
@@ -227,7 +227,7 @@ describe("chat with an ACP agent", () => {
     const snap = await get<{ project: { name: string } }>("/api/project");
     expect(snap.project.name).toBe("Pelo ACP");
     const prompts = (await readFile(logFile(), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === "session/prompt");
-    expect(prompts.at(-1).params.prompt[0].text).not.toContain("[Instruções do editor ChrisCut");
+    expect(prompts.at(-1).params.prompt[0].text).not.toContain("[Instructions from the ChrisCut editor");
     // Without the token the MCP endpoint refuses.
     const r = await fetch(srv.url + "/mcp/editor", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     expect(r.status).toBe(401);

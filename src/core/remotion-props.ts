@@ -3,7 +3,7 @@
  *
  * A composition can declare a zod `schema` for its props (and always has
  * `defaultProps`). The editor shows flat props as fields in the inspector
- * ("Textos / Variáveis"), the same fields HyperFrames variables use: a clip
+ * ("Texts / Variables"), the same fields HyperFrames variables use: a clip
  * gives its own values, the live page receives them as input props and the
  * render passes them to `renderMediaOnWeb`.
  *

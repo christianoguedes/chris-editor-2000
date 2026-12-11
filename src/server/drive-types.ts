@@ -6,11 +6,11 @@ export interface DriveStatus {
   configured: boolean;
   connected: boolean;
   email?: string;
-  /** Where the OAuth client comes from: Configurações, environment variables or the installer's build. */
+  /** Where the OAuth client comes from: Settings, environment variables or the installer's build. */
   source?: "settings" | "env" | "build";
-  /** The client ID typed in Configurações (not secret). */
+  /** The client ID typed in Settings (not secret). */
   clientId?: string;
-  /** Last characters of the client secret saved in Configurações, e.g. "…a1B2". */
+  /** Last characters of the client secret saved in Settings, e.g. "…a1B2". */
   clientSecretHint?: string;
   /** The Google Picker can be used (API key and app id configured). */
   picker: boolean;

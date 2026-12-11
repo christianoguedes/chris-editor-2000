@@ -215,7 +215,7 @@ export const ClipSchema = z
     role: z.enum(["tarja"]).optional(),
     /**
      * Id of the transcription insert this clip came from (every piece of one
-     * cut video shares it): "Editar transcrição" replaces them all.
+     * cut video shares it): "Edit transcript" replaces them all.
      */
     transcript: id.optional(),
     /**

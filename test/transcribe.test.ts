@@ -242,9 +242,9 @@ describe("transcription", () => {
     expect(call.options.outputFormat?.type).toBe("json_schema");
     expect(call.options.mcpServers).toBeUndefined();
     expect(typeof call.options.systemPrompt).toBe("string");
-    expect(String(call.options.systemPrompt)).toContain("ÚLTIMA tentativa");
+    expect(String(call.options.systemPrompt)).toContain("LAST complete, good take");
     expect(call.prompt).toContain("0 0.20-0.50 olá");
-    expect(call.prompt).toContain("3 1.60-2.00 [som] (risos)");
+    expect(call.prompt).toContain("3 1.60-2.00 [sound] (risos)");
 
     expect(events.filter((e) => e.type === "transcript")).toContainEqual({ type: "transcript", assetId: "bruto" });
     const list = (await api<{ assetId: string; hasAnalysis: boolean; createdAt: string }[]>("GET", "/api/transcripts")).json;
@@ -268,7 +268,7 @@ describe("transcription", () => {
     expect((await waitJob(r.json.id)).status).toBe("done");
     const [first, second] = agent.calls.slice(-2);
     expect(first.prompt).toContain("seja mais agressivo");
-    expect(second.prompt).toContain("Sua resposta anterior era inválida");
+    expect(second.prompt).toContain("Your previous answer was invalid");
     expect(second.prompt).toContain("cuts.0.to");
     const b = (await api<TranscriptBundle>("GET", "/api/transcripts/bruto")).json;
     expect(b.analysis?.cuts.map((c) => c.id)).toEqual(["c1"]);
@@ -301,18 +301,18 @@ describe("transcription", () => {
       await new Promise((r) => setTimeout(r, 50));
     }
     const sys = (agent.calls.at(-1)!.options.systemPrompt as { append: string }).append;
-    expect(sys).toContain("## Transcrição e cortes automáticos");
-    expect(sys).toContain("SEMPRE peça a aprovação do usuário antes de inserir");
+    expect(sys).toContain("## Transcription and automatic cuts");
+    expect(sys).toContain("ALWAYS ask for the user's approval before inserting");
     const [read, apply, unknown] = agent.results.at(-1)!.map((x) => x.result as { content: { text: string }[]; isError?: boolean });
     expect(read.content[0].text).toContain("~~olá~~");
-    expect(read.content[0].text).toContain("- c1 [repeticao] palavras 0–0");
-    expect(read.content[0].text).toContain("Texto limpo: Olá, pessoal! Tudo bem?");
+    expect(read.content[0].text).toContain("- c1 [repeticao] words 0–0");
+    expect(read.content[0].text).toContain("Clean text: Olá, pessoal! Tudo bem?");
     expect(apply.isError).toBeFalsy();
     const out = JSON.parse(apply.content[0].text) as { clips: string[]; start: number };
     expect(out.start).toBe(4);
     expect(out.clips.length).toBe(2); // pause between "(risos)" and "tudo" removed
     expect(unknown.isError).toBe(true);
-    expect(unknown.content[0].text).toContain("cortes desconhecidos: nope");
+    expect(unknown.content[0].text).toContain("unknown cuts: nope");
 
     const onDisk = parseProject(JSON.parse(await readFile(path.join(dir, "proj", "Exemplo.chris"), "utf8")));
     const added = onDisk.clips.filter((c) => out.clips.includes(c.id));
@@ -438,7 +438,7 @@ describe("analysis of long transcripts", () => {
     const progress: number[] = [];
     const a = await analyzeTranscript(tt, { query: fa.query, model: "m", effort: "low", cwd: dir }, { onProgress: (f) => progress.push(f) });
     expect(fa.calls).toHaveLength(3);
-    expect(fa.calls[1].prompt).toContain("trecho 2 de 3");
+    expect(fa.calls[1].prompt).toContain("chunk 2 of 3");
     expect(fa.calls[1].prompt).toContain("1380 690.00-690.40 p1380");
     expect(fa.calls[1].prompt).not.toContain("\n1379 ");
     expect(a.display).toEqual({ 0: "P0", 1450: "B", 3199: "fim." });

@@ -392,7 +392,7 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     expect((await clip("c2")).transitionIn).toBeUndefined();
   });
 
-  it("keyframes: ⏱ on Posição then a change at another time animates x and y together; ◆ shows on the timeline; ] jumps", async () => {
+  it("keyframes: ⏱ on Position then a change at another time animates x and y together; ◆ shows on the timeline; ] jumps", async () => {
     await page.evaluate(() => window.chrisCut.seek(1));
     await page.click('[data-clip="c3"]', { position: { x: 30, y: 10 } });
     // Without keyframes the row already shows ⏱ ‹ ◆ › (previous/next disabled); ◆ adds the first one, like ⏱.

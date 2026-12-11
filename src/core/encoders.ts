@@ -18,7 +18,7 @@ export function hwCandidates(platform: string): HwEncoder[] {
   return platform === "darwin" ? ["h264_videotoolbox"] : ["h264_nvenc", "h264_qsv", "h264_amf"];
 }
 
-/** Name shown in Configurações. */
+/** Name shown in Settings. */
 export const ENCODER_LABEL: Record<H264Encoder, string> = {
   get libx264() { return t("encoders.cpu"); },
   h264_videotoolbox: "Apple (VideoToolbox)",

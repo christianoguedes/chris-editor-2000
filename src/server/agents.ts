@@ -12,7 +12,7 @@
  *
  * Detection: an installed copy in the app's folder, then the PATH and common
  * install folders; sign-in by environment variables, the CLIs' own credential
- * files and the keys saved in Configurações.
+ * files and the keys saved in Settings.
  * Downloads come from the npm registry at pinned, tested versions, checked
  * against the registry's sha512 before they are unpacked.
  */
@@ -51,7 +51,7 @@ export interface AgentDef {
   pkg(platform: NodeJS.Platform, arch: string): { name: string; version: string; file: string; runner?: "node" } | null;
   /** Environment variables holding an API key it accepts, with the provider of the key. */
   envKeys: { name: string; provider: string }[];
-  /** Provider of the key the user can save for it in Configurações (env variable it goes into). */
+  /** Provider of the key the user can save for it in Settings (env variable it goes into). */
   savedKey?: { provider: string; env: string; label: string; url: string };
   /** Files that exist once the user signed in with the CLI (relative to the home folder, or absolute). */
   authFiles(env: NodeJS.ProcessEnv, home: string): string[];

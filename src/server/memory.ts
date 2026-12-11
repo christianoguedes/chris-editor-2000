@@ -46,5 +46,5 @@ export function memoryForPrompt(text: string): string {
   const t = text.trim();
   if (!t) return "(vazia)";
   if (t.length <= MEMORY_PROMPT_LIMIT) return t;
-  return `${t.slice(0, MEMORY_PROMPT_LIMIT)}\n…(cortada: o arquivo passou de ${MEMORY_PROMPT_LIMIT} caracteres; resuma e organize esta memória)`;
+  return `${t.slice(0, MEMORY_PROMPT_LIMIT)}\n…(cut: the file is over ${MEMORY_PROMPT_LIMIT} characters; summarise and tidy up this memory)`;
 }

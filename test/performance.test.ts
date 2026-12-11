@@ -76,7 +76,7 @@ describe("performance modes", () => {
     expect(proxyArgs(info.path, "out.mp4", info, 480)).not.toContain("-threads");
   });
 
-  it("HyperFrames: workers, Chrome without the GPU on \"processador\", lower priority on \"equilibrado\"", async () => {
+  it("HyperFrames: workers, Chrome without the GPU on \"processador\", lower priority on \"balanced\"", async () => {
     expect(hyperframesPerfArgs({ performance: "max", acceleration: "gpu" })).toEqual(["-w", "auto"]);
     expect(hyperframesPerfArgs({ performance: "balanced", acceleration: "cpu" })).toEqual(["-w", hyperframesWorkers("balanced"), "--no-browser-gpu"]);
     // `--gpu` (HyperFrames' H.264 hardware encoding) never applies to the WebM with transparency.

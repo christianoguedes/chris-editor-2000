@@ -115,7 +115,7 @@ export class TranscriptionScreen {
   private dragMoved = false;
   /** Playing only the kept ranges ("Ouvir resultado"). */
   private resultPlay: KeptRange[] | null = null;
-  /** "Editar transcrição": the transcription insert being replaced. */
+  /** "Edit transcript": the transcription insert being replaced. */
   private replace: string | null = null;
   private tab: SideTab = "cortes";
   /** What the cut would put on the timeline (at 0): pieces and captions, for the preview. */
@@ -185,7 +185,7 @@ export class TranscriptionScreen {
 
   /**
    * Opens the screen of an asset: shows its transcript, or starts transcribing it.
-   * `replace`: the transcription insert on the timeline to redo ("Editar transcrição").
+   * `replace`: the transcription insert on the timeline to redo ("Edit transcript").
    */
   async open(assetId: string, o: { replace?: string } = {}): Promise<void> {
     this.close();

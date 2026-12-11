@@ -123,7 +123,7 @@ const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engi
 const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
 const music = new MusicPanel($("musicas"), store, recursosEnv);
 
-// Left panel tabs: Mídia | Recursos | Músicas.
+// Left panel tabs: Media | Resources | Music.
 function showTab(tab: string): void {
   for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
   for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
@@ -151,7 +151,7 @@ function setChatOpen(open: boolean): void {
 }
 $("chatToggle").onclick = () => setChatOpen(!document.body.classList.contains("chat-open"));
 
-// Side panels (left: Mídia/Recursos/Músicas; right: inspector) collapse to a thin strip
+// Side panels (left: Media/Resources/Music; right: inspector) collapse to a thin strip
 // at the window edge. A screen layout choice, remembered in this browser (not in the project).
 function setPanelCollapsed(side: "left" | "right", collapsed: boolean): void {
   document.body.classList.toggle(`${side}-collapsed`, collapsed);
@@ -573,7 +573,7 @@ window.addEventListener("keydown", (e) => {
 $("help").onclick = () => toggleShortcutsHelp();
 $("settings").onclick = () => void openSettings(showMessage, () => void chat.load());
 $("about").onclick = () => void openAbout(showMessage);
-// Desktop app menu (Arquivo › Configurações, Ajuda › Atalhos, Ajuda › Sobre).
+// Desktop app menu (File › Settings, Help › Shortcuts, Help › About).
 desktop?.onMenu((cmd) => {
   if (cmd === "settings") $("settings").click();
   else if (cmd === "about") $("about").click();

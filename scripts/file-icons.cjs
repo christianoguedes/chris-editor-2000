@@ -15,7 +15,7 @@ const SRC = path.join(BUILD, "file-icon.png");
 
 /** Width and height from the PNG header. */
 function pngSize(png) {
-  if (png.readUInt32BE(0) !== 0x89504e47 || png.toString("latin1", 12, 16) !== "IHDR") throw new Error(`${SRC} não é um PNG`);
+  if (png.readUInt32BE(0) !== 0x89504e47 || png.toString("latin1", 12, 16) !== "IHDR") throw new Error(`${SRC} is not a PNG`);
   return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
 }
 
@@ -23,7 +23,7 @@ function pngSize(png) {
 function decodePng(png) {
   const { width, height } = pngSize(png);
   const depth = png[24], color = png[25], interlace = png[28];
-  if (depth !== 8 || (color !== 6 && color !== 2) || interlace !== 0) throw new Error(`${SRC}: use um PNG RGBA de 8 bits sem entrelaçamento`);
+  if (depth !== 8 || (color !== 6 && color !== 2) || interlace !== 0) throw new Error(`${SRC}: use an 8-bit RGBA PNG without interlacing`);
   const chunks = [];
   for (let o = 8; o < png.length; ) {
     const len = png.readUInt32BE(o);
@@ -134,7 +134,7 @@ function ico(png) {
 function icns(png, size) {
   const types = { 16: "icp4", 32: "icp5", 64: "icp6", 128: "ic07", 256: "ic08", 512: "ic09", 1024: "ic10" };
   const type = types[size];
-  if (!type) throw new Error(`${SRC}: tamanho ${size}px não serve para .icns (use 512 ou 1024)`);
+  if (!type) throw new Error(`${SRC}: size ${size}px does not fit .icns (use 512 or 1024)`);
   const entry = Buffer.alloc(8);
   entry.write(type, 0, "latin1");
   entry.writeUInt32BE(8 + png.length, 4);
@@ -147,7 +147,7 @@ function icns(png, size) {
 function makeFileIcons() {
   const png = fs.readFileSync(SRC);
   const { width, height } = pngSize(png);
-  if (width !== height || width < 256) throw new Error(`${SRC} precisa ser quadrado, com 256 px ou mais (${width}x${height})`);
+  if (width !== height || width < 256) throw new Error(`${SRC} must be square, 256 px or more (${width}x${height})`);
   fs.writeFileSync(path.join(BUILD, "file-icon.ico"), ico(png));
   fs.writeFileSync(path.join(BUILD, "file-icon.icns"), icns(png, width));
 }

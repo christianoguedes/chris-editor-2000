@@ -210,7 +210,7 @@ export class LiveLayer {
     try {
       ok = typeof w?.__chrisSetVariables === "function" && w.__chrisSetVariables(c.variables ?? {}) === true;
     } catch (e) {
-      console.warn("animação ao vivo: variáveis", e);
+      console.warn("live animation: variables", e);
     }
     if (!ok) return false;
     inst.vars = varsKey(c.variables);
@@ -302,7 +302,7 @@ export class LiveLayer {
         tl?.seek(t, false);
       }
     } catch (e) {
-      console.warn("animação ao vivo: seek falhou", e);
+      console.warn("live animation: seek failed", e);
     }
   }
 
@@ -326,7 +326,7 @@ export class LiveLayer {
       ctx.drawElementImage(inst.iframe, 0, 0);
       inst.captured = t;
     } catch (e) {
-      console.warn("animação ao vivo: captura falhou", e);
+      console.warn("live animation: capture failed", e);
     }
     if (!this.pending) this.onFrame?.();
   }

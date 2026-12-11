@@ -66,7 +66,7 @@ describe("applyPatch", () => {
     const doc = { a: [1, 2], b: { c: 1, "x/y": 2 } };
     expect(applyPatch(doc, [{ op: "replace", path: "/a/1", value: 5 }])).toEqual({ a: [1, 5], b: { c: 1, "x/y": 2 } });
     expect(applyPatch(doc, [{ op: "add", path: "/a/-", value: 3 }, { op: "remove", path: "/b/x~1y" }])).toEqual({ a: [1, 2, 3], b: { c: 1 } });
-    expect(() => applyPatch(doc, [{ op: "replace", path: "/nope/1", value: 1 }])).toThrow(/inexistente/);
+    expect(() => applyPatch(doc, [{ op: "replace", path: "/nope/1", value: 1 }])).toThrow(/does not exist/);
     expect(doc.a).toEqual([1, 2]); // the input is not modified
   });
 });
@@ -133,22 +133,22 @@ describe("chat in the editor", () => {
     // What the agent received: the moment in the prompt, the editor's tools, the model and effort chosen.
     const call = agent.calls[0];
     expect(call.prompt).toContain("<editor>");
-    expect(call.prompt).toContain("tempo: 00:02.000");
-    expect(call.prompt).toMatch(/na tela \(de cima para baixo\):\n- clipe "logo1", imagem "logo"[^\n]*\n- clipe "t1"[^\n]*chroma key\n- clipe "c3"[^\n]*\n- clipe "c2", vídeo "bruto", trilha "Base", 2–4 s, mostra 2 s do arquivo/);
-    expect(call.prompt).toContain("legenda 1 (1.63–2.47 s)");
+    expect(call.prompt).toContain("time: 00:02.000");
+    expect(call.prompt).toMatch(/on screen \(top to bottom\):\n- clip "logo1", image "logo"[^\n]*\n- clip "t1"[^\n]*chroma key\n- clip "c3"[^\n]*\n- clip "c2", video "bruto", track "Base", 2–4 s, shows 2 s of the file/);
+    expect(call.prompt).toContain("subtitle 1 (1.63–2.47 s)");
     expect(call.prompt).toContain("põe um dissolve aqui");
-    // What is selected and the active track, so "esse clipe" / "nessa camada" make sense.
-    expect(call.prompt).toMatch(/seleção: clipe "c2" \(vídeo "[^"]*bruto[^"]*", trilha "v1" \(Base\), camada 3 de 3 contando de baixo, 2\.000–4\.000 s\)/);
-    expect(call.prompt).toMatch(/trilha ativa: "v1" \(Base\)/);
+    // What is selected and the active track, so "this clip" / "on this layer" make sense.
+    expect(call.prompt).toMatch(/selection: clip "c2" \(video "[^"]*bruto[^"]*", track "v1" \(Base\), layer 3 of 3 counting from the bottom, 2\.000–4\.000 s\)/);
+    expect(call.prompt).toMatch(/active track: "v1" \(Base\)/);
     expect(call.options).toMatchObject({ model: "claude-sonnet-5-5", effort: "high", cwd: dir, permissionMode: "default" });
     expect(Object.keys(call.options.mcpServers ?? {})).toEqual(["editor"]);
     const sys = call.options.systemPrompt as { append: string };
-    expect(sys.append).toContain("Manual do arquivo do projeto (.chris)");
-    expect(sys.append).toContain(`Arquivo da edição: ${path.join(dir, "Exemplo.chris")} (um arquivo .chris é JSON puro`);
+    expect(sys.append).toContain("Project file manual (.chris)");
+    expect(sys.append).toContain(`Edit file: ${path.join(dir, "Exemplo.chris")} (a .chris file is plain UTF-8 JSON`);
     expect(sys.append).toContain(path.join(dir, "memoria.md"));
     const shot = agent.results[0][1].result as { content: { type: string; text?: string }[] };
     expect(shot.content[0].type, shot.content[0].text).toBe("image");
-    expect(shot.content.at(-1)!.text).toContain("Quadro em 2.000 s");
+    expect(shot.content.at(-1)!.text).toContain("Frame at 2.000 s");
 
     // What the user sees.
     const st = await chatState();
@@ -182,10 +182,10 @@ describe("chat in the editor", () => {
     await post("/api/chat", { text: "confere a legenda" });
     await idle();
     const [found, missing] = agent.results.at(-1)!.map((r) => r.result as { content: { type: string; text?: string }[]; isError?: boolean });
-    const tt = Number(found.content.at(-1)!.text!.match(/Quadro em ([\d.]+) s/)![1]);
+    const tt = Number(found.content.at(-1)!.text!.match(/Frame at ([\d.]+) s/)![1]);
     expect(tt).toBeGreaterThan(2);
     expect(tt).toBeLessThan(3);
-    expect(found.content.at(-1)!.text).toContain('legenda 0 (1–3 s): "A universidade transforma a nossa região"');
+    expect(found.content.at(-1)!.text).toContain('subtitle 0 (1–3 s): "A universidade transforma a nossa região"');
     expect(missing.isError).toBe(true);
   });
 
@@ -195,7 +195,7 @@ describe("chat in the editor", () => {
     await idle();
     const r = agent.results.at(-1)![0].result as { content: { type: string; text?: string }[] };
     const fps = await page.evaluate(() => window.chrisCut.store.project.format.fps);
-    expect(Number(r.content.at(-1)!.text!.match(/Quadro em ([\d.]+) s/)![1])).toBeCloseTo(45 / fps, 3);
+    expect(Number(r.content.at(-1)!.text!.match(/Frame at ([\d.]+) s/)![1])).toBeCloseTo(45 / fps, 3);
   });
 
   it("deleting files asks the user first: Negar and Permitir", async () => {
@@ -281,7 +281,7 @@ describe("chat in the editor", () => {
     await post("/api/chat", { text: "oi" });
     await idle();
     const sys = (agent.calls.at(-1)!.options.systemPrompt as { append: string }).append;
-    expect(sys).toMatch(/<memoria-global>\n- Prefiro cortes secos\.\n<\/memoria-global>/);
+    expect(sys).toMatch(/<global-memory>\n- Prefiro cortes secos\.\n<\/global-memory>/);
     expect(sys).toContain("- Locutora: Ana Souza, reitora.");
 
     page.once("dialog", (d) => void d.accept());
@@ -349,7 +349,7 @@ describe("chat in the editor", () => {
     await idle();
     const call = agent.calls.at(-1)!;
     expect(call.options.resume).toBeUndefined(); // a fresh session for the new conversation
-    expect(call.prompt).toContain("Resumo da conversa anterior");
+    expect(call.prompt).toContain("Summary of the previous conversation");
     expect(call.prompt).toContain(sum.goal.slice(0, 40));
     // Both conversations are in the history now; the summary one is open.
     const after = (await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[];

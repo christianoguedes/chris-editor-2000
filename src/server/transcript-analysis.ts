@@ -40,7 +40,7 @@ export const ANSWER_SCHEMA = {
   properties: {
     display: {
       type: "array",
-      description: "Texto legível das palavras que mudam (pontuação, maiúscula, correção) ou somem do texto (\"\").",
+      description: "Readable text of the words that change (punctuation, capitals, fixes) or disappear from the text (\"\").",
       items: {
         type: "object",
         additionalProperties: false,
@@ -69,54 +69,54 @@ export const ANSWER_SCHEMA = {
 
 /** The answer for words `lo..hi` (inclusive ids). */
 function answerSchema(lo: number, hi: number) {
-  const wid = z.number().int().min(lo, `id fora do trecho (${lo}–${hi})`).max(hi, `id fora do trecho (${lo}–${hi})`);
+  const wid = z.number().int().min(lo, `id outside the chunk (${lo}–${hi})`).max(hi, `id outside the chunk (${lo}–${hi})`);
   return z.object({
     display: z.array(z.object({ id: wid, text: z.string() })),
     cuts: z.array(
       z
         .object({ from: wid, to: wid, reason: z.enum(REASONS), note: z.string().default(""), confident: z.boolean().default(true) })
-        .refine((c) => c.from <= c.to, "from deve ser menor ou igual a to"),
+        .refine((c) => c.from <= c.to, "from must be less than or equal to to"),
     ),
     summary: z.string().default(""),
   });
 }
 type Answer = z.output<ReturnType<typeof answerSchema>>;
 
-export const SYSTEM_PROMPT = `Você é um editor de vídeo experiente e revisor de texto em português do Brasil. Você recebe a transcrição LITERAL (verbatim) de um vídeo falado, feita por reconhecimento de fala: uma palavra por linha, com id, início e fim em segundos no arquivo original. Linhas marcadas [som] são sons que não são fala (risos, tosse, ruído, respiração…).
+export const SYSTEM_PROMPT = `You are an experienced video editor and copy editor. You receive the VERBATIM transcript of a spoken video, made by speech recognition: one word per line, with id, start and end in seconds in the original file. Lines marked [sound] are sounds that are not speech (laughter, coughing, noise, breathing…). The video can be in any language: work in the video's language.
 
-Sua tarefa tem duas partes.
+Your task has two parts.
 
-1. CORTES SUGERIDOS — trechos que um bom editor tiraria do vídeo:
-- "erro": palavra trocada, tropeço ou frase começada errada que a pessoa corrige logo depois. Corte a parte errada, mantenha a correção.
-- "repeticao": a pessoa repete uma frase ou um trecho (nova tentativa, "deixa eu falar de novo"). Mantenha a ÚLTIMA tentativa completa e boa; corte as anteriores, inteiras, incluindo comentários como "peraí", "de novo", "vou repetir".
-- "hesitacao": "é…", "hã", "ãh", "hum", "tipo", "né", "então…" usados como muleta, alongamentos e gaguejos ("a-a-amanhã"), quando cortar não prejudica o sentido nem o ritmo.
-- "som": tosse, pigarro, risada fora de contexto, barulho, respiração alta.
-- "fora": fala que não é para o público: "corta essa parte", conversa com quem está filmando, "já está gravando?", contagem "3, 2, 1".
-- "outro": algo que claramente deve sair mas não se encaixa acima (explique na nota).
-Regras dos cortes:
-- from e to são os ids da primeira e da última palavra cortada (inclusive). Corte sempre palavras inteiras e frases que façam sentido sozinhas: o que sobra precisa soar natural quando emendado.
-- Não sugira cortes de pausas/silêncio: isso é feito à parte.
-- Nunca corte conteúdo que muda o sentido do que a pessoa quis dizer. Na dúvida, sugira com confident=false (o usuário decide); use confident=true só quando tiver certeza de que o corte melhora o vídeo.
-- note: uma frase curta, na língua da interface (indicada no pedido), explicando o corte para o usuário (ex.: "repetiu a frase; ficou a 2ª tentativa", "tosse", "muleta 'tipo'").
-- Cortes não se sobrepõem; liste em ordem.
+1. SUGGESTED CUTS — ranges a good editor would remove from the video:
+- "erro" (mistake): a wrong word, a stumble or a sentence started wrong that the person corrects right after. Cut the wrong part, keep the correction.
+- "repeticao" (repetition): the person repeats a sentence or a passage (a new take, "let me say that again"). Keep the LAST complete, good take; cut the earlier ones whole, including remarks such as "hold on", "again", "I'll repeat".
+- "hesitacao" (hesitation): "uh", "um", "er", "like", "you know", "so…" used as fillers, drawn-out sounds and stutters ("t-t-tomorrow"), when cutting harms neither the meaning nor the rhythm.
+- "som" (sound): coughing, throat clearing, laughter out of context, noise, loud breathing.
+- "fora" (off-topic): speech not meant for the audience: "cut that part", talking to whoever is filming, "is it recording?", a countdown "3, 2, 1".
+- "outro" (other): something that clearly should go but does not fit above (explain in the note).
+Rules for cuts:
+- from and to are the ids of the first and last word cut (inclusive). Always cut whole words and sentences that make sense on their own: what remains must sound natural when joined.
+- Do not suggest cuts for pauses/silence: that is done separately.
+- Never cut content that changes the meaning of what the person meant. When in doubt, suggest it with confident=false (the user decides); use confident=true only when you are sure the cut improves the video.
+- note: a short sentence, in the interface language (given in the request), explaining the cut to the user (e.g. "repeated the sentence; kept the 2nd take", "cough", "filler 'like'").
+- Cuts do not overlap; list them in order.
 
-2. TEXTO "BONITO" (display) — o texto legível do que fica, para legendas:
-- Para cada palavra que fica, o texto como deve aparecer: pontuação (vírgulas, pontos, interrogação), maiúscula no início de frase e em nomes próprios, acentos, e correção de erros ÓBVIOS de reconhecimento (ex.: "nos" → "nós" quando é o pronome; "UFCAT" escrito certo; números por extenso ou em algarismos como for mais legível).
-- NUNCA invente palavras nem mude o sentido. Mantenha o jeito de falar da pessoa ("pra", "tá", "a gente" ficam como estão).
-- Uma muleta curta no meio da frase que não vale um corte (ex.: um "né" rápido) pode sair só do texto: display com texto vazio "".
-- Liste em display SOMENTE as palavras cujo texto muda ou some; as que ficam iguais à transcrição podem ser omitidas. A pontuação vai grudada na palavra (ex.: {"id": 12, "text": "ciência."}).
-- Sons [som] que ficam: omita (não entram no texto), a menos que façam sentido na legenda.
+2. "CLEAN" TEXT (display) — the readable text of what remains, for subtitles:
+- For each word that remains, the text as it should appear: punctuation (commas, periods, question marks), capitals at the start of sentences and in proper names, accents, and fixes of OBVIOUS recognition errors (e.g. a homophone that is clearly the other word; brand and institution names spelled right; numbers in words or digits, whichever reads better).
+- NEVER invent words or change the meaning. Keep the person's way of speaking (informal contractions stay as they are).
+- A short filler in the middle of a sentence that is not worth a cut can go from the text only: display with empty text "".
+- List in display ONLY the words whose text changes or disappears; those equal to the transcript can be left out. Punctuation sticks to the word (e.g. {"id": 12, "text": "science."}).
+- [sound] items that remain: leave them out (they do not go in the text), unless they make sense in the subtitle.
 
-3. summary: um parágrafo curto, na língua da interface, dizendo o que você sugeriu cortar e por quê.
+3. summary: a short paragraph, in the interface language, saying what you suggested cutting and why.
 
-Responda apenas com o JSON pedido.`;
+Answer only with the requested JSON.`;
 
 /** Numbered verbatim words of `lo..hi`, one per line. */
 export function wordLines(tt: Transcript, lo: number, hi: number): string {
   const lines: string[] = [];
   for (let i = lo; i <= hi; i++) {
     const w = tt.words[i];
-    lines.push(`${w.id} ${w.start.toFixed(2)}-${w.end.toFixed(2)} ${w.type === "event" ? `[som] ${w.text}` : w.text}${w.speaker ? ` (${w.speaker})` : ""}`);
+    lines.push(`${w.id} ${w.start.toFixed(2)}-${w.end.toFixed(2)} ${w.type === "event" ? `[sound] ${w.text}` : w.text}${w.speaker ? ` (${w.speaker})` : ""}`);
   }
   return lines.join("\n");
 }
@@ -124,10 +124,10 @@ export function wordLines(tt: Transcript, lo: number, hi: number): string {
 function userPrompt(tt: Transcript, chunk: { lo: number; hi: number; index: number; count: number }, instructions?: string): string {
   const part =
     chunk.count > 1
-      ? `Este é o trecho ${chunk.index + 1} de ${chunk.count} da transcrição (palavras ${chunk.lo} a ${chunk.hi}). As primeiras e as últimas ~${CHUNK_OVERLAP / 2} palavras se repetem nos trechos vizinhos, como contexto; use só ids deste trecho.\n\n`
+      ? `This is chunk ${chunk.index + 1} of ${chunk.count} of the transcript (words ${chunk.lo} to ${chunk.hi}). The first and last ~${CHUNK_OVERLAP / 2} words repeat in the neighbouring chunks, as context; use only ids from this chunk.\n\n`
       : "";
-  const extra = instructions?.trim() ? `\nInstruções do usuário para esta análise: ${instructions.trim()}\n` : "";
-  return `${part}Idioma detectado: ${tt.language || "desconhecido"}. Duração: ${tt.duration.toFixed(1)} s. Língua da interface (para note e summary): ${localeEnglishName()}.${extra}\n<transcricao>\n${wordLines(tt, chunk.lo, chunk.hi)}\n</transcricao>`;
+  const extra = instructions?.trim() ? `\nThe user's instructions for this analysis: ${instructions.trim()}\n` : "";
+  return `${part}Detected language: ${tt.language || "unknown"}. Duration: ${tt.duration.toFixed(1)} s. Interface language (for note and summary): ${localeEnglishName()}.${extra}\n<transcript>\n${wordLines(tt, chunk.lo, chunk.hi)}\n</transcript>`;
 }
 
 /** Overlapping chunks of word ids [lo, hi] with the "core" [coreLo, coreHi] whose results are kept. */
@@ -153,7 +153,7 @@ function jsonFromText(s: string): unknown {
   const body = fenced ? fenced[1] : s;
   const a = body.indexOf("{");
   const b = body.lastIndexOf("}");
-  if (a < 0 || b <= a) throw new Error("a resposta não tem JSON");
+  if (a < 0 || b <= a) throw new Error("the answer has no JSON");
   return JSON.parse(body.slice(a, b + 1));
 }
 
@@ -171,7 +171,7 @@ async function ask(rt: AnalysisRuntime, prompt: string, signal?: AbortSignal): P
     tools: [],
     allowedTools: [],
     permissionMode: "default",
-    canUseTool: async () => ({ behavior: "deny", message: "Nenhuma ferramenta nesta tarefa: responda só com o JSON." }),
+    canUseTool: async () => ({ behavior: "deny", message: "No tools in this task: answer only with the JSON." }),
     systemPrompt: SYSTEM_PROMPT,
     outputFormat: { type: "json_schema", schema: ANSWER_SCHEMA as unknown as Record<string, unknown> },
     maxTurns: 6,
@@ -205,7 +205,7 @@ async function ask(rt: AnalysisRuntime, prompt: string, signal?: AbortSignal): P
   } catch (e) {
     if (signal?.aborted) throw new Error("cancelado");
     if (e instanceof SyntaxError) throw e;
-    if ((e as Error).message === "a resposta não tem JSON") throw e;
+    if ((e as Error).message === "the answer has no JSON") throw e;
     throw new Error(friendlyError(e, stderr));
   } finally {
     signal?.removeEventListener("abort", onAbort);
@@ -227,13 +227,13 @@ async function analyzeChunk(tt: Transcript, rt: AnalysisRuntime, chunk: { lo: nu
   const prompt = userPrompt(tt, chunk, instructions);
   let problem = "";
   for (let attempt = 0; attempt < 2; attempt++) {
-    const p = attempt === 0 ? prompt : `${prompt}\n\nSua resposta anterior era inválida:\n${problem}\nResponda de novo, só com o JSON no formato pedido e só com ids deste trecho.`;
+    const p = attempt === 0 ? prompt : `${prompt}\n\nYour previous answer was invalid:\n${problem}\nAnswer again, only with the JSON in the requested format and only with ids from this chunk.`;
     let raw: unknown;
     try {
       raw = await ask(rt, p, signal);
     } catch (e) {
-      if (!(e instanceof SyntaxError) && (e as Error).message !== "a resposta não tem JSON") throw e;
-      problem = `não era um JSON válido (${(e as Error).message})`;
+      if (!(e instanceof SyntaxError) && (e as Error).message !== "the answer has no JSON") throw e;
+      problem = `it was not valid JSON (${(e as Error).message})`;
       continue;
     }
     const r = schema.safeParse(raw);

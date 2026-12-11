@@ -1,6 +1,6 @@
 /**
  * The Remotion packages the editor downloads when the user installs Remotion
- * (Configurações › Animações Remotion). Generated from an npm lockfile: exact
+ * (Settings › Remotion animations). Generated from an npm lockfile: exact
  * versions, tarballs and sha512. Remotion never ships inside the app (license:
  * the user accepts it at install time). TypeScript and React's types come along
  * for the code editor (type checking and completions). Bump together with the tests.
