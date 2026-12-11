@@ -81,6 +81,8 @@ export interface SequenceTween {
   dissolve?: "in" | "out";
   /** Element ids this tween animates. */
   targets: string[];
+  /** GSAP repeat (count -1 = forever), kept as written; start/duration/keyframes are the first cycle. */
+  repeat?: { count: number; yoyo?: true; delay?: number };
   editable: boolean;
   /** Why it is read-only (Portuguese, shown to the user). */
   reason?: string;
@@ -579,6 +581,11 @@ function toTween(a: GsapAnimation, node: AnyNode, loops: CodeRange[], targets: s
   };
   if (a.ease) tt8.ease = a.ease;
   if (a.fromProperties) tt8.fromProperties = a.fromProperties;
+  const ex = a.extras ?? {};
+  const count = extraLiteral(ex.repeat);
+  const delay = extraLiteral(ex.repeatDelay);
+  if (typeof count === "number" && count !== 0)
+    tt8.repeat = { count, ...(extraLiteral(ex.yoyo) === true ? { yoyo: true as const } : {}), ...(typeof delay === "number" && delay ? { delay } : {}) };
   const reason = readOnlyReason(a, node, loops);
   if (reason) {
     tt8.editable = false;
@@ -587,6 +594,15 @@ function toTween(a: GsapAnimation, node: AnyNode, loops: CodeRange[], targets: s
   return tt8;
 }
 
+const REPEAT_KEYS = new Set(["repeat", "yoyo", "repeatDelay"]);
+/** An extra config value written as a literal number or boolean (the parser keeps extras as `__raw:<code>`). */
+function extraLiteral(v: unknown): number | boolean | undefined {
+  if (typeof v === "number" || typeof v === "boolean") return v;
+  if (typeof v !== "string") return undefined;
+  const code = v.startsWith("__raw:") ? v.slice(6).trim() : v.trim();
+  if (code === "true" || code === "false") return code === "true";
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(code) ? Number(code) : undefined;
+}
 const CALLBACK_KEYS = new Set(["modifiers", "onUpdate", "onStart", "onComplete", "onRepeat"]);
 const CODE_DRAWN = t("hfEdit.drawnByCode");
 
@@ -602,7 +618,9 @@ function readOnlyReason(a: GsapAnimation, node: AnyNode, loops: CodeRange[]): st
   if (callbacks.length) return `${CODE_DRAWN} (${callbacks.join(", ")}).`;
   const values = [a.properties, a.fromProperties, ...(a.keyframes?.keyframes ?? []).map((k) => k.properties)];
   for (const v of values) for (const [k, x] of Object.entries(v ?? {})) if (isRaw(x)) return t("hfEdit.valueComputed", { prop: k });
-  const extras = Object.keys(a.extras ?? {}).filter((k) => ["repeat", "yoyo", "stagger", "repeatDelay", "onUpdate", "modifiers"].includes(k));
+  // repeat / yoyo / repeatDelay written as literals are kept as they are: the first cycle stays editable.
+  const literal = (k: string) => REPEAT_KEYS.has(k) && extraLiteral(a.extras![k]) !== undefined;
+  const extras = Object.keys(a.extras ?? {}).filter((k) => ["repeat", "yoyo", "stagger", "repeatDelay", "onUpdate", "modifiers"].includes(k) && !literal(k));
   if (extras.length) return t("hfEdit.uses", { what: extras.join(", ") });
   if (a.arcPath || a.keyframes?.fromMotionPath) return t("hfEdit.motionPath");
   return undefined;

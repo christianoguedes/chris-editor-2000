@@ -1136,6 +1136,7 @@ body.seq-open #inspector > .insp:not(.seq-insp) { display: none; }
 .seq-el .label { top: 4px; display: flex; align-items: center; gap: 3px; }
 .seq-el.to-lane { box-shadow: 0 0 0 2px #ffd59a; }
 .seq-el.off { opacity: .4; }
+.seq-rep { position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%); font-size: 10px; color: #d9b98f; white-space: nowrap; pointer-events: none; }
 .seq-el.locked { cursor: default; }
 .seq-el.locked::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: repeating-linear-gradient(135deg, #0000 0 6px, #0003 6px 9px); }
 .seq-head .hb-i { flex: none; margin-top: -3px; }
@@ -1163,6 +1164,13 @@ body.seq-open #inspector > .insp:not(.seq-insp) { display: none; }
 .code-pane { position: absolute; top: 0; right: 0; bottom: 0; width: var(--code-w); min-width: 300px; max-width: calc(100% - 220px); z-index: 5;
   display: flex; flex-direction: column; background: var(--code-bg); border-left: 1px solid var(--line); line-height: normal; }
 .code-pane[hidden] { display: none; }
+.code-pane.floating { position: fixed; inset: 3vh 3vw; width: auto; max-width: none; min-width: 0; z-index: 60; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 20px 60px #000a; }
+.code-pane.floating .code-resize { display: none; }
+.code-pane.floating .code-body { font-size: 14px; }
+.code-backdrop { position: fixed; inset: 0; z-index: 59; background: #0009; }
+.code-backdrop[hidden] { display: none; }
+.code-close { flex: none; margin: 0 2px 4px; font-size: 12px; padding: 3px 12px; border-radius: 6px; border: 1px solid var(--line); background: #ffffff0a; cursor: pointer; }
+.code-close:hover { border-color: #3d4450; }
 .code-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 2; }
 .code-resize:hover, .code-resize:active { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px 5px, transparent 5px); }
 .code-head { display: flex; align-items: center; gap: 4px; padding: 4px 6px 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }

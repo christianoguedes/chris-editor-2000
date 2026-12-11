@@ -89,4 +89,5 @@ export default {
   "sequence.bringForward": { en: "Bring forward", pt: "Trazer para frente", es: "Traer adelante", zh: "上移一层" },
   "sequence.sendBackward": { en: "Send backward", pt: "Enviar para trás", es: "Enviar atrás", zh: "下移一层" },
   "sequence.deleteEl": { en: "Delete element", pt: "Apagar elemento", es: "Eliminar elemento", zh: "删除元素" },
+  "sequence.repeatTip": { en: "Repeats as written in the code: the bar and its keyframes are the first cycle", pt: "Repete como está no código: a barra e os keyframes são o primeiro ciclo", es: "Se repite como está en el código: la barra y sus fotogramas clave son el primer ciclo", zh: "按代码中的设置重复：此条及其关键帧为第一个循环" },
 } satisfies Msgs;

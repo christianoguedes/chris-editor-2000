@@ -147,7 +147,8 @@ describe("code editor: panel in the sequence editor", () => {
     page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: process.env.CODE_SHOTS ? 2 : 1 });
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("dialog", (d) => void d.accept());
-    await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+    // The code beside the preview (these tests use it with the timeline); the floating window has its own test.
+    await page.addInitScript(() => (localStorage.setItem("chrisCut.chatOpen", "0"), localStorage.getItem("chrisCut.codeFloating") ?? localStorage.setItem("chrisCut.codeFloating", "0")));
     await page.goto(srv.url);
     await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
     await page.evaluate(() => window.chrisCut.sequence.open("hf1"));
@@ -184,6 +185,32 @@ describe("code editor: panel in the sequence editor", () => {
     expect(frame.x + frame.width).toBeLessThanOrEqual(pane.x + 1);
     expect(frame.width).toBeLessThanOrEqual(frameBefore.width + 1);
     await shot("code-panel");
+  });
+
+  it("the large floating window: almost the whole screen, with Save and Close; remembered; docks back", async () => {
+    await page.locator(".code-dock").click();
+    await page.waitForSelector(".code-pane.floating");
+    const vp = page.viewportSize()!;
+    const pane = (await page.locator(".code-pane").boundingBox())!;
+    expect(pane.width).toBeGreaterThan(vp.width * 0.9);
+    expect(pane.height).toBeGreaterThan(vp.height * 0.9);
+    expect(await page.locator(".code-backdrop").isVisible()).toBe(true);
+    expect(await page.locator(".code-pane .code-save").isVisible()).toBe(true);
+    expect(await page.evaluate(() => localStorage.getItem("chrisCut.codeFloating"))).toBe("1");
+    await shot("code-floating");
+    // Close: gone with its backdrop; E opens it floating again.
+    await page.locator(".code-close").click();
+    await page.waitForSelector(".code-pane", { state: "hidden" });
+    expect(await page.locator(".code-backdrop").isVisible()).toBe(false);
+    await page.locator(".seq-bar").click({ position: { x: 400, y: 10 } });
+    await page.keyboard.press("e");
+    await page.waitForSelector(".code-pane.floating .cm-editor");
+    // Back beside the preview (the next tests use it there).
+    await page.locator(".code-dock").click();
+    await page.waitForSelector(".code-pane:not(.floating)");
+    expect(await page.locator(".code-backdrop").isVisible()).toBe(false);
+    const frame = (await page.locator(".seq-frame").boundingBox())!;
+    expect(frame.x + frame.width).toBeLessThanOrEqual((await page.locator(".code-pane").boundingBox())!.x + 1);
   });
 
   it("typing does not reach the app's shortcuts; Ctrl+S saves the HTML: file, model, live preview and undo follow", async () => {
@@ -255,7 +282,7 @@ describe("code editor: panel in the sequence editor", () => {
     await poll(() => readFile(css, "utf8")).toBe(TEMA);
     await poll(async () => (await code()).text).toBe(TEMA);
     // The close button hides the panel; the preview takes the room back.
-    await page.locator(`.code-pane .ib[aria-label="${t("codeEditor.hide")}"]`).click();
+    await page.locator(".code-pane .code-close").click();
     expect(await page.locator(".code-pane").isHidden()).toBe(true);
     expect(errors).toEqual([]);
   });

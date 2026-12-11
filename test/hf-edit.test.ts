@@ -591,3 +591,46 @@ describe("the chriscut-hyperframes skill's example", () => {
     expect(apply(html, { op: "delete", element: "logo" })).not.toContain('"#logo"');
   });
 });
+
+describe("sequence: tweens with repeat / yoyo", () => {
+  const LOOPED = TARJA.replace(
+    `tl.from("#nome", { y: 40, duration: 0.5, ease: "power2.out" }, 0.3);`,
+    `tl.to("#nome", { y: -100, duration: 1, repeat: 3, yoyo: true, repeatDelay: 0.2, ease: "sine.inOut" }, 0.3);`,
+  ).replace(
+    `["#nome", "#cargo"].forEach((sel, i) => tl.to(sel, { opacity: 0, duration: 0.3 }, 4.4 + i * 0.1));`,
+    `tl.to("#nome", { opacity: 0, duration: 0.3 }, 4.4);\n      tl.to("#cargo", { opacity: 0, duration: 0.3 }, 4.5);`,
+  );
+  const KEEP = /repeat: 3, yoyo: true, repeatDelay: 0\.2/;
+
+  it("is editable when repeat, yoyo and repeatDelay are literals; the model says how it repeats", () => {
+    expect(LOOPED).not.toBe(TARJA);
+    const tw = el(readSequence(LOOPED), "nome").tweens[0];
+    expect(tw.editable).toBe(true);
+    expect(tw.repeat).toEqual({ count: 3, yoyo: true, delay: 0.2 });
+    expect(tw).toMatchObject({ start: 0.3, duration: 1 });
+  });
+
+  it("every edit keeps the repetition as written", () => {
+    const outs = [
+      apply(LOOPED, { op: "props", element: "nome", time: 1.3, values: { y: -150 } }),
+      apply(LOOPED, { op: "move-keyframe", element: "nome", from: 1.3, to: 1.5 }),
+      apply(LOOPED, { op: "keyframe", element: "nome", time: 0.8, values: { y: -50 } }),
+      apply(LOOPED, { op: "timing", element: "nome", start: 1 }),
+      apply(LOOPED, { op: "duplicate", element: "nome" }),
+    ];
+    for (const out of outs) {
+      expect(out).not.toBe(LOOPED);
+      expect(out).toMatch(KEEP);
+      expect(readSequence(out).elements.find((e) => e.id === "nome")!.tweens[0].repeat).toEqual({ count: 3, yoyo: true, delay: 0.2 });
+    }
+    // Moving the element carries its tween (no longer blocked).
+    expect(el(readSequence(outs[3]), "nome").tweens[0].start).toBeCloseTo(1, 5);
+    expect(outs[4].match(KEEP)!.length).toBe(1);
+    expect(outs[4].split("repeat: 3").length - 1).toBe(2);
+  });
+
+  it("a computed repeat stays locked", () => {
+    const tw = el(readSequence(LOOPED.replace("repeat: 3", "repeat: n")), "nome").tweens[0];
+    expect(tw.editable).toBe(false);
+  });
+});

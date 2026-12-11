@@ -478,7 +478,8 @@ describe("a Remotion clip in the editor", () => {
     browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
     page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+    // The code beside the preview (these tests use it with the timeline); the floating window has its own test.
+    await page.addInitScript(() => (localStorage.setItem("chrisCut.chatOpen", "0"), localStorage.getItem("chrisCut.codeFloating") ?? localStorage.setItem("chrisCut.codeFloating", "0")));
     await page.goto(srv.url);
     await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
   }, 120_000);

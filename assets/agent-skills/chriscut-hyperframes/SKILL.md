@@ -131,4 +131,8 @@ Each piece is an element with its own id, layer, name, timing and tweens; texts 
 
 The same lower third "adjusted by the AI" could build the pieces in a loop and stagger them: shorter, but its timing and motion would be locked in the editor.
 
-What stays locked (the user edits the code or asks you): tweens made in loops or functions, computed values (`Math.random()`, JS variables, `stagger` functions), CSS `@keyframes`, canvas, WebGL, Lottie and other runtimes. Use them when the design needs them, but keep the parts the user is likely to adjust (entrance timing, position, size, texts, colors) literal and per element.
+Repeating motion is fine: `repeat`, `yoyo` and `repeatDelay` written as numbers (`tl.to("#star", { y: -20, duration: 1.5, repeat: 3, yoyo: true }, 0)`) keep the tween editable; the editor edits the first cycle and keeps the repetition as written. Prefer a number of repeats that fits the duration over `repeat: -1`.
+
+**Generated decoration** (a starfield, particles, confetti, a grid of dots) is often easier in code. Keep it editable as a whole: put the generated pieces inside one container element with its own `id`, `class="clip"`, timing, layer and `data-label` ("Stars"), and give the container its entrance and exit as literal tweens on its `#id`. The user can then move, hide, crop, fade and reorder the whole effect; only its inner motion stays in code. Never animate the container itself inside the loop.
+
+What stays locked (the user edits the code or asks you): tweens made in loops or functions, `stagger`, computed values (`Math.random()`, JS variables), a `repeat` or `yoyo` that is not a literal, CSS `@keyframes`, canvas, WebGL, Lottie and other runtimes. Use them when the design needs them, but keep the parts the user is likely to adjust (entrance timing, position, size, texts, colors) literal and per element.

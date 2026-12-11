@@ -85,6 +85,8 @@ interface FileDoc {
 
 const POLL_MS = 2000;
 const WIDTH_KEY = "chrisCut.codeWidth";
+/** "0": the code sits beside the preview; otherwise it opens as a large floating window. */
+const FLOAT_KEY = "chrisCut.codeFloating";
 const MIN_W = 300;
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
@@ -117,6 +119,10 @@ export class CodeEditor {
   /** Bumped when the asset changes: late answers for the previous one are dropped. */
   private gen = 0;
   private btn: HTMLButtonElement | null = null;
+  private floating = localStorage.getItem(FLOAT_KEY) !== "0";
+  private dockBtn: HTMLButtonElement | null = null;
+  /** Behind the floating window: the editor is dimmed (a click there does not close it, so nothing is lost). */
+  private backdrop = h("div", { class: "code-backdrop", hidden: "" });
 
   readonly pane = h("div", { class: "code-pane", hidden: "" });
   private tabs = h("div", { class: "code-tabs", role: "tablist", "aria-label": t("codeEditor.files") });
@@ -135,11 +141,13 @@ export class CodeEditor {
       this.tabs,
       iconButton("zoomIn", t("codeEditor.search"), () => this.view?.search(), { cls: "sm flat", key: "Ctrl+F" }),
       iconButton("refresh", t("codeEditor.reload"), () => void this.loadList(), { cls: "sm flat" }),
+      (this.dockBtn = iconButton("dock", "", () => this.setFloating(!this.floating), { cls: "sm flat code-dock" })),
       this.saveBtn,
-      iconButton("close", t("codeEditor.hide"), () => this.hide(), { cls: "sm flat", key: "E" }),
+      h("button", { class: "code-close", type: "button", "data-tip": t("codeEditor.hide"), "data-key": "E", onclick: () => this.hide() }, t("common.close")),
     );
     this.pane.append(resize, head, this.notice, this.body, this.foot);
-    stage.appendChild(this.pane);
+    stage.append(this.backdrop, this.pane);
+    this.applyLayout();
     const w = Number(localStorage.getItem(WIDTH_KEY));
     if (w >= MIN_W) this.stage.style.setProperty("--code-w", `${w}px`);
     document.addEventListener("visibilitychange", () => this.open && !document.hidden && void this.poll());
@@ -172,7 +180,7 @@ export class CodeEditor {
     if (!this.host.assetId()) return;
     this.open = true;
     this.pane.hidden = false;
-    this.stage.classList.add("code-open");
+    this.applyLayout();
     this.syncButton();
     clearInterval(this.pollTimer);
     this.pollTimer = setInterval(() => void this.poll(), POLL_MS);
@@ -206,8 +214,31 @@ export class CodeEditor {
     this.open = false;
     clearInterval(this.pollTimer);
     this.pane.hidden = true;
-    this.stage.classList.remove("code-open");
+    this.applyLayout();
     this.syncButton();
+  }
+
+  /** A large floating window (default) or a panel beside the preview; remembered. */
+  setFloating(on: boolean): void {
+    this.floating = on;
+    localStorage.setItem(FLOAT_KEY, on ? "1" : "0");
+    this.applyLayout();
+    this.view?.focus();
+  }
+  get isFloating(): boolean {
+    return this.floating;
+  }
+
+  private applyLayout(): void {
+    this.pane.classList.toggle("floating", this.floating);
+    this.backdrop.hidden = !(this.open && this.floating);
+    this.stage.classList.toggle("code-open", this.open && !this.floating);
+    if (this.dockBtn) {
+      const tip = this.floating ? t("codeEditor.dock") : t("codeEditor.float");
+      this.dockBtn.replaceChildren(inlineIcon(this.floating ? "dock" : "window", 14));
+      this.dockBtn.setAttribute("data-tip", tip);
+      this.dockBtn.setAttribute("aria-label", tip);
+    }
   }
 
   private syncButton(): void {
