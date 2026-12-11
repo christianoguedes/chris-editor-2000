@@ -350,7 +350,7 @@ export class PreviewEngine {
     const live = this.live ? tl.clips.filter((c) => this.isLive(c)) : [];
     const voice = this.snapshot?.voice;
     const duck = this.duckFor(tl);
-    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck);
+    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout);
     // The video just got ready: keep the live frame until the video shows this instant.
     const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
     if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));
@@ -447,11 +447,13 @@ export class PreviewEngine {
           sourceSize: size,
         });
       }
-      if (c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
+      // Background removed: the backdrop is still the whole picture (as in the render), from the plain proxy.
+      const bdSource = this.snapshot?.cutout?.[c.clip.id]?.state === "ready" ? this.pool.plainFor(c.clip.id) : source;
+      if (c.clip.backdrop && bdSource && canHaveBackdrop(c.source.kind, c.source.alpha)) {
         // Blurred copy filling the frame, under the clip.
         items.push({
           key: `bd:${c.clip.id}`,
-          source,
+          source: bdSource,
           dynamic: c.source.kind !== "image",
           placement: { ...backdropPlacement(size, frame), opacity: opacityAt(c, t) },
           sourceSize: size,

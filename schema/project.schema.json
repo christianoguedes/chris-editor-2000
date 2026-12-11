@@ -754,6 +754,11 @@
               }
             }
           },
+          "cutout": {
+            "description": "Remove the background around the person (AI mask, video clips only)",
+            "type": "object",
+            "properties": {}
+          },
           "role": {
             "type": "string",
             "enum": [

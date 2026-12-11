@@ -155,6 +155,14 @@ export function components(root = ROOT, packages = npmPackages(root)) {
     note: "Ships in the installers: the offline engine of \"Improve voice\" (noise suppression for speech), the release binary of the project's command-line tool.",
     texts: [readText(path.join(root, "vendor", "deep-filter", "LICENSE-deep-filter.txt"))].filter(Boolean),
   });
+  list.push({
+    name: "MODNet (portrait matting model)",
+    version: "modnet_photographic_portrait_matting.onnx",
+    license: "Apache-2.0",
+    url: "https://github.com/ZHKKKe/MODNet",
+    note: "Ships with the app (assets/models/modnet): the AI model of \"Remove background\", the official pre-trained weights in ONNX, run on this computer by ONNX Runtime.",
+    texts: [readText(path.join(root, "assets", "models", "modnet", "LICENSE"))].filter(Boolean),
+  });
   for (const name of ["hyperframes", "gsap"]) {
     const p = pkg(name);
     if (!p) continue;

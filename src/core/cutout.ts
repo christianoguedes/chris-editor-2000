@@ -1,0 +1,300 @@
+/**
+ * "Remove background": a transparency mask of the person in a video clip,
+ * made by MODNet (a small portrait matting model, Apache-2.0, shipped in
+ * assets/models/modnet) run on this computer through ONNX Runtime. The source
+ * file is never changed; two files are kept in `.chris-cache/cutout/`:
+ *
+ * - `<tag>_<startMs>_<endMs>.mkv`: the mask (lossless grey video, at the
+ *   model's working size and the proxy's frame rate). The render scales it to
+ *   the clip's picture and uses it as its alpha (`alphamerge`, render/plan.ts).
+ * - `<tag>_<startMs>_<endMs>.webm`: the preview copy, the picture with the mask
+ *   as its alpha (VP9 with transparency, at the proxy's size), which the
+ *   preview plays instead of the proxy.
+ *
+ * Each pair covers a part of the source (whole seconds around the clip, with
+ * a second to spare on each side, like "Improve voice") and `tag` hashes the
+ * file's content key and the model, so any cached pair that covers what a
+ * clip plays is reused.
+ *
+ * Node only (ffmpeg, ONNX Runtime).
+ */
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Readable, Writable } from "node:stream";
+import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "./color.js";
+import { contentKey, hashString } from "./content-key.js";
+import { ffmpegPath, runFfmpeg } from "./ffmpeg.js";
+import type { MediaInfo } from "./probe.js";
+import { CACHE_DIR, getProxyShortSide, proxyFps } from "./proxy.js";
+import { voiceRange, type VoiceRange } from "./voice.js";
+import { t } from "../i18n/index.js";
+
+/** Changes when the model or the way the mask is made changes (old masks are then made again). */
+const MODEL_VERSION = "modnet-photo-1";
+
+export type CutoutRange = VoiceRange;
+
+/** A cached mask and preview copy, and the part of the source they cover. */
+export interface CutoutFile extends CutoutRange {
+  /** The mask (grey video). */
+  matte: string;
+  /** The preview copy (VP9 with alpha). */
+  preview: string;
+}
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** The MODNet model: CHRIS_MODNET, else the one in assets/models/modnet. */
+export function modnetPath(): string {
+  return process.env.CHRIS_MODNET || path.join(repoRoot, "assets", "models", "modnet", "modnet_photographic_portrait_matting.onnx");
+}
+
+export function cutoutFolder(projectDir: string): string {
+  return path.join(projectDir, CACHE_DIR, "cutout");
+}
+
+/** cutout tag of a media file as it is now (path, size, modification time). */
+export function cutoutTagFor(info: { path: string; size: number; mtimeMs: number }): string {
+  return hashString(contentKey({ fileKey: contentKey({ path: path.resolve(info.path), size: info.size, mtime: Math.round(info.mtimeMs) }), model: MODEL_VERSION }));
+}
+
+/** What to make for a clip playing [srcIn, srcIn + duration] of a source `sourceDuration` long. */
+export const cutoutRange = voiceRange;
+
+const NAME = /^([0-9a-f]+)_(\d+)_(\d+)\.(mkv|webm)$/;
+
+/** A cached pair with this tag that covers `need` (the shortest one), or null. */
+export async function findCutoutFile(projectDir: string, tag: string, need: CutoutRange): Promise<CutoutFile | null> {
+  const dir = cutoutFolder(projectDir);
+  const names = new Set(await readdir(dir).catch(() => [] as string[]));
+  let best: CutoutFile | null = null;
+  for (const n of names) {
+    const m = NAME.exec(n);
+    if (!m || m[1] !== tag || m[4] !== "mkv") continue;
+    const preview = n.replace(/\.mkv$/, ".webm");
+    if (!names.has(preview)) continue;
+    const start = Number(m[2]) / 1000;
+    const end = Number(m[3]) / 1000;
+    if (start > need.start + 1e-3 || end < need.end - 1e-3) continue;
+    if (!best || end - start < best.end - best.start) best = { matte: path.join(dir, n), preview: path.join(dir, preview), start, end };
+  }
+  return best;
+}
+
+/**
+ * Size the model works at: shortest side 384 (never more than the source),
+ * both sides multiples of 32. MODNet's own examples use 512; 384 keeps the
+ * hair almost as fine at half the work (a vertical 1080×1920 video is read at
+ * 384×672, about 7 frames a second on a 4-core processor alone).
+ */
+export function modelSize(width: number, height: number): { width: number; height: number } {
+  const r32 = (x: number) => Math.max(32, Math.round(x / 32) * 32);
+  const short = Math.min(width, height);
+  const s = r32(Math.min(384, short));
+  const l = r32((s * Math.max(width, height)) / Math.max(1, short));
+  return width >= height ? { width: l, height: s } : { width: s, height: l };
+}
+
+/** Size of the preview copy: the proxy's (shortest side 720 by default, never upscaled), even. */
+function previewSize(width: number, height: number): { width: number; height: number } {
+  const ev = (x: number) => Math.max(2, Math.round(x / 2) * 2);
+  const short = Math.min(width, height);
+  const s = Math.min(getProxyShortSide(), short);
+  const k = s / Math.max(1, short);
+  return { width: ev(width * k), height: ev(height * k) };
+}
+
+// ---------------------------------------------------------------------------
+// ONNX Runtime
+
+type Ort = typeof import("onnxruntime-node");
+type Session = import("onnxruntime-node").InferenceSession;
+const sessions = new Map<string, Promise<{ ort: Ort; session: Session }>>();
+
+/** Execution providers to try: the graphics card's (Windows: DirectML; Mac: Core ML) when asked, then the processor. */
+function providers(gpu: boolean): string[] {
+  if (gpu && process.platform === "win32") return ["dml", "cpu"];
+  if (gpu && process.platform === "darwin") return ["coreml", "cpu"];
+  return ["cpu"];
+}
+
+async function session(gpu: boolean): Promise<{ ort: Ort; session: Session }> {
+  const model = modnetPath();
+  const key = `${model}|${gpu}`;
+  let s = sessions.get(key);
+  if (!s) {
+    s = (async () => {
+      if (!existsSync(model)) throw new Error(t("cutout.noModel"));
+      let ort: Ort;
+      try {
+        const mod = (await import("onnxruntime-node")) as Ort & { default?: Ort };
+        ort = mod.InferenceSession ? mod : mod.default!;
+      } catch (e) {
+        throw new Error(t("cutout.noRuntime", { message: String((e as Error).message).slice(0, 300) }));
+      }
+      try {
+        return { ort, session: await ort.InferenceSession.create(model, { executionProviders: providers(gpu) }) };
+      } catch (e) {
+        // The graphics card's provider may be missing or fail: the processor always works.
+        if (!gpu) throw new Error(t("cutout.noRuntime", { message: String((e as Error).message).slice(0, 300) }));
+        return { ort, session: await ort.InferenceSession.create(model, { executionProviders: ["cpu"] }) };
+      }
+    })();
+    s.catch(() => sessions.delete(key));
+    sessions.set(key, s);
+  }
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Making the mask
+
+export interface MakeCutoutOptions {
+  signal?: AbortSignal;
+  onProgress?: (fraction: number) => void;
+  /** Use the graphics card when it can (settings: Performance). */
+  gpu?: boolean;
+}
+
+/** Frames of `bytes` each from a stream (backpressure: the next chunk is read when the caller asks). */
+async function* frames(stream: Readable, bytes: number): AsyncGenerator<Buffer> {
+  let parts: Buffer[] = [];
+  let have = 0;
+  for await (const chunk of stream as AsyncIterable<Buffer>) {
+    parts.push(chunk);
+    have += chunk.length;
+    while (have >= bytes) {
+      const all = parts.length === 1 ? parts[0] : Buffer.concat(parts);
+      yield all.subarray(0, bytes);
+      const rest = all.subarray(bytes);
+      parts = rest.length ? [Buffer.from(rest)] : [];
+      have = rest.length;
+    }
+  }
+}
+
+function write(w: Writable, b: Buffer): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ok = w.write(b, (e) => (e ? reject(e) : undefined));
+    if (ok) resolve();
+    else w.once("drain", resolve);
+  });
+}
+
+function ffmpegProcess(args: string[], signal?: AbortSignal) {
+  const child = spawn(ffmpegPath(), ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...args], { windowsHide: true, signal, stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (d: Buffer) => {
+    stderr = (stderr + d.toString()).slice(-4000);
+  });
+  const done = new Promise<void>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with code ${code}: ${stderr.trim().split(/\r?\n/).slice(-5).join(" ")}`))));
+  });
+  done.catch(() => {});
+  return { child, done };
+}
+
+/**
+ * Makes the mask and the preview copy of `range` of `info`'s file and returns
+ * them. Throws a clear message when the model or ONNX Runtime is missing.
+ */
+export async function makeCutoutFile(projectDir: string, info: MediaInfo, tag: string, range: CutoutRange, opts: MakeCutoutOptions = {}): Promise<CutoutFile> {
+  const dir = cutoutFolder(projectDir);
+  const work = path.join(dir, `work-${process.pid}-${randomUUID().slice(0, 8)}`);
+  await mkdir(work, { recursive: true });
+  const len = range.end - range.start;
+  const rate = proxyFps(info);
+  const total = Math.max(1, Math.round(len * rate));
+  const p = (f: number) => opts.onProgress?.(Math.max(0, Math.min(1, f)));
+  const ms = modelSize(info.width, info.height);
+  const tone = isHdrTransfer(info.transfer) ? `${toneMapFilters(info.transfer)},` : "";
+  const base = `${work}${path.sep}`;
+  try {
+    const { ort, session: s } = await session(!!opts.gpu);
+    // The picture at the model's size, RGB, one frame after the other.
+    const dec = ffmpegProcess(
+      ["-ss", String(range.start), "-t", String(len), "-i", info.path, "-an", "-sn", "-vf", `${untaggedAsBt709(info.colorSpace)}${tone}fps=${rate},scale=${ms.width}:${ms.height}:flags=area,format=rgb24`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+      opts.signal,
+    );
+    // The mask, lossless.
+    const matteTmp = `${base}matte.mkv`;
+    const enc = ffmpegProcess(["-f", "rawvideo", "-pix_fmt", "gray", "-s", `${ms.width}x${ms.height}`, "-framerate", String(rate), "-i", "pipe:0", "-c:v", "ffv1", matteTmp], opts.signal);
+    const n = ms.width * ms.height;
+    const input = new Float32Array(3 * n);
+    let prev: Float32Array | null = null;
+    let count = 0;
+    try {
+      for await (const fr of frames(dec.child.stdout, 3 * n)) {
+        // NCHW, scaled to -1..1 (how MODNet was trained).
+        for (let i = 0, j = 0; i < n; i++, j += 3) {
+          input[i] = fr[j] / 127.5 - 1;
+          input[n + i] = fr[j + 1] / 127.5 - 1;
+          input[2 * n + i] = fr[j + 2] / 127.5 - 1;
+        }
+        const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, ms.height, ms.width]) });
+        const m = out[s.outputNames[0]].data as Float32Array;
+        // Steadier edges: where the mask barely changed since the last frame, the two are averaged
+        // (small flicker goes away; real movement, a bigger change, is kept as it is).
+        const g = Buffer.allocUnsafe(n);
+        for (let i = 0; i < n; i++) {
+          let v = m[i];
+          if (prev && Math.abs(v - prev[i]) < 0.1) v = (v + prev[i]) / 2;
+          m[i] = v;
+          g[i] = Math.max(0, Math.min(255, Math.round(v * 255)));
+        }
+        prev = m;
+        await write(enc.child.stdin, g);
+        count++;
+        p((count / total) * 0.85);
+      }
+    } finally {
+      enc.child.stdin.end();
+    }
+    await dec.done;
+    await enc.done;
+    if (!count) throw new Error(t("cutout.noFrames"));
+
+    // The preview copy: the picture with the mask as its alpha.
+    const ps = previewSize(info.width, info.height);
+    const previewTmp = `${base}preview.webm`;
+    await runFfmpeg(
+      [
+        "-ss", String(range.start), "-t", String(len), "-i", info.path,
+        "-i", matteTmp,
+        "-filter_complex",
+        `[0:v]${untaggedAsBt709(info.colorSpace)}${tone}fps=${rate},scale=${ps.width}:${ps.height}:flags=bilinear,format=yuv420p${tone ? `,${BT709_TAGS}` : ""}[v];` +
+          `[1:v]scale=${ps.width}:${ps.height}:flags=bilinear,format=gray[m];[v][m]alphamerge,format=yuva420p[out]`,
+        "-map", "[out]", "-an",
+        "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
+        "-crf", "30", "-b:v", "0", "-auto-alt-ref", "0", "-g", String(Math.max(1, Math.round(rate))),
+        previewTmp,
+      ],
+      { signal: opts.signal, totalSeconds: len, onProgress: (f) => p(0.85 + f * 0.15) },
+    );
+    const stem = `${tag}_${Math.round(range.start * 1000)}_${Math.round(range.end * 1000)}`;
+    const matte = path.join(dir, `${stem}.mkv`);
+    const preview = path.join(dir, `${stem}.webm`);
+    await rename(previewTmp, preview);
+    await rename(matteTmp, matte);
+    p(1);
+    return { matte, preview, start: range.start, end: range.end };
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+/** Cached pairs not in `keep` (mask paths), e.g. of clips that no longer remove their background. */
+export async function pruneCutoutFiles(projectDir: string, keep: Set<string>): Promise<void> {
+  const dir = cutoutFolder(projectDir);
+  for (const n of await readdir(dir).catch(() => [] as string[])) {
+    const m = NAME.exec(n);
+    if (!m) continue;
+    const matte = path.join(dir, n.replace(/\.webm$/, ".mkv"));
+    if (!keep.has(matte)) await rm(path.join(dir, n), { force: true });
+  }
+}

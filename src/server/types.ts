@@ -61,7 +61,16 @@ export interface ProjectSnapshot {
   speech?: Record<string, [number, number][]>;
   /** Files whose speech is still being found (the ducking follows when it is ready). */
   speechPending?: string[];
+  /** "Remove background": state of each clip with `cutout` (clip id → state). */
+  cutout?: Record<string, CutoutStatus>;
 }
+
+/**
+ * A clip's background removal: `ready` plays `url` (the picture with its
+ * mask as alpha, starting at `start` seconds of the source) instead of the
+ * proxy; while `working` or after an `error` the clip shows its whole picture.
+ */
+export type CutoutStatus = { state: "ready"; url: string; start: number } | { state: "working"; progress: number } | { state: "error"; error: string };
 
 /**
  * A clip's cleaned sound ("Improve voice"): `ready` plays `url` (a file that
@@ -75,7 +84,7 @@ export type VoiceStatus =
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;

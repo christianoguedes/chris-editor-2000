@@ -135,6 +135,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   "chromaKey": { ... },      // optional
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
+  "cutout": {},              // optional: remove the background around the person (AI mask; video clips only)
   "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity and volume
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // optional
@@ -242,6 +243,14 @@ Cuts the clip's edges, like Premiere's Crop effect. Each side is the **fraction 
 ```
 
 Fills the whole frame behind the clip with the same picture, scaled to cover the frame, centered and blurred: the usual "blurred background" for a horizontal video in a vertical edit (or the other way round). It is drawn right under the clip, with the clip's opacity, fades and dissolves, and ignores the clip's position, zoom, rotation and chroma key. `blur` goes from 0 (sharp) to 1 (strongest; 0.5 is a good default). Video and image clips only (not audio, not animations).
+
+### `cutout`
+
+```json
+"cutout": {}
+```
+
+Removes the background around the people in a video clip, without a green screen: a small AI model (MODNet, Apache-2.0, shipped with the app) runs on the computer, offline, and finds the person in every frame; everything else becomes transparent, so the tracks below (or the clip's own `backdrop`, which still shows the whole picture, blurred: a portrait look) show through. Works best with one or a few people in front of the camera. The mask is made once per clip range, in the background, and cached in `.chris-cache/cutout/` (`<file>_<startMs>_<endMs>.mkv`, the mask at the model's size, and `.webm`, the picture with transparency the preview plays); until it is ready the preview plays the clip as it is, and an export waits for it. Trimming inside the range reuses it. The original file is not changed. Video clips only (not images, audio or animations). Works with position, zoom, rotation, crop, keyframes and dissolves.
 
 ### `chromaKey`
 
@@ -370,7 +379,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice") and `audio.duck` (automatic ducking) on clips. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking) and `cutout` (remove background) on clips. |
 
 ## Full example
 

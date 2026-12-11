@@ -508,6 +508,15 @@ export function setClipVoice(p: Project, id: string, voice: Clip["audio"]["voice
   return next;
 }
 
+/** Turns "remove background" (AI mask around the person) on or off for a video clip. */
+export function setClipCutout(p: Project, id: string, on: boolean): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (on) c.cutout = {};
+  else delete c.cutout;
+  return next;
+}
+
 /**
  * Sets one value of an animation clip's variables (`undefined` goes back to
  * the composition's default); an empty map is removed.

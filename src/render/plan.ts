@@ -53,6 +53,12 @@ export interface PlanOptions {
   soundInput?: (assetId: string, index: number) => string | undefined;
   /** "Improve voice": a clip's cleaned sound (`file` starts at `start` seconds of the source), played instead of its own. */
   voiceInput?: (clipId: string) => { file: string; start: number } | undefined;
+  /**
+   * "Remove background": a video clip's mask (`file`, grey video starting at
+   * `start` seconds of the source) and the size of the picture it goes on (the
+   * clip's input: the original, or the proxy in drafts). Used as its alpha.
+   */
+  cutoutInput?: (clipId: string) => { file: string; start: number; width: number; height: number } | undefined;
   /** Automatic ducking: where people speak in each asset (source seconds); clips with `audio.duck` go down under it. */
   speech?: (assetId: string) => TimeSpan[] | undefined;
   /** H.264 encoder (default libx264; a graphics card's, see core/gpu.ts). ProRes ignores it. */
@@ -142,7 +148,14 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       last = `bv${vi}`;
     }
     if (c.visible) {
-      const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files, !opts.proxyInputs);
+      const cut = c.source.kind === "video" ? opts.cutoutInput?.(c.clip.id) : undefined;
+      let matte: Matte | undefined;
+      if (cut) {
+        // The mask is intra-only (FFV1): an exact seek to the same source time as the picture.
+        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip - cut.start)), "-t", f(sp.take), "-i", cut.file);
+        matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height) };
+      }
+      const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files, !opts.proxyInputs, matte);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -327,6 +340,13 @@ interface VideoChain {
   y: number;
 }
 
+/** A clip's background-removal mask: its ffmpeg input and the picture's size. */
+interface Matte {
+  n: number;
+  width: number;
+  height: number;
+}
+
 function buildVideoChain(
   c: ResolvedClip,
   n: number,
@@ -337,11 +357,20 @@ function buildVideoChain(
   vi: number,
   files: Record<string, string>,
   toneMap: boolean,
+  matte?: Matte,
 ): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
   const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=PTS-STARTPTS`];
   if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
+  if (matte) {
+    // "Remove background": the mask, at the picture's size and frame rate, becomes its alpha.
+    const head = parts.splice(0).join(",");
+    parts.push(
+      `${head}[cm${vi}];[${matte.n}:v]setpts=PTS-STARTPTS,fps=${f(fps)},scale=${matte.width}:${matte.height}:flags=bilinear,format=gray[mm${vi}];` +
+        `[cm${vi}]scale=${matte.width}:${matte.height}[cs${vi}];[cs${vi}][mm${vi}]alphamerge`,
+    );
+  }
 
   // Crop (clip.crop): cut the source's edges first; the placement below is moved so the rest stays put.
   // An animated crop is a per-frame alpha mask on the whole picture instead (the picture stays put either way).

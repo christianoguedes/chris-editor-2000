@@ -54,6 +54,7 @@
     "express": "^5.3.0",
     "gsap": "^3.15.1",
     "hyperframes": "0.10.23",
+    "onnxruntime-node": "^1.31.1",
     "puppeteer-core": "25.19.0",
     "tar": "^7.5.24",
     "undici": "^7.30.5",
@@ -144,7 +145,12 @@
         }
       ],
       "icon": "build/icon.png",
-      "artifactName": "ChrisCut-${version}-setup.${ext}"
+      "artifactName": "ChrisCut-${version}-setup.${ext}",
+      "files": [
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -224,7 +230,12 @@
             }
           }
         ]
-      }
+      },
+      "files": [
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/**"
+      ]
     },
     "linux": {
       "target": [

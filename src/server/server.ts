@@ -89,6 +89,7 @@ import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
+import { Cutouts, registerCutoutRoutes } from "./cutout.js";
 import { SpeechIndex } from "./speech.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
@@ -268,6 +269,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "voice", snapshot: snapshot() }),
   });
   registerVoiceRoutes(app, voices, () => lp.dir);
+  // "Remove background": masks of the video clips that ask for it (cutout.ts).
+  const cutouts = new Cutouts({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    changed: () => broadcast({ type: "project", reason: "cutout", snapshot: snapshot() }),
+  });
+  registerCutoutRoutes(app, cutouts, () => lp.dir);
   // Automatic ducking: speech of the files that speak (speech.ts).
   const speechIndex = new SpeechIndex({
     dir: () => lp.dir,
@@ -299,6 +309,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     codeErrors = code;
     for (const info of media.values()) queueProxy(info);
     await voices.sync().catch(() => {});
+    await cutouts.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
   }
 
@@ -514,6 +525,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     const errs = Object.fromEntries([...mediaErrors].filter(([id]) => missing.includes(id)));
     const voice = voices.snapshot();
+    const cutout = cutouts.snapshot();
     return {
       file: lp.file,
       project: lp.project,
@@ -523,6 +535,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       timeline,
       error,
       ...(Object.keys(voice).length ? { voice } : {}),
+      ...(Object.keys(cutout).length ? { cutout } : {}),
       ...speechIndex.snapshot(),
       fonts: fontUrls(),
     };
@@ -1088,6 +1101,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
         voiceFile: (c, info, signal) => voices.ensure(c, info, signal),
+        cutoutFile: (c, info, signal) => cutouts.ensure(c, info, signal),
         output: o.output,
         draft: o.draft,
         range: o.range,

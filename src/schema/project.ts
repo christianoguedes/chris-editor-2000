@@ -283,6 +283,14 @@ export const ClipSchema = z
       })
       .optional()
       .describe("Blurred copy of the clip filling the frame behind it (video and image clips)"),
+    /**
+     * "Remove background": a person-shaped transparency mask made by a small
+     * AI model (MODNet, on this computer) for every frame the clip plays, kept
+     * in `.chris-cache/cutout/`; what is around the person becomes transparent
+     * (the tracks below, or the backdrop, show through). Video clips only. The
+     * source file is never changed.
+     */
+    cutout: z.object({}).optional().describe("Remove the background around the person (AI mask, video clips only)"),
     /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */
     role: z.enum(["tarja"]).optional(),
     /**
@@ -496,6 +504,9 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
     }
     if (asset?.type === "audio" && c.chromaKey) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "chromaKey"], message: "audio clips cannot have a chroma key" });
+    }
+    if (asset && asset.type !== "video" && c.cutout) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "cutout"], message: "only video clips can remove their background" });
     }
     if (c.variables && asset && !isAnimationAsset(asset)) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "variables"], message: "only animation clips have variables" });

@@ -8,22 +8,37 @@
  *   `in` point and paused, so the cut is seamless when they become active.
  * - "HQ when paused": after the playhead rests for a moment, a second element
  *   loads the ORIGINAL file at the same instant so you can check detail/focus.
+ * - "Remove background": once its copy is ready (picture + transparency, at
+ *   proxy size, covering only the clip's range) it plays instead of the proxy.
  */
 import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
 import { volumeAt } from "../../../src/core/animation.js";
-import type { VoiceStatus } from "../../../src/server/types.js";
+import type { CutoutStatus, VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 
 export const LOOKAHEAD = 2.0;
 const HARD_DRIFT = 0.15;
 const HQ_DELAY_MS = 350;
 
-interface Slot {
-  clipId: string;
+/** An element that follows the clock (seeks, plays, nudges its rate). */
+interface Follower {
   el: HTMLVideoElement;
+  seekingTo: number | null;
+}
+
+interface Slot extends Follower {
+  clipId: string;
   url: string;
+  /** Seconds the element's file starts into the source (the "remove background" copy covers only a range). */
+  offset: number;
   seekingTo: number | null;
   hq?: { el: HTMLVideoElement; target: number; ready: boolean };
+  /**
+   * The proxy as it is, muted, for the blurred backdrop of a clip whose
+   * background is removed: the browser does not keep the colors under
+   * transparent pixels, and the backdrop is the whole picture (as in the render).
+   */
+  plain?: Follower;
 }
 
 export interface PoolOptions {
@@ -41,7 +56,7 @@ export class VideoPool {
   constructor(private readonly opts: PoolOptions) {}
 
   /** Keeps the elements in step with the clock. Call once per animation frame. */
-  sync(clips: ResolvedClip[], t: number, playing: boolean, fps: number, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>): void {
+  sync(clips: ResolvedClip[], t: number, playing: boolean, fps: number, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>, cutout?: Record<string, CutoutStatus>): void {
     const wanted = new Set<string>();
     const now = performance.now();
     if (playing || Math.abs(t - this.lastTime) > 1e-6) this.restingSince = now;
@@ -54,7 +69,8 @@ export class VideoPool {
       const upcoming = !active && c.start > t && c.start - t <= LOOKAHEAD;
       if (!active && !upcoming) continue;
       wanted.add(c.clip.id);
-      const slot = this.slotFor(c);
+      const cut = cutout?.[c.clip.id];
+      const slot = this.slotFor(c, cut?.state === "ready" ? cut : undefined);
       const el = slot.el;
       // An animation's sound plays from its own files (SoundPool), never from its render.
       // "Improve voice": the cleaned sound plays from its own file (SoundPool) once it is ready.
@@ -62,40 +78,67 @@ export class VideoPool {
       const d = duck?.get(c.clip.id);
       el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t) * (d ? duckGainAt(d.spans, t, d.settings) : 1)));
 
+      const wantsPlain = !!c.clip.backdrop && slot.url !== this.opts.urlFor(c, "proxy");
+      if (wantsPlain && !slot.plain) {
+        const p = this.makeVideo(this.opts.urlFor(c, "proxy"));
+        p.muted = true;
+        const plain: Follower = { el: p, seekingTo: null };
+        p.addEventListener("seeked", () => (plain.seekingTo = null));
+        slot.plain = plain;
+      } else if (!wantsPlain && slot.plain) {
+        this.disposeVideo(slot.plain.el);
+        slot.plain = undefined;
+      }
+
       if (!active) {
-        if (!el.paused) el.pause();
-        this.seek(slot, c.srcIn, 1 / fps);
+        this.drive(slot, c.srcIn - slot.offset, false, 1 / fps);
+        if (slot.plain) this.drive(slot.plain, c.srcIn, false, 1 / fps);
         this.dropHq(slot);
         continue;
       }
 
-      const target = sourceTimeAt(c, t);
-      if (playing) {
-        this.dropHq(slot);
-        if (el.paused) {
-          this.seek(slot, target, 0);
-          void el.play().catch(() => {
-            /* autoplay blocked: the clock keeps going, frames follow by seeking */
-          });
-        } else {
-          const drift = el.currentTime - target;
-          if (Math.abs(drift) > HARD_DRIFT) {
-            this.seek(slot, target, 0);
-            el.playbackRate = 1;
-          } else {
-            el.playbackRate = Math.min(1.05, Math.max(0.95, 1 - drift * 0.5));
-          }
-        }
-      } else {
-        if (!el.paused) el.pause();
-        this.seek(slot, target, 0.5 / fps);
-        if (this.hqEnabled && now - this.restingSince > HQ_DELAY_MS) this.ensureHq(slot, c, target);
-      }
+      const target = sourceTimeAt(c, t) - slot.offset;
+      this.drive(slot, target, playing, 0.5 / fps);
+      if (slot.plain) this.drive(slot.plain, target + slot.offset, playing, 0.5 / fps);
+      if (playing) this.dropHq(slot);
+      // The original has no transparency: no HQ for a clip whose background is removed.
+      else if (this.hqEnabled && slot.url === this.opts.urlFor(c, "proxy") && now - this.restingSince > HQ_DELAY_MS) this.ensureHq(slot, c, target);
+      else this.dropHq(slot);
     }
 
     for (const [id, slot] of this.slots) {
       if (!wanted.has(id)) this.release(id, slot);
     }
+  }
+
+  /** Plays (following the clock, small drift nudged through the rate) or rests on `target`. */
+  private drive(f: Follower, target: number, playing: boolean, tolerance: number): void {
+    const el = f.el;
+    if (!playing) {
+      if (!el.paused) el.pause();
+      this.seek(f, target, tolerance);
+      return;
+    }
+    if (el.paused) {
+      this.seek(f, target, 0);
+      void el.play().catch(() => {
+        /* autoplay blocked: the clock keeps going, frames follow by seeking */
+      });
+      return;
+    }
+    const drift = el.currentTime - target;
+    if (Math.abs(drift) > HARD_DRIFT) {
+      this.seek(f, target, 0);
+      el.playbackRate = 1;
+    } else {
+      el.playbackRate = Math.min(1.05, Math.max(0.95, 1 - drift * 0.5));
+    }
+  }
+
+  /** The proxy as it is, for the backdrop of a clip whose background is removed (null when not needed or not ready). */
+  plainFor(clipId: string): HTMLVideoElement | null {
+    const p = this.slots.get(clipId)?.plain;
+    return p && p.el.readyState >= 2 ? p.el : null;
   }
 
   /** Element to draw for a clip: the HQ original when it is ready, else the proxy. */
@@ -114,7 +157,9 @@ export class VideoPool {
       if (!s) return false;
       const el = s.el;
       if (el.seeking || el.readyState < 2 || s.seekingTo !== null) return false;
-      if (Math.abs(el.currentTime - sourceTimeAt(c, t)) > 0.5 / fps + 0.002) return false;
+      if (Math.abs(el.currentTime - (sourceTimeAt(c, t) - s.offset)) > 0.5 / fps + 0.002) return false;
+      const p = s.plain?.el;
+      if (p && (p.seeking || p.readyState < 2 || s.plain!.seekingTo !== null || Math.abs(p.currentTime - sourceTimeAt(c, t)) > 0.5 / fps + 0.002)) return false;
     }
     return true;
   }
@@ -127,19 +172,23 @@ export class VideoPool {
     for (const [id, s] of this.slots) this.release(id, s);
   }
 
-  private slotFor(c: ResolvedClip): Slot {
-    const url = this.opts.urlFor(c, "proxy");
+  private slotFor(c: ResolvedClip, cut?: { url: string; start: number }): Slot {
+    const url = cut ? cut.url : this.opts.urlFor(c, "proxy");
+    const offset = cut ? cut.start : 0;
     let s = this.slots.get(c.clip.id);
     if (s && s.url !== url) {
-      // Proxy became available (or asset changed): swap source, keep position.
-      const pos = s.el.currentTime;
+      // Proxy became available, the background was removed (or put back): swap source, keep position.
+      const pos = s.el.currentTime + s.offset - offset;
       s.el.src = url;
       s.url = url;
-      s.el.currentTime = pos;
+      s.offset = offset;
+      s.seekingTo = null;
+      s.el.currentTime = Math.max(0, pos);
+      this.dropHq(s);
     }
     if (!s) {
       const el = this.makeVideo(url);
-      s = { clipId: c.clip.id, el, url, seekingTo: null };
+      s = { clipId: c.clip.id, el, url, offset, seekingTo: null };
       const slot = s;
       el.addEventListener("seeked", () => {
         slot.seekingTo = null;
@@ -159,7 +208,7 @@ export class VideoPool {
     return el;
   }
 
-  private seek(s: Slot, target: number, tolerance: number): void {
+  private seek(s: Follower, target: number, tolerance: number): void {
     const el = s.el;
     if (s.seekingTo !== null && Math.abs(s.seekingTo - target) <= tolerance + 1e-4) return;
     if (s.seekingTo === null && Math.abs(el.currentTime - target) <= tolerance + 1e-4 && el.readyState >= 1) return;
@@ -199,6 +248,7 @@ export class VideoPool {
 
   private release(id: string, s: Slot): void {
     this.dropHq(s);
+    if (s.plain) this.disposeVideo(s.plain.el);
     this.disposeVideo(s.el);
     this.slots.delete(id);
   }

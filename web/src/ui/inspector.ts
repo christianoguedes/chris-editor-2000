@@ -10,7 +10,7 @@
 import { folderName } from "../../../src/core/folder-names.js";
 import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
-  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipDuck, lockDuck, unlockDuck,
+  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipCutout, setClipDuck, lockDuck, unlockDuck,
 
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
@@ -445,6 +445,8 @@ export class Inspector {
     const kind = media?.kind ?? (asset?.type === "image" ? "image" : asset?.type === "audio" ? "audio" : "video");
     const backdropSec = canHaveBackdrop(kind, media?.alpha ?? (asset ? isAnimationAsset(asset) : false)) ? this.backdropSection(c, up) : null;
 
+    const cutoutSec = kind === "video" && !media?.alpha && !(asset && isAnimationAsset(asset)) ? this.cutoutSection(c) : null;
+
     const audioSec =
       isImage || (media && !media.hasAudio)
         ? null
@@ -474,7 +476,7 @@ export class Inspector {
     const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
-    return [header, timeSec, varsSec!, transformSec!, cropSec!, transitionSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+    return [header, timeSec, varsSec!, transformSec!, cropSec!, transitionSec!, cutoutSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
   }
 
   /**
@@ -838,6 +840,32 @@ export class Inspector {
       reset,
     );
     sec.classList.add("crop-sec");
+    return sec;
+  }
+
+  /** "Remove background": a toggle, then the state of the mask being made (or ready, or failed). */
+  private cutoutSection(c: Clip): HTMLElement {
+    const on = !!c.cutout;
+    const toggle = h("input", { type: "checkbox", checked: on, "data-act": "cutout-toggle" });
+    toggle.addEventListener("change", () => this.apply(setClipCutout(this.store.project, c.id, toggle.checked)));
+    let rows: (HTMLElement | null)[] = [];
+    if (on) {
+      const status = this.store.snapshot.cutout?.[c.id];
+      const st = status?.state ?? "working";
+      const state = h("p", { class: `hint cutout-state ${st}`, "data-state": st });
+      if (!status || status.state === "working") state.textContent = t("cutout.working", { pct: Math.round((status?.state === "working" ? status.progress : 0) * 100) });
+      else if (status.state === "ready") state.textContent = t("cutout.ready");
+      else state.textContent = t("cutout.failed", { message: status.error });
+      rows = [
+        state,
+        status?.state === "error"
+          ? h("div", { class: "row end" }, h("button", { class: "btn sm flat", "data-act": "cutout-retry", onclick: () => void fetch(`/api/cutout/${encodeURIComponent(c.id)}/retry`, { method: "POST" }) }, t("cutout.retry")))
+          : null,
+        c.backdrop ? null : h("p", { class: "hint" }, t("cutout.hint")),
+      ];
+    }
+    const sec = this.section([t("cutout.title"), t("cutout.tip")], h("label", { class: "f check" }, toggle, h("span", {}, t("cutout.on"))), ...rows);
+    sec.classList.add("cutout-sec");
     return sec;
   }
 
