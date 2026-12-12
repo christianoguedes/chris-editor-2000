@@ -20,7 +20,9 @@ import { t, tn } from "../../../src/i18n/index.js";
 import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
-import { iconButton } from "./icons.js";
+import { iconButton, inlineIcon } from "./icons.js";
+
+const TIPS_KEY = "chrisCut.scriptTips";
 
 export interface ScriptEnv {
   time(): number;
@@ -37,6 +39,8 @@ export class ScriptPanel {
   private body = h("div", { class: "script-body" });
   private foot = h("div", { class: "script-foot" });
   private followBtn: HTMLButtonElement;
+  private tipsBtn: HTMLButtonElement;
+  private tips = localStorage.getItem(TIPS_KEY) !== "0";
 
   private scripts: ScriptSources = new Map();
   /** Transcripts we have (asset id → createdAt) and the ones being fetched. */
@@ -67,6 +71,8 @@ export class ScriptPanel {
   ) {
     this.followBtn = iconButton("play", t("script.follow"), () => this.setFollow(!this.follow), { cls: "sm flat on" });
     this.followBtn.classList.add("script-follow");
+    this.tipsBtn = iconButton("info", t("script.tipsToggle"), () => this.setTips(!this.tips), { cls: `sm flat${this.tips ? " on" : ""}` });
+    this.tipsBtn.classList.add("script-tips-btn");
     const top = h(
       "div",
       { class: "script-top" },
@@ -75,6 +81,7 @@ export class ScriptPanel {
       iconButton("up", t("script.prev"), () => this.stepHit(-1), { cls: "sm flat" }),
       iconButton("down", t("script.next"), () => this.stepHit(1), { cls: "sm flat" }),
       this.followBtn,
+      this.tipsBtn,
     );
     this.root.append(top, this.bar, this.body, this.foot);
     host.append(this.root);
@@ -218,24 +225,48 @@ export class ScriptPanel {
 
   private renderFoot(names: Map<string, string>): void {
     this.foot.replaceChildren();
+    const kinds = new Map(this.store.project?.assets.map((a) => [a.id, a.type]) ?? []);
+    // Files on the timeline with no transcript: one compact row each.
     if (this.doc.untranscribed.length) {
+      const list = h("div", { class: "script-todo" }, h("div", { class: "script-todo-label" }, t("script.untranscribed")));
+      for (const id of this.doc.untranscribed) {
+        const busy = this.transcribing.has(id);
+        const btn = h(
+          "button",
+          { class: "btn sm script-todo-go", "data-act": "script-transcribe", "data-asset": id, disabled: busy, onclick: () => this.transcribe(id) },
+          inlineIcon("transcript", 14),
+          busy ? t("script.transcribing") : t("script.transcribe"),
+        );
+        list.append(
+          h("div", { class: "script-todo-row" }, inlineIcon(kinds.get(id) === "audio" ? "audio" : "video", 14), h("span", { class: "script-todo-name", title: names.get(id) ?? id }, names.get(id) ?? id), btn),
+        );
+      }
+      this.foot.append(list);
+    }
+    if (this.tips) {
+      const kbd = (...keys: string[]) => h("span", { class: "script-keys" }, ...keys.map((k) => h("kbd", {}, k)));
+      const tip = (icon: string, ...rest: (Node | string)[]) => h("li", {}, inlineIcon(icon, 14), h("span", {}, ...rest));
       this.foot.append(
-        h("span", { class: "hint" }, t("script.untranscribed")),
-        ...this.doc.untranscribed.map((id) =>
-          h(
-            "button",
-            {
-              class: "btn sm",
-              "data-act": "script-transcribe",
-              disabled: this.transcribing.has(id),
-              onclick: () => this.transcribe(id),
-            },
-            `${this.transcribing.has(id) ? t("script.transcribing") : t("script.transcribe")} · ${names.get(id) ?? id}`,
-          ),
+        h(
+          "ul",
+          { class: "script-tips" },
+          tip("select", t("script.tipClick")),
+          tip("motion", t("script.tipDrag")),
+          tip("razor", kbd("Del"), t("script.tipCut")),
+          tip("duplicate", kbd("Ctrl", "C", "X", "V")),
+          tip("refresh", h("s", {}, t("script.tipStruckWord")), " → ", t("script.tipStruck")),
+          tip("zoomIn", kbd("Ctrl", "F"), t("script.tipFind")),
         ),
       );
     }
-    this.foot.append(h("p", { class: "hint script-help" }, t("script.help")));
+    this.foot.hidden = !this.foot.childElementCount;
+  }
+
+  private setTips(on: boolean): void {
+    this.tips = on;
+    localStorage.setItem(TIPS_KEY, on ? "1" : "0");
+    this.tipsBtn.classList.toggle("on", on);
+    this.render();
   }
 
   private transcribe(id: string): void {

@@ -113,7 +113,8 @@ describe("script panel", () => {
     // The 2.1 s silence after "falar" and the 2.6 s at the end of fala.mp4.
     expect(await page.locator(".script-text .w.pause").count()).toBe(2);
     // The music has no transcript: offered to transcribe.
-    expect(await page.locator('[data-act="script-transcribe"]').textContent()).toContain("musica.wav");
+    expect(await page.locator(".script-todo-row").textContent()).toContain("musica.wav");
+    expect(await page.locator('[data-act="script-transcribe"]').getAttribute("data-asset")).toBe("musica");
     // The panel is wider while it is open.
     expect(await page.evaluate(() => document.getElementById("left")!.getBoundingClientRect().width)).toBeGreaterThan(380);
   });
