@@ -14,6 +14,7 @@ import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
 import { ChatPanel } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
+import { ScriptPanel } from "./ui/script-panel.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
@@ -115,19 +116,26 @@ const library = new Library($("library"), store, { time: () => engine.time, mess
 /** Refreshes the library's "📝" badges. */
 function loadTranscripts(): void {
   api.transcripts().then(
-    (list) => library.setTranscribed(list.map((t) => t.assetId)),
+    (list) => {
+      library.setTranscribed(list.map((t) => t.assetId));
+      script.setTranscripts(list);
+    },
     () => {}, // older server without transcripts
   );
 }
 const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage };
 const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
 const music = new MusicPanel($("musicas"), store, recursosEnv);
+const script = new ScriptPanel($("script"), store, { time: () => engine.time, playing: () => engine.playing, seek: (t) => seek(t), message: showMessage });
 
-// Left panel tabs: Media | Resources | Music.
+// Left panel tabs: Media | Resources | Music | Script.
 function showTab(tab: string): void {
   for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
-  if (store.project) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas") });
+  for (const id of ["library", "recursos", "musicas", "script"]) $(id).hidden = id !== tab;
+  // The script reads better wider.
+  document.body.classList.toggle("script-tab", tab === "script");
+  script.show(tab === "script");
+  if (store.project) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas" | "script") });
   if (tab === "recursos") void recursos.load();
   if (tab === "musicas") music.show();
 }
@@ -357,6 +365,7 @@ engine.on("time", (t) => {
   if (!sequence.isOpen) $("time").textContent = fmtTime(t, engine.fps);
   timeline.setTime(t, engine.playing || shuttleRate !== 0);
   inspector.onTime();
+  script.onTime();
   savePlayhead();
 });
 engine.on("state", ({ playing }) => {
@@ -488,6 +497,8 @@ document.addEventListener(
 window.addEventListener("keydown", (e) => {
   // Transcription screen: X / Delete cut the selected words, Space plays its preview, Esc clears the selection.
   if (transcription.handleKey(e)) return;
+  // Script panel focused: Delete, copy / cut / paste and find act on its words.
+  if (script.handleKey(e)) return;
   const el = e.target as HTMLElement;
   if (el.closest(`${EDITABLE}, dialog`)) return;
   // A sequence is open: its own playback, keyframes and Esc (back to the project).
@@ -695,6 +706,7 @@ connectEvents(
     } else if (ev.type === "transcript") {
       loadTranscripts();
       transcription.onTranscript(ev.assetId);
+      script.onTranscript(ev.assetId);
     }
     else if (ev.type === "chat") chat.onEvent(ev.event);
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
@@ -754,6 +766,7 @@ declare global {
       booted: Promise<void>;
       transcription: TranscriptionScreen;
       sequence: SequenceEditor;
+      script: ScriptPanel;
       seek: (t: number) => Promise<void>;
       state: () => { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
     };
@@ -765,6 +778,7 @@ window.chrisCut = {
   booted,
   transcription,
   sequence,
+  script,
   seek: async (t) => {
     await booted;
     engine.pause();

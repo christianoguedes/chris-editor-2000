@@ -113,6 +113,15 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["Esc", t("shortcuts.transEsc")],
     ],
   },
+  {
+    title: t("script.tab"),
+    items: [
+      [t("shortcuts.keyDragShift"), t("shortcuts.words")],
+      ["Delete / Backspace", t("shortcuts.scriptDelete")],
+      ["Ctrl + C / Ctrl + X / Ctrl + V", t("shortcuts.scriptClipboard")],
+      ["Ctrl + F", t("shortcuts.scriptFind")],
+    ],
+  },
 ];
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);

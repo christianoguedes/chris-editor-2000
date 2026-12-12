@@ -1142,7 +1142,8 @@
           "enum": [
             "library",
             "recursos",
-            "musicas"
+            "musicas",
+            "script"
           ]
         },
         "chatOpen": {

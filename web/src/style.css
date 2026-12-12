@@ -1466,3 +1466,38 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .duck { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 .tl-gain.duck polyline { stroke: #8fd3ff; stroke-width: 2; opacity: 1; }
 .tl-duck-zone { position: absolute; top: 0; bottom: 0; background: linear-gradient(to bottom, rgba(143, 211, 255, 0), rgba(143, 211, 255, .28)); border-left: 1px dashed rgba(143, 211, 255, .55); border-right: 1px dashed rgba(143, 211, 255, .55); pointer-events: none; }
+
+/* ---------- Script panel (edit the video through its text) ---------- */
+body.script-tab:not(.left-collapsed) { --left-w: 400px; }
+.script { display: flex; flex-direction: column; min-height: 0; height: 100%; outline: none; }
+.script-top { display: flex; align-items: center; gap: 4px; padding: 8px 10px 6px; border-bottom: 1px solid var(--line); }
+.script-find { flex: 1; min-width: 0; }
+.script-count { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.script-follow.on { color: var(--accent); }
+.script-sel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 37px; box-sizing: border-box; padding: 6px 10px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.script-sel[hidden] { display: none; }
+.script-n { color: var(--muted); font-size: 11px; margin-right: auto; }
+.script-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 14px 14px; user-select: none; }
+.script-block { margin-top: 12px; }
+.script-head { display: flex; gap: 8px; align-items: baseline; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.script-file { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.script-speaker { color: var(--sub); }
+.script-text { margin: 0; font-size: 15px; line-height: 1.75; }
+.script-text .w { border-radius: 3px; padding: 1px 1px; cursor: text; }
+.script-text .w:hover { background: var(--panel-3); }
+.script-text .w.event { color: var(--muted); font-style: italic; }
+.script-text .w.pause { color: var(--muted); font-size: 11px; padding: 1px 6px; border: 1px dashed var(--line); border-radius: 10px; white-space: nowrap; }
+.script-text .w.cut { color: var(--muted); text-decoration: line-through; opacity: .55; }
+.script-text .w.now { background: var(--accent-bg); box-shadow: inset 0 -2px 0 var(--accent); }
+.script-text .w.hit { background: rgba(176, 138, 46, .28); }
+.script-text .w.hit.cur { background: rgba(176, 138, 46, .6); color: #fff; }
+.script-text .w.sel { background: #2f5d93; color: #fff; }
+.script-text .w.sel.cut { opacity: .85; }
+.script-text .w.caret { box-shadow: inset 2px 0 0 var(--accent); }
+.script.moving .script-text .w.sel { opacity: .5; }
+.script-text .w.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
+.script-text .w.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
+.script-cutmark { color: var(--accent-line); font-size: 11px; margin: 0 1px; user-select: none; }
+.script-empty { padding: 12px 0; }
+.script-foot { border-top: 1px solid var(--line); padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.script-foot .script-help { flex-basis: 100%; margin: 4px 0 0; font-size: 11px; }
