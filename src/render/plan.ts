@@ -182,22 +182,26 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
           continue;
         }
         const from = soundSourceTime(s, compositionTimeAt(c, a));
-        inputs.push(...(s.loop ? ["-stream_loop", "-1"] : []), "-ss", f(from), "-t", f((b - a) * s.rate), "-i", file);
+        // Media seconds per timeline second: the sound's own rate times the clip's speed.
+        const rate = s.rate * c.speed;
+        inputs.push(...(s.loop ? ["-stream_loop", "-1"] : []), "-ss", f(from), "-t", f((b - a) * rate), "-i", file);
         const n = inputs.filter((x) => x === "-i").length - 1;
         const label = `a${audioLabels.length}`;
         // t = seconds since this sound's first rendered sample (after atempo: timeline seconds).
         const tt = `(t+${f(a)})`;
-        // The sound's own window on the timeline (before the clip's trim), for its fades.
-        const s0 = c.start + (s.start - c.srcIn);
-        const { fadeIn, fadeOut } = clampedFades(s);
+        // The sound's own window on the timeline (before the clip's trim), for its fades (composition seconds / speed).
+        const s0 = c.start + (s.start - c.srcIn) / c.speed;
+        const fades = clampedFades(s);
+        const fadeIn = fades.fadeIn / c.speed;
+        const fadeOut = fades.fadeOut / c.speed;
         const own = [
           fadeIn > 0 ? `clip((${tt}-${f(s0)})/${f(fadeIn)},0,1)` : "",
-          fadeOut > 0 ? `clip((${f(s0 + s.duration)}-${tt})/${f(fadeOut)},0,1)` : "",
+          fadeOut > 0 ? `clip((${f(s0 + s.duration / c.speed)}-${tt})/${f(fadeOut)},0,1)` : "",
         ].filter(Boolean);
         const delayMs = Math.round((a - R0) * 1000);
         graph.push(
           `[${n}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
-            (s.rate !== 1 ? `${atempoChain(s.rate)},` : "") +
+            (rate !== 1 ? `${atempoChain(rate)},` : "") +
             clipVolumeFilter(c, tt, f(s.volume, 6), own) +
             (delayMs > 0 ? `,adelay=delays=${delayMs}:all=1` : "") +
             `[${label}]`,

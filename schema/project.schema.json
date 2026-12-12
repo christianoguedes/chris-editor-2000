@@ -189,7 +189,7 @@
             "exclusiveMinimum": 0
           },
           "speed": {
-            "description": "Playback speed (video/audio): 0.5 = slow motion, 2 = twice as fast; default 1",
+            "description": "Playback speed (video, audio, animations; not images): 0.5 = slow motion, 2 = twice as fast; default 1",
             "type": "number",
             "minimum": 0.1,
             "maximum": 10

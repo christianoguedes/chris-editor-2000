@@ -83,7 +83,8 @@ export class SoundPool {
         list.push({
           key: `${c.clip.id}#${cs.index}`,
           url,
-          sound: s,
+          // Media seconds per clock second: the sound's own rate times the clip's speed.
+          sound: c.speed !== 1 ? { ...s, rate: s.rate * c.speed } : s,
           start: cs.start,
           end: cs.end,
           gainAt: (x) => clipSoundGainAt(c, s, x),

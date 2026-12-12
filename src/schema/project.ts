@@ -244,12 +244,12 @@ export const ClipSchema = z
     /** How long the clip lasts on the timeline (s). Required for images unless `out` is given. */
     duration: z.number().positive().optional(),
     /**
-     * Playback speed (video and audio clips): 0.5 = slow motion at half
+     * Playback speed (video, audio and animation clips): 0.5 = slow motion at half
      * speed, 2 = twice as fast. `in`/`out` stay in source time, so the clip
      * lasts (out - in) / speed on the timeline; the sound keeps its pitch.
      * Default 1. Ignored for images and animations.
      */
-    speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe("Playback speed (video/audio): 0.5 = slow motion, 2 = twice as fast; default 1"),
+    speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe("Playback speed (video, audio, animations; not images): 0.5 = slow motion, 2 = twice as fast; default 1"),
     transform: TransformSchema.prefault({}),
     chromaKey: ChromaKeySchema.optional(),
     audio: ClipAudioSchema.prefault({}),
@@ -587,15 +587,14 @@ export function resolveKeyColor(color: string): string {
   return (CHROMA_PRESETS as Record<string, string>)[color] ?? color.toUpperCase();
 }
 
-/** Timeline end of a clip, given the source duration when `out`/`duration` are missing. */
-/** Playback speed of a clip (1 when not set). Callers that know the asset ignore it for images and animations (`speedApplies`). */
+/** Playback speed of a clip (1 when not set). Callers that know the asset ignore it for images (`speedApplies`). */
 export function clipSpeed(c: Pick<Clip, "speed">): number {
   return c.speed && c.speed > 0 ? c.speed : 1;
 }
 
-/** Speed only changes video and audio files (images have no time; animations play at their own pace). */
+/** Speed changes video, audio and animation clips (HyperFrames, Remotion: picture and sound); images have no time. */
 export function speedApplies(type: Asset["type"] | undefined): boolean {
-  return type === "video" || type === "audio";
+  return type !== undefined && type !== "image";
 }
 
 /**

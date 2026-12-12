@@ -33,7 +33,7 @@
  * the animation's folder). The main preview's sounds are suspended meanwhile.
  */
 import type { SequenceElement, SequenceModel, SequenceOp, SequenceProp, SequenceTween, SequenceValues, SequenceVariable } from "../../../src/core/hf-edit.js";
-import { lengthOf } from "../../../src/core/edit.js";
+import { lengthOf, speedOf } from "../../../src/core/edit.js";
 import type { Clip, Project } from "../../../src/schema/project.js";
 import type { ChatSequenceContext } from "../../../src/server/types.js";
 import { compositionAudio, resolveSounds, soundGainAt, soundSourceTime, type CompositionSoundRef } from "../../../src/core/composition-audio.js";
@@ -1411,7 +1411,7 @@ export class SequenceEditor {
       /* unknown length: the whole animation */
     }
     const a = Math.max(0, c.in ?? 0);
-    const b = Math.min(dur + TAIL_S, a + len);
+    const b = Math.min(dur + TAIL_S, a + len * speedOf(c, this.store.project.assets)); // timeline length → animation seconds
     const out: HTMLElement[] = [];
     const shade = (from: number, to: number, side: string) => {
       if (to - from <= 1e-3) return;

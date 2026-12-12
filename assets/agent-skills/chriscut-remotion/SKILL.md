@@ -50,7 +50,7 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 
 ## The composition
 
-- **Size**: the same as the video (read it with `get_project`; a vertical video is usually 1080×1920). **fps**: 30 unless the project uses another rate. **Duration**: `durationInFrames` for the time it is on screen; the user can trim the clip.
+- **Size**: the same as the video (read it with `get_project`; a vertical video is usually 1080×1920). **fps**: 30 unless the project uses another rate. **Duration**: `durationInFrames` for the time it is on screen at normal speed; the user can trim the clip or change its speed in the editor, which retimes the whole animation.
 - **Transparent background**: do not paint the root (`AbsoluteFill` without `backgroundColor`) unless the animation is meant to cover the video.
 - **Per-clip texts (variables)**: the first-level props of the composition are fields in the editor's inspector, and each clip of the same animation can have its own values (`clips[].variables` in the project, passed as `inputProps`). Declare a zod `schema` on `<Composition>` for labels, limits, enums and colors (`zColor()` from `@remotion/zod-types`); without it, the types of `defaultProps` are used. Use them for names, roles, titles, numbers, colors.
 

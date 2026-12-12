@@ -14,6 +14,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import {
   clipSoundGainAt,
   clipSounds,
+  compositionTimeAt,
   compositionAudio,
   joinSoundPath,
   resolveSounds,
@@ -203,6 +204,22 @@ describe("animation clip: trimming, moving and the clip's own sound settings", (
     const miss = buildRenderPlan(p, tl, { inputFor: () => "anim.webm", output: "out.mp4" });
     expect(miss.warnings.join("\n")).toMatch(/sound "beep.wav" of the animation not found/);
   });
+
+  it("the clip's speed retimes the animation's sounds: place, length, tempo and fades", () => {
+    const p = project({ speed: 2, audio: {} });
+    const tl = resolveTimeline(p, new Map([["anim", { ...src, sounds: [sound({ start: 1, duration: 2, fadeIn: 0.5 })] }]]));
+    const c = tl.clips[0]!;
+    // 5 s of animation in 2.5 s; the sound (1–3 s of the animation) sounds at 10.5–11.5.
+    expect(c.duration).toBeCloseTo(2.5);
+    expect(clipSounds(c).map((x) => [x.start, x.end])).toEqual([[10.5, 11.5]]);
+    expect(compositionTimeAt(c, 11)).toBeCloseTo(2);
+    const plan = buildRenderPlan(p, tl, { inputFor: () => "anim.webm", output: "out.mp4", soundInput: (_id, i) => `/abs/s${i}.wav` });
+    expect(plan.args.join(" ")).toContain("-ss 0 -t 2 -i /abs/s0.wav");
+    // atempo 2 and the 0.5 s fade in lasting 0.25 s on the timeline.
+    expect(plan.filterGraph).toMatch(/\[1:a\][^\n]*atempo=2,volume='1\*clip\(\(\(t\+10\.5\)-10\.5\)\/0\.25,0,1\)'/);
+    // The picture is retimed like a video.
+    expect(plan.filterGraph).toContain("setpts=(PTS-STARTPTS)/2");
+  });
 });
 
 /** RMS level (dB) of each 0.1 s of a file's audio. */
@@ -335,6 +352,43 @@ describe("animation with sound (real render, server and preview)", () => {
     });
     await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => !el.paused && el.currentTime > 0.1), { timeout: 5000 }).toBe(true);
     expect(await audio.evaluate((el: HTMLAudioElement) => el.volume)).toBeCloseTo(0.5, 2);
+    expect(errors).toEqual([]);
+  });
+
+  it("at 2× the export and the preview play the beep twice as fast, at its new place", async () => {
+    // Speed 2: the beep (1–2 s into the animation, 0.5 s trimmed) now sounds at 1.25 → 1.75.
+    const lp = await loadProject(file);
+    lp.project.clips[0]!.speed = 2;
+    lp.project.clips[0]!.audio.volume = 1;
+    lp.project.clips[0]!.audio.muted = false;
+    const fast = path.join(dir, "Som2x.chris");
+    await saveProject(fast, lp.project);
+    const out = path.join(dir, "out", "som-2x.mp4");
+    await render(await loadProject(fast), { output: out, probeCache: new ProbeCache() });
+    const db = await levels(out);
+    const at = (t: number) => db[Math.round(t * 10)]!;
+    for (const t of [0.6, 1.1]) expect(at(t), `silence at ${t}s`).toBeLessThan(-60);
+    for (const t of [1.4, 1.6]) expect(at(t), `beep at ${t}s`).toBeGreaterThan(-40);
+    for (const t of [1.9, 2.3]) expect(at(t), `silence at ${t}s`).toBeLessThan(-60);
+
+    // Preview: the same source, sought through the speed and played at 2×.
+    await page.evaluate(() => {
+      window.chrisCut.engine.pause();
+      const p = structuredClone(window.chrisCut.store.project);
+      p.clips[0].speed = 2;
+      window.chrisCut.store.apply(p);
+      window.chrisCut.engine.seek(1.5);
+    });
+    const audio = page.locator('#media audio[data-sound="A#0"]');
+    await expect.poll(() => audio.count()).toBe(1);
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime), { timeout: 5000 }).toBeCloseTo(0.5, 1);
+    await page.evaluate(() => {
+      window.chrisCut.engine.seek(1.2);
+      window.chrisCut.engine.play();
+    });
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => !el.paused && el.currentTime > 0.05), { timeout: 5000 }).toBe(true);
+    expect(await audio.evaluate((el: HTMLAudioElement) => el.playbackRate)).toBeGreaterThan(1.8);
+    await page.evaluate(() => window.chrisCut.engine.pause());
     expect(errors).toEqual([]);
   });
 });

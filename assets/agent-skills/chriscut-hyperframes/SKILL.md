@@ -42,7 +42,7 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 ```
 
 - Every file the animation uses stays inside its folder, with relative paths (`assets/logo.png`). Files outside it are flagged as a problem in the Media tab.
-- The root element has `data-composition-id`, `data-width` and `data-height` **equal to the video's size** (read it with `get_project`; a vertical video is usually 1080×1920, not the official default 1920×1080) and `data-duration` (seconds on screen; the user can trim the clip). The timeline is paused and registered in `window.__timelines["<id>"]`.
+- The root element has `data-composition-id`, `data-width` and `data-height` **equal to the video's size** (read it with `get_project`; a vertical video is usually 1080×1920, not the official default 1920×1080) and `data-duration` (seconds on screen at normal speed; the user can trim the clip or change its speed in the editor, which retimes the whole animation, sound included). The timeline is paused and registered in `window.__timelines["<id>"]`.
 - **Transparent background**: do not paint `body` or the root unless the animation is meant to cover the video. It plays over the clips below it on the timeline.
 
 ## What the editor already does (do not rebuild it in HTML)

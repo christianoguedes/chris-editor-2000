@@ -443,16 +443,16 @@ export function clipSounds(c: ResolvedClip): ClipSound[] {
   if (!list?.length) return [];
   const out: ClipSound[] = [];
   list.forEach((sound, index) => {
-    // Composition time u shows at timeline time c.start + (u - c.srcIn).
-    const start = Math.max(c.start, c.start + (sound.start - c.srcIn));
-    const end = Math.min(c.end, c.start + (sound.start + sound.duration - c.srcIn));
+    // Composition time u shows at timeline time c.start + (u - c.srcIn) / speed.
+    const start = Math.max(c.start, c.start + (sound.start - c.srcIn) / c.speed);
+    const end = Math.min(c.end, c.start + (sound.start + sound.duration - c.srcIn) / c.speed);
     if (end - start > 1e-6) out.push({ index, sound, start, end });
   });
   return out;
 }
 
-/** Composition time of an animation clip at timeline time t. */
-export const compositionTimeAt = (c: ResolvedClip, t: number): number => c.srcIn + (t - c.start);
+/** Composition time of an animation clip at timeline time t (the clip's speed included). */
+export const compositionTimeAt = (c: ResolvedClip, t: number): number => c.srcIn + (t - c.start) * c.speed;
 
 /**
  * Volume of one of a clip's sounds at timeline time t: the clip's volume

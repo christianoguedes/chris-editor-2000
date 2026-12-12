@@ -15,7 +15,7 @@ import { loadProject } from "../src/core/project-io.js";
 import { render } from "../src/render/render.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { comparePreview } from "./compare.js";
-import { freshDir } from "./helpers.js";
+import { freshDir, near, pixelAt } from "./helpers.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 let srv: RunningServer;
@@ -299,5 +299,92 @@ describe("preview matches the render: clip speed", () => {
 
   it("no errors in the page", () => {
     expect(serrors).toEqual([]);
+  });
+});
+
+/** A white box crossing the frame at constant speed for 2 s. */
+const CRUZA = `<!doctype html><html><head><meta charset="UTF-8"/><script src="gsap.min.js"></script>
+<style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transparent}
+#caixa{position:absolute;left:0;top:800px;width:200px;height:300px;background:#ffffff}</style></head>
+<body><div id="root" data-composition-id="cruza" data-start="0" data-duration="2" data-width="1080" data-height="1920">
+<div id="caixa"></div>
+<script>window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.to("#caixa",{x:880,duration:2,ease:"none"});window.__timelines["cruza"]=tl;</script>
+</div></body></html>`;
+
+describe("preview matches the render: animation at another speed", () => {
+  let adir: string;
+  let asrv: RunningServer;
+  let apage: Page;
+  let arender: string;
+  const aerrors: string[] = [];
+
+  beforeAll(async () => {
+    adir = await freshDir("preview-anim-speed");
+    const anim = path.join(adir, "animacoes", "cruza");
+    await mkdir(anim, { recursive: true });
+    await copyFile(createRequire(import.meta.url).resolve("gsap/dist/gsap.min.js"), path.join(anim, "gsap.min.js"));
+    await writeFile(path.join(anim, "index.html"), CRUZA);
+    const file = path.join(adir, "Cruza.chris");
+    // Twice as fast (0–1 s), then half speed from 0.5 s of the animation (1–4 s).
+    await writeFile(
+      file,
+      JSON.stringify({
+        format: { aspect: "9:16", fps: 30, background: "#204060" },
+        assets: [{ id: "cruza", type: "hyperframes", path: "animacoes/cruza/index.html" }],
+        tracks: [{ id: "v1" }],
+        clips: [
+          { id: "a", asset: "cruza", track: "v1", start: 0, speed: 2 },
+          { id: "b", asset: "cruza", track: "v1", start: 1, in: 0.5, speed: 0.5 },
+        ],
+        render: { output: "out/cruza.mp4" },
+      }),
+    );
+    arender = (await render(await loadProject(file))).output;
+    asrv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false });
+    apage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    apage.on("pageerror", (e) => aerrors.push(e.message));
+    await apage.goto(asrv.url);
+    await apage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  }, 240_000);
+
+  afterAll(async () => {
+    await apage?.close();
+    await asrv?.close();
+  });
+
+  it("the export puts the box where the speed says", async () => {
+    // Box centre x = 100 + 880 · (animation time / 2).
+    const lit = async (t: number, x: number) => near(await pixelAt(arender, t, x, 950), [255, 255, 255], 30);
+    expect(await lit(0.5, 540)).toBe(true); // 2×: animation 1 s → x 540
+    expect(await lit(0.5, 320)).toBe(false); // (at 1× it would be at 320)
+    expect(await lit(3, 760)).toBe(true); // ½× from 0.5: animation 1.5 s → x 760; box 660–860
+    expect(await lit(3, 600)).toBe(false);
+  });
+
+  it("the preview shows the same frame as the export: its video, then the live page", async () => {
+    for (const live of [false, true]) {
+      await apage.evaluate((live) => ((window.chrisCut.engine as unknown as { preferLive: boolean }).preferLive = live), live);
+      for (const [t, name] of [[0.5, "a"], [3, "b"]] as const) {
+        await apage.evaluate((t) => window.chrisCut.seek(t + 0.001), t);
+        await apage.evaluate((t) => window.chrisCut.seek(t), t);
+        await apage.evaluate(() => window.chrisCut.engine.ready());
+        const liveNow = await apage.evaluate(() => window.chrisCut.engine.liveClips);
+        if (live) expect(liveNow).toContain(name);
+        else expect(liveNow).toEqual([]);
+        const r = await comparePreview(apage, arender, t, path.join(adir, `preview-anim-speed-${live ? "live" : "video"}-${t}.png`));
+        console.log(`animation speed (${live ? "live" : "video"}) t=${t}: mean diff ${r.mean.toFixed(2)}, pixels off ${(r.bad * 100).toFixed(2)}%`);
+        expect(r.mean).toBeLessThan(6);
+        expect(r.bad).toBeLessThan(0.04);
+      }
+    }
+  });
+
+  it("the inspector offers the speed on an animation clip", async () => {
+    await apage.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "a" }));
+    await expect.poll(() => apage.locator('#inspector .speed-presets button[data-speed="2"].on').count()).toBe(1);
+  });
+
+  it("no errors in the page", () => {
+    expect(aerrors).toEqual([]);
   });
 });
