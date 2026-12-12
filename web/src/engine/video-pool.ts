@@ -98,8 +98,9 @@ export class VideoPool {
       }
 
       const target = sourceTimeAt(c, t) - slot.offset;
-      this.drive(slot, target, playing, 0.5 / fps);
-      if (slot.plain) this.drive(slot.plain, target + slot.offset, playing, 0.5 / fps);
+      // Speed: the element plays at the clip's rate (source seconds per timeline second).
+      this.drive(slot, target, playing, 0.5 / fps, c.speed);
+      if (slot.plain) this.drive(slot.plain, target + slot.offset, playing, 0.5 / fps, c.speed);
       if (playing) this.dropHq(slot);
       // The original has no transparency: no HQ for a clip whose background is removed.
       else if (this.hqEnabled && slot.url === this.opts.urlFor(c, "proxy") && now - this.restingSince > HQ_DELAY_MS) this.ensureHq(slot, c, target);
@@ -112,7 +113,7 @@ export class VideoPool {
   }
 
   /** Plays (following the clock, small drift nudged through the rate) or rests on `target`. */
-  private drive(f: Follower, target: number, playing: boolean, tolerance: number): void {
+  private drive(f: Follower, target: number, playing: boolean, tolerance: number, rate = 1): void {
     const el = f.el;
     if (!playing) {
       if (!el.paused) el.pause();
@@ -121,17 +122,19 @@ export class VideoPool {
     }
     if (el.paused) {
       this.seek(f, target, 0);
+      el.playbackRate = rate;
       void el.play().catch(() => {
         /* autoplay blocked: the clock keeps going, frames follow by seeking */
       });
       return;
     }
-    const drift = el.currentTime - target;
+    // Drift in timeline seconds (the source runs `rate` times as fast).
+    const drift = (el.currentTime - target) / rate;
     if (Math.abs(drift) > HARD_DRIFT) {
       this.seek(f, target, 0);
-      el.playbackRate = 1;
+      el.playbackRate = rate;
     } else {
-      el.playbackRate = Math.min(1.05, Math.max(0.95, 1 - drift * 0.5));
+      el.playbackRate = rate * Math.min(1.05, Math.max(0.95, 1 - drift * 0.5));
     }
   }
 

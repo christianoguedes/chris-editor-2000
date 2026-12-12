@@ -677,8 +677,8 @@ export function selectionLines(p: Project, c: ChatContext | undefined): string[]
     const cl = p.clips.find((x) => x.id === id);
     if (!cl) return `clip "${id}"`;
     const asset = p.assets.find((a) => a.id === cl.asset);
-    const end = cl.duration !== undefined ? cl.start + cl.duration : cl.out !== undefined ? cl.start + cl.out - cl.in : undefined;
-    return `clip "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "video", image: "image", audio: "audio", hyperframes: "HyperFrames animation", remotion: "Remotion animation" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", track ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s)`;
+    const end = cl.duration !== undefined ? cl.start + cl.duration : cl.out !== undefined ? cl.start + (cl.out - cl.in) / (cl.speed ?? 1) : undefined;
+    return `clip "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "video", image: "image", audio: "audio", hyperframes: "HyperFrames animation", remotion: "Remotion animation" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", track ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s${cl.speed && cl.speed !== 1 ? `, speed ${cl.speed}×` : ""})`;
   };
   const s = c?.selection as { kind?: string; id?: string; index?: number; clipId?: string; side?: string } | null | undefined;
   if (s?.kind === "clip" && s.id) out.push(`selection: ${clipLine(s.id)}`);

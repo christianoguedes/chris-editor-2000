@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
+import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { loadProject } from "../src/core/project-io.js";
 import { render } from "../src/render/render.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
@@ -219,5 +220,84 @@ describe("preview matches the render: animation variables per clip", () => {
 
   it("no errors in the page", () => {
     expect(verrors).toEqual([]);
+  });
+});
+
+describe("preview matches the render: clip speed", () => {
+  let sdir: string;
+  let ssrv: RunningServer;
+  let spage: Page;
+  let srender: string;
+  const serrors: string[] = [];
+
+  beforeAll(async () => {
+    sdir = await freshDir("preview-speed");
+    // 3 s: red, blue, green, one second each (no audio: the preview cannot play sound past 4×).
+    await runFfmpeg([
+      "-f", "lavfi", "-i", "color=red:s=1080x1920:r=30:d=1", "-f", "lavfi", "-i", "color=blue:s=1080x1920:r=30:d=1", "-f", "lavfi", "-i", "color=0x00ff00:s=1080x1920:r=30:d=1",
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path.join(sdir, "rgb.mp4"),
+    ]);
+    const file = path.join(sdir, "Velocidade.chris");
+    await writeFile(
+      file,
+      JSON.stringify({
+        format: { aspect: "9:16", fps: 30 },
+        assets: [{ id: "v", type: "video", path: "rgb.mp4" }],
+        tracks: [{ id: "v1" }],
+        clips: [
+          { id: "fast", asset: "v", track: "v1", start: 0, in: 0, out: 3, speed: 2 },
+          { id: "slow", asset: "v", track: "v1", start: 1.5, in: 0.5, out: 1.5, speed: 0.5 },
+        ],
+        render: { output: "out/velocidade.mp4" },
+      }),
+    );
+    srender = (await render(await loadProject(file))).output;
+    ssrv = await startServer({ projectFile: file, port: 0, log: false });
+    for (;;) {
+      const jobs = (await (await fetch(ssrv.url + "/api/jobs")).json()) as { status: string }[];
+      if (jobs.every((j) => j.status === "done")) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    spage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    spage.on("pageerror", (e) => serrors.push(e.message));
+    await spage.goto(ssrv.url);
+    await spage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  }, 240_000);
+
+  afterAll(async () => {
+    await spage?.close();
+    await ssrv?.close();
+  });
+
+  it("shows the same frame as the render, fast and slow", async () => {
+    // 0.4 s → file 0.8 (red) | 0.9 s → file 1.8 (blue) | 1.4 s → file 2.8 (green)
+    // 1.7 s → file 0.6 (red, slow) | 3.2 s → file 1.35 (blue, slow)
+    for (const t of [0.4, 0.9, 1.4, 1.7, 3.2]) {
+      await spage.evaluate((t) => window.chrisCut.seek(t), t);
+      await spage.evaluate(() => window.chrisCut.engine.ready());
+      const r = await comparePreview(spage, srender, t, path.join(sdir, `preview-speed-${t}.png`));
+      console.log(`speed t=${t}: mean diff ${r.mean.toFixed(2)}, pixels off ${(r.bad * 100).toFixed(2)}%`);
+      expect(r.mean).toBeLessThan(6);
+      expect(r.bad).toBeLessThan(0.04);
+    }
+  });
+
+  it("the inspector sets the speed and the timeline shows it", async () => {
+    await spage.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "fast" }));
+    await spage.locator('#inspector .speed-presets button[data-speed="0.5"]').click();
+    const fast = await spage.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "fast"));
+    expect(fast).toMatchObject({ in: 0, out: 3, speed: 0.5 });
+    // What followed on the track moved along: 6 s instead of 1.5 s.
+    expect(await spage.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "slow")!.start)).toBeCloseTo(6);
+    await expect.poll(() => spage.locator('.tl-speed[data-speed="0.5"]').count()).toBeGreaterThan(0);
+    await expect.poll(() => spage.locator("#inspector [data-speed-hint]").count()).toBe(0);
+    await spage.locator('#inspector .speed-presets button[data-speed="4"]').click();
+    await spage.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "slow" }));
+    await spage.evaluate(() => window.chrisCut.store.apply({ ...window.chrisCut.store.project, clips: window.chrisCut.store.project.clips.map((c) => (c.id === "slow" ? { ...c, speed: 0.2 } : c)) }));
+    await expect.poll(() => spage.locator("#inspector [data-speed-hint]").count()).toBe(1);
+  });
+
+  it("no errors in the page", () => {
+    expect(serrors).toEqual([]);
   });
 });

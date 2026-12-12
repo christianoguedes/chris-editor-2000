@@ -46,6 +46,9 @@ const hexColor = z
 const keyColor = z.union([z.enum(["green", "blue", "magenta"]), hexColor]);
 
 const seconds = z.number().finite().min(0);
+/** Slowest and fastest playback speed of a clip. */
+export const MIN_SPEED = 0.1;
+export const MAX_SPEED = 10;
 
 export const FormatSchema = z
   .object({
@@ -240,6 +243,13 @@ export const ClipSchema = z
     out: seconds.optional(),
     /** How long the clip lasts on the timeline (s). Required for images unless `out` is given. */
     duration: z.number().positive().optional(),
+    /**
+     * Playback speed (video and audio clips): 0.5 = slow motion at half
+     * speed, 2 = twice as fast. `in`/`out` stay in source time, so the clip
+     * lasts (out - in) / speed on the timeline; the sound keeps its pitch.
+     * Default 1. Ignored for images and animations.
+     */
+    speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe("Playback speed (video/audio): 0.5 = slow motion, 2 = twice as fast; default 1"),
     transform: TransformSchema.prefault({}),
     chromaKey: ChromaKeySchema.optional(),
     audio: ClipAudioSchema.prefault({}),
@@ -578,9 +588,25 @@ export function resolveKeyColor(color: string): string {
 }
 
 /** Timeline end of a clip, given the source duration when `out`/`duration` are missing. */
-export function clipDuration(c: Clip, sourceDuration?: number): number {
+/** Playback speed of a clip (1 when not set). Callers that know the asset ignore it for images and animations (`speedApplies`). */
+export function clipSpeed(c: Pick<Clip, "speed">): number {
+  return c.speed && c.speed > 0 ? c.speed : 1;
+}
+
+/** Speed only changes video and audio files (images have no time; animations play at their own pace). */
+export function speedApplies(type: Asset["type"] | undefined): boolean {
+  return type === "video" || type === "audio";
+}
+
+/**
+ * Timeline length of a clip: `duration`, else (out - in) / speed, else the
+ * rest of the source / speed. `speed`: the clip's effective speed (pass 1 for
+ * an image or an animation; default: the clip's own).
+ */
+export function clipDuration(c: Clip, sourceDuration?: number, speed = clipSpeed(c)): number {
   if (c.duration !== undefined) return c.duration;
-  if (c.out !== undefined) return c.out - c.in;
-  if (sourceDuration !== undefined) return Math.max(0, sourceDuration - c.in);
+  const sp = speed;
+  if (c.out !== undefined) return (c.out - c.in) / sp;
+  if (sourceDuration !== undefined) return Math.max(0, sourceDuration - c.in) / sp;
   throw new Error(`clip "${c.id}": cannot know its duration (no out/duration and unknown source length)`);
 }

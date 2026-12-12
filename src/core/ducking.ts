@@ -83,11 +83,11 @@ export function speechOnTimeline(clips: ResolvedClip[], speech: (assetId: string
     const s = speech(c.asset.id);
     if (!s?.length) continue;
     const from = c.srcIn;
-    const to = c.srcIn + c.duration;
+    const to = c.srcIn + c.duration * c.speed;
     for (const [a, b] of s) {
       const x = Math.max(a, from);
       const y = Math.min(b, to);
-      if (y > x) out.push([c.start + (x - from), c.start + (y - from)]);
+      if (y > x) out.push([c.start + (x - from) / c.speed, c.start + (y - from) / c.speed]);
     }
   }
   return mergeSpans(out);

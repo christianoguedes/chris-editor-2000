@@ -131,6 +131,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   "in": 12.4,                // where it starts inside the file (s), default 0
   "out": 18.9,               // where it ends inside the file (s)
   // or "duration": 6.5      // instead of "out"; required for images
+  "speed": 0.5,              // optional, video and audio only: 0.5 = slow motion, 2 = twice as fast (0.1 to 10, default 1)
   "transform": { ... },
   "chromaKey": { ... },      // optional
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
@@ -146,7 +147,8 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 }
 ```
 
-- The clip takes the timeline from `start` to `start + (out - in)`.
+- The clip takes the timeline from `start` to `start + (out - in) / speed`.
+- `speed`: `in` and `out` stay in the file's time, so the same piece of the file plays slower (longer on the timeline) or faster (shorter). A `duration` is timeline time. The sound keeps its pitch (`atempo`). Keyframe times are clip time on the timeline. Images and animations ignore it. The preview mutes the sound below 0.25× or above 4× (browser limit); the export plays it.
 - Without `out` or `duration`, a video runs to the end of the file.
 - Several clips can use the same asset, e.g. several cuts of the same raw video.
 - Asking for more time than the file has gives a warning, and the clip is shortened.
@@ -379,7 +381,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking) and `cutout` (remove background) on clips. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking) `cutout` (remove background) and `speed` (slow/fast motion) on clips. |
 
 ## Full example
 

@@ -6,7 +6,7 @@
  * Times are snapped to whole frames so that edits made in the UI land on the
  * same frame in preview and render.
  */
-import { clipDuration, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
+import { clipDuration, clipSpeed, MAX_SPEED, MIN_SPEED, speedApplies, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
 import { valueAt } from "./animation.js";
 import type { SourceInfo } from "./timeline.js";
 import { t } from "../i18n/index.js";
@@ -46,20 +46,25 @@ export function nextId(prefix: string, taken: Iterable<string>): string {
   for (let i = 1; ; i++) if (!set.has(`${prefix}${i}`)) return `${prefix}${i}`;
 }
 
+/** Effective playback speed of a clip: its own for video/audio, 1 for images and animations. */
+export function speedOf(c: Clip, assets: Asset[]): number {
+  return speedApplies(assets.find((a) => a.id === c.asset)?.type) ? clipSpeed(c) : 1;
+}
+
 /** Timeline duration of a clip (source length needed when it has no out/duration). */
 export function lengthOf(c: Clip, sources: Sources, assets: Asset[]): number {
   const a = assets.find((a) => a.id === c.asset);
   const s = a ? src(sources, a.id) : undefined;
-  return clipDuration(c, s && s.kind !== "image" ? s.duration : undefined);
+  return clipDuration(c, s && s.kind !== "image" ? s.duration : undefined, speedOf(c, assets));
 }
 
-/** Sets a clip's timeline length, keeping whichever field (out or duration) it uses. */
-function setLength(c: Clip, len: number, kind: SourceInfo["kind"] | undefined): void {
+/** Sets a clip's timeline length, keeping whichever field (out or duration) it uses (`out` in source time: len × speed). */
+function setLength(c: Clip, len: number, kind: SourceInfo["kind"] | undefined, speed = 1): void {
   if (kind === "image" || c.duration !== undefined) {
     c.duration = round(len);
     delete c.out;
   } else {
-    c.out = round(c.in + len);
+    c.out = round(c.in + len * speed);
   }
 }
 
@@ -122,17 +127,18 @@ export function trimStart(p: Project, sources: Sources, id: string, tt: number):
   const fps = next.format.fps;
   const c = findClip(next, id);
   const kind = src(sources, c.asset)?.kind;
+  const sp = speedOf(c, next.assets);
   const end = c.start + lengthOf(c, sources, next.assets);
   let start = snapFrame(tt, fps);
   // Videos cannot start before the beginning of the file.
-  if (kind !== "image") start = Math.max(start, c.start - c.in);
+  if (kind !== "image") start = Math.max(start, c.start - c.in / sp);
   start = Math.max(0, Math.min(start, end - MIN_FRAMES / fps));
   const delta = start - c.start;
-  if (kind !== "image") c.in = round(Math.max(0, c.in + delta));
+  if (kind !== "image") c.in = round(Math.max(0, c.in + delta * sp));
   c.start = round(start);
   // Keyframes stay on the same content (their times count from the clip start).
   shiftKeyframes(c, -delta);
-  setLength(c, end - start, kind);
+  setLength(c, end - start, kind, sp);
   return next;
 }
 
@@ -145,8 +151,9 @@ export function trimEnd(p: Project, sources: Sources, id: string, tt: number): P
   let end = snapFrame(tt, fps);
   end = Math.max(end, c.start + MIN_FRAMES / fps);
   // Videos cannot run past the end of the file.
-  if (info && info.kind !== "image" && info.duration > 0) end = Math.min(end, c.start + (info.duration - c.in));
-  setLength(c, end - c.start, info?.kind);
+  const sp = speedOf(c, next.assets);
+  if (info && info.kind !== "image" && info.duration > 0) end = Math.min(end, c.start + (info.duration - c.in) / sp);
+  setLength(c, end - c.start, info?.kind, sp);
   return next;
 }
 
@@ -160,13 +167,14 @@ export function splitClip(p: Project, sources: Sources, id: string, tt: number):
   const next = clone(p);
   const left = findClip(next, id);
   const kind = src(sources, left.asset)?.kind;
+  const sp = speedOf(left, next.assets);
   const right: Clip = structuredClone(left);
   right.id = nextId(`${left.id}_`, next.clips.map((c) => c.id));
   const leftLen = round(at - left.start);
-  setLength(left, leftLen, kind);
+  setLength(left, leftLen, kind, sp);
   right.start = round(at);
-  if (kind !== "image") right.in = round(left.in + leftLen);
-  setLength(right, len - leftLen, kind);
+  if (kind !== "image") right.in = round(left.in + leftLen * sp);
+  setLength(right, len - leftLen, kind, sp);
   shiftKeyframes(right, -leftLen);
   // The left piece keeps the transition at the start, the right piece the one at the end.
   delete left.transitionOut;
@@ -518,6 +526,39 @@ export function setClipCutout(p: Project, id: string, on: boolean): Project {
 }
 
 /**
+ * Changes a video/audio clip's playback speed (0.5 = slow motion, 2 = twice
+ * as fast; 1 removes the field). The clip keeps its start and the same piece
+ * of the file (`in`/`out` in source time), so it gets longer or shorter on
+ * the timeline; keyframes stay on the same content. With `ripple` (default)
+ * the clips after it on the same track move by the difference, so nothing
+ * overlaps and no gap opens. Linked captions follow through syncLinked.
+ */
+export function setClipSpeed(p: Project, sources: Sources, id: string, speed: number, o: { ripple?: boolean } = {}): Project {
+  const c0 = findClip(p, id);
+  const asset = p.assets.find((a) => a.id === c0.asset);
+  if (!speedApplies(asset?.type)) throw new Error(t("edit.speedVideoOnly"));
+  const sp = Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(speed * 1000) / 1000));
+  const old = clipSpeed(c0);
+  if (Math.abs(sp - old) < 1e-9) return p;
+  const oldLen = lengthOf(c0, sources, p.assets);
+  const next = clone(p);
+  const c = findClip(next, id);
+  // A clip measured by `duration` keeps the same piece of the file too.
+  if (c.duration !== undefined) c.duration = round((c.duration * old) / sp);
+  if (sp === 1) delete c.speed;
+  else c.speed = sp;
+  // Keyframe times count from the clip start in timeline time: scale them with the clip.
+  if (c.keyframes) for (const list of Object.values(c.keyframes)) for (const k of list ?? []) k.t = round((k.t * old) / sp);
+  const newLen = lengthOf(c, sources, next.assets);
+  if (o.ripple !== false) {
+    const oldEnd = c0.start + oldLen - 1e-6;
+    const d = newLen - oldLen;
+    for (const x of next.clips) if (x.track === c.track && x.id !== id && x.start >= oldEnd) x.start = round(Math.max(0, x.start + d));
+  }
+  return next;
+}
+
+/**
  * Sets one value of an animation clip's variables (`undefined` goes back to
  * the composition's default); an empty map is removed.
  */
@@ -642,9 +683,9 @@ export function snapTo(tt: number, points: number[], tolerance: number): { t: nu
 // ---------------------------------------------------------------- linked captions
 
 /** Timeline length of a clip without the media info (Infinity when unknown). */
-function knownLength(c: Clip): number {
+function knownLength(c: Clip, assets: Asset[]): number {
   try {
-    return clipDuration(c);
+    return clipDuration(c, undefined, speedOf(c, assets));
   } catch {
     return Infinity;
   }
@@ -708,11 +749,11 @@ export function syncLinked(before: Project, after: Project): Project {
       continue;
     }
     // Timeline time in the old clip → source time → timeline time in the clip that plays it now.
-    const srcOf = (tt: number) => tt - bc.start + bc.in;
+    const srcOf = (tt: number) => (tt - bc.start) * speedOf(bc, before.assets) + bc.in;
     const candidates = [after.clips.find((c) => c.id === bc.id), ...after.clips.filter((c) => !beforeClips.has(c.id) && c.asset === bc.asset)].filter(
       (c): c is Clip => !!c,
     );
-    const homeOf = (src: number) => candidates.find((c) => src >= c.in - eps && src < c.in + knownLength(c) - eps);
+    const homeOf = (src: number) => candidates.find((c) => src >= c.in - eps && src < c.in + knownLength(c, after.assets) * speedOf(c, after.assets) - eps);
     // Words (or the whole caption) by the clip that now plays them; a caption across a cut is split.
     const words = it0.words?.length ? it0.words : null;
     const parts: { home: Clip; words: typeof it0.words; from: number; to: number }[] = [];
@@ -742,9 +783,9 @@ export function syncLinked(before: Project, after: Project): Project {
     if (parts.length > 1 || words?.length !== parts[0].words?.length) changed = true;
     parts.forEach((part, k) => {
       const { home } = part;
-      const map = (tt: number) => round(srcOf(tt) - home.in + home.start);
+      const map = (tt: number) => round((srcOf(tt) - home.in) / speedOf(home, after.assets) + home.start);
       const lo = home.start;
-      const hi = home.start + knownLength(home);
+      const hi = home.start + knownLength(home, after.assets);
       const moved: SubtitleItem = { ...structuredClone(it0), start: Math.max(lo, map(part.from)), end: Math.min(hi, map(part.to)), clip: home.id };
       if (part.words) {
         moved.words = part.words.map((w) => ({ ...w, start: map(w.start), end: map(w.end) }));

@@ -23,7 +23,7 @@ import { waveformCanvas } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
-  trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade,
+  trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
 } from "../../../src/core/edit.js";
 import { openMenu } from "./menu.js";
 import { volumeAt } from "../../../src/core/animation.js";
@@ -32,7 +32,7 @@ import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import { isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { iconButton, inlineIcon } from "./icons.js";
-import { t, tn } from "../../../src/i18n/index.js";
+import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 
 export interface TimelineEnv {
   time(): number;
@@ -601,7 +601,8 @@ export class TimelineView {
         const sound = !!m?.hasAudio && kind !== "image";
         if (sound) {
           const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
-          const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len, len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
+          // The wave covers the source seconds the clip plays (len × speed), squeezed or stretched to its width.
+          const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len * speedOf(c, p.assets), len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
           if (wave) b.appendChild(wave);
           b.append(...this.soundOverlay(c, len, waveH));
           if (c.audio.muted) b.classList.add("muted");
@@ -616,6 +617,15 @@ export class TimelineView {
           warn.className = "tl-code-warn";
           warn.setAttribute("aria-label", t("timeline.codeError"));
           label.prepend(warn);
+        }
+        const sp = speedOf(c, p.assets);
+        if (sp !== 1) {
+          // Speed badge (slow motion or faster) before the name.
+          const badge = text(fmtSpeed(sp));
+          badge.className = `tl-speed${sp < 1 ? " slow" : ""}`;
+          badge.dataset.speed = String(sp);
+          label.prepend(badge);
+          b.title += `\n${t("timeline.speedNote", { speed: fmtSpeed(sp) })}`;
         }
         if (hasLinkedCaptions(p, c.id)) {
           label.prepend(inlineIcon("link", 11));
@@ -1393,6 +1403,11 @@ function div(cls: string): HTMLDivElement {
   d.className = cls;
   return d;
 }
+/** A speed as the interface shows it: "0.5×", "2×" (in the interface's number format). */
+export function fmtSpeed(sp: number): string {
+  return `${fmtNumber(sp, { maximumFractionDigits: 2 })}×`;
+}
+
 function text(s: string): HTMLSpanElement {
   const tt = document.createElement("span");
   tt.className = "label";

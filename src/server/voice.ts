@@ -78,7 +78,7 @@ export class Voices {
       const info = media.get(c.asset.id);
       if (!voice || !info || !info.hasAudio || info.hyperframes || (info.kind !== "video" && info.kind !== "audio")) continue;
       const tag = voiceTagFor(info, voice);
-      const range = voiceRange(c.srcIn, c.duration, info.duration);
+      const range = voiceRange(c.srcIn, c.duration * c.speed, info.duration);
       out.push({ clipId: c.clip.id, info, voice, tag, range, key: `${tag}_${range.start}_${range.end}` });
     }
     return out;
@@ -172,7 +172,7 @@ export class Voices {
   async ensure(c: ResolvedClip, info: MediaInfo, signal?: AbortSignal): Promise<VoiceFile> {
     const voice = c.clip.audio.voice!;
     const tag = voiceTagFor(info, voice);
-    const range = voiceRange(c.srcIn, c.duration, info.duration);
+    const range = voiceRange(c.srcIn, c.duration * c.speed, info.duration);
     const cached = await findVoiceFile(this.host.dir(), tag, range);
     if (cached) return cached;
     const key = `${tag}_${range.start}_${range.end}`;

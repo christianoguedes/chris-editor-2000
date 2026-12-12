@@ -1488,3 +1488,7 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .duck { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 .tl-gain.duck polyline { stroke: #8fd3ff; stroke-width: 2; opacity: 1; }
 .tl-duck-zone { position: absolute; top: 0; bottom: 0; background: linear-gradient(to bottom, rgba(143, 211, 255, 0), rgba(143, 211, 255, .28)); border-left: 1px dashed rgba(143, 211, 255, .55); border-right: 1px dashed rgba(143, 211, 255, .55); pointer-events: none; }
+
+/* Speed badge on a clip (slow motion in blue, faster in amber). */
+.tl-speed { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 14px; background: #f2c14e33; color: #f6d27a; vertical-align: 1px; }
+.tl-speed.slow { background: #5aa8ff33; color: #9ccaff; }

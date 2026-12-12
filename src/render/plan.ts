@@ -123,7 +123,8 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       inputs.push("-loop", "1", "-framerate", f(fps), "-t", f(sp.take), "-i", file);
     } else {
       // VP9 with alpha (HyperFrames): only libvpx keeps the transparency.
-      inputs.push(...(c.source.alpha ? ["-c:v", "libvpx-vp9"] : []), "-ss", f(c.srcIn + sp.skip), "-t", f(sp.take), "-i", file);
+      // Speed: the input covers take × speed seconds of the file (setpts/atempo bring it back to `take`).
+      inputs.push(...(c.source.alpha ? ["-c:v", "libvpx-vp9"] : []), "-ss", f(c.srcIn + sp.skip * c.speed), "-t", f(sp.take * c.speed), "-i", file);
     }
     return inputs.filter((a) => a === "-i").length - 1;
   };
@@ -152,7 +153,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       let matte: Matte | undefined;
       if (cut) {
         // The mask is intra-only (FFV1): an exact seek to the same source time as the picture.
-        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip - cut.start)), "-t", f(sp.take), "-i", cut.file);
+        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip * c.speed - cut.start)), "-t", f(sp.take * c.speed), "-i", cut.file);
         matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height) };
       }
       const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files, !opts.proxyInputs, matte);
@@ -209,7 +210,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       const voice = opts.voiceInput?.(c.clip.id);
       let an = n;
       if (voice) {
-        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip - voice.start)), "-t", f(sp.take), "-i", voice.file);
+        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip * c.speed - voice.start)), "-t", f(sp.take * c.speed), "-i", voice.file);
         an = inputs.filter((x) => x === "-i").length - 1;
       }
       const delayMs = Math.round(sp.at * 1000);
@@ -220,6 +221,8 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       const vol = clipVolumeFilter(c, tt, undefined, duck ? [duck] : []);
       graph.push(
         `[${an}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+          // Speed: atempo keeps the pitch; after it, t is timeline seconds again (volume, fades, ducking).
+          (c.speed !== 1 ? `${atempoChain(c.speed)},` : "") +
           vol +
           (delayMs > 0 ? `,adelay=delays=${delayMs}:all=1` : "") +
           `[${label}]`,
@@ -301,6 +304,11 @@ function clipVolumeFilter(c: ResolvedClip, tt: string, gain?: string, extra: str
   return `volume='${[...factors, ...ramps].join("*")}':eval=frame`;
 }
 
+/** setpts of a clip's picture: from 0, and divided by the speed (2× → half the time). */
+function ptsExpr(c: ResolvedClip): string {
+  return c.speed !== 1 ? `(PTS-STARTPTS)/${f(c.speed)}` : "PTS-STARTPTS";
+}
+
 /** atempo filters for a speed (each atempo takes 0.5 to 2). */
 function atempoChain(rate: number): string {
   const parts: string[] = [];
@@ -360,14 +368,14 @@ function buildVideoChain(
   matte?: Matte,
 ): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
-  const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=PTS-STARTPTS`];
+  const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=${ptsExpr(c)}`];
   if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
   if (matte) {
     // "Remove background": the mask, at the picture's size and frame rate, becomes its alpha.
     const head = parts.splice(0).join(",");
     parts.push(
-      `${head}[cm${vi}];[${matte.n}:v]setpts=PTS-STARTPTS,fps=${f(fps)},scale=${matte.width}:${matte.height}:flags=bilinear,format=gray[mm${vi}];` +
+      `${head}[cm${vi}];[${matte.n}:v]setpts=${ptsExpr(c)},fps=${f(fps)},scale=${matte.width}:${matte.height}:flags=bilinear,format=gray[mm${vi}];` +
         `[cm${vi}]scale=${matte.width}:${matte.height}[cs${vi}];[cs${vi}][mm${vi}]alphamerge`,
     );
   }
@@ -503,7 +511,7 @@ function backdropChain(
   const W = even(frame.width * k);
   const H = even(frame.height * k);
   const p = backdropPlacement({ width: c.source.width, height: c.source.height }, frame);
-  const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=PTS-STARTPTS`];
+  const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=${ptsExpr(c)}`];
   if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
   const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";

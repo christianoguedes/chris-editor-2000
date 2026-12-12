@@ -276,7 +276,7 @@ export function cleanText(tt: Transcript, a: TranscriptAnalysis | null, cuts: Cu
 /** Timeline end of a clip, Infinity when it cannot be known without the media. */
 function clipEnd(c: Clip): number {
   if (c.duration !== undefined) return c.start + c.duration;
-  if (c.out !== undefined) return c.start + (c.out - c.in);
+  if (c.out !== undefined) return c.start + (c.out - c.in) / (c.speed ?? 1);
   return Infinity;
 }
 

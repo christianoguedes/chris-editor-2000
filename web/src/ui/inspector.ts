@@ -10,17 +10,18 @@
 import { folderName } from "../../../src/core/folder-names.js";
 import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
 import {
-  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipCutout, setClipDuck, lockDuck, unlockDuck,
+  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipCutout, setClipDuck, lockDuck, unlockDuck, setClipSpeed,
 
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
 import { coerceValue, type VariableDecl, type VariableValue } from "../../../src/core/hf-variables.js";
-import { CHROMA_PRESETS, CROP_PROPS, frameSize, isAnimationAsset, resolveKeyColor, type Aspect, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
+import { CHROMA_PRESETS, CROP_PROPS, clipSpeed, frameSize, isAnimationAsset, MAX_SPEED, MIN_SPEED, speedApplies, resolveKeyColor, type Aspect, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import { canHaveBackdrop } from "../../../src/core/layout.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
 import { fontInput } from "../system-fonts.js";
+import { fmtSpeed } from "./timeline.js";
 import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 import { duckKeyframes, duckPlan, duckSettings, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
@@ -393,6 +394,8 @@ export class Inspector {
       tcell(t("inspector.duration"), this.scrub(len, (v) => trimEnd(this.store.project, this.store.media, c.id, c.start + Math.max(0.04, v)), { step: 1 / p.format.fps, min: 0.04, digits: 2, suffix: "s" })),
     );
 
+    const speedSec = speedApplies(asset?.type) ? this.speedSection(c) : null;
+
     const fitSel = h(
       "select",
       { class: "mini", "data-tip": t("inspector.fitTip") },
@@ -476,7 +479,26 @@ export class Inspector {
     const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
-    return [header, timeSec, varsSec!, transformSec!, cropSec!, transitionSec!, cutoutSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+    return [header, timeSec, speedSec!, varsSec!, transformSec!, cropSec!, transitionSec!, cutoutSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+  }
+
+  /**
+   * Speed (video and audio clips): a value (0.1× to 10×) and presets. The
+   * clip keeps the same piece of the file, so it gets longer (slow motion) or
+   * shorter on the timeline, and what follows on its track moves along.
+   */
+  private speedSection(c: Clip): HTMLElement {
+    const sp = clipSpeed(c);
+    const set = (v: number) => setClipSpeed(this.store.project, this.store.media, c.id, v);
+    const preset = (v: number) =>
+      h("button", { class: Math.abs(sp - v) < 1e-6 ? "on" : "", "data-speed": String(v), onclick: () => this.apply(set(v)) }, fmtSpeed(v));
+    const quiet = sp < 0.25 || sp > 4;
+    return this.section(
+      [t("inspector.speed"), t("inspector.speedHint")],
+      this.prow(t("inspector.speed"), this.scrub(sp, (v) => set(Math.min(MAX_SPEED, Math.max(MIN_SPEED, v))), { step: 0.05, min: MIN_SPEED, max: MAX_SPEED, digits: 2, suffix: "×", tip: t("inspector.speedTip") })),
+      h("div", { class: "seg wrap speed-presets" }, ...[0.25, 0.5, 1, 2, 4].map(preset)),
+      quiet ? h("p", { class: "hint", "data-speed-hint": "" }, t("inspector.speedQuiet")) : null,
+    );
   }
 
   /**

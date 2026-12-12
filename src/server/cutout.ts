@@ -76,7 +76,7 @@ export class Cutouts {
       const info = media.get(c.asset.id);
       if (!c.clip.cutout || !canCutout(info)) continue;
       const tag = cutoutTagFor(info);
-      const range = cutoutRange(c.srcIn, c.duration, info.duration);
+      const range = cutoutRange(c.srcIn, c.duration * c.speed, info.duration);
       out.push({ clipId: c.clip.id, info, tag, range, key: `${tag}_${range.start}_${range.end}` });
     }
     return out;
@@ -169,7 +169,7 @@ export class Cutouts {
   /** The mask of a clip for the render (waits for the job, or makes it). `clip.cutout` must be set. */
   async ensure(c: ResolvedClip, info: MediaInfo, signal?: AbortSignal): Promise<CutoutFile> {
     const tag = cutoutTagFor(info);
-    const range = cutoutRange(c.srcIn, c.duration, info.duration);
+    const range = cutoutRange(c.srcIn, c.duration * c.speed, info.duration);
     const cached = await findCutoutFile(this.host.dir(), tag, range);
     if (cached) return cached;
     const running = this.making.get(`${tag}_${range.start}_${range.end}`);

@@ -3,7 +3,7 @@
  * (absolute timing, stacking order, source sizes). Shared by render and preview.
  * No Node imports.
  */
-import { clipDuration, frameSize, type Asset, type Clip, type Project } from "../schema/project.js";
+import { clipDuration, clipSpeed, frameSize, speedApplies, type Asset, type Clip, type Project } from "../schema/project.js";
 import { hasKeyframes, valueAt } from "./animation.js";
 import type { CompositionSound } from "./composition-audio.js";
 import { t } from "../i18n/index.js";
@@ -60,6 +60,11 @@ export interface ResolvedClip {
   duration: number;
   /** Source time shown at `start` (= clip.in, minus the handle before a dissolve). */
   srcIn: number;
+  /**
+   * Playback speed: source seconds per timeline second (1 = normal; 1 for
+   * images and animations). The clip shows `srcIn + (t - start) * speed`.
+   */
+  speed: number;
   /** Opacity ramps from transitions (multiply the clip's opacity). */
   fadeIn?: Ramp;
   fadeOut?: Ramp;
@@ -111,12 +116,13 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
     }
     const track = tracks.get(clip.track)!;
 
-    let duration = clipDuration(clip, source.kind === "image" ? undefined : source.duration);
-    if (source.kind !== "image" && source.duration > 0 && clip.in + duration > source.duration + 0.05) {
+    const speed = speedApplies(asset.type) ? clipSpeed(clip) : 1;
+    let duration = clipDuration(clip, source.kind === "image" ? undefined : source.duration, speed);
+    if (source.kind !== "image" && source.duration > 0 && clip.in + duration * speed > source.duration + 0.05) {
       warnings.push(
-        t("timelineCore.trimmed", { clip: clip.id, want: (clip.in + duration).toFixed(2), asset: asset.id, len: source.duration.toFixed(2) }),
+        t("timelineCore.trimmed", { clip: clip.id, want: (clip.in + duration * speed).toFixed(2), asset: asset.id, len: source.duration.toFixed(2) }),
       );
-      duration = Math.max(0, source.duration - clip.in);
+      duration = Math.max(0, source.duration - clip.in) / speed;
     }
     if (duration <= 0) {
       warnings.push(t("timelineCore.empty", { clip: clip.id }));
@@ -132,6 +138,7 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
       end: clip.start + duration,
       duration,
       srcIn: clip.in,
+      speed,
       visible:
         !track.hidden && source.kind !== "audio" && (opacityKf?.length ? opacityKf.some((k) => k.v > 0) : clip.transform.opacity > 0),
       audible:
@@ -185,8 +192,9 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
       usedOut.add(a);
       usedIn.add(b);
       const want = Math.min(tr.duration, a.duration, b.duration);
-      const handleB = b.source.kind === "image" ? Infinity : b.srcIn;
-      const handleA = a.source.kind === "image" ? Infinity : Math.max(0, a.source.duration - (a.srcIn + a.duration));
+      // Footage around the cut, in timeline seconds (source seconds / speed).
+      const handleB = b.source.kind === "image" ? Infinity : b.srcIn / b.speed;
+      const handleA = a.source.kind === "image" ? Infinity : Math.max(0, a.source.duration - (a.srcIn + a.duration * a.speed)) / a.speed;
       let before = Math.min(want / 2, handleB);
       const after = Math.min(want - before, handleA);
       before = Math.min(want - after, handleB);
@@ -200,7 +208,7 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
       }
       const cut = b.start;
       b.start -= before;
-      b.srcIn -= before;
+      b.srcIn -= before * b.speed;
       b.duration += before;
       a.end += after;
       a.duration += after;
@@ -259,5 +267,15 @@ export function activeClipsAt(tl: ResolvedTimeline, tt: number): ResolvedClip[] 
 
 /** Source time (s) to show for a clip at timeline time t. */
 export function sourceTimeAt(c: ResolvedClip, tt: number): number {
-  return c.srcIn + (tt - c.start);
+  return c.srcIn + (tt - c.start) * c.speed;
+}
+
+/** Source seconds the clip plays (its timeline span × speed). */
+export function sourceSpan(c: Pick<ResolvedClip, "duration" | "speed">): number {
+  return c.duration * c.speed;
+}
+
+/** Timeline time at which a clip shows source time `src` (inverse of sourceTimeAt). */
+export function timelineTimeOf(c: Pick<ResolvedClip, "start" | "srcIn" | "speed">, src: number): number {
+  return c.start + (src - c.srcIn) / c.speed;
 }

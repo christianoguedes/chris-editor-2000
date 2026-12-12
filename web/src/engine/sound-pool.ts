@@ -64,7 +64,7 @@ export class SoundPool {
         list.push({
           key: `${c.clip.id}#voice`,
           url: v.url,
-          sound: { src: v.url, kind: "audio", start: 0, duration: c.duration, mediaStart: 0, rate: 1, loop: false, volume: 1, fadeIn: 0, fadeOut: 0 },
+          sound: { src: v.url, kind: "audio", start: 0, duration: c.duration, mediaStart: 0, rate: c.speed, loop: false, volume: 1, fadeIn: 0, fadeOut: 0 },
           start: c.start,
           end: c.end,
           gainAt: (x) => {

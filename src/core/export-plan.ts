@@ -6,7 +6,7 @@
  *
  * No Node imports: the UI imports the option/summary types from here.
  */
-import { clipDuration, type Asset, type Clip, type Project } from "../schema/project.js";
+import { clipDuration, clipSpeed, type Asset, type Clip, type Project } from "../schema/project.js";
 import { resolveTimeline, type SourceInfo } from "./timeline.js";
 import { t } from "../i18n/index.js";
 
@@ -161,7 +161,7 @@ export function usedSourceRanges(project: Project, sources: Map<string, SourceIn
   for (const c of tl.clips) {
     if (c.source.kind === "image") continue;
     const list = out.get(c.asset.id) ?? [];
-    list.push({ start: Math.max(0, c.srcIn), end: c.srcIn + c.duration });
+    list.push({ start: Math.max(0, c.srcIn), end: c.srcIn + c.duration * c.speed });
     out.set(c.asset.id, list);
   }
   return out;
@@ -261,7 +261,8 @@ export function rewriteProject(
   next.clips = project.clips.map((c): Clip => {
     const d = decisions.get(c.asset);
     if (d?.kind !== "trim" || !d.pieces.length) return structuredClone(c);
-    const dur = clipDuration(c, o.sources?.get(c.asset)?.duration);
+    // Source seconds the clip plays (timeline length × speed: trimmed pieces are video/audio files).
+    const dur = clipDuration(c, o.sources?.get(c.asset)?.duration) * clipSpeed(c);
     const p = pieceFor(d.pieces, c.in, c.in + dur);
     const clip = structuredClone(c);
     clip.asset = p.id;

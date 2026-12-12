@@ -277,7 +277,7 @@ export function commandLine(plan: RenderPlan): string {
 function defaultCutoutFile(dir: string) {
   return async (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal): Promise<CutoutFile> => {
     const tag = cutoutTagFor(info);
-    const range = cutoutRange(c.srcIn, c.duration, info.duration);
+    const range = cutoutRange(c.srcIn, c.duration * c.speed, info.duration);
     return (await findCutoutFile(dir, tag, range)) ?? (await makeCutoutFile(dir, info, tag, range, { signal, gpu: getAcceleration() === "gpu" }));
   };
 }
@@ -286,7 +286,7 @@ function defaultVoiceFile(dir: string) {
   return async (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal): Promise<VoiceFile> => {
     const voice = c.clip.audio.voice!;
     const tag = voiceTagFor(info, voice);
-    const range = voiceRange(c.srcIn, c.duration, info.duration);
+    const range = voiceRange(c.srcIn, c.duration * c.speed, info.duration);
     return (await findVoiceFile(dir, tag, range)) ?? (await makeVoiceFile(dir, info.path, tag, voice, range, { signal }));
   };
 }
