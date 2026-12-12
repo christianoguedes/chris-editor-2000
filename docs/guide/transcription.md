@@ -13,6 +13,19 @@ In the library, the **📝** button of a video (or audio) transcribes it with **
 - **Approve and insert on the timeline**: the video goes in at the cursor already cut, one clip per range. With **Make subtitles from the final text** checked (the default), the subtitles go along, with each word's timing. Ctrl+Z undoes it all at once.
 - **Edit transcript** (right-click the clip on the timeline): back to this screen with the previous choices; **Update on the timeline** replaces the video and its linked subtitles in place.
 
+## Edit the video by editing the text (Script tab)
+
+The **Script** tab, on the left next to Media, Resources and Music, shows everything said on the timeline as text, like a document: every transcribed clip in timeline order, one paragraph per file (with its name, start time and speaker), several files in a row. Pauses of 1 s or more show as small "2.1 s" chips. Editing the text edits the video:
+
+- **Click a word** and the playhead goes there; it is also the cursor for pasting.
+- **Drag over words** (or Shift + click) to select them. **Delete** (or Backspace) cuts them from the video: the clip is split and everything after moves left (all tracks), linked subtitles follow. Select a pause chip and delete it to shorten the silence (a little air stays on each side).
+- **Struck-through words** are parts of the file that are not on the timeline: cut in the text, trimmed on the timeline or skipped by the automatic cuts. Select them and press **Restore** (or Delete again) to bring them back in place; the clip grows again.
+- **Drag a selection** onto another word to move that sentence there (a marker shows where it lands). **Ctrl+C / Ctrl+X / Ctrl+V** copy, cut and paste words: pasting goes in before the cursor or the selected word.
+- **Find** (Ctrl+F): ignores case and accents ("edicao" finds "edição"); Enter goes to the next match and moves the playhead.
+- **▶ Follow playhead**: the word being played lights up and stays in view.
+- The timeline and the text are the same edit: a trim or split on the timeline shows up in the text right away, and Ctrl+Z undoes either.
+- Files on the timeline without a transcript are listed at the bottom with a **Transcribe** button.
+
 The chat assistant can do this too ("transcribe the raw footage and suggest cuts"), but it always asks for your approval before inserting. Transcripts are kept in `.chris-cache/transcripts/` (named in the app's language) in the project folder; transcribing the same file again costs no credits unless you ask.
 
 **ElevenLabs keys:** in **⚙ Settings → Transcription (ElevenLabs)**, add one or more keys (create them at elevenlabs.io → API Keys). They are tried in order: if one runs out of credit, is refused or hits its limit, the app moves to the next and marks the error in the list. **Test** shows the remaining credits. Keys stay on your computer (encrypted in the app) and never come back to the screen.

@@ -1,0 +1,190 @@
+/**
+ * Editing through the script (src/core/script.ts): the text of the edit built
+ * from the project and the transcripts, and text edits turned into clip edits.
+ */
+import { describe, expect, it } from "vitest";
+import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
+import {
+  buildScript, copyTokens, deleteTokens, moveTokens, pasteSegments, restoreTokens, searchScript, tokenAt,
+  type ScriptDoc, type ScriptSources,
+} from "../src/core/script.js";
+import type { SourceInfo } from "../src/core/timeline.js";
+import type { Transcript } from "../src/core/transcript.js";
+import { parseProject, type Project } from "../src/schema/project.js";
+
+const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
+/** 0.4 s words every 0.5 s from 0.5 s, with a 2 s silence after "falar". */
+function transcript(assetId: string, texts = TEXTS): Transcript {
+  return {
+    assetId,
+    language: "pt",
+    duration: 10,
+    model: "test",
+    createdAt: "2026-01-01",
+    words: texts.map((text, i) => {
+      const start = 0.5 + i * 0.5 + (i >= 5 ? 2 : 0);
+      return { id: i, text, start, end: start + 0.4, type: "word" as const };
+    }),
+  };
+}
+
+const sources = new Map<string, SourceInfo>([
+  ["fala", { kind: "video", duration: 10, width: 1080, height: 1920, hasAudio: true }],
+  ["outra", { kind: "video", duration: 10, width: 1080, height: 1920, hasAudio: true }],
+  ["musica", { kind: "audio", duration: 30, width: 0, height: 0, hasAudio: true }],
+]);
+const scripts: ScriptSources = new Map([
+  ["fala", { transcript: transcript("fala"), analysis: null }],
+  ["outra", { transcript: transcript("outra", ["um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez"]), analysis: null }],
+]);
+
+const base = (): Project =>
+  parseProject({
+    format: { fps: 30 },
+    assets: [
+      { id: "fala", type: "video", path: "fala.mp4" },
+      { id: "outra", type: "video", path: "outra.mp4" },
+      { id: "musica", type: "audio", path: "m.mp3" },
+    ],
+    tracks: [{ id: "v1" }, { id: "a1" }, { id: "g" }],
+    clips: [
+      { id: "c1", asset: "fala", track: "v1", start: 0, in: 0, out: 10, transcript: "t1" },
+      { id: "m", asset: "musica", track: "a1", start: 0, in: 0, out: 12 },
+      { id: "logo", asset: "musica", track: "g", start: 8, in: 0, out: 1 },
+    ],
+  });
+
+const words = (d: ScriptDoc) => d.tokens.filter((k) => k.kind !== "pause" && !k.cut).map((k) => k.text);
+const cut = (d: ScriptDoc) => d.tokens.filter((k) => k.cut).map((k) => k.text);
+const keysOf = (d: ScriptDoc, ...texts: string[]) => texts.map((tx) => d.tokens.find((k) => k.text === tx && !k.cut)!.key);
+const total = (p: Project, track = "v1") =>
+  p.clips.filter((c) => c.track === track).reduce((s, c) => s + lengthOf(c, sources, p.assets), 0);
+
+describe("the script of the edit", () => {
+  it("lists the words in timeline order with their times, and long silences as pauses", () => {
+    const d = buildScript(base(), sources, scripts);
+    expect(words(d)).toEqual(TEXTS);
+    expect(d.blocks).toHaveLength(1);
+    const pause = d.tokens.find((k) => k.kind === "pause")!;
+    expect(pause.text).toBe("2.1 s");
+    expect(pause.srcStart).toBeCloseTo(2.9);
+    expect(d.tokens.find((k) => k.text === "de")!.start).toBeCloseTo(5);
+    expect(tokenAt(d, 5.1)!.text).toBe("de");
+    expect(tokenAt(d, 3.5)!.kind).toBe("pause");
+    // Music has no transcript: it is listed to transcribe, nothing else.
+    expect(d.untranscribed).toEqual(["musica"]);
+  });
+
+  it("deleting words cuts them out and closes the gap on every track; they show struck through", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, scripts);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"));
+    // "hoje vamos" spans 1.5–2.4 s; with the air kept around the neighbours about one second goes.
+    const removed = total(p0) - total(p);
+    expect(removed).toBeGreaterThan(0.8);
+    expect(removed).toBeLessThan(1.1);
+    expect(p.clips.filter((c) => c.asset === "fala")).toHaveLength(2);
+    // The clip on another track that started later moved left by the same amount; the music (started before) did not.
+    expect(p.clips.find((c) => c.id === "logo")!.start).toBeCloseTo(8 - removed, 5);
+    expect(p.clips.find((c) => c.id === "m")!.start).toBe(0);
+    const d2 = buildScript(p, sources, scripts);
+    expect(words(d2)).toEqual(TEXTS.filter((w) => w !== "hoje" && w !== "vamos"));
+    expect(cut(d2)).toEqual(["hoje", "vamos"]);
+    // Nothing else is touched.
+    expect(base()).toEqual(p0);
+  });
+
+  it("restoring the struck words puts them back where they were", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, scripts);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"));
+    const d2 = buildScript(p, sources, scripts);
+    const back = restoreTokens(p, sources, d2, d2.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+    expect(total(back)).toBeCloseTo(total(p0), 1);
+    expect(words(buildScript(back, sources, scripts))).toEqual(TEXTS);
+    expect(cut(buildScript(back, sources, scripts))).toEqual([]);
+    expect(back.clips.find((c) => c.id === "logo")!.start).toBeCloseTo(8, 1);
+    // The two pieces became one clip again, as before the cut.
+    expect(back.clips.filter((c) => c.asset === "fala").map((c) => [c.id, c.in, c.out])).toEqual([["c1", 0, 10]]);
+  });
+
+  it("deleting a pause removes the silence but keeps a little air", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, scripts);
+    const pause = d.tokens.find((k) => k.kind === "pause")!;
+    const p = deleteTokens(p0, sources, d, [pause.key]);
+    const removed = total(p0) - total(p);
+    expect(removed).toBeGreaterThan(2.1 - 2 * 0.12 - 0.05);
+    expect(removed).toBeLessThan(2.1);
+    expect(words(buildScript(p, sources, scripts))).toEqual(TEXTS);
+  });
+
+  it("edits made on the timeline show in the text: a trim strikes the words it leaves out", () => {
+    const p = trimEnd(base(), sources, "c1", 4);
+    const d = buildScript(p, sources, scripts);
+    expect(words(d)).toEqual(["Olá", "pessoal", "hoje", "vamos", "falar"]);
+    expect(cut(d)).toEqual(["de", "edição", "é", "muito", "fácil"]);
+    // A split and a deleted middle: the words of the middle are struck between the two pieces.
+    const s1 = splitClip(base(), sources, "c1", 1.4);
+    const s2 = splitClip(s1.project, sources, s1.newId!, 2.5);
+    const gone = { ...s2.project, clips: s2.project.clips.filter((c) => c.id !== s1.newId) };
+    const d2 = buildScript(gone, sources, scripts);
+    expect(cut(d2)).toEqual(["hoje", "vamos"]);
+    expect(d2.tokens.findIndex((k) => k.text === "hoje")).toBeGreaterThan(d2.tokens.findIndex((k) => k.text === "pessoal"));
+  });
+
+  it("moves a sentence: the words play in their new place", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, scripts);
+    const p = moveTokens(p0, sources, d, keysOf(d, "Olá", "pessoal"), keysOf(d, "fácil")[0], false);
+    expect(words(buildScript(p, sources, scripts))).toEqual([...TEXTS.slice(2), "Olá", "pessoal"]);
+    expect(total(p)).toBeCloseTo(total(p0), 1);
+    // Into its own middle: nothing happens.
+    expect(moveTokens(p0, sources, d, keysOf(d, "hoje", "vamos", "falar"), keysOf(d, "vamos")[0], true)).toBe(p0);
+  });
+
+  it("copies and pastes words: the piece plays twice", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, scripts);
+    const segs = copyTokens(p0, sources, d, keysOf(d, "muito", "fácil"));
+    expect(segs).toHaveLength(1);
+    const p = pasteSegments(p0, sources, d, segs, keysOf(d, "Olá")[0], true);
+    expect(words(buildScript(p, sources, scripts))).toEqual(["muito", "fácil", ...TEXTS]);
+    expect(total(p)).toBeGreaterThan(total(p0) + 0.8);
+  });
+
+  it("several files: one paragraph per file, in timeline order", () => {
+    const p = base();
+    p.clips.push({ ...structuredClone(p.clips[0]), id: "c2", asset: "outra", start: 10, in: 0, out: 2 });
+    delete p.clips[3].transcript;
+    const d = buildScript(p, sources, scripts);
+    expect(d.blocks.map((b) => b.assetId)).toEqual(["fala", "outra"]);
+    expect(words(d).slice(-3)).toEqual(["um", "dois", "três"]);
+    // Deleting across the two files cuts each.
+    const q = deleteTokens(p, sources, d, keysOf(d, "fácil", "um"));
+    expect(words(buildScript(q, sources, scripts))).toEqual([...TEXTS.slice(0, -1), "dois", "três"]);
+  });
+
+  it("finds words without caring about accents, case or punctuation", () => {
+    const d = buildScript(base(), sources, scripts);
+    expect(searchScript(d, "EDICAO")).toEqual([keysOf(d, "edição")]);
+    expect(searchScript(d, "muito fac")).toEqual([keysOf(d, "muito", "fácil")]);
+    expect(searchScript(d, "")).toEqual([]);
+  });
+
+  it("captions linked to the clip follow the cut", () => {
+    const p0 = base();
+    p0.subtitles.items.push({
+      id: "s1",
+      start: 0.5,
+      end: 2.9,
+      text: "Olá pessoal hoje vamos falar",
+      clip: "c1",
+      words: TEXTS.slice(0, 5).map((text, i) => ({ text, start: 0.5 + i * 0.5, end: 0.9 + i * 0.5 })),
+    });
+    const d = buildScript(p0, sources, scripts);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"));
+    const texts = p.subtitles.items.map((s) => s.text);
+    expect(texts.join(" ")).toBe("Olá pessoal falar");
+  });
+});

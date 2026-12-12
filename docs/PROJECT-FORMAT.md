@@ -362,7 +362,7 @@ While you work, the editor writes here everything that does not change the video
 | `zoom` | timeline zoom in pixels per second (2 to 2000); without it, the whole project shows |
 | `snap` | timeline snapping (default `true`) |
 | `originalWhenPaused` | show the original file's frame when paused (default `true`) |
-| `panel` | left tab: `"library"`, `"recursos"` or `"musicas"` |
+| `panel` | left tab: `"library"`, `"recursos"`, `"musicas"` or `"script"` |
 | `chatOpen` | chat column open |
 
 Every field is optional. Apart from these, everything the interface does (clips, tracks, transform, keyframes, transitions, chroma, subtitles, format) is in the sections above: there is no hidden setting outside the file. The only exceptions are the collapsed side panels (a screen choice, kept in the browser/app), the chat's model and effort, kept in `.chris-cache/chat.json` (they belong to the person, not the edit), and the transcripts with their suggested cuts, in `.chris-cache/transcripts/<assetId>.json` (named in the app's language) (working material: only what is inserted on the timeline goes into the project file).
@@ -381,7 +381,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking) `cutout` (remove background) and `speed` (slow/fast motion) on clips. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Script tab). |
 
 ## Full example
 

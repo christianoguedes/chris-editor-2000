@@ -437,7 +437,7 @@ export const EditorStateSchema = z
     /** Show the original file's frame (4K) when paused. Default true. */
     originalWhenPaused: z.boolean().optional(),
     /** Tab of the left column. */
-    panel: z.enum(["library", "recursos", "musicas"]).optional(),
+    panel: z.enum(["library", "recursos", "musicas", "script"]).optional(),
     /** Chat column open. */
     chatOpen: z.boolean().optional(),
   })
