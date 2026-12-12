@@ -204,4 +204,40 @@ describe("the script of the edit", () => {
     const texts = p.subtitles.items.map((s) => s.text);
     expect(texts.join(" ")).toBe("Olá pessoal falar");
   });
+
+  it("clips at another speed: words at their sped-up / slowed-down times, and every edit keeps the speed", () => {
+    for (const speed of [2, 0.5]) {
+      const p0 = base();
+      p0.clips.find((c) => c.id === "c1")!.speed = speed;
+      const d = buildScript(p0, sources, scripts);
+      expect(words(d)).toEqual(TEXTS);
+      // "de" is at 5 s in the file: 5 / speed on the timeline; the pause lasts 2.1 / speed.
+      expect(d.tokens.find((k) => k.text === "de")!.start).toBeCloseTo(5 / speed, 2);
+      expect(tokenAt(d, 5 / speed + 0.05)!.text).toBe("de");
+      const pauses = d.tokens.filter((k) => k.kind === "pause");
+      expect(pauses.map((k) => k.text)).toContain(`${(2.1 / speed).toFixed(1)} s`);
+      // Delete: the timeline gets shorter by the file seconds ÷ speed.
+      const p1 = deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"));
+      const d1 = buildScript(p1, sources, scripts);
+      expect(words(d1)).toEqual(TEXTS.filter((w) => w !== "hoje" && w !== "vamos"));
+      expect(cut(d1)).toEqual(["hoje", "vamos"]);
+      const removed = total(p0) - total(p1);
+      expect(removed).toBeGreaterThan(0.8 / speed - 0.1);
+      expect(removed).toBeLessThan(1.25 / speed + 0.1);
+      for (const c of p1.clips.filter((x) => x.asset === "fala")) expect(c.speed).toBe(speed);
+      // Restore: back to one clip, same length.
+      const back = restoreTokens(p1, sources, d1, d1.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+      expect(words(buildScript(back, sources, scripts))).toEqual(TEXTS);
+      expect(total(back)).toBeCloseTo(total(p0), 1);
+      expect(back.clips.filter((c) => c.asset === "fala")).toHaveLength(1);
+      // Move and paste keep the words and the length.
+      const mv = moveTokens(p0, sources, d, keysOf(d, "Olá", "pessoal"), keysOf(d, "fácil")[0], false);
+      expect(words(buildScript(mv, sources, scripts))).toEqual([...TEXTS.slice(2), "Olá", "pessoal"]);
+      expect(total(mv)).toBeCloseTo(total(p0), 1);
+      const segs = copyTokens(p0, sources, d, keysOf(d, "muito", "fácil"));
+      const ps = pasteSegments(p0, sources, d, segs, keysOf(d, "Olá")[0], true);
+      expect(words(buildScript(ps, sources, scripts))).toEqual(["muito", "fácil", ...TEXTS]);
+      expect(ps.clips.filter((c) => c.asset === "fala").every((c) => c.speed === speed)).toBe(true);
+    }
+  });
 });

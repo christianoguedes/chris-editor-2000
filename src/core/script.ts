@@ -17,7 +17,7 @@
  *
  * Times: `src*` are seconds in the source file, `start`/`end` timeline seconds.
  */
-import type { Clip, Project } from "../schema/project.js";
+import { clipSpeed, type Clip, type Project } from "../schema/project.js";
 import { lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { DEFAULT_PAD, type Transcript, type TranscriptAnalysis } from "./transcript.js";
 
@@ -79,7 +79,10 @@ export interface ScriptSegment {
 }
 
 const round = (x: number) => Math.round(x * 1e6) / 1e6;
-const toTimeline = (c: Clip, src: number) => c.start + (src - c.in);
+/** Timeline time at which a clip shows source time `src` (in/out are in file time; the clip may play faster or slower). */
+const toTimeline = (c: Clip, src: number) => c.start + (src - c.in) / clipSpeed(c);
+/** Source seconds a clip plays: its timeline length × its speed. */
+const srcLength = (c: Clip, sources: Sources, p: Project) => lengthOf(c, sources, p.assets) * clipSpeed(c);
 
 /** Clips whose speech goes in the script: from a transcribed file, audible. */
 function scriptClips(p: Project, sources: Sources, scripts: ScriptSources): Clip[] {
@@ -102,11 +105,13 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
   const clips = scriptClips(p, sources, scripts);
   const blocks: ScriptBlock[] = [];
   const lenOf = new Map(clips.map((c) => [c.id, lengthOf(c, sources, p.assets)]));
+  /** Where each clip's piece of the file ends (source time). */
+  const srcEnd = new Map(clips.map((c) => [c.id, c.in + srcLength(c, sources, p)]));
   // Source ranges each file plays somewhere: a word played anywhere is not "cut".
   const played = new Map<string, [number, number][]>();
   for (const c of clips) {
     const list = played.get(c.asset) ?? [];
-    list.push([c.in, c.in + lenOf.get(c.id)!]);
+    list.push([c.in, srcEnd.get(c.id)!]);
     played.set(c.asset, list);
   }
   const isPlayed = (asset: string, mid: number) => (played.get(asset) ?? []).some(([a, b]) => mid >= a - EPS && mid < b - EPS);
@@ -122,11 +127,11 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
   }
   /** The source gap after clip c (from its end to the next piece of the file), if c owns it. */
   const gapAfter = (c: Clip): [number, number] | null => {
-    const e = c.in + lenOf.get(c.id)!;
+    const e = srcEnd.get(c.id)!;
     const same = clips.filter((x) => x.asset === c.asset);
     for (const x of same) {
       if (x === c) continue;
-      const xe = x.in + lenOf.get(x.id)!;
+      const xe = srcEnd.get(x.id)!;
       // Another piece plays on past this end, or ends at the same point and comes first.
       if (x.in <= e + EPS && xe > e + EPS) return null;
       if (Math.abs(xe - e) <= EPS && clips.indexOf(x) < clips.indexOf(c)) return null;
@@ -152,15 +157,15 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
         side,
         srcStart: w.start,
         srcEnd: w.end,
-        start: toTimeline(anchor, side === "after" ? anchor.in + lenOf.get(anchor.id)! : anchor.in),
-        end: toTimeline(anchor, side === "after" ? anchor.in + lenOf.get(anchor.id)! : anchor.in),
+        start: toTimeline(anchor, side === "after" ? srcEnd.get(anchor.id)! : anchor.in),
+        end: toTimeline(anchor, side === "after" ? srcEnd.get(anchor.id)! : anchor.in),
         speaker: w.speaker,
       }));
 
   clips.forEach((c, ci) => {
     const s = scripts.get(c.asset)!;
     const len = lenOf.get(c.id)!;
-    const out = c.in + len;
+    const out = srcEnd.get(c.id)!;
     const tokens: ScriptToken[] = [];
     const words = s.transcript.words.filter((w) => {
       const mid = (w.start + w.end) / 2;
@@ -170,11 +175,13 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     if (firstOf.get(c.asset) === c && fromTranscript.has(c.asset) && c.in > EPS) tokens.push(...cutTokens(s, c, "before", 0, c.in));
     const clamp = (x: number) => Math.min(c.start + len, Math.max(c.start, x));
     const pause = (id: string, from: number, to: number) => {
-      if (to - from < PAUSE_MIN - EPS) return;
+      // How long the silence lasts on the timeline (at the clip's speed).
+      const dur = (to - from) / clipSpeed(c);
+      if (dur < PAUSE_MIN - EPS) return;
       tokens.push({
         key: `${c.id}:p${id}`,
         kind: "pause",
-        text: `${(to - from).toFixed(1)} s`,
+        text: `${dur.toFixed(1)} s`,
         assetId: c.asset,
         clipId: c.id,
         cut: false,
@@ -309,7 +316,7 @@ function selectionRuns(p: Project, sources: Sources, doc: ScriptDoc, keys: Itera
   for (const [clipId, list] of playedByClip(doc)) {
     const c = p.clips.find((x) => x.id === clipId);
     if (!c) continue;
-    const len = lengthOf(c, sources, p.assets);
+    const len = srcLength(c, sources, p);
     for (let i = 0; i < list.length; i++) {
       if (!want.has(list[i].key)) continue;
       let j = i;
@@ -403,7 +410,7 @@ function pieceOf(next: Project, seg: ScriptSegment, start: number): Clip {
   delete piece.transitionIn;
   delete piece.transitionOut;
   // Keyframes count from the clip's start: keep them on the same content.
-  const dt = seg.from - seg.template.in;
+  const dt = (seg.from - seg.template.in) / clipSpeed(seg.template);
   if (piece.keyframes) for (const list of Object.values(piece.keyframes)) for (const k of list ?? []) k.t = round(k.t - dt);
   return piece;
 }
@@ -422,12 +429,13 @@ export function insertSegments(p: Project, sources: Sources, segments: ScriptSeg
   const inside = p.clips.find((c) => c.track === trackId && T > c.start + EPS && T < c.start + lengthOf(c, sources, p.assets) - EPS);
   if (inside) next = splitClip(next, sources, inside.id, T).project;
   next = structuredClone(next);
-  const lens = segs.map((s) => snapFrame(s.to - s.from, fps) || 1 / fps);
+  // Timeline lengths in whole frames (a piece plays at its clip's speed).
+  const lens = segs.map((s) => snapFrame((s.to - s.from) / clipSpeed(s.template), fps) || 1 / fps);
   const total = lens.reduce((a, b) => a + b, 0);
   rippleOpen(next, T, total);
   let tt = T;
   segs.forEach((s, i) => {
-    const piece = pieceOf(next, { ...s, to: s.from + lens[i] }, tt);
+    const piece = pieceOf(next, { ...s, to: s.from + lens[i] * clipSpeed(s.template) }, tt);
     piece.track = trackId;
     next.clips.push(piece);
     tt += lens[i];
@@ -455,12 +463,12 @@ function placeOf(p: Project, sources: Sources, doc: ScriptDoc, targetKey: string
   if (!c) return null;
   if (k.cut) {
     // Next to the clip the cut words belong with.
-    const len = lengthOf(c, sources, p.assets);
+    const len = srcLength(c, sources, p);
     return { asset: c.asset, track: c.track, src: k.side === "before" ? c.in : c.in + len, before: k.side === "before" };
   }
   const list = playedByClip(doc).get(c.id) ?? [];
   const i = list.findIndex((x) => x.key === targetKey);
-  const len = lengthOf(c, sources, p.assets);
+  const len = srcLength(c, sources, p);
   return { asset: c.asset, track: c.track, src: before ? cutStart(c, list, i) : cutEnd(c, list, i, len), before };
 }
 
@@ -468,7 +476,7 @@ function placeOf(p: Project, sources: Sources, doc: ScriptDoc, targetKey: string
 function timeOfPlace(p: Project, sources: Sources, at: Place): number | null {
   for (const c of p.clips) {
     if (c.asset !== at.asset || c.track !== at.track) continue;
-    const len = lengthOf(c, sources, p.assets);
+    const len = srcLength(c, sources, p);
     const lo = c.in;
     const hi = c.in + len;
     const ok = at.before ? at.src >= lo - EPS && at.src < hi - EPS : at.src > lo + EPS && at.src <= hi + EPS;
@@ -524,7 +532,7 @@ export function restoreTokens(p: Project, sources: Sources, doc: ScriptDoc, keys
   for (const list of gaps.values()) {
     const c = p.clips.find((x) => x.id === list[0].clipId);
     if (!c) continue;
-    const len = lengthOf(c, sources, p.assets);
+    const len = srcLength(c, sources, p);
     const side = list[0].side!;
     // The gap's edges in the source.
     const s = scripts.get(c.asset);
@@ -557,30 +565,36 @@ export function restoreTokens(p: Project, sources: Sources, doc: ScriptDoc, keys
   for (const r of todo) {
     const c = next.clips.find((x) => x.id === r.clipId);
     if (!c) continue;
+    const sp = clipSpeed(c);
     const len = lengthOf(c, sources, next.assets);
-    const d = snapFrame(r.to - r.from, fps) || 1 / fps;
+    const srcLen = len * sp;
+    // Whole frames on the timeline (dt); the file part is that × the clip's speed (d).
+    const dt = snapFrame((r.to - r.from) / sp, fps) || 1 / fps;
+    const d = dt * sp;
+    const near = sp / fps;
     if (r.side === "after") {
       const at = c.start + len;
-      if (Math.abs(r.from - (c.in + len)) < 1 / fps && !c.transitionOut) {
+      if (Math.abs(r.from - (c.in + srcLen)) < near && !c.transitionOut) {
         // Right after the clip's end: the clip grows.
-        rippleOpen(next, at - EPS * 10, d, c.id);
-        c.out = round(c.in + len + d);
+        rippleOpen(next, at - EPS * 10, dt, c.id);
+        c.out = round(c.in + srcLen + d);
         delete c.duration;
       } else {
-        rippleOpen(next, at - EPS * 10, d);
+        rippleOpen(next, at - EPS * 10, dt);
         next.clips.push(pieceOf(next, { template: c, from: r.from, to: r.from + d }, at));
       }
     } else {
       const at = c.start;
-      if (Math.abs(r.to - c.in) < 1 / fps && !c.transitionIn) {
+      if (Math.abs(r.to - c.in) < near && !c.transitionIn) {
         // Right before the clip's start: the clip grows to the left, its end moves later.
-        rippleOpen(next, at, d, c.id);
+        rippleOpen(next, at, dt, c.id);
+        const end = c.in + srcLen;
         c.in = round(Math.max(0, c.in - d));
-        if (c.out !== undefined) c.out = round(c.in + len + d);
-        else if (c.duration !== undefined) c.duration = round(len + d);
-        if (c.keyframes) for (const list of Object.values(c.keyframes)) for (const k of list ?? []) k.t = round(k.t + d);
+        if (c.out !== undefined) c.out = round(end);
+        else if (c.duration !== undefined) c.duration = round(len + dt);
+        if (c.keyframes) for (const list of Object.values(c.keyframes)) for (const k of list ?? []) k.t = round(k.t + dt);
       } else {
-        rippleOpen(next, at, d);
+        rippleOpen(next, at, dt);
         next.clips.push(pieceOf(next, { template: c, from: r.to - d, to: r.to }, at));
       }
     }
@@ -614,7 +628,7 @@ function mergeContiguous(p: Project, sources: Sources): Project {
           !x.keyframes &&
           !x.transitionIn &&
           Math.abs(x.start - (a.start + len)) < 1e-3 &&
-          Math.abs(x.in - (a.in + len)) < 1e-3 &&
+          Math.abs(x.in - (a.in + len * clipSpeed(a))) < 1e-3 &&
           strip(x) === strip(a),
       );
       if (b) {
