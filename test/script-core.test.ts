@@ -143,6 +143,23 @@ describe("the script of the edit", () => {
     expect(moveTokens(p0, sources, d, keysOf(d, "hoje", "vamos", "falar"), keysOf(d, "vamos")[0], true)).toBe(p0);
   });
 
+  it("after a move the struck words still show once, in their place in the file", () => {
+    const p0 = base();
+    const d0 = buildScript(p0, sources, scripts);
+    const p1 = deleteTokens(p0, sources, d0, keysOf(d0, "é", "muito"));
+    const d1 = buildScript(p1, sources, scripts);
+    const p2 = moveTokens(p1, sources, d1, keysOf(d1, "hoje", "vamos"), keysOf(d1, "fácil")[0], false);
+    const d2 = buildScript(p2, sources, scripts);
+    expect(words(d2)).toEqual(["Olá", "pessoal", "falar", "de", "edição", "fácil", "hoje", "vamos"]);
+    // Shown once: after "edição" (where the file skips them), not again at the end.
+    expect(cut(d2)).toEqual(["é", "muito"]);
+    const texts = d2.tokens.filter((k) => k.kind !== "pause").map((k) => (k.cut ? `[${k.text}]` : k.text));
+    expect(texts.indexOf("[é]")).toBe(texts.indexOf("edição") + 1);
+    // And they come back from there.
+    const back = restoreTokens(p2, sources, d2, d2.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+    expect(words(buildScript(back, sources, scripts))).toEqual(["Olá", "pessoal", "falar", "de", "edição", "é", "muito", "fácil", "hoje", "vamos"]);
+  });
+
   it("copies and pastes words: the piece plays twice", () => {
     const p0 = base();
     const d = buildScript(p0, sources, scripts);

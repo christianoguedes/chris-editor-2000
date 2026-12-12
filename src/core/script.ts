@@ -110,12 +110,31 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     played.set(c.asset, list);
   }
   const isPlayed = (asset: string, mid: number) => (played.get(asset) ?? []).some(([a, b]) => mid >= a - EPS && mid < b - EPS);
+  // The parts of a file not played anywhere are shown once, in source order, whatever the
+  // timeline order (after a move the pieces are out of order): each gap goes after the clip
+  // that plays up to its start; the opening before the clip that starts the file.
   const firstOf = new Map<string, Clip>();
-  const lastOf = new Map<string, Clip>();
+  const fromTranscript = new Set<string>();
   for (const c of clips) {
-    if (!firstOf.has(c.asset)) firstOf.set(c.asset, c);
-    lastOf.set(c.asset, c);
+    const f = firstOf.get(c.asset);
+    if (!f || c.in < f.in - EPS) firstOf.set(c.asset, c);
+    if (c.transcript) fromTranscript.add(c.asset);
   }
+  /** The source gap after clip c (from its end to the next piece of the file), if c owns it. */
+  const gapAfter = (c: Clip): [number, number] | null => {
+    const e = c.in + lenOf.get(c.id)!;
+    const same = clips.filter((x) => x.asset === c.asset);
+    for (const x of same) {
+      if (x === c) continue;
+      const xe = x.in + lenOf.get(x.id)!;
+      // Another piece plays on past this end, or ends at the same point and comes first.
+      if (x.in <= e + EPS && xe > e + EPS) return null;
+      if (Math.abs(xe - e) <= EPS && clips.indexOf(x) < clips.indexOf(c)) return null;
+    }
+    const next = same.filter((x) => x.in > e + EPS).sort((a, b) => a.in - b.in)[0];
+    if (next) return [e, next.in];
+    return fromTranscript.has(c.asset) ? [e, scripts.get(c.asset)!.transcript.duration || Infinity] : null;
+  };
 
   const cutTokens = (s: ScriptSource, anchor: Clip, side: "after" | "before", lo: number, hi: number): ScriptToken[] =>
     s.transcript.words
@@ -148,7 +167,7 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
       return mid >= c.in - EPS && mid < out - EPS;
     });
     // The file's opening, cut by a transcription insert.
-    if (firstOf.get(c.asset) === c && c.transcript && c.in > EPS) tokens.push(...cutTokens(s, c, "before", 0, c.in));
+    if (firstOf.get(c.asset) === c && fromTranscript.has(c.asset) && c.in > EPS) tokens.push(...cutTokens(s, c, "before", 0, c.in));
     const clamp = (x: number) => Math.min(c.start + len, Math.max(c.start, x));
     const pause = (id: string, from: number, to: number) => {
       if (to - from < PAUSE_MIN - EPS) return;
@@ -184,17 +203,17 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
       prevEnd = Math.max(prevEnd, w.end);
     });
     if (words.length) pause(`e${words[words.length - 1].id}`, prevEnd, out);
-    // What the next clip of the same file skips.
-    const nextSame = clips.slice(ci + 1).find((x) => x.asset === c.asset);
-    if (nextSame && nextSame.in > out + EPS) tokens.push(...cutTokens(s, c, "after", out, nextSame.in));
-    else if (!nextSame && lastOf.get(c.asset) === c && c.transcript) tokens.push(...cutTokens(s, c, "after", out, s.transcript.duration || Infinity));
+    // What the file skips after this piece.
+    const gap = gapAfter(c);
+    if (gap) tokens.push(...cutTokens(s, c, "after", gap[0], gap[1]));
 
     const speaker = words.find((w) => w.speaker)?.speaker;
     const last = blocks[blocks.length - 1];
-    if (last && last.assetId === c.asset && last.speaker === speaker) {
+    if (last && last.assetId === c.asset && (last.speaker === speaker || !tokens.length)) {
       last.clipIds.push(c.id);
       last.tokens.push(...tokens);
-    } else blocks.push({ assetId: c.asset, clipIds: [c.id], tokens, start: c.start, speaker });
+    } else if (tokens.length) blocks.push({ assetId: c.asset, clipIds: [c.id], tokens, start: c.start, speaker });
+    // A piece with no words (a bit of silence left by a cut) gets no paragraph of its own.
   });
 
   const used = new Set(p.clips.map((c) => c.asset));
