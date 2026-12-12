@@ -537,6 +537,81 @@ export function moveTokens(p: Project, sources: Sources, doc: ScriptDoc, keys: I
   return syncLinked(p, insertSegments(next, sources, segs, T, at.track));
 }
 
+/**
+ * Moves paragraph `from` before paragraph `to` (`to` = the number of
+ * paragraphs: after the last one), like moving that stretch of the timeline:
+ * - its clips go, with every clip of any track that lies entirely inside its
+ *   stretch (b-roll, titles, sounds over it) and the captions there; what
+ *   comes after closes up, and what comes after the target opens up for it;
+ * - clips that cross the stretch's edges (a music bed) are neither cut nor moved;
+ *   on a track that receives a clip, one playing across the target point is
+ *   split there to make room;
+ * - each clip keeps its settings, keyframes and dissolves: a cross dissolve
+ *   belongs to the clip on the right of a cut, so it now crosses into
+ *   whatever touches that clip.
+ */
+export function moveBlock(p: Project, sources: Sources, doc: ScriptDoc, from: number, to: number): Project {
+  const blocks = doc.blocks;
+  const src = blocks[from];
+  if (!src || to < 0 || to > blocks.length || to === from || to === from + 1) return p;
+  const fps = p.format.fps;
+  const lenOf = (q: Project, c: Clip) => lengthOf(c, sources, q.assets);
+  const ids = (b: ScriptBlock) => new Set(b.clipIds);
+  const clipsOf = (b: ScriptBlock) => {
+    const set = ids(b);
+    return p.clips.filter((c) => set.has(c.id));
+  };
+  const mine = clipsOf(src);
+  if (!mine.length) return p;
+  const a = Math.min(...mine.map((c) => c.start));
+  const b = Math.max(...mine.map((c) => c.start + lenOf(p, c)));
+  const target = blocks[to] ? clipsOf(blocks[to]) : clipsOf(blocks[blocks.length - 1]);
+  if (!target.length) return p;
+  const T = blocks[to] ? Math.min(...target.map((c) => c.start)) : Math.max(...target.map((c) => c.start + lenOf(p, c)));
+  if (T > a - EPS && T < b + EPS) return p;
+  const d = b - a;
+  const own = ids(src);
+  const carried = new Set(p.clips.filter((c) => own.has(c.id) || (c.start >= a - EPS && c.start + lenOf(p, c) <= b + EPS)).map((c) => c.id));
+  // Partly inside the stretch (a music bed across it): neither cut nor moved.
+  const stays = new Set(
+    p.clips.filter((c) => !carried.has(c.id) && c.start < b - EPS && c.start + lenOf(p, c) > a + EPS).map((c) => c.id),
+  );
+  const carriedSubs = new Set(p.subtitles.items.filter((s) => !s.clip && s.start >= a - EPS && s.end <= b + EPS));
+  const shiftSub = (s: Project["subtitles"]["items"][number], dt: number) => {
+    s.start = round(s.start + dt);
+    s.end = round(s.end + dt);
+    if (s.words) for (const w of s.words) ((w.start = round(w.start + dt)), (w.end = round(w.end + dt)));
+  };
+  const offsets = new Map(p.clips.filter((c) => carried.has(c.id)).map((c) => [c.id, c.start - a]));
+
+  let next = structuredClone(p);
+  const subIndex = new Map(p.subtitles.items.map((s, i) => [s, i]));
+  const carriedSubIdx = new Set([...carriedSubs].map((s) => subIndex.get(s)!));
+  // 1. The stretch goes: what comes after it closes up.
+  for (const c of next.clips) if (!carried.has(c.id) && !stays.has(c.id) && c.start >= b - EPS) c.start = round(snapFrame(c.start - d, fps));
+  next.subtitles.items.forEach((s, i) => {
+    if (!s.clip && !carriedSubIdx.has(i) && s.start >= b - EPS) shiftSub(s, -d);
+  });
+  const at = round(snapFrame(T >= b - EPS ? T - d : T, fps));
+  // 2. Room at the target: split what plays across it on the tracks that receive a clip.
+  const tracks = new Set(p.clips.filter((c) => carried.has(c.id)).map((c) => c.track));
+  for (const c of [...next.clips]) {
+    if (carried.has(c.id) || !tracks.has(c.track)) continue;
+    if (c.start < at - EPS && c.start + lenOf(next, c) > at + EPS) next = splitClip(next, sources, c.id, at).project;
+  }
+  for (const c of next.clips) if (!carried.has(c.id) && !stays.has(c.id) && c.start >= at - EPS) c.start = round(c.start + d);
+  next.subtitles.items.forEach((s, i) => {
+    if (!s.clip && !carriedSubIdx.has(i) && s.start >= at - EPS) shiftSub(s, d);
+  });
+  // 3. The stretch goes in there, as it was.
+  for (const c of next.clips) if (carried.has(c.id)) c.start = round(snapFrame(at + offsets.get(c.id)!, fps));
+  next.subtitles.items.forEach((s, i) => {
+    if (carriedSubIdx.has(i)) shiftSub(s, at - a);
+  });
+  next.subtitles.items.sort((x, y) => x.start - y.start);
+  return syncLinked(p, next);
+}
+
 /** Puts cut (struck) words among `keys` back into the video, next to the clip they were cut from. */
 export function restoreTokens(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>, scripts: ScriptSources): Project {
   const want = new Set(keys);

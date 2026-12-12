@@ -14,7 +14,7 @@
  *
  * Every edit is one undo step of the store (Ctrl+Z), and the timeline shows it.
  */
-import { buildScript, copyTokens, deleteTokens, moveTokens, pasteSegments, restoreTokens, searchScript, tokenAt, type ScriptDoc, type ScriptSegment, type ScriptSources, type ScriptToken } from "../../../src/core/script.js";
+import { buildScript, copyTokens, deleteTokens, moveBlock, moveTokens, pasteSegments, restoreTokens, searchScript, tokenAt, type ScriptDoc, type ScriptSegment, type ScriptSources, type ScriptToken } from "../../../src/core/script.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import { t, tn } from "../../../src/i18n/index.js";
 import { api } from "../api.js";
@@ -79,6 +79,8 @@ export class ScriptPanel {
     /** "add" (Ctrl / Cmd held): what was selected before, kept. */
     base?: Set<string>;
   } | null = null;
+  /** Dragging a paragraph by its file tag: `to` is the paragraph it would go before. */
+  private blockDrag: { from: number; x: number; y: number; moved: boolean; to?: number } | null = null;
 
   constructor(
     host: HTMLElement,
@@ -252,7 +254,7 @@ export class ScriptPanel {
         // The file as a tag: which document these words come from.
         h(
           "span",
-          { class: "script-tag", title: names.get(b.assetId) ?? b.assetId },
+          { class: "script-tag", title: t("script.dragBlock", { name: names.get(b.assetId) ?? b.assetId }) },
           inlineIcon(kinds.get(b.assetId) === "audio" ? "audio" : "video", 13),
           h("span", { class: "script-file" }, names.get(b.assetId) ?? b.assetId),
         ),
@@ -330,6 +332,7 @@ export class ScriptPanel {
         row("motion", t("script.howSelect")),
         row("razor", kbd("Del"), t("script.howCut")),
         row("split", t("script.howMove")),
+        row("up", t("script.howBlock")),
         row("duplicate", kbd("Ctrl+C"), kbd("Ctrl+X"), kbd("Ctrl+V"), t("script.howClipboard")),
         row("refresh", h("s", {}, t("script.howStruckWord")), " ", t("script.howStruck")),
         row("zoomIn", kbd("Ctrl+F"), t("script.howFind")),
@@ -461,6 +464,14 @@ export class ScriptPanel {
 
   private onDown(e: MouseEvent): void {
     if (e.button !== 0) return;
+    const tag = (e.target as Element | null)?.closest?.(".script-tag");
+    if (tag) {
+      e.preventDefault();
+      const sec = tag.closest("section.script-block");
+      const from = this.sections().indexOf(sec as HTMLElement);
+      if (from >= 0) this.blockDrag = { from, x: e.clientX, y: e.clientY, moved: false };
+      return;
+    }
     const key = this.keyAt(e);
     this.root.focus({ preventScroll: true });
     if (!key) {
@@ -481,7 +492,53 @@ export class ScriptPanel {
     this.drag = { mode: move ? "move" : "select", from: key, x: e.clientX, y: e.clientY, moved: false };
   }
 
+  private sections(): HTMLElement[] {
+    return [...this.body.querySelectorAll<HTMLElement>(":scope > section.script-block")];
+  }
+
+  private clearBlockMarks(): void {
+    for (const el of this.body.querySelectorAll(".drop-above, .drop-below, .dragging")) el.classList.remove("drop-above", "drop-below", "dragging");
+  }
+
+  /** Where a dragged paragraph would go: before the paragraph under the pointer (or after the last). */
+  private onBlockMove(e: MouseEvent): void {
+    const d = this.blockDrag!;
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
+    d.moved = true;
+    this.root.classList.add("moving-block");
+    this.clearBlockMarks();
+    const secs = this.sections();
+    secs[d.from]?.classList.add("dragging");
+    const under = document.elementFromPoint(e.clientX, e.clientY)?.closest("section.script-block") as HTMLElement | null;
+    let to: number | undefined;
+    if (under && secs.includes(under)) {
+      const r = under.getBoundingClientRect();
+      to = secs.indexOf(under) + (e.clientY > r.top + r.height / 2 ? 1 : 0);
+    } else if (secs.length && e.clientY > secs[secs.length - 1].getBoundingClientRect().bottom) to = secs.length;
+    else if (secs.length && e.clientY < secs[0].getBoundingClientRect().top) to = 0;
+    // Where it already is: nothing to show.
+    d.to = to === undefined || to === d.from || to === d.from + 1 ? undefined : to;
+    if (d.to === undefined) return;
+    if (d.to < secs.length) secs[d.to].classList.add("drop-above");
+    else secs[secs.length - 1].classList.add("drop-below");
+  }
+
+  private onBlockUp(): void {
+    const d = this.blockDrag!;
+    this.blockDrag = null;
+    this.root.classList.remove("moving-block");
+    this.clearBlockMarks();
+    if (!d.moved) {
+      // A click on the tag: go to the paragraph's start.
+      const b = this.doc.blocks[d.from];
+      if (b) this.env.seek(b.start);
+      return;
+    }
+    if (d.to !== undefined) this.edit((p, s) => moveBlock(p, s, this.doc, d.from, d.to!));
+  }
+
   private onMove(e: MouseEvent): void {
+    if (this.blockDrag) return this.onBlockMove(e);
     const d = this.drag;
     if (!d) return;
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
@@ -507,6 +564,7 @@ export class ScriptPanel {
   }
 
   private onUp(e: MouseEvent): void {
+    if (this.blockDrag) return this.onBlockUp();
     const d = this.drag;
     if (!d) return;
     this.drag = null;
@@ -620,6 +678,10 @@ export class ScriptPanel {
     else if (mod && e.code === "KeyF") {
       this.find.focus();
       this.find.select();
+    } else if (e.key === "Escape" && this.blockDrag) {
+      this.blockDrag = null;
+      this.root.classList.remove("moving-block");
+      this.clearBlockMarks();
     } else if (e.key === "Escape" && this.tips) this.setTips(false);
     else if (e.key === "Escape" && this.selected.size) this.clearSelection();
     else done = false;

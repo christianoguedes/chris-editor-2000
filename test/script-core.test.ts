@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
 import {
-  buildScript, copyTokens, deleteTokens, moveTokens, pasteSegments, restoreTokens, searchScript, tokenAt,
+  buildScript, copyTokens, deleteTokens, moveBlock, moveTokens, pasteSegments, restoreTokens, searchScript, tokenAt,
   type ScriptDoc, type ScriptSources,
 } from "../src/core/script.js";
 import type { SourceInfo } from "../src/core/timeline.js";
@@ -239,5 +239,94 @@ describe("the script of the edit", () => {
       expect(words(buildScript(ps, sources, scripts))).toEqual(["muito", "fácil", ...TEXTS]);
       expect(ps.clips.filter((c) => c.asset === "fala").every((c) => c.speed === speed)).toBe(true);
     }
+  });
+
+  describe("moving a whole paragraph (a file's piece) before another", () => {
+    // fala 0–4 s, outra 4–8 s (b-roll inside it, dissolving in), fala again 8–12 s with a
+    // cross dissolve at its cut; music across everything; a caption linked to each piece.
+    const three = (): Project =>
+      parseProject({
+        format: { fps: 30 },
+        assets: [
+          { id: "fala", type: "video", path: "fala.mp4" },
+          { id: "outra", type: "video", path: "outra.mp4" },
+          { id: "musica", type: "audio", path: "m.mp3" },
+        ],
+        tracks: [{ id: "v2" }, { id: "v1" }, { id: "a1" }],
+        clips: [
+          { id: "f1", asset: "fala", track: "v1", start: 0, in: 0, out: 4 },
+          { id: "o1", asset: "outra", track: "v1", start: 4, in: 0, out: 4, transitionIn: { type: "dissolve", duration: 0.5, cross: true } },
+          { id: "broll", asset: "musica", track: "v2", start: 5, in: 0, out: 2, transitionIn: { type: "dissolve", duration: 0.5, cross: false } },
+          { id: "f2", asset: "fala", track: "v1", start: 8, in: 4, out: 8, transitionIn: { type: "dissolve", duration: 0.5, cross: true } },
+          { id: "m", asset: "musica", track: "a1", start: 0, in: 0, out: 12 },
+        ],
+        subtitles: {
+          items: [
+            { id: "s1", start: 0.5, end: 1.4, text: "Olá pessoal", clip: "f1" },
+            { id: "s2", start: 4.5, end: 5.4, text: "um dois", clip: "o1" },
+            { id: "s3", start: 8.5, end: 9.4, text: "x", clip: "f2" },
+            { id: "free", start: 6, end: 6.5, text: "solta" },
+          ],
+        },
+      });
+    const at = (p: Project, id: string) => p.clips.find((c) => c.id === id)!;
+    const sub = (p: Project, id: string) => p.subtitles.items.find((x) => x.id === id)!;
+
+    it("goes before the target with what lies inside its stretch; the rest closes up and opens up", () => {
+      const p0 = three();
+      const d = buildScript(p0, sources, scripts);
+      expect(d.blocks.map((b) => b.assetId)).toEqual(["fala", "outra", "fala"]);
+      const p = moveBlock(p0, sources, d, 1, 0);
+      expect(at(p, "o1").start).toBe(0);
+      expect(at(p, "broll").start).toBe(1); // came along, same place over the clip
+      expect(at(p, "broll").track).toBe("v2");
+      expect(at(p, "f1").start).toBe(4);
+      expect(at(p, "f2").start).toBe(8);
+      expect(at(p, "m").start).toBe(0); // across the stretch: stays, not cut
+      expect(p.clips).toHaveLength(5);
+      // Dissolves stay with their clips.
+      expect(at(p, "o1").transitionIn?.duration).toBe(0.5);
+      expect(at(p, "f2").transitionIn?.duration).toBe(0.5);
+      expect(at(p, "broll").transitionIn?.cross).toBe(false);
+      // Captions: linked ones follow their clips, the free one inside the stretch too.
+      expect(sub(p, "s2").start).toBeCloseTo(0.5);
+      expect(sub(p, "s1").start).toBeCloseTo(4.5);
+      expect(sub(p, "s3").start).toBeCloseTo(8.5);
+      expect(sub(p, "free").start).toBeCloseTo(2);
+      const d2 = buildScript(p, sources, scripts);
+      expect(d2.blocks.map((b) => b.assetId)).toEqual(["outra", "fala"]);
+      expect(words(d2).slice(0, 3)).toEqual(["um", "dois", "três"]);
+      expect(total(p)).toBeCloseTo(12);
+    });
+
+    it("to the end, and nothing happens when dropped where it already is", () => {
+      const p0 = three();
+      const d = buildScript(p0, sources, scripts);
+      const p = moveBlock(p0, sources, d, 0, 3);
+      expect(at(p, "o1").start).toBe(0);
+      expect(at(p, "broll").start).toBe(1);
+      expect(at(p, "f2").start).toBe(4);
+      expect(at(p, "f1").start).toBe(8);
+      expect(sub(p, "s1").start).toBeCloseTo(8.5);
+      for (const [f, t] of [[0, 0], [0, 1], [1, 2], [2, 3], [5, 0], [0, 9]]) expect(moveBlock(p0, sources, d, f, t)).toBe(p0);
+    });
+
+    it("a clip on another track keeps its track; one playing across the target on that track is split", () => {
+      const p0 = three();
+      // The second piece of fala plays on v2 instead, and a long b-roll crosses 4 s there.
+      const f2 = at(p0, "f2");
+      f2.track = "v2";
+      p0.clips.push({ ...structuredClone(at(p0, "broll")), id: "long", start: 3, in: 0, out: 2 } as never);
+      p0.clips = p0.clips.filter((c) => c.id !== "broll");
+      const d = buildScript(p0, sources, scripts);
+      expect(d.blocks.map((b) => b.clipIds)).toEqual([["f1"], ["o1"], ["f2"]]);
+      const p = moveBlock(p0, sources, d, 2, 1);
+      expect(at(p, "f2").start).toBe(4);
+      expect(at(p, "f2").track).toBe("v2");
+      expect(at(p, "o1").start).toBe(8);
+      // "long" (3–5 s on v2) was split at 4 s: its first second stays, the rest goes after the moved piece.
+      const pieces = p.clips.filter((c) => c.id.startsWith("long")).sort((x, y) => x.start - y.start);
+      expect(pieces.map((c) => [c.start, lengthOf(c, sources, p.assets)])).toEqual([[3, 1], [8, 1]]);
+    });
   });
 });

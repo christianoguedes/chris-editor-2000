@@ -77,7 +77,7 @@ src/
   server/sequence.ts  /api/sequence routes (model, edits with a hash, undo)
   core/describe-moment.ts  description of an instant (context of every chat message)
   core/transcript.ts  transcription and automatic cuts: pauses, kept ranges, clean text, insertion with subtitles [runs in the browser]
-  core/script.ts      the Script tab: the timeline's transcribed clips as text (kept and struck words, pauses), and edits through it (delete, restore, move, copy/paste, find) with ripple and linked subtitles [runs in the browser]
+  core/script.ts      the Script tab: the timeline's transcribed clips as text (kept and struck words, pauses), and edits through it (delete, restore, move words or whole paragraphs, copy/paste, find) with ripple and linked subtitles [runs in the browser]
   render/captions.ts  render of the animated subtitles (cached) for ffmpeg to overlay
   server/recursos.ts  resources folder (categories, credit metadata in .recursos.json)
   server/catalog.ts   music catalogs (Incompetech, Openverse): search, preview, download

@@ -109,7 +109,7 @@ describe("script panel", () => {
   it("explains itself: the ⓘ card opens right under the button, the first time on its own; Esc or ✕ closes it", async () => {
     const help = page.locator(".script-help");
     await expect.poll(() => help.isVisible()).toBe(true);
-    expect(await help.locator("li").count()).toBe(8);
+    expect(await help.locator("li").count()).toBe(9);
     expect(await help.textContent()).toContain(t("script.howCut"));
     // Right under the ⓘ, at the top of the panel.
     const btn = (await page.locator(".script-tips-btn").boundingBox())!;
@@ -263,6 +263,28 @@ describe("script panel", () => {
     await page.keyboard.press("Control+z");
     await expect.poll(played).toEqual([...TEXTS, "um", "dois", "três"]);
     expect(await page.locator(".script-text .w.cut").count()).toBe(0);
+  });
+
+  it("dragging a file's tag moves its whole paragraph before another one", async () => {
+    const tags = page.locator(".script-head .script-tag");
+    const from = (await tags.nth(1).boundingBox())!;
+    const target = (await page.locator("section.script-block").first().boundingBox())!;
+    await page.mouse.move(from.x + 10, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + 40, target.y + 6, { steps: 8 });
+    // The paragraph it would go before is marked.
+    expect(await page.locator("section.script-block").first().getAttribute("class")).toContain("drop-above");
+    await page.mouse.up();
+    await expect.poll(() => page.locator(".script-head .script-file").allTextContents()).toEqual(["outra.mp4", "fala.mp4"]);
+    const p = await project();
+    expect(p.clips.find((c) => c.id === "c2")!.start).toBe(0);
+    expect(p.clips.find((c) => c.id === "c1")!.start).toBe(2);
+    expect(p.clips.find((c) => c.id === "m")!.start).toBe(0); // the music across it stays
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => page.locator(".script-head .script-file").allTextContents()).toEqual(["fala.mp4", "outra.mp4"]);
+    // A click on a tag goes to the paragraph's start.
+    await tags.nth(1).click();
+    await expect.poll(() => page.evaluate(() => window.chrisCut.state().time)).toBeCloseTo(10, 1);
   });
 
   it("Delete with the panel focused but nothing selected does not touch the timeline", async () => {
