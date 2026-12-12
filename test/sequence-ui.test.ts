@@ -129,7 +129,7 @@ describe("sequence editor", () => {
     expect(await page.locator('[data-lane="3"] .seq-el.seq-audio[data-el="whoosh"]').count()).toBe(1);
     expect(await page.locator('[data-lane="1"] .seq-el[data-el="nome"]').count()).toBe(1);
     // The waveform of the <audio> arrives from the server.
-    await page.waitForSelector('[data-el="whoosh"] canvas.tl-wave', { timeout: 15000 });
+    await page.waitForSelector('[data-el="whoosh"] .tl-wave', { timeout: 15000 });
     // Tweens with keyframe diamonds; the loop exit is read-only with the lock tip.
     expect(await page.locator('[data-el="cargo"] ~ .seq-tween .seq-kf').count()).toBeGreaterThanOrEqual(2);
     const ro = page.locator('[data-lane="1"] .seq-tween.ro').first();

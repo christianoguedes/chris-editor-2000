@@ -19,7 +19,7 @@
  * Snapping (magnet) to 0, playhead, clip and subtitle edges; Alt disables it while dragging.
  */
 import { htmlInCanvasForm } from "../engine/live-layer.js";
-import { waveformCanvas } from "./waveform.js";
+import { waveformElement } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
@@ -602,7 +602,7 @@ export class TimelineView {
         if (sound) {
           const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
           // The wave covers the source seconds the clip plays (len × speed), squeezed or stretched to its width.
-          const wave = waveformCanvas(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len * speedOf(c, p.assets), len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
+          const wave = waveformElement(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len * speedOf(c, p.assets), len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
           if (wave) b.appendChild(wave);
           b.append(...this.soundOverlay(c, len, waveH));
           if (c.audio.muted) b.classList.add("muted");

@@ -89,6 +89,9 @@ function rgba(hex: string, a: number): string {
 
 type TimelineWindow = Window & { __timelines?: Record<string, { seek: (t: number, suppress?: boolean) => unknown }> };
 
+/** How long after an edit the new captions composition starts loading (the DOM phrases show meanwhile). */
+const COMPOSITION_DELAY_MS = 150;
+
 /** The export's captions composition in an iframe, seeked by the layer. */
 class CaptionsFrame {
   readonly iframe: HTMLIFrameElement;
@@ -171,6 +174,8 @@ export class SubtitleLayer {
   /** The composition shown (and the next one, while it loads). */
   private frame: CaptionsFrame | null = null;
   private nextFrame: CaptionsFrame | null = null;
+  /** The composition waiting to load (an edit's new HTML, loaded once the screen has updated). */
+  private waiting: { html: string; timer: ReturnType<typeof setTimeout> } | null = null;
   private fonts: { name: string; url: string }[] = [];
   private time = -1;
 
@@ -230,11 +235,38 @@ export class SubtitleLayer {
       gsapUrl: "/hf/_lib/gsap.min.js",
       fonts: captionFontFaces(p.subtitles.style.fontFamily, "/assets/fonts/", this.fonts),
     });
-    if (this.nextFrame?.html === html || (!this.nextFrame && this.frame?.html === html)) return;
+    if (this.waiting?.html === html || this.nextFrame?.html === html) return;
+    if (this.waiting) clearTimeout(this.waiting.timer);
+    this.waiting = null;
+    if (this.frame?.html === html) {
+      // Back to the composition shown (an undo while the next one was loading).
+      this.nextFrame?.dispose();
+      this.nextFrame = null;
+      this.frame.show(true);
+      this.box.classList.add("ghost");
+      return;
+    }
     this.nextFrame?.dispose();
+    this.nextFrame = null;
     // While the new version loads, the DOM phrases (already the new text) show instead.
     this.frame?.show(false);
     this.box.classList.remove("ghost");
+    if (!this.frame) {
+      this.startFrame(html, width, height);
+      return;
+    }
+    // Loading a long composition takes a while on the page's thread: let the edit show first
+    // (and a run of quick edits load only the last one).
+    this.waiting = {
+      html,
+      timer: setTimeout(() => {
+        this.waiting = null;
+        this.startFrame(html, width, height);
+      }, COMPOSITION_DELAY_MS),
+    };
+  }
+
+  private startFrame(html: string, width: number, height: number): void {
     const next = new CaptionsFrame(this.box, html, width, height, () => {
       if (this.nextFrame !== next) return;
       this.frame?.dispose();
@@ -248,6 +280,8 @@ export class SubtitleLayer {
   }
 
   private dropFrames(): void {
+    if (this.waiting) clearTimeout(this.waiting.timer);
+    this.waiting = null;
     this.frame?.dispose();
     this.nextFrame?.dispose();
     this.frame = this.nextFrame = null;

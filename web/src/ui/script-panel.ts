@@ -52,6 +52,11 @@ export class ScriptPanel {
   private transcribing = new Set<string>();
   private doc: ScriptDoc = { blocks: [], tokens: [], untranscribed: [] };
   private els = new Map<string, HTMLElement>();
+  /**
+   * The drawn runs (a clip's words in a row), by what they show: an edit redraws
+   * only the runs that changed, so the panel stays quick on an hour of text.
+   */
+  private runs = new Map<string, { el: HTMLElement; keys: string[] }>();
 
   private selected = new Set<string>();
   private anchor: string | null = null;
@@ -195,8 +200,10 @@ export class ScriptPanel {
     this.dirty = false;
     this.doc = buildScript(p, this.sources, this.scripts);
     const scroll = this.body.scrollTop;
+    // Kept elements carry the marks of the last drawing: clear them (they are put back below).
+    if (this.now) this.els.get(this.now)?.classList.remove("now");
+    for (const ks of this.hits) for (const k of ks) this.els.get(k)?.classList.remove("hit", "cur");
     this.els.clear();
-    this.body.replaceChildren();
     const known = new Set(this.doc.tokens.map((k) => k.key));
     for (const k of [...this.selected]) if (!known.has(k)) this.selected.delete(k);
     if (this.caret && !known.has(this.caret)) this.caret = null;
@@ -204,19 +211,44 @@ export class ScriptPanel {
 
     const names = new Map(p.assets.map((a) => [a.id, a.path.split(/[\\/]/).pop() ?? a.id]));
     const kinds = new Map(p.assets.map((a) => [a.id, a.type]));
-    for (const b of this.doc.blocks) {
-      const para = h("p", { class: "script-text" });
+    const runs = new Map<string, { el: HTMLElement; keys: string[] }>();
+    const sections = [...this.body.querySelectorAll<HTMLElement>(":scope > section.script-block")];
+    this.body.querySelector(":scope > .script-empty")?.remove();
+    this.doc.blocks.forEach((b, bi) => {
+      // One run per clip's words in a row (a cut mark "|" opens it when the clip changes).
+      const want: Node[] = [];
       let lastClip: string | null = null;
-      for (const k of b.tokens) {
-        if (!k.cut && lastClip && k.clipId !== lastClip) para.append(h("span", { class: "script-cutmark", "aria-hidden": "true" }, "|"));
-        if (!k.cut) lastClip = k.clipId;
-        const el = this.tokenEl(k);
-        this.els.set(k.key, el);
-        para.append(el, " ");
+      let i = 0;
+      while (i < b.tokens.length) {
+        const k0 = b.tokens[i];
+        let j = i + 1;
+        while (j < b.tokens.length && b.tokens[j].clipId === k0.clipId && b.tokens[j].cut === k0.cut) j++;
+        const list = b.tokens.slice(i, j);
+        const mark = !k0.cut && lastClip !== null && k0.clipId !== lastClip;
+        if (!k0.cut) lastClip = k0.clipId;
+        const sig = `${mark ? "|" : ""}${list.map((k) => `${k.key}\u0001${k.kind}\u0001${k.cut ? 1 : 0}\u0001${k.text}`).join("\u0002")}`;
+        let run = this.runs.get(sig) ?? runs.get(sig);
+        if (!run) {
+          const el = h("span", { class: "script-run" });
+          if (mark) el.append(h("span", { class: "script-cutmark", "aria-hidden": "true" }, "|"));
+          for (const k of list) el.append(this.tokenEl(k), " ");
+          run = { el, keys: list.map((k) => k.key) };
+        }
+        runs.set(sig, run);
+        const { el: runEl, keys } = run;
+        runEl.querySelectorAll<HTMLElement>(":scope > .w").forEach((el, n) => this.els.set(keys[n], el));
+        want.push(run.el);
+        i = j;
       }
-      const head = h(
-        "header",
-        { class: "script-head" },
+      // The paragraph of the same place is kept when it shows the same file.
+      let sec = sections[bi];
+      if (!sec || sec.dataset.asset !== b.assetId) {
+        const fresh = h("section", { class: "script-block", "data-asset": b.assetId }, h("header", { class: "script-head" }), h("p", { class: "script-text" }));
+        if (sec) sec.replaceWith(fresh);
+        else this.body.append(fresh);
+        sec = fresh;
+      }
+      const head: Node[] = [
         // The file as a tag: which document these words come from.
         h(
           "span",
@@ -225,10 +257,13 @@ export class ScriptPanel {
           h("span", { class: "script-file" }, names.get(b.assetId) ?? b.assetId),
         ),
         h("span", { class: "script-at" }, fmtDuration(b.start)),
-        b.speaker ? h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")) : null,
-      );
-      this.body.append(h("section", { class: "script-block", "data-asset": b.assetId }, head, para));
-    }
+      ];
+      if (b.speaker) head.push(h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")));
+      sec.querySelector("header")!.replaceChildren(...head);
+      patchChildren(sec.querySelector("p")!, want);
+    });
+    for (const sec of sections.slice(this.doc.blocks.length)) sec.remove();
+    this.runs = runs;
     if (!this.doc.blocks.length) this.body.append(h("p", { class: "hint script-empty" }, t("script.empty")));
     this.renderFoot(names);
     this.body.scrollTop = scroll;
@@ -595,5 +630,20 @@ export class ScriptPanel {
   /** For tests and the chat context: the script as plain text (struck words in [brackets]). */
   get text(): string {
     return this.doc.tokens.map((k) => (k.kind === "pause" ? "" : k.cut ? `[${k.text}]` : k.text)).filter(Boolean).join(" ");
+  }
+}
+
+/**
+ * Makes `parent`'s children exactly `want`, moving as little as possible: what
+ * is gone is removed first, then what is new goes in at its place (nodes that
+ * stay keep their place, so the browser does not lay them out again).
+ */
+function patchChildren(parent: HTMLElement, want: Node[]): void {
+  const keep = new Set(want);
+  for (const n of [...parent.childNodes]) if (!keep.has(n)) n.remove();
+  let cur = parent.firstChild;
+  for (const n of want) {
+    if (n === cur) cur = cur.nextSibling;
+    else parent.insertBefore(n, cur);
   }
 }

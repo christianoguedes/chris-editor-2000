@@ -740,6 +740,15 @@ export function syncLinked(before: Project, after: Project): Project {
 
   const items: SubtitleItem[] = [];
   let changed = false;
+  const afterClips = new Map(after.clips.map((c) => [c.id, c]));
+  /** Clips the edit made (pieces of a split, pasted copies), per file. */
+  const madeByAsset = new Map<string, Clip[]>();
+  for (const c of after.clips) {
+    if (beforeClips.has(c.id)) continue;
+    const list = madeByAsset.get(c.asset) ?? [];
+    list.push(c);
+    madeByAsset.set(c.asset, list);
+  }
   for (const it0 of (next ?? after).subtitles.items) {
     const old = it0.id ? prevItems.get(it0.id) : undefined;
     const bc = it0.clip ? beforeClips.get(it0.clip) : undefined;
@@ -750,9 +759,7 @@ export function syncLinked(before: Project, after: Project): Project {
     }
     // Timeline time in the old clip → source time → timeline time in the clip that plays it now.
     const srcOf = (tt: number) => (tt - bc.start) * speedOf(bc, before.assets) + bc.in;
-    const candidates = [after.clips.find((c) => c.id === bc.id), ...after.clips.filter((c) => !beforeClips.has(c.id) && c.asset === bc.asset)].filter(
-      (c): c is Clip => !!c,
-    );
+    const candidates = [afterClips.get(bc.id), ...(madeByAsset.get(bc.asset) ?? [])].filter((c): c is Clip => !!c);
     const homeOf = (src: number) => candidates.find((c) => src >= c.in - eps && src < c.in + knownLength(c, after.assets) * speedOf(c, after.assets) - eps);
     // Words (or the whole caption) by the clip that now plays them; a caption across a cut is split.
     const words = it0.words?.length ? it0.words : null;
@@ -786,7 +793,22 @@ export function syncLinked(before: Project, after: Project): Project {
       const map = (tt: number) => round((srcOf(tt) - home.in) / speedOf(home, after.assets) + home.start);
       const lo = home.start;
       const hi = home.start + knownLength(home, after.assets);
-      const moved: SubtitleItem = { ...structuredClone(it0), start: Math.max(lo, map(part.from)), end: Math.min(hi, map(part.to)), clip: home.id };
+      const start = Math.max(lo, map(part.from));
+      const end = Math.min(hi, map(part.to));
+      // Nothing moves (most captions of a long video): keep the caption as it is, without copying it.
+      if (
+        k === 0 &&
+        parts.length === 1 &&
+        end - start >= 1 / fps - eps &&
+        start === it0.start &&
+        end === it0.end &&
+        home.id === it0.clip &&
+        (!part.words || (part.words.length === words!.length && part.words.every((w) => map(w.start) === w.start && map(w.end) === w.end)))
+      ) {
+        items.push(it0);
+        return;
+      }
+      const moved: SubtitleItem = { ...structuredClone(it0), start, end, clip: home.id };
       if (part.words) {
         moved.words = part.words.map((w) => ({ ...w, start: map(w.start), end: map(w.end) }));
         if (part.words.length !== words!.length) moved.text = part.words.map((w) => w.text).join(" ");

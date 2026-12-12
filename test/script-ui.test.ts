@@ -250,6 +250,21 @@ describe("script panel", () => {
     await page.locator(".script-find").fill("");
   });
 
+  it("an edit redraws only what changed: the other words stay the same elements (quick on long videos)", async () => {
+    await page.evaluate(() => {
+      const w = [...document.querySelectorAll<HTMLElement>(".script-text .w")];
+      (window as unknown as { keep: HTMLElement[] }).keep = [w.find((e) => e.textContent === "um")!, w.find((e) => e.textContent === "Olá")!];
+    });
+    await select("muito", "fácil");
+    await page.keyboard.press("Delete");
+    await expect.poll(struck).toEqual(["muito", "fácil"]);
+    // "um" is another clip's (kept); "Olá" is in the clip that was cut, which is drawn again.
+    expect(await page.evaluate(() => (window as unknown as { keep: HTMLElement[] }).keep.map((e) => e.isConnected))).toEqual([true, false]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(played).toEqual([...TEXTS, "um", "dois", "três"]);
+    expect(await page.locator(".script-text .w.cut").count()).toBe(0);
+  });
+
   it("Delete with the panel focused but nothing selected does not touch the timeline", async () => {
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "m" }));
     await page.locator(".script-body").click({ position: { x: 5, y: 5 } });

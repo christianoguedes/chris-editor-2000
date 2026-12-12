@@ -115,6 +115,31 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     played.set(c.asset, list);
   }
   const isPlayed = (asset: string, mid: number) => (played.get(asset) ?? []).some(([a, b]) => mid >= a - EPS && mid < b - EPS);
+  // Words by where they fall (their middle), to find a range's words without going through all of them.
+  const byMid = new Map<string, { mids: number[]; idx: number[] }>();
+  const wordsIn = (asset: string, s: ScriptSource, lo: number, hi: number): ScriptSource["transcript"]["words"] => {
+    let m = byMid.get(asset);
+    if (!m) {
+      const mid = s.transcript.words.map((w) => (w.start + w.end) / 2);
+      const idx = mid.map((_, i) => i).sort((a, b) => mid[a] - mid[b] || a - b);
+      m = { mids: idx.map((i) => mid[i]), idx };
+      byMid.set(asset, m);
+    }
+    const first = (x: number) => {
+      let a = 0;
+      let b = m!.mids.length;
+      while (a < b) {
+        const c = (a + b) >> 1;
+        if (m!.mids[c] < x) a = c + 1;
+        else b = c;
+      }
+      return a;
+    };
+    // mid >= lo - EPS && mid < hi - EPS, in transcript order.
+    const picked = m.idx.slice(first(lo - EPS), first(hi - EPS));
+    if (picked.length > 1) picked.sort((a, b) => a - b);
+    return picked.map((i) => s.transcript.words[i]);
+  };
   // The parts of a file not played anywhere are shown once, in source order, whatever the
   // timeline order (after a move the pieces are out of order): each gap goes after the clip
   // that plays up to its start; the opening before the clip that starts the file.
@@ -126,15 +151,22 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     if (c.transcript) fromTranscript.add(c.asset);
   }
   /** The source gap after clip c (from its end to the next piece of the file), if c owns it. */
+  const ofAsset = new Map<string, Clip[]>();
+  for (const c of clips) {
+    const list = ofAsset.get(c.asset) ?? [];
+    list.push(c);
+    ofAsset.set(c.asset, list);
+  }
+  const order = new Map(clips.map((c, i) => [c, i]));
   const gapAfter = (c: Clip): [number, number] | null => {
     const e = srcEnd.get(c.id)!;
-    const same = clips.filter((x) => x.asset === c.asset);
+    const same = ofAsset.get(c.asset)!;
     for (const x of same) {
       if (x === c) continue;
       const xe = srcEnd.get(x.id)!;
       // Another piece plays on past this end, or ends at the same point and comes first.
       if (x.in <= e + EPS && xe > e + EPS) return null;
-      if (Math.abs(xe - e) <= EPS && clips.indexOf(x) < clips.indexOf(c)) return null;
+      if (Math.abs(xe - e) <= EPS && order.get(x)! < order.get(c)!) return null;
     }
     const next = same.filter((x) => x.in > e + EPS).sort((a, b) => a.in - b.in)[0];
     if (next) return [e, next.in];
@@ -142,11 +174,8 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
   };
 
   const cutTokens = (s: ScriptSource, anchor: Clip, side: "after" | "before", lo: number, hi: number): ScriptToken[] =>
-    s.transcript.words
-      .filter((w) => {
-        const mid = (w.start + w.end) / 2;
-        return mid >= lo - EPS && mid < hi - EPS && !isPlayed(anchor.asset, mid);
-      })
+    wordsIn(anchor.asset, s, lo, hi)
+      .filter((w) => !isPlayed(anchor.asset, (w.start + w.end) / 2))
       .map((w) => ({
         key: `x${side[0]}:${anchor.id}:${w.id}`,
         kind: w.type === "event" ? "event" : "word",
@@ -167,10 +196,7 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     const len = lenOf.get(c.id)!;
     const out = srcEnd.get(c.id)!;
     const tokens: ScriptToken[] = [];
-    const words = s.transcript.words.filter((w) => {
-      const mid = (w.start + w.end) / 2;
-      return mid >= c.in - EPS && mid < out - EPS;
-    });
+    const words = wordsIn(c.asset, s, c.in, out);
     // The file's opening, cut by a transcription insert.
     if (firstOf.get(c.asset) === c && fromTranscript.has(c.asset) && c.in > EPS) tokens.push(...cutTokens(s, c, "before", 0, c.in));
     const clamp = (x: number) => Math.min(c.start + len, Math.max(c.start, x));
@@ -383,7 +409,8 @@ export function cutSource(p: Project, sources: Sources, clipId: string, from: nu
     next = r.project;
     middle = r.newId;
   }
-  next = structuredClone(next);
+  // splitClip already gave a copy of its own.
+  if (next === p) next = structuredClone(next);
   next.clips = next.clips.filter((x) => x.id !== middle);
   rippleClose(next, b, b - a);
   return next;

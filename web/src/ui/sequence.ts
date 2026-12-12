@@ -44,7 +44,7 @@ import { CodeEditor, type CodeSaveResult, type CompileError } from "./code-edito
 import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { dragText, prow, scrubInput, section, type ScrubOptions } from "./inspector.js";
-import { waveformCanvas } from "./waveform.js";
+import { waveformElement } from "./waveform.js";
 import { t } from "../../../src/i18n/index.js";
 import { keyframeValueAt } from "../../../src/core/remotion-sequence.js";
 import { SeqHandles, type HandleProp } from "./seq-handles.js";
@@ -1442,7 +1442,7 @@ export class SequenceEditor {
     b.title = `${e.label ?? e.text ?? e.id} (${kindLabel}, ${e.selector})\n${r3(start)}s → ${r3(end)}s${e.startReference ? t("sequence.startRef", { ref: e.startReference }) : ""}${ro ? t("sequence.roNote", { reason: ro, tip: LOCK_TIP }) : ""}`;
     if (e.kind === "audio" || e.kind === "video") {
       if (e.src && this.assetId) {
-        const wave = waveformCanvas(
+        const wave = waveformElement(
           this.assetId,
           this.cur?.hash ?? "",
           e.mediaStart ?? 0,

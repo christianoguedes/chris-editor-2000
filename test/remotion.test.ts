@@ -633,7 +633,7 @@ describe("a Remotion clip in the editor", () => {
     await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
     await page.waitForSelector(".tl.seq .seq-el");
     expect(await page.locator(".tl.seq .seq-el.seq-audio").count()).toBe(1);
-    await page.waitForSelector(".seq-audio canvas.tl-wave", { timeout: 15000 });
+    await page.waitForSelector(".seq-audio .tl-wave", { timeout: 15000 });
     const kfs = page.locator(".seq-tween:not(.ro) .seq-kf");
     expect(await kfs.count()).toBe(2);
     // The Remotion page plays on the sequence clock.
