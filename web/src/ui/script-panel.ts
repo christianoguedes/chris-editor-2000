@@ -64,7 +64,16 @@ export class ScriptPanel {
   private visible = false;
   private dirty = true;
   /** Mouse gesture in progress. */
-  private drag: { mode: "select" | "move"; from: string; x: number; y: number; moved: boolean; target?: { key: string; before: boolean } } | null = null;
+  private drag: {
+    mode: "select" | "move" | "add";
+    from: string;
+    x: number;
+    y: number;
+    moved: boolean;
+    target?: { key: string; before: boolean };
+    /** "add" (Ctrl / Cmd held): what was selected before, kept. */
+    base?: Set<string>;
+  } | null = null;
 
   constructor(
     host: HTMLElement,
@@ -420,12 +429,17 @@ export class ScriptPanel {
     const key = this.keyAt(e);
     this.root.focus({ preventScroll: true });
     if (!key) {
-      if (!e.shiftKey) this.clearSelection();
+      if (!e.shiftKey && !e.ctrlKey && !e.metaKey) this.clearSelection();
       return;
     }
     e.preventDefault();
     if (e.shiftKey && this.anchor) {
       this.selectRange(this.anchor, key);
+      return;
+    }
+    // Ctrl / Cmd: add to the selection (a click toggles one word, a drag adds a stretch); pieces need not touch.
+    if (e.ctrlKey || e.metaKey) {
+      this.drag = { mode: "add", from: key, x: e.clientX, y: e.clientY, moved: false, base: new Set(this.selected) };
       return;
     }
     const move = this.selected.has(key) && this.selected.size > 0;
@@ -438,10 +452,10 @@ export class ScriptPanel {
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
     d.moved = true;
     const key = this.keyAt(e);
-    if (d.mode === "select") {
+    if (d.mode === "select" || d.mode === "add") {
       if (key) {
         this.anchor = d.from;
-        this.selectRange(d.from, key);
+        this.selectRange(d.from, key, d.mode === "add" ? d.base : undefined);
       }
       return;
     }
@@ -463,6 +477,15 @@ export class ScriptPanel {
     this.drag = null;
     this.root.classList.remove("moving");
     for (const el of this.body.querySelectorAll(".drop-before, .drop-after")) el.classList.remove("drop-before", "drop-after");
+    if (!d.moved && d.mode === "add") {
+      // Ctrl / Cmd + click: this word in or out of the selection.
+      if (this.selected.has(d.from)) this.selected.delete(d.from);
+      else this.selected.add(d.from);
+      this.anchor = d.from;
+      this.caret = null;
+      this.paintSelection();
+      return;
+    }
     if (!d.moved) {
       // A click: go there, and it becomes the cursor.
       const key = this.keyAt(e) ?? d.from;
@@ -483,11 +506,11 @@ export class ScriptPanel {
     }
   }
 
-  private selectRange(a: string, b: string): void {
+  private selectRange(a: string, b: string, keep?: Set<string>): void {
     const i = this.doc.tokens.findIndex((k) => k.key === a);
     const j = this.doc.tokens.findIndex((k) => k.key === b);
     if (i < 0 || j < 0) return;
-    this.selected = new Set(this.doc.tokens.slice(Math.min(i, j), Math.max(i, j) + 1).map((k) => k.key));
+    this.selected = new Set([...(keep ?? []), ...this.doc.tokens.slice(Math.min(i, j), Math.max(i, j) + 1).map((k) => k.key)]);
     this.caret = null;
     this.paintSelection();
   }

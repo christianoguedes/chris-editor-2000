@@ -201,6 +201,33 @@ describe("script panel", () => {
     await expect.poll(played).toEqual([...TEXTS, "um", "dois", "três"]);
   });
 
+  it("Ctrl + click picks words apart from each other: delete them at once, or move them together", async () => {
+    await word("Olá").click();
+    await word("hoje").click({ modifiers: ["Control"] });
+    await word("edição").click({ modifiers: ["Control"] });
+    await word("fácil").click({ modifiers: ["Control"] });
+    expect(await page.locator(".script-text .w.sel").allTextContents()).toEqual(["hoje", "edição", "fácil"]);
+    // Ctrl + click again takes one out.
+    await word("fácil").click({ modifiers: ["Control"] });
+    expect(await page.locator(".script-text .w.sel").allTextContents()).toEqual(["hoje", "edição"]);
+    await page.keyboard.press("Delete");
+    await expect.poll(played).toEqual(TEXTS.filter((w) => w !== "hoje" && w !== "edição").concat(["um", "dois", "três"]));
+    await page.keyboard.press("Control+z");
+    await expect.poll(played).toEqual([...TEXTS, "um", "dois", "três"]);
+    // Pick two, drag them after "fácil": they go there together, in their order.
+    await word("Olá").click({ modifiers: ["Control"] });
+    await word("vamos").click({ modifiers: ["Control"] });
+    const from = (await word("vamos").boundingBox())!;
+    const to = (await word("fácil").boundingBox())!;
+    await page.mouse.move(from.x + 4, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width - 3, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(played).toEqual(["pessoal", "hoje", ...TEXTS.slice(4), "Olá", "vamos", "um", "dois", "três"]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(played).toEqual([...TEXTS, "um", "dois", "três"]);
+  });
+
   it("copies and pastes words before the cursor", async () => {
     await select("muito", "fácil");
     await page.keyboard.press("Control+c");

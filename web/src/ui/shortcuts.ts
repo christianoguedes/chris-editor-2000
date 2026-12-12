@@ -117,6 +117,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     title: t("script.tab"),
     items: [
       [t("shortcuts.keyDragShift"), t("shortcuts.words")],
+      [t("shortcuts.keyCtrlClick"), t("shortcuts.scriptAdd")],
       ["Delete / Backspace", t("shortcuts.scriptDelete")],
       ["Ctrl + C / Ctrl + X / Ctrl + V", t("shortcuts.scriptClipboard")],
       ["Ctrl + F", t("shortcuts.scriptFind")],

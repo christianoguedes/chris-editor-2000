@@ -31,7 +31,7 @@ export default {
   "script.helpTitle": { en: "Edit the video by editing the text", pt: "Edite o vídeo editando o texto", es: "Edita el video editando el texto", zh: "改文字即剪视频" },
   "script.helpClose": { en: "Close", pt: "Fechar", es: "Cerrar", zh: "关闭" },
   "script.howClick": { en: "Click a word: the video goes there.", pt: "Clique numa palavra: o vídeo vai até ela.", es: "Haz clic en una palabra: el video va allí.", zh: "点击某个词：视频跳到该处。" },
-  "script.howSelect": { en: "Drag over words to select a stretch.", pt: "Arraste sobre as palavras para selecionar um trecho.", es: "Arrastra sobre las palabras para seleccionar un tramo.", zh: "拖过文字即可选中一段。" },
+  "script.howSelect": { en: "Drag over words to select a stretch; hold Ctrl to add more words or stretches.", pt: "Arraste sobre as palavras para selecionar um trecho; segure Ctrl para somar outras palavras ou trechos.", es: "Arrastra sobre las palabras para seleccionar un tramo; mantén Ctrl para sumar otras palabras o tramos.", zh: "拖过文字选中一段；按住 Ctrl 可再加选其他词或段落。" },
   "script.howCut": { en: "cuts the selection out of the video.", pt: "corta a seleção do vídeo.", es: "corta la selección del video.", zh: "把选中部分从视频中剪掉。" },
   "script.howMove": { en: "Drag the selection onto another word to move that sentence there.", pt: "Arraste a seleção até outra palavra para mudar a frase de lugar.", es: "Arrastra la selección a otra palabra para mover la frase allí.", zh: "把选区拖到另一个词上，即可移动这句话。" },
   "script.howClipboard": { en: "copy, cut and paste (before the clicked word).", pt: "copiam, recortam e colam (antes da palavra clicada).", es: "copian, cortan y pegan (antes de la palabra pulsada).", zh: "复制、剪切、粘贴（粘贴到所点词之前）。" },
@@ -43,5 +43,7 @@ export default {
   "script.cantMove": { en: "Drop it outside the selection.", pt: "Solte fora da seleção.", es: "Suéltalo fuera de la selección.", zh: "请放到选区之外。" },
   "shortcuts.scriptDelete": { en: "Script: cut the selected words from the video", pt: "Texto: cortar do vídeo as palavras selecionadas", es: "Guion: cortar del video las palabras seleccionadas", zh: "文稿：从视频中剪掉所选词" },
   "shortcuts.scriptClipboard": { en: "Script: copy / cut / paste words", pt: "Texto: copiar / recortar / colar palavras", es: "Guion: copiar / cortar / pegar palabras", zh: "文稿：复制 / 剪切 / 粘贴词" },
+  "shortcuts.keyCtrlClick": { en: "Ctrl + click / drag", pt: "Ctrl + clique / arrastar", es: "Ctrl + clic / arrastrar", zh: "Ctrl + 点击 / 拖动" },
+  "shortcuts.scriptAdd": { en: "Script: add words or stretches to the selection (apart from each other)", pt: "Texto: somar palavras ou trechos à seleção (separados)", es: "Guion: sumar palabras o tramos a la selección (separados)", zh: "文稿：加选词或段落（可不相邻）" },
   "shortcuts.scriptFind": { en: "Script: find", pt: "Texto: procurar", es: "Guion: buscar", zh: "文稿：查找" },
 } satisfies Msgs;
