@@ -106,6 +106,25 @@ afterAll(async () => {
 });
 
 describe("script panel", () => {
+  it("explains itself: the ⓘ card opens right under the button, the first time on its own; Esc or ✕ closes it", async () => {
+    const help = page.locator(".script-help");
+    await expect.poll(() => help.isVisible()).toBe(true);
+    expect(await help.locator("li").count()).toBe(8);
+    expect(await help.textContent()).toContain(t("script.howCut"));
+    // Right under the ⓘ, at the top of the panel.
+    const btn = (await page.locator(".script-tips-btn").boundingBox())!;
+    const card = (await help.boundingBox())!;
+    expect(card.y).toBeGreaterThan(btn.y + btn.height - 2);
+    expect(card.y).toBeLessThan(btn.y + btn.height + 20);
+    await help.locator("button").click();
+    expect(await help.isVisible()).toBe(false);
+    expect(await page.evaluate(() => localStorage.getItem("chrisCut.scriptTips"))).toBe("0");
+    await page.locator(".script-tips-btn").click();
+    expect(await help.isVisible()).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(await help.isVisible()).toBe(false);
+  });
+
   it("shows the words of every transcribed clip in timeline order, one paragraph per file", async () => {
     expect(await page.locator("#leftTabs [data-tab=script]").textContent()).toBe(t("script.tab"));
     expect(await played()).toEqual([...TEXTS, "um", "dois", "três"]);

@@ -40,7 +40,9 @@ export class ScriptPanel {
   private foot = h("div", { class: "script-foot" });
   private followBtn: HTMLButtonElement;
   private tipsBtn: HTMLButtonElement;
+  /** Open the first time; once closed it stays closed (the ⓘ opens it again). */
   private tips = localStorage.getItem(TIPS_KEY) !== "0";
+  private help = h("div", { class: "script-help", hidden: true });
 
   private scripts: ScriptSources = new Map();
   /** Transcripts we have (asset id → createdAt) and the ones being fetched. */
@@ -83,7 +85,12 @@ export class ScriptPanel {
       this.followBtn,
       this.tipsBtn,
     );
-    this.root.append(top, this.bar, this.body, this.foot);
+    this.root.append(top, this.help, this.bar, this.body, this.foot);
+    if (this.tips) this.setTips(true);
+    // Esc or a click elsewhere closes the card.
+    this.root.addEventListener("mousedown", (e) => {
+      if (this.tips && !this.help.contains(e.target as Node) && !this.tipsBtn.contains(e.target as Node)) this.setTips(false);
+    });
     host.append(this.root);
 
     this.find.addEventListener("input", () => this.runFind(true));
@@ -187,6 +194,7 @@ export class ScriptPanel {
     if (this.anchor && !known.has(this.anchor)) this.anchor = null;
 
     const names = new Map(p.assets.map((a) => [a.id, a.path.split(/[\\/]/).pop() ?? a.id]));
+    const kinds = new Map(p.assets.map((a) => [a.id, a.type]));
     for (const b of this.doc.blocks) {
       const para = h("p", { class: "script-text" });
       let lastClip: string | null = null;
@@ -200,7 +208,13 @@ export class ScriptPanel {
       const head = h(
         "header",
         { class: "script-head" },
-        h("span", { class: "script-file" }, names.get(b.assetId) ?? b.assetId),
+        // The file as a tag: which document these words come from.
+        h(
+          "span",
+          { class: "script-tag", title: names.get(b.assetId) ?? b.assetId },
+          inlineIcon(kinds.get(b.assetId) === "audio" ? "audio" : "video", 13),
+          h("span", { class: "script-file" }, names.get(b.assetId) ?? b.assetId),
+        ),
         h("span", { class: "script-at" }, fmtDuration(b.start)),
         b.speaker ? h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")) : null,
       );
@@ -243,30 +257,41 @@ export class ScriptPanel {
       }
       this.foot.append(list);
     }
-    if (this.tips) {
-      const kbd = (...keys: string[]) => h("span", { class: "script-keys" }, ...keys.map((k) => h("kbd", {}, k)));
-      const tip = (icon: string, ...rest: (Node | string)[]) => h("li", {}, inlineIcon(icon, 14), h("span", {}, ...rest));
-      this.foot.append(
-        h(
-          "ul",
-          { class: "script-tips" },
-          tip("select", t("script.tipClick")),
-          tip("motion", t("script.tipDrag")),
-          tip("razor", kbd("Del"), t("script.tipCut")),
-          tip("duplicate", kbd("Ctrl", "C", "X", "V")),
-          tip("refresh", h("s", {}, t("script.tipStruckWord")), " → ", t("script.tipStruck")),
-          tip("zoomIn", kbd("Ctrl", "F"), t("script.tipFind")),
-        ),
-      );
-    }
     this.foot.hidden = !this.foot.childElementCount;
   }
 
+  /** The "how it works" card, opened by the ⓘ right under it (and the first time the tab opens). */
   private setTips(on: boolean): void {
     this.tips = on;
-    localStorage.setItem(TIPS_KEY, on ? "1" : "0");
+    if (!on) localStorage.setItem(TIPS_KEY, "0");
     this.tipsBtn.classList.toggle("on", on);
-    this.render();
+    this.help.hidden = !on;
+    if (on && !this.help.childElementCount) this.buildHelp();
+  }
+
+  private buildHelp(): void {
+    const kbd = (...keys: string[]) => h("span", { class: "script-keys" }, ...keys.map((k) => h("kbd", {}, k)));
+    const row = (icon: string, ...rest: (Node | string)[]) => h("li", {}, inlineIcon(icon, 16), h("span", {}, ...rest));
+    this.help.append(
+      h(
+        "div",
+        { class: "script-help-head" },
+        h("strong", {}, t("script.helpTitle")),
+        iconButton("close", t("script.helpClose"), () => this.setTips(false), { cls: "sm flat" }),
+      ),
+      h(
+        "ul",
+        {},
+        row("select", t("script.howClick")),
+        row("motion", t("script.howSelect")),
+        row("razor", kbd("Del"), t("script.howCut")),
+        row("split", t("script.howMove")),
+        row("duplicate", kbd("Ctrl+C"), kbd("Ctrl+X"), kbd("Ctrl+V"), t("script.howClipboard")),
+        row("refresh", h("s", {}, t("script.howStruckWord")), " ", t("script.howStruck")),
+        row("zoomIn", kbd("Ctrl+F"), t("script.howFind")),
+        row("play", t("script.howFollow")),
+      ),
+    );
   }
 
   private transcribe(id: string): void {
@@ -537,7 +562,8 @@ export class ScriptPanel {
     else if (mod && e.code === "KeyF") {
       this.find.focus();
       this.find.select();
-    } else if (e.key === "Escape" && this.selected.size) this.clearSelection();
+    } else if (e.key === "Escape" && this.tips) this.setTips(false);
+    else if (e.key === "Escape" && this.selected.size) this.clearSelection();
     else done = false;
     if (done) e.preventDefault();
     return done;
